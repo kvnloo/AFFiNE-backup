@@ -1,0 +1,903 @@
+//! Incremental [`FlowLayout`] splice for contiguous same-parent range deletions.
+
+use super::{
+    BTreeSet, BlockContent, BlockFlow, BodyArgs, FlowEnvironment, FlowInput, FlowLayout, FlowStats,
+    FormFactor, Rc, TextPreedit, Window, node_has_gutter_chevron,
+    reuse::{is_splice_eligible_kind, is_splice_eligible_node, top_level_node_align},
+};
+
+#[cfg(test)]
+thread_local! {
+    static DELETE_RANGE_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl BlockFlow {
+    /// Incrementally splice one contiguous same-parent range deletion into `previous` without
+    /// walking untouched blocks.
+    ///
+    /// Uses [`Rc::try_unwrap`] so shared layouts fall back cleanly and weak caches never observe
+    /// an in-place ABA mutation. Any failed guard leaves `previous` untouched and returns
+    /// `Err((previous, laid_out))` for a full page pass.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn relayout_delete_range_splice(
+        &mut self,
+        previous: Rc<FlowLayout>,
+        input: &FlowInput<'_>,
+        window: &Window,
+        parent_id: &str,
+        slot: usize,
+        edited_id: &str,
+        removed_ids: &[String],
+        calendar_can_add: bool,
+        text_preedit: Option<&TextPreedit>,
+    ) -> Result<Rc<FlowLayout>, (Rc<FlowLayout>, usize)> {
+        if removed_ids.is_empty()
+            || self.has_embedded_doc
+            || text_preedit.is_some()
+            || input.equation_draft.is_some()
+            || input.direction != previous.direction
+            || input.width != previous.width
+        {
+            return Err((previous, 0));
+        }
+        let Some(root) = input.snapshot.root.as_ref() else {
+            return Err((previous, 0));
+        };
+        let Some(note) = root.children.iter().find(|child| {
+            child.id == parent_id
+                && !child.is_edgeless_only()
+                && matches!(child.content, BlockContent::Note { hidden: false, .. })
+        }) else {
+            return Err((previous, 0));
+        };
+        if self.has_surface_ref_affected_by_note(parent_id) {
+            return Err((previous, 0));
+        }
+        let Some(b0_node) = note.children.get(slot).filter(|n| {
+            n.id == edited_id
+                && is_splice_eligible_node(n, &self.local_collapsed, &self.local_expanded)
+        }) else {
+            return Err((previous, 0));
+        };
+
+        let Some(flow_idx) = previous.position(edited_id) else {
+            return Err((previous, 0));
+        };
+        let Some(after_flow_idx) = flow_idx
+            .checked_add(1)
+            .and_then(|idx| idx.checked_add(removed_ids.len()))
+        else {
+            return Err((previous, 0));
+        };
+        if after_flow_idx > previous.blocks.len() {
+            return Err((previous, 0));
+        }
+
+        let old_b0 = &previous.blocks[flow_idx];
+        let old_b0_valid = !previous.lookup.is_folded(edited_id)
+            && !old_b0.is_title_block
+            && old_b0.x == 0.0
+            && old_b0.args.list_depth == 0
+            && old_b0.args.width == input.width
+            && is_splice_eligible_kind(old_b0.body.kind)
+            && self
+                .bodies
+                .get(edited_id)
+                .is_some_and(|(_, body)| Rc::ptr_eq(body, &old_b0.body));
+        if !old_b0_valid {
+            return Err((previous, 0));
+        }
+
+        for (removed_id, old_removed) in removed_ids
+            .iter()
+            .zip(&previous.blocks[flow_idx + 1..after_flow_idx])
+        {
+            let valid = old_removed.block_id == *removed_id
+                && !previous.lookup.is_folded(removed_id)
+                && !old_removed.is_title_block
+                && old_removed.x == 0.0
+                && old_removed.args.list_depth == 0
+                && old_removed.args.width == input.width
+                && is_splice_eligible_kind(old_removed.body.kind)
+                && !self.local_collapsed.contains(removed_id)
+                && !self.local_expanded.contains(removed_id)
+                && self
+                    .bodies
+                    .get(removed_id)
+                    .is_some_and(|(_, body)| Rc::ptr_eq(body, &old_removed.body));
+            if !valid {
+                return Err((previous, 0));
+            }
+        }
+
+        let next_visible = note
+            .children
+            .get(slot + 1..)
+            .unwrap_or_default()
+            .iter()
+            .find(|n| !n.is_edgeless_only());
+        match next_visible {
+            Some(next_node) => {
+                let matches_next = previous.blocks.get(after_flow_idx).is_some_and(|b| {
+                    b.block_id == next_node.id
+                        && !b.is_title_block
+                        && b.x == 0.0
+                        && b.args.list_depth == 0
+                        && b.args.width == input.width
+                });
+                if !matches_next {
+                    return Err((previous, 0));
+                }
+            }
+            None => {
+                if after_flow_idx != previous.blocks.len() {
+                    return Err((previous, 0));
+                }
+            }
+        }
+
+        let mut layout = match Rc::try_unwrap(previous) {
+            Ok(layout) => layout,
+            Err(previous) => return Err((previous, 0)),
+        };
+
+        let default_align = self
+            .container_text_style
+            .default_align
+            .unwrap_or_else(|| input.start_align());
+        let args0 = BodyArgs {
+            width: input.width,
+            list_depth: 0,
+            align: top_level_node_align(b0_node, default_align),
+        };
+        let mut dirty = BTreeSet::new();
+        dirty.insert(b0_node.id.clone());
+        let phone_calendar_can_add = calendar_can_add && input.form_factor == FormFactor::Phone;
+        let (new_b0_body, stats) = self.with_pass(
+            input,
+            window,
+            Some(&dirty),
+            (0, BTreeSet::new()),
+            None,
+            |pass, env_fp| {
+                let env = FlowEnvironment::new(env_fp, phone_calendar_can_add);
+                (pass.body_for(b0_node, args0, env), pass.stats)
+            },
+        );
+        if new_b0_body.margin_top != layout.blocks[flow_idx].body.margin_top {
+            return Err((Rc::new(layout), stats.laid_out));
+        }
+
+        let b0_y = layout.blocks[flow_idx].y;
+        let old_last = &layout.blocks[after_flow_idx - 1];
+        let dy = if let Some(next_blk) = layout.blocks.get(after_flow_idx) {
+            let new_next_y =
+                b0_y + new_b0_body.height + new_b0_body.margin_bottom.max(next_blk.body.margin_top);
+            new_next_y - next_blk.y
+        } else {
+            let old_end = old_last.y + old_last.body.height + old_last.body.margin_bottom;
+            let new_end = b0_y + new_b0_body.height + new_b0_body.margin_bottom;
+            new_end - old_end
+        };
+
+        let b0_chevron = node_has_gutter_chevron(new_b0_body.kind, b0_node, next_visible);
+        let blk0 = &mut layout.blocks[flow_idx];
+        blk0.body = new_b0_body;
+        blk0.args = args0;
+        blk0.has_gutter_chevron = b0_chevron;
+
+        layout.blocks.drain(flow_idx + 1..after_flow_idx);
+        for removed_id in removed_ids {
+            self.bodies.remove(removed_id);
+            self.mention_blocks.remove(removed_id);
+            self.local_expanded.remove(removed_id);
+        }
+
+        let tail_start = flow_idx + 1;
+        if dy != 0.0 {
+            for block in &mut layout.blocks[tail_start..] {
+                block.y += dy;
+            }
+            layout.height += dy;
+        }
+        if flow_idx > 0
+            && let Some(prev_node) = note.children[..slot]
+                .iter()
+                .rev()
+                .find(|n| !n.is_edgeless_only())
+            && let Some(prev_blk) = layout.blocks.get_mut(flow_idx - 1)
+            && prev_blk.block_id == prev_node.id
+        {
+            prev_blk.has_gutter_chevron =
+                node_has_gutter_chevron(prev_blk.body.kind, prev_node, Some(b0_node));
+        }
+
+        layout.lookup.clear_indexes_and_exact_y();
+        layout.stats = FlowStats {
+            laid_out: stats.laid_out,
+            reused: layout.blocks.len().saturating_sub(stats.laid_out),
+        };
+        #[cfg(test)]
+        DELETE_RANGE_SPLICE_HITS.with(|hits| hits.set(hits.get() + 1));
+        Ok(Rc::new(layout))
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::collections::{BTreeMap, HashMap};
+
+    use blocksuite_playground_doc::{
+        read::{BlockContent, NoteDisplayMode, PageSnapshot, RichText},
+        schema::{ListType, ParagraphType},
+    };
+    use ui::{AppContext as _, Application, EmptyView, HeadlessPlatform, WindowOptions};
+    use y_octo::{Any, TextAttributes, TextDeltaOp, TextInsert};
+
+    use super::*;
+    use crate::block_flow::layout::tests::{node, paragraph, rich};
+    use crate::block_flow::{EquationDraft, FlowStructuralSplice, ImageSlot};
+    use crate::directory::InMemoryDocDirectory;
+    use crate::rich_text::{CaretPosition, WrapAffinity};
+    use crate::theme::{PlaygroundTheme, register_bundled_fonts};
+
+    pub(in crate::block_flow::layout) fn page_of(count: usize) -> PageSnapshot {
+        let children = (0..count)
+            .map(|i| {
+                node(
+                    format!("p{i}"),
+                    "affine:paragraph",
+                    paragraph(&format!("paragraph {i} body text")),
+                    Vec::new(),
+                )
+            })
+            .collect();
+        let note = node(
+            "note",
+            "affine:note",
+            BlockContent::Note {
+                xywh: String::new(),
+                display_mode: NoteDisplayMode::Both,
+                hidden: false,
+                background: serde_json::Value::Null,
+            },
+            children,
+        );
+        PageSnapshot {
+            doc_id: "doc".into(),
+            root: Some(node(
+                "root",
+                "affine:page",
+                BlockContent::Page {
+                    title: rich("Delete Splice"),
+                },
+                vec![note],
+            )),
+            detached: Vec::new(),
+            surface_ref_registration: Default::default(),
+            lookup: Default::default(),
+        }
+    }
+
+    pub(in crate::block_flow::layout) fn expect_err(
+        res: Result<Rc<FlowLayout>, (Rc<FlowLayout>, usize)>,
+        label: &str,
+    ) -> (Rc<FlowLayout>, usize) {
+        match res {
+            Ok(_) => panic!("{label}: expected splice rejection"),
+            Err(err) => err,
+        }
+    }
+
+    pub(in crate::block_flow::layout) fn input<'a>(
+        page: &'a PageSnapshot,
+        titles: &'a BTreeMap<String, String>,
+        images: &'a HashMap<String, ImageSlot>,
+        direction: ui::Direction,
+    ) -> FlowInput<'a> {
+        FlowInput {
+            typography: None,
+            snapshot: page,
+            width: 680.0,
+            theme: PlaygroundTheme::Light,
+            page_titles: titles,
+            images,
+            pdf_previews: None,
+            doc_directory: None,
+            equation_draft: None,
+            env_rev: 0,
+            direction,
+            locale: ui_i18n::Locale::En,
+            form_factor: FormFactor::Desktop,
+            default_code_line_numbers: None,
+            utc_offset_minutes: 0,
+            utc_offset_at: None,
+        }
+    }
+
+    fn mention_rich(prefix: &str, member_id: &str) -> RichText {
+        let mut attrs = TextAttributes::new();
+        attrs.insert(
+            "mention".into(),
+            Any::Object(Box::new(
+                [
+                    ("member".into(), Any::String(member_id.into())),
+                    ("type".into(), Any::String("User".into())),
+                ]
+                .into_iter()
+                .collect(),
+            )),
+        );
+        RichText {
+            plain: format!("{prefix} "),
+            delta: vec![
+                TextDeltaOp::Insert {
+                    insert: TextInsert::Text(prefix.into()),
+                    format: None,
+                },
+                TextDeltaOp::Insert {
+                    insert: TextInsert::Text(" ".into()),
+                    format: Some(attrs),
+                },
+            ],
+        }
+    }
+
+    pub(in crate::block_flow::layout) fn assert_layouts_exact(
+        got: &FlowLayout,
+        want: &FlowLayout,
+        check_ids: &[&str],
+        label: &str,
+    ) {
+        assert_eq!(got.height, want.height, "{label}: total height mismatch");
+        assert_eq!(got.width, want.width, "{label}: width mismatch");
+        assert_eq!(
+            got.blocks.len(),
+            want.blocks.len(),
+            "{label}: block count mismatch"
+        );
+        for (i, (g, w)) in got.blocks.iter().zip(&want.blocks).enumerate() {
+            assert_eq!(g.block_id, w.block_id, "{label}: block[{i}] id");
+            assert_eq!(g.x, w.x, "{label}: block[{i}] x");
+            assert_eq!(g.y, w.y, "{label}: block[{i}] y");
+            assert_eq!(g.body.width, w.body.width, "{label}: block[{i}] width");
+            assert_eq!(g.body.height, w.body.height, "{label}: block[{i}] height");
+            assert_eq!(
+                g.has_gutter_chevron, w.has_gutter_chevron,
+                "{label}: block[{i}] chevron"
+            );
+        }
+        for &id in check_ids {
+            let g = got
+                .block(id)
+                .unwrap_or_else(|| panic!("{label}: missing {id} in got"));
+            let w = want
+                .block(id)
+                .unwrap_or_else(|| panic!("{label}: missing {id} in want"));
+            let len = g.body.plain.encode_utf16().count() as u64;
+            for off in [0, len / 2, len] {
+                let caret = CaretPosition {
+                    utf16_offset: off,
+                    affinity: WrapAffinity::Downstream,
+                };
+                assert_eq!(
+                    g.caret_rect(caret),
+                    w.caret_rect(caret),
+                    "{label}: caret_rect({id}, {off})"
+                );
+            }
+            let r = g.rect();
+            assert_eq!(
+                got.hit_document(r.x + 8.0, r.y + 8.0),
+                want.hit_document(r.x + 8.0, r.y + 8.0),
+                "{label}: hit_document({id})"
+            );
+        }
+    }
+
+    #[test]
+    fn delete_range_splice_10k_head_mid_tail_matches_cold_layout_and_cleans_caches() {
+        let app =
+            Application::with_platform(HeadlessPlatform::new(1280, 800, 1.0)).run_embedded(|cx| {
+                register_bundled_fonts(cx).unwrap();
+            });
+        let win = app
+            .update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| EmptyView)))
+            .unwrap();
+        let titles = BTreeMap::new();
+        let images = HashMap::new();
+
+        app.update(|cx| {
+            win.update(cx, |_, window, _| {
+                let cases = [
+                    ("head_k1", 0usize, 1usize),
+                    ("mid_k49", 5_000usize, 49usize),
+                    ("tail_k500", 9_499usize, 500usize),
+                ];
+                let base_10k = page_of(10_000);
+                for (name, slot, k) in cases {
+                    let mut flow = BlockFlow::new();
+                    let prev_rc = Rc::new(flow.layout_with_title_slot(
+                        &input(&base_10k, &titles, &images, ui::Direction::Ltr),
+                        window,
+                        None,
+                        None,
+                        true,
+                        None,
+                    ));
+                    let old_blocks_ptr = prev_rc.blocks.as_ptr();
+                    let weak_prev = Rc::downgrade(&prev_rc);
+
+                    let mut edited = base_10k.clone();
+                    let (note_id, edited_id, removed_ids, prev_id, next_id) = {
+                        let note = &mut edited.root.as_mut().unwrap().children[0];
+                        let note_id = note.id.clone();
+                        let edited_id = note.children[slot].id.clone();
+                        let removed_ids: Vec<String> = note.children[slot + 1..slot + 1 + k]
+                            .iter()
+                            .map(|n| n.id.clone())
+                            .collect();
+                        note.children[slot].content = paragraph(&format!("joined {name} text"));
+                        note.children.drain(slot + 1..slot + 1 + k);
+                        let prev_id = (slot > 0).then(|| note.children[slot - 1].id.clone());
+                        let next_id = note.children.get(slot + 1).map(|n| n.id.clone());
+                        (note_id, edited_id, removed_ids, prev_id, next_id)
+                    };
+
+                    // Seed mention_blocks on removed items to verify cleanup.
+                    for rid in &removed_ids {
+                        flow.mention_blocks.insert(rid.clone());
+                    }
+
+                    let hits_before = DELETE_RANGE_SPLICE_HITS.with(|h| h.get());
+                    let spliced = flow
+                        .relayout_structural_splice(
+                            prev_rc,
+                            &input(&edited, &titles, &images, ui::Direction::Ltr),
+                            window,
+                            FlowStructuralSplice::DeleteRange {
+                                parent_id: &note_id,
+                                slot,
+                                edited_id: &edited_id,
+                                removed_ids: &removed_ids,
+                            },
+                            true,
+                            None,
+                        )
+                        .unwrap_or_else(|_| panic!("{name}: expected delete-range splice hit"));
+                    let hits_after = DELETE_RANGE_SPLICE_HITS.with(|h| h.get());
+                    assert_eq!(hits_after, hits_before + 1, "{name}: splice hit count");
+                    assert!(weak_prev.upgrade().is_none(), "{name}: weak ABA guard");
+                    assert_eq!(
+                        spliced.blocks.as_ptr(),
+                        old_blocks_ptr,
+                        "{name}: Vec<FlowBlock> backing buffer reused in place"
+                    );
+                    assert!(
+                        spliced.stats.laid_out <= 1,
+                        "{name}: expected <= 1 laid out, got {}",
+                        spliced.stats.laid_out
+                    );
+
+                    for rid in &removed_ids {
+                        assert!(!flow.bodies.contains_key(rid), "{name}: body residue {rid}");
+                        assert!(
+                            !flow.mention_blocks.contains(rid),
+                            "{name}: mention residue {rid}"
+                        );
+                        assert!(
+                            !flow.local_expanded.contains(rid),
+                            "{name}: local_expanded residue {rid}"
+                        );
+                    }
+
+                    let mut fresh = BlockFlow::new();
+                    let cold = fresh.layout_with_title_slot(
+                        &input(&edited, &titles, &images, ui::Direction::Ltr),
+                        window,
+                        None,
+                        None,
+                        true,
+                        None,
+                    );
+                    let mut check_ids = vec![edited_id.as_str()];
+                    if let Some(ref pid) = prev_id {
+                        check_ids.push(pid.as_str());
+                    }
+                    if let Some(ref nid) = next_id {
+                        check_ids.push(nid.as_str());
+                    }
+                    assert_layouts_exact(&spliced, &cold, &check_ids, name);
+                }
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn delete_range_splice_shared_rc_mentions_and_fail_closed_guards() {
+        let app =
+            Application::with_platform(HeadlessPlatform::new(1280, 800, 1.0)).run_embedded(|cx| {
+                register_bundled_fonts(cx).unwrap();
+            });
+        let win = app
+            .update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| EmptyView)))
+            .unwrap();
+        let titles = BTreeMap::new();
+        let images = HashMap::new();
+
+        app.update(|cx| {
+            win.update(cx, |_, window, _| {
+                // 1. Mention gain + loss on edited block and purge of removed mention blocks.
+                let mut page = page_of(10);
+                let note = &mut page.root.as_mut().unwrap().children[0];
+                let note_id = note.id.clone();
+                let p1 = note.children[1].id.clone();
+                let p2 = note.children[2].id.clone();
+                let p3 = note.children[3].id.clone();
+                note.children[2].content = BlockContent::Paragraph {
+                    kind: ParagraphType::Text,
+                    text: mention_rich("hi", "u-removed"),
+                    text_align: None,
+                    collapsed: false,
+                };
+                let dir = InMemoryDocDirectory::default();
+                let mut input_with_dir = input(&page, &titles, &images, ui::Direction::Ltr);
+                input_with_dir.doc_directory = Some(&dir);
+                let mut flow = BlockFlow::new();
+                let prev = Rc::new(flow.layout_with_title_slot(
+                    &input_with_dir,
+                    window,
+                    None,
+                    None,
+                    true,
+                    None,
+                ));
+                assert!(flow.mention_blocks.contains(&p2));
+                assert!(!flow.mention_blocks.contains(&p1));
+
+                let mut edited = page.clone();
+                let enote = &mut edited.root.as_mut().unwrap().children[0];
+                enote.children[1].content = BlockContent::Paragraph {
+                    kind: ParagraphType::Text,
+                    text: mention_rich("kept", "u-kept"),
+                    text_align: None,
+                    collapsed: false,
+                };
+                enote.children.drain(2..4);
+                let removed = vec![p2.clone(), p3.clone()];
+                let mut edited_input = input(&edited, &titles, &images, ui::Direction::Ltr);
+                edited_input.doc_directory = Some(&dir);
+
+                // Shared external Rc must fail closed without mutating old Rc.
+                let shared = prev.clone();
+                let before_len = shared.blocks.len();
+                let before_h = shared.height;
+                let hits_before = DELETE_RANGE_SPLICE_HITS.with(|h| h.get());
+                let (returned, laid) = expect_err(
+                    flow.relayout_structural_splice(
+                        prev,
+                        &edited_input,
+                        window,
+                        FlowStructuralSplice::DeleteRange {
+                            parent_id: &note_id,
+                            slot: 1,
+                            edited_id: &p1,
+                            removed_ids: &removed,
+                        },
+                        true,
+                        None,
+                    ),
+                    "shared_rc",
+                );
+                assert_eq!(laid, 0);
+                assert_eq!(DELETE_RANGE_SPLICE_HITS.with(|h| h.get()), hits_before);
+                assert_eq!(shared.blocks.len(), before_len);
+                assert_eq!(shared.height, before_h);
+                drop(shared);
+
+                // Now exclusive: succeeds and refreshes mention_blocks.
+                let spliced = flow
+                    .relayout_structural_splice(
+                        returned,
+                        &edited_input,
+                        window,
+                        FlowStructuralSplice::DeleteRange {
+                            parent_id: &note_id,
+                            slot: 1,
+                            edited_id: &p1,
+                            removed_ids: &removed,
+                        },
+                        true,
+                        None,
+                    )
+                    .unwrap_or_else(|_| panic!("exclusive splice should succeed"));
+                assert!(flow.mention_blocks.contains(&p1));
+                assert!(!flow.mention_blocks.contains(&p2));
+                assert!(!flow.bodies.contains_key(&p2));
+                assert!(!flow.bodies.contains_key(&p3));
+                drop(spliced);
+
+                // 2. Guard matrix: heading, numbered list, preedit, equation draft, surface-ref.
+                let mut guarded = page_of(8);
+                let gnote = &mut guarded.root.as_mut().unwrap().children[0];
+                let gnote_id = gnote.id.clone();
+                gnote.children[2].content = BlockContent::Paragraph {
+                    kind: ParagraphType::H1,
+                    text: rich("Heading"),
+                    text_align: None,
+                    collapsed: true,
+                };
+                gnote.children[4].content = BlockContent::List {
+                    kind: ListType::Numbered,
+                    checked: false,
+                    text: rich("Numbered"),
+                    order: Some(1),
+                    numbered_index: Some(1),
+                    text_align: None,
+                    collapsed: false,
+                };
+                let mut gflow = BlockFlow::new();
+                let gprev = Rc::new(gflow.layout_with_title_slot(
+                    &input(&guarded, &titles, &images, ui::Direction::Ltr),
+                    window,
+                    None,
+                    None,
+                    true,
+                    None,
+                ));
+                let mut g_after = guarded.clone();
+                let ganote = &mut g_after.root.as_mut().unwrap().children[0];
+                let h_id = ganote.children[2].id.clone();
+                let p1_id = ganote.children[1].id.clone();
+                ganote.children.remove(2);
+                let (gprev, _) = expect_err(
+                    gflow.relayout_structural_splice(
+                        gprev,
+                        &input(&g_after, &titles, &images, ui::Direction::Ltr),
+                        window,
+                        FlowStructuralSplice::DeleteRange {
+                            parent_id: &gnote_id,
+                            slot: 1,
+                            edited_id: &p1_id,
+                            removed_ids: &[h_id],
+                        },
+                        true,
+                        None,
+                    ),
+                    "collapsed_heading",
+                );
+
+                // Numbered list removed on an isolated clean page (no collapsed heading) -> rejected.
+                let mut num_page = page_of(6);
+                let num_note = &mut num_page.root.as_mut().unwrap().children[0];
+                let num_note_id = num_note.id.clone();
+                num_note.children[4].content = BlockContent::List {
+                    kind: ListType::Numbered,
+                    checked: false,
+                    text: rich("Numbered"),
+                    order: Some(1),
+                    numbered_index: Some(1),
+                    text_align: None,
+                    collapsed: false,
+                };
+                let mut num_flow = BlockFlow::new();
+                let num_prev = Rc::new(num_flow.layout_with_title_slot(
+                    &input(&num_page, &titles, &images, ui::Direction::Ltr),
+                    window,
+                    None,
+                    None,
+                    true,
+                    None,
+                ));
+                let mut g_num = num_page.clone();
+                let gnnote = &mut g_num.root.as_mut().unwrap().children[0];
+                let p3_id = gnnote.children[3].id.clone();
+                let num_id = gnnote.children[4].id.clone();
+                assert!(num_prev.position(&p3_id).is_some());
+                assert!(num_prev.position(&num_id).is_some());
+                gnnote.children.remove(4);
+                let _ = expect_err(
+                    num_flow.relayout_structural_splice(
+                        num_prev,
+                        &input(&g_num, &titles, &images, ui::Direction::Ltr),
+                        window,
+                        FlowStructuralSplice::DeleteRange {
+                            parent_id: &num_note_id,
+                            slot: 3,
+                            edited_id: &p3_id,
+                            removed_ids: &[num_id],
+                        },
+                        true,
+                        None,
+                    ),
+                    "numbered_list",
+                );
+
+                // Preedit / equation draft -> rejected.
+                let mut plain_after = guarded.clone();
+                let pnote = &mut plain_after.root.as_mut().unwrap().children[0];
+                let p5_id = pnote.children[5].id.clone();
+                let p6_id = pnote.children[6].id.clone();
+                pnote.children.remove(6);
+                let preedit = TextPreedit {
+                    block_id: p5_id.clone(),
+                    text: rich("ime"),
+                };
+                let (gprev, _) = expect_err(
+                    gflow.relayout_structural_splice(
+                        gprev,
+                        &input(&plain_after, &titles, &images, ui::Direction::Ltr),
+                        window,
+                        FlowStructuralSplice::DeleteRange {
+                            parent_id: &gnote_id,
+                            slot: 5,
+                            edited_id: &p5_id,
+                            removed_ids: std::slice::from_ref(&p6_id),
+                        },
+                        true,
+                        Some(&preedit),
+                    ),
+                    "text_preedit",
+                );
+
+                let mut eq_input = input(&plain_after, &titles, &images, ui::Direction::Ltr);
+                let draft = EquationDraft::Block {
+                    block_id: p5_id.clone(),
+                    latex: "x^2".into(),
+                };
+                eq_input.equation_draft = Some(&draft);
+                let _ = expect_err(
+                    gflow.relayout_structural_splice(
+                        gprev,
+                        &eq_input,
+                        window,
+                        FlowStructuralSplice::DeleteRange {
+                            parent_id: &gnote_id,
+                            slot: 5,
+                            edited_id: &p5_id,
+                            removed_ids: std::slice::from_ref(&p6_id),
+                        },
+                        true,
+                        None,
+                    ),
+                    "equation_draft",
+                );
+
+                // SurfaceRef referencing a Frame overlapping parent note -> rejected.
+                let mut sr_page = page_of(6);
+                let sr_note_id = sr_page.root.as_ref().unwrap().children[0].id.clone();
+                if let BlockContent::Note { xywh, .. } =
+                    &mut sr_page.root.as_mut().unwrap().children[0].content
+                {
+                    *xywh = "[10,10,400,400]".into();
+                }
+                sr_page.root.as_mut().unwrap().children.push(node(
+                    "surface0",
+                    "affine:surface",
+                    BlockContent::Surface {
+                        element_count: 0,
+                        elements: Vec::new(),
+                    },
+                    vec![node(
+                        "frame0",
+                        "affine:frame",
+                        BlockContent::Frame {
+                            title: rich("Frame"),
+                            xywh: "[0,0,600,600]".into(),
+                        },
+                        Vec::new(),
+                    )],
+                ));
+                sr_page.root.as_mut().unwrap().children.push(node(
+                    "note2",
+                    "affine:note",
+                    BlockContent::Note {
+                        xywh: String::new(),
+                        display_mode: NoteDisplayMode::Both,
+                        hidden: false,
+                        background: serde_json::Value::Null,
+                    },
+                    vec![node(
+                        "sr0",
+                        "affine:surface-ref",
+                        BlockContent::SurfaceRef {
+                            reference: "frame0".into(),
+                            ref_flavour: "affine:frame".into(),
+                            caption: String::new(),
+                        },
+                        Vec::new(),
+                    )],
+                ));
+                let mut sr_flow = BlockFlow::new();
+                let sr_prev = Rc::new(sr_flow.layout_with_title_slot(
+                    &input(&sr_page, &titles, &images, ui::Direction::Ltr),
+                    window,
+                    None,
+                    None,
+                    true,
+                    None,
+                ));
+                assert!(
+                    sr_flow.has_surface_ref_affected_by_note(&sr_note_id),
+                    "SurfaceRefReverseIndex must index the projected note"
+                );
+                let mut sr_after = sr_page.clone();
+                let sr_note = &mut sr_after.root.as_mut().unwrap().children[0];
+                let sr_p0 = sr_note.children[0].id.clone();
+                let sr_p1 = sr_note.children[1].id.clone();
+                sr_note.children.remove(1);
+                assert!(
+                    sr_flow
+                        .relayout_structural_splice(
+                            sr_prev,
+                            &input(&sr_after, &titles, &images, ui::Direction::Ltr),
+                            window,
+                            FlowStructuralSplice::DeleteRange {
+                                parent_id: &sr_note_id,
+                                slot: 0,
+                                edited_id: &sr_p0,
+                                removed_ids: &[sr_p1],
+                            },
+                            true,
+                            None,
+                        )
+                        .is_err()
+                );
+
+                // EmbedLinkedDoc on the page sets has_embedded_doc and rejects DeleteRange splice.
+                let mut em_page = page_of(4);
+                let em_note_id = em_page.root.as_ref().unwrap().children[0].id.clone();
+                em_page.root.as_mut().unwrap().children[0]
+                    .children
+                    .push(node(
+                        "embed0",
+                        "affine:embed-linked-doc",
+                        BlockContent::EmbedLinkedDoc {
+                            page_id: "doc".into(),
+                            style: "vertical".into(),
+                            caption: String::new(),
+                        },
+                        Vec::new(),
+                    ));
+                let mut em_flow = BlockFlow::new();
+                let em_prev = Rc::new(em_flow.layout_with_title_slot(
+                    &input(&em_page, &titles, &images, ui::Direction::Ltr),
+                    window,
+                    None,
+                    None,
+                    true,
+                    None,
+                ));
+                assert!(em_flow.has_embedded_doc);
+                let mut em_after = em_page.clone();
+                let em_note = &mut em_after.root.as_mut().unwrap().children[0];
+                let em_p0 = em_note.children[0].id.clone();
+                let em_p1 = em_note.children[1].id.clone();
+                em_note.children.remove(1);
+                let hits_before_embed = DELETE_RANGE_SPLICE_HITS.with(|h| h.get());
+                let _ = expect_err(
+                    em_flow.relayout_structural_splice(
+                        em_prev,
+                        &input(&em_after, &titles, &images, ui::Direction::Ltr),
+                        window,
+                        FlowStructuralSplice::DeleteRange {
+                            parent_id: &em_note_id,
+                            slot: 0,
+                            edited_id: &em_p0,
+                            removed_ids: &[em_p1],
+                        },
+                        true,
+                        None,
+                    ),
+                    "embed_linked_doc",
+                );
+                assert_eq!(
+                    DELETE_RANGE_SPLICE_HITS.with(|h| h.get()),
+                    hits_before_embed
+                );
+            })
+            .unwrap();
+        });
+    }
+}
