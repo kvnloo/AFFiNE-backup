@@ -47,6 +47,17 @@ fn row_to_doc_update(row: &sqlx::sqlite::SqliteRow) -> StoreResult<DocUpdate> {
 }
 
 impl SqliteDocStorage {
+    /// Read the workspace `space_id` from `meta` without mutating the database.
+    pub async fn get_space_id(&self) -> StoreResult<Option<String>> {
+        let existing = sqlx::query("SELECT space_id FROM meta LIMIT 1;")
+            .fetch_optional(&self.pool)
+            .await?;
+        match existing {
+            Some(row) => Ok(Some(row.try_get("space_id")?)),
+            None => Ok(None),
+        }
+    }
+
     /// Set or rename the workspace `space_id` in `meta`, migrating root doc rows if renamed.
     pub async fn set_space_id(&self, space_id: &str) -> StoreResult<()> {
         let existing = sqlx::query("SELECT space_id FROM meta LIMIT 1;")

@@ -481,9 +481,10 @@ impl PlaygroundView {
             && self.form_factor.is_touch_form_factor()
             && let Some(layout) = self.flow_layout()
         {
-            let geom = crate::block_flow::page_geometry(self.window_size.0);
-            let wx = f32::from(event.position.x) - geom.column_x;
-            let wy = f32::from(event.position.y) - crate::TOPBAR_HEIGHT + self.scroll_y;
+            let (origin, canvas_size) = self.canvas_rect(window);
+            let geom = crate::block_flow::page_geometry(f32::from(canvas_size.width));
+            let wx = f32::from(event.position.x) - f32::from(origin.x) - geom.column_x;
+            let wy = f32::from(event.position.y) - f32::from(origin.y) + self.scroll_y;
             if let Some(block) = layout.blocks.iter().find(|b| {
                 b.body.kind == crate::block_flow::FlowKind::Database
                     && b.rect().contains(wx, wy)

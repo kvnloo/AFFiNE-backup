@@ -105,6 +105,7 @@ dependencies = [
  "anyhow",
  "blocksuite-playground-doc",
  "image",
+ "playground",
  "serde",
  "serde_json",
  "ui",

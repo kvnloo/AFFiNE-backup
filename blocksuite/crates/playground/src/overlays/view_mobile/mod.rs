@@ -435,9 +435,10 @@ impl PlaygroundView {
     /// or selects the word inside a tapped table cell / selects a non-editable block (`L3`).
     pub fn long_press_word(&mut self, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(layout) = self.flow_layout() {
-            let geom = crate::block_flow::page_geometry(f32::from(window.viewport_size().width));
-            let wx = x - geom.column_x;
-            let wy = y - crate::TOPBAR_HEIGHT + self.scroll_y;
+            let (origin, canvas_size) = self.canvas_rect(window);
+            let geom = crate::block_flow::page_geometry(f32::from(canvas_size.width));
+            let wx = x - f32::from(origin.x) - geom.column_x;
+            let wy = y - f32::from(origin.y) + self.scroll_y;
             if let Some(block) = layout
                 .blocks
                 .iter()
