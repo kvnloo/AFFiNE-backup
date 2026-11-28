@@ -11,6 +11,7 @@ use affine_store::{
 use blocksuite_playground_doc::{
     DocError,
     read::{BlockContent, BlockNode, PageSnapshot},
+    schema::{BlockSpec, ParagraphType},
     session::PageDocSession,
 };
 use serde::Serialize;
@@ -230,12 +231,48 @@ impl IosWorkspaceHandle {
         now_ms: i64,
     ) -> Result<OfflineEditResult, WorkspaceStoreError> {
         let mut session = PageDocSession::new(doc_id, client_id)?;
-        if let Some(existing) = self.read_doc_binary(doc_id)? {
+        let now_u64 = now_ms.max(0) as u64;
+        let had_existing = if let Some(existing) = self.read_doc_binary(doc_id)? {
             session.apply_remote_update_v1(&existing)?;
-        }
+            if session.inner().client_required() {
+                session
+                    .inner_mut()
+                    .set_client(blocksuite_playground_doc::random_client_id());
+            }
+            true
+        } else {
+            session.add_block(
+                "page-1",
+                BlockSpec::Page {
+                    title: doc_id.into(),
+                },
+                None,
+                None,
+                now_u64,
+            )?;
+            session.add_block(
+                "note-1",
+                BlockSpec::Note {
+                    xywh: Some("[0,0,800,600]".into()),
+                },
+                Some("page-1"),
+                None,
+                now_u64.saturating_add(1),
+            )?;
+            session.add_block(
+                block_id,
+                BlockSpec::Paragraph {
+                    paragraph_type: ParagraphType::Text,
+                    text: String::new(),
+                },
+                Some("note-1"),
+                None,
+                now_u64.saturating_add(2),
+            )?;
+            false
+        };
 
         let sv_before = session.encode_state_vector_v1()?;
-        let now_u64 = now_ms.max(0) as u64;
         if delete_len > 0 {
             session.remove_text(block_id, "prop:text", utf16_index, delete_len, now_u64)?;
         }
@@ -243,7 +280,11 @@ impl IosWorkspaceHandle {
             session.insert_text(block_id, "prop:text", utf16_index, insert_text, now_u64)?;
         }
 
-        let delta = session.encode_diff_v1(&sv_before)?;
+        let delta = if !had_existing {
+            session.encode_update_v1()?
+        } else {
+            session.encode_diff_v1(&sv_before)?
+        };
         let state_vector = session.encode_state_vector_v1()?;
         let batch = [PendingDocUpdate {
             doc_id: doc_id.to_string(),
