@@ -581,10 +581,13 @@ impl PlaygroundView {
         self.cached_page_revisions.clear();
         self.pending_sync_since_sv.clear();
         self.images.clear();
-        self.pdf_previews.clear();
+        for (_, page) in self.pdf_previews.drain() {
+            self.images.retire_render_image(page.image);
+        }
         self.pdf_preview_keys.clear();
         self.failed_pdf_blobs.clear();
         self.pdf_page_indices.clear();
+        self.pdf_viewer.clear(&mut self.images);
         self.keyboard_toolbar_dismissed = false;
         self.ime_insets = crate::chrome::ImeInsetsState::default();
         self.last_opened_embed_doc = None;
@@ -676,7 +679,15 @@ pub(crate) fn install_native_preview_wakeup(
     tasks.push(cx.spawn(async move |this, cx| {
         let _keep_alive = wakeup_sub;
         while wakeup_rx.recv().await.is_ok() {
-            if this.update(cx, |_, cx| cx.notify()).is_err() {
+            if this
+                .update(cx, |view, cx| {
+                    let attachments = view.active_pdf_attachments();
+                    view.refresh_pdf_previews(&attachments);
+                    view.refresh_pdf_viewer_pages();
+                    cx.notify();
+                })
+                .is_err()
+            {
                 break;
             }
         }

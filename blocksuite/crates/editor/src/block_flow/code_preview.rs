@@ -91,7 +91,7 @@ pub fn has_code_preview_provider() -> bool {
 
 /// Whether a custom or default [`super::PdfPageProvider`] is currently registered.
 pub fn has_pdf_page_provider() -> bool {
-    super::preview::pdf_provider_slot()
+    super::pdf_preview::pdf_provider_slot()
         .read()
         .ok()
         .is_some_and(|g| g.is_some())

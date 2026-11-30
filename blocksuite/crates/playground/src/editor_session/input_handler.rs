@@ -8,8 +8,18 @@ use crate::block_flow::ScrolledCode;
 use crate::overlays::LinkBar;
 use crate::rich_text::TextBiIndex;
 
+impl PlaygroundView {
+    #[inline]
+    pub(crate) fn has_non_text_modal_open(&self) -> bool {
+        self.pdf_viewer.is_open() || self.overlays.image_lightbox().is_some()
+    }
+}
+
 impl EntityInputHandler for PlaygroundView {
     fn paste(&mut self, item: ui::ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
+        if self.has_non_text_modal_open() {
+            return;
+        }
         self.touch_selection_menu_open = false;
         if self.overlays.active_text_field().is_some() {
             if let Some(text) = item.text() {
@@ -59,6 +69,9 @@ impl EntityInputHandler for PlaygroundView {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        if self.has_non_text_modal_open() {
+            return None;
+        }
         if let Some(link) = self.overlays.active_text_field() {
             let (text, covered) = link.text_for_range(range);
             *adjusted = Some(covered);
@@ -97,6 +110,9 @@ impl EntityInputHandler for PlaygroundView {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        if self.has_non_text_modal_open() {
+            return None;
+        }
         if let Some(link) = self.overlays.active_text_field() {
             let (range, reversed) = link.shown_selection();
             return Some(UTF16Selection { range, reversed });
@@ -139,6 +155,9 @@ impl EntityInputHandler for PlaygroundView {
         })
     }
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        if self.has_non_text_modal_open() {
+            return None;
+        }
         if let Some(link) = self.overlays.active_text_field() {
             return Some(link.text().encode_utf16().count());
         }
@@ -159,6 +178,9 @@ impl EntityInputHandler for PlaygroundView {
         Some(self.display_text()?.encode_utf16().count())
     }
     fn set_selected_text_range(&mut self, r: Range<usize>, w: &mut Window, cx: &mut Context<Self>) {
+        if self.has_non_text_modal_open() {
+            return;
+        }
         if self
             .link_input(w, cx, |link| link.select(r.clone()))
             .is_some()
@@ -200,6 +222,9 @@ impl EntityInputHandler for PlaygroundView {
         }
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        if self.has_non_text_modal_open() {
+            return None;
+        }
         if let Some(link) = self.overlays.active_text_field() {
             return link.marked_range();
         }
@@ -222,6 +247,9 @@ impl EntityInputHandler for PlaygroundView {
         Some(start..start + self.editor.preedit.as_ref()?.text.encode_utf16().count())
     }
     fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.has_non_text_modal_open() {
+            return;
+        }
         self.touch_selection_menu_open = false;
         if self.link_input(w, cx, LinkBar::unmark).is_some() {
             return;
@@ -261,6 +289,9 @@ impl EntityInputHandler for PlaygroundView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_non_text_modal_open() {
+            return;
+        }
         self.touch_selection_menu_open = false;
         if self
             .link_input(w, cx, |link| link.replace(r.clone(), text))
@@ -319,6 +350,9 @@ impl EntityInputHandler for PlaygroundView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_non_text_modal_open() {
+            return;
+        }
         self.touch_selection_menu_open = false;
         if self
             .link_input(w, cx, |link| link.mark(r.clone(), text, selected.clone()))

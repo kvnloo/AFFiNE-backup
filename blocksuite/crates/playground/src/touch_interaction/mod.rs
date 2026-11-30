@@ -42,6 +42,8 @@ impl PlaygroundView {
         self.page_scroll_fling = None;
         self.code_scroll_fling = None;
         self.edgeless_pan_fling = None;
+        self.pdf_viewer.scroll_fling_x = None;
+        self.pdf_viewer.scroll_fling_y = None;
     }
 
     pub(crate) fn handle_touch_gestures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -61,11 +63,7 @@ impl PlaygroundView {
         } else {
             None
         };
-        let modal_open = sheet_geom.is_some()
-            || self.overlays.image_lightbox().is_some()
-            || self.overlays.bookmark_prompt().is_some()
-            || self.overlays.equation_editor().is_some()
-            || self.overlays.link_field().is_some();
+        let modal_open = self.has_live_modal_touch_overlay(window, cx);
         if self.active_touch_owner == TouchStrokeOwner::ModalOverlay || modal_open {
             self.handle_modal_touch_gestures(sheet_geom, now_ms, window, cx);
             return;
@@ -386,6 +384,12 @@ impl PlaygroundView {
     }
 
     pub(crate) fn step_page_flings(&mut self, now_ms: f64, window: &mut Window) {
+        if self.pdf_viewer.is_open() {
+            self.page_scroll_fling = None;
+            self.code_scroll_fling = None;
+            self.step_pdf_viewer_flings(now_ms, window);
+            return;
+        }
         if self.database_record_sheet.is_some() {
             if let Some((_, _, _, _, max_scroll)) = self.record_sheet_geometry(window) {
                 self.page_scroll_fling = None;

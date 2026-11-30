@@ -5,7 +5,7 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
-    hash::{Hash, Hasher},
+    hash::Hash,
     sync::{Arc, OnceLock, RwLock},
 };
 
@@ -16,16 +16,17 @@ use crate::{
     PlaygroundView,
     block_flow::{
         CodePreviewKind, CodePreviewProvider, CodePreviewResult, CodePreviewSlot,
-        MathPreviewProvider, MathRenderResult, MathRenderSlot, PdfPageCount, PdfPageProvider,
-        PdfPreviewPage, bump_latex_formula_revision, bump_preview_revision, hsla_to_css_hex,
-        register_code_preview_provider, register_math_preview_provider, register_pdf_page_provider,
-        rgba_pixels_to_render_image,
+        MAX_SINGLE_PDF_PAGE_RGBA_BYTES, MathPreviewProvider, MathRenderResult, MathRenderSlot,
+        PdfAsyncPageResult, PdfPageCount, PdfPageProvider, PdfPreviewPage, PdfStagingMailbox,
+        bump_latex_formula_revision, bump_preview_revision, downsample_rgba_2x_until_cap,
+        fast_pdf_content_hash, hsla_to_css_hex, register_code_preview_provider,
+        register_math_preview_provider, register_pdf_page_provider, rgba_pixels_to_render_image,
     },
     theme::PlaygroundTheme,
 };
 
 const MAX_MATH_CACHE_ENTRIES: usize = 1024;
-const MAX_PDF_CACHE_ENTRIES: usize = 64;
+const MAX_PDF_STAGED_BYTES: usize = MAX_SINGLE_PDF_PAGE_RGBA_BYTES;
 const MAX_CODE_PREVIEW_CACHE_ENTRIES: usize = 128;
 
 type MathKey = (String, bool, u32, String, u32);
@@ -136,13 +137,11 @@ pub(crate) fn sync_embed_shield(shielded: bool) {
 }
 
 fn resolve_pdf_key(cache_key: &str, bytes: &[u8]) -> String {
+    let hash = fast_pdf_content_hash(bytes);
     if !cache_key.is_empty() {
-        return cache_key.to_string();
+        return format!("{cache_key}:{}:{hash:016x}", bytes.len());
     }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    bytes.len().hash(&mut h);
-    bytes.hash(&mut h);
-    format!("{:016x}", h.finish())
+    format!("{}:{hash:016x}", bytes.len())
 }
 
 fn fifo_insert<K: Clone + Eq + Hash, V>(
@@ -184,9 +183,9 @@ fn pdf_count_in_flight() -> &'static RwLock<HashSet<String>> {
     SET.get_or_init(|| RwLock::new(HashSet::new()))
 }
 
-fn pdf_pages() -> &'static RwLock<FifoCache<PdfPageKey, PdfPreviewPage>> {
-    static CACHE: OnceLock<RwLock<FifoCache<PdfPageKey, PdfPreviewPage>>> = OnceLock::new();
-    CACHE.get_or_init(|| RwLock::new((HashMap::new(), VecDeque::new())))
+fn pdf_pages() -> &'static RwLock<PdfStagingMailbox<PdfPageKey>> {
+    static CACHE: OnceLock<RwLock<PdfStagingMailbox<PdfPageKey>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(PdfStagingMailbox::with_cap(MAX_PDF_STAGED_BYTES)))
 }
 
 fn pdf_in_flight() -> &'static RwLock<HashSet<PdfPageKey>> {
@@ -266,6 +265,7 @@ fn notify_active_view(refresh_pdf: bool) {
                     if refresh_pdf {
                         let attachments = view.active_pdf_attachments();
                         view.refresh_pdf_previews(&attachments);
+                        view.refresh_pdf_viewer_pages();
                     }
                     cx.notify();
                 });
@@ -342,12 +342,28 @@ impl PdfPageProvider for WasmPdfPageProvider {
         page_index: usize,
         scale: f32,
     ) -> Option<PdfPreviewPage> {
+        match self.request_pdf_page_async(cache_key, bytes, page_index, scale) {
+            PdfAsyncPageResult::Ready(page) => Some(page),
+            PdfAsyncPageResult::Pending | PdfAsyncPageResult::Failed => None,
+        }
+    }
+
+    fn request_pdf_page_async(
+        &self,
+        cache_key: &str,
+        bytes: &[u8],
+        page_index: usize,
+        scale: f32,
+    ) -> PdfAsyncPageResult {
         let pdf_key = resolve_pdf_key(cache_key, bytes);
         let key: PdfPageKey = (pdf_key.clone(), page_index, scale.to_bits());
-        if let Ok(guard) = pdf_pages().read()
-            && let Some(hit) = guard.0.get(&key)
+        if let Ok(mut guard) = pdf_pages().write()
+            && let Some(staged) = guard.take(&key)
         {
-            return Some(hit.clone());
+            return match staged {
+                Ok(hit) => PdfAsyncPageResult::Ready(hit),
+                Err(()) => PdfAsyncPageResult::Failed,
+            };
         }
         let should_request = pdf_in_flight()
             .write()
@@ -357,8 +373,9 @@ impl PdfPageProvider for WasmPdfPageProvider {
             if let Ok(mut set) = pdf_in_flight().write() {
                 set.remove(&key);
             }
+            return PdfAsyncPageResult::Failed;
         }
-        None
+        PdfAsyncPageResult::Pending
     }
 }
 
@@ -571,6 +588,35 @@ pub fn deliver_pdf_error(pdf_key: String) {
     notify_active_view(true);
 }
 
+/// Prune in-flight and staged Web Worker PDF page jobs for `source_id` outside `keep_keys`.
+pub(crate) fn prune_wasm_pdf_jobs_for_source(
+    source_id: &str,
+    keep_keys: &HashSet<(usize, u32)>,
+) -> Vec<Arc<ui::RenderImage>> {
+    let prefix = format!("{source_id}:");
+    let matches_src = |k: &str| k == source_id || k.starts_with(&prefix);
+    if let Ok(mut set) = pdf_in_flight().write() {
+        set.retain(|(k, p, s)| !matches_src(k) || keep_keys.contains(&(*p, *s)));
+    }
+    pdf_pages()
+        .write()
+        .map(|mut mb| {
+            mb.drain_matching(|(k, p, s)| matches_src(k) && !keep_keys.contains(&(*p, *s)))
+        })
+        .unwrap_or_default()
+}
+
+/// Clear all in-flight and staged Web Worker PDF page jobs when resetting a view's PDF state.
+pub(crate) fn clear_all_wasm_pdf_jobs() -> Vec<Arc<ui::RenderImage>> {
+    if let Ok(mut set) = pdf_in_flight().write() {
+        set.clear();
+    }
+    pdf_pages()
+        .write()
+        .map(|mut mb| mb.drain_matching(|_| true))
+        .unwrap_or_default()
+}
+
 /// Callback invoked by `preview-workers.js` when Hayro finishes rasterizing a PDF page.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
@@ -584,28 +630,39 @@ pub fn deliver_pdf_page(
     rgba: &[u8],
 ) {
     let key: PdfPageKey = (pdf_key.clone(), page_index, scale.to_bits());
-    if let Ok(mut set) = pdf_in_flight().write() {
-        set.remove(&key);
+    let still_wanted = pdf_in_flight()
+        .write()
+        .map(|mut set| set.remove(&key))
+        .unwrap_or(false);
+    if !still_wanted {
+        return;
     }
-    if let Some(image) = rgba_pixels_to_render_image(width_px, height_px, rgba) {
+    let orig_w_pt = ((width_px as f32) / scale.max(0.25)).max(1.0);
+    let orig_h_pt = ((height_px as f32) / scale.max(0.25)).max(1.0);
+    let (eff_w, eff_h, eff_rgba) =
+        downsample_rgba_2x_until_cap(width_px, height_px, rgba, MAX_PDF_STAGED_BYTES);
+    if let Some(image) = rgba_pixels_to_render_image(eff_w, eff_h, &eff_rgba) {
         if let Ok(mut counts) = pdf_counts().write() {
             counts.insert(pdf_key, PdfPageCount::Ready(page_count));
         }
         if let Ok(mut pages) = pdf_pages().write() {
-            let (map, order) = &mut *pages;
-            fifo_insert(
-                map,
-                order,
-                MAX_PDF_CACHE_ENTRIES,
+            let _ = pages.stage_ready(
                 key,
                 PdfPreviewPage {
                     page_index,
                     page_count,
                     image,
-                    width_pt: (width_px as f32) / scale.max(0.25),
-                    height_pt: (height_px as f32) / scale.max(0.25),
+                    width_pt: orig_w_pt,
+                    height_pt: orig_h_pt,
                 },
+                eff_rgba.len(),
             );
+        }
+        bump_preview_revision();
+        notify_active_view(true);
+    } else {
+        if let Ok(mut pages) = pdf_pages().write() {
+            pages.stage_failed(key);
         }
         bump_preview_revision();
         notify_active_view(true);

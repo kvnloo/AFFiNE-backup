@@ -179,12 +179,7 @@ impl Overlays {
             let scroll_key = format!("img:{block_id}");
             let scroll_x = self.sync_touch_bar_scroll(&scroll_key, max_scroll);
 
-            let rect = crate::block_flow::FlowRect::new(
-                (vp.x + (vp.w - width) * 0.5).round(),
-                (vp.bottom() - height - POPOVER_EDGE_MARGIN).round(),
-                width,
-                height,
-            );
+            let rect = super::helpers::place_touch_docked_toolbar(vp, width, height);
             self.image_toolbar_rect = Some(rect);
 
             let make_touch_btn = |id_suffix: &'static str,

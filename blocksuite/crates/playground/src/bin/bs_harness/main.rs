@@ -8,6 +8,7 @@ mod edgeless_selection_evidence;
 mod embed_preview_evidence;
 mod fps;
 mod media_evidence;
+mod pdf_parity_evidence;
 mod probes;
 mod render;
 mod s3_evidence;
@@ -130,8 +131,10 @@ impl HeadlessSession {
 
     /// Run what is queued, then let `millis` pass on the scheduler clock.
     pub(crate) fn settle(&self, millis: u64) {
+        playground::block_flow::flush_native_pdf_previews();
         self.platform.run_until_parked();
         self.platform.advance_clock(Duration::from_millis(millis));
+        playground::block_flow::flush_native_pdf_previews();
         self.platform.run_until_parked();
     }
 
@@ -535,6 +538,14 @@ fn main() -> Result<()> {
             );
             let prefix = args.next().unwrap_or_else(|| "after".to_string());
             edgeless_selection_evidence::render_edgeless_selection_evidence(&out_dir, &prefix)
+        }
+        "render-pdf-parity-evidence" => {
+            let out_dir = PathBuf::from(
+                args.next()
+                    .context("render-pdf-parity-evidence requires an output directory")?,
+            );
+            let mode = args.next().unwrap_or_else(|| "after".to_string());
+            pdf_parity_evidence::render_pdf_parity_evidence(&out_dir, &mode)
         }
         "record-edgeless-demo" => record_edgeless_demo(
             args.next()

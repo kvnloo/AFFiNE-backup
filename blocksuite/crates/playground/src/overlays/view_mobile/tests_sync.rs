@@ -26,7 +26,7 @@ fn pdf_attachment_render_and_page_flip_relayout_only_target_block() {
     struct ResetPdf;
     impl Drop for ResetPdf {
         fn drop(&mut self) {
-            register_pdf_page_provider(None);
+            crate::block_flow::restore_native_pdf_page_provider();
         }
     }
     let _provider_lock = crate::GLOBAL_PREVIEW_PROVIDER_TEST_LOCK
@@ -110,7 +110,7 @@ fn pdf_attachment_render_and_page_flip_relayout_only_target_block() {
             })
             .unwrap()
     });
-    register_pdf_page_provider(None);
+    crate::block_flow::restore_native_pdf_page_provider();
 
     assert_eq!(
         stats.laid_out, 1,

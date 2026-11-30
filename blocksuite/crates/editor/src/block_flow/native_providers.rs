@@ -15,7 +15,6 @@ use blocksuite_preview::{
     RasterOptions,
     math::{MathDisplayMode, MathRenderOptions, render_latex_rgba},
     mermaid::{MermaidOptions, MermaidRenderer, MermaidTheme},
-    pdf::{HayroPdfRenderer, PdfPageRenderer, PdfRenderRequest},
 };
 use ui::{Hsla, RenderImage};
 
@@ -23,12 +22,13 @@ use crate::theme::PlaygroundTheme;
 
 use super::{
     CodePreviewKind, CodePreviewProvider, CodePreviewResult, CodePreviewSlot, MathPreviewProvider,
-    MathRenderResult, MathRenderSlot, PdfPageCount, PdfPageProvider, PdfPreviewPage,
+    MathRenderResult, MathRenderSlot,
     code_preview::{
         bump_code_preview_revision, has_code_preview_provider, has_math_preview_provider,
         has_pdf_page_provider, notify_preview_wakeup,
     },
     native_fonts::acquire_code_preview_fonts,
+    native_pdf_provider::NativePdfPageProvider,
     preview::{
         hsla_to_css_hex, rgba_buffer_to_render_image, shared_font_pool, shared_svg_rasterizer,
     },
@@ -36,7 +36,6 @@ use super::{
 };
 
 type MathKey = (String, bool, u32, String, u32);
-type PdfPageKey = (String, usize, u32);
 type CodePreviewKey = (CodePreviewKind, String, bool, u32);
 
 /// Hard cap on any single rasterized code preview edge (`2048 px`, i.e. `<= 16 MiB` RGBA per
@@ -126,69 +125,6 @@ impl MathPreviewProvider for NativeMathPreviewProvider {
             map.insert(key, rendered.clone());
         }
         rendered
-    }
-}
-
-struct NativePdfPageProvider;
-
-impl PdfPageProvider for NativePdfPageProvider {
-    fn page_count(&self, _cache_key: &str, bytes: &[u8]) -> PdfPageCount {
-        match HayroPdfRenderer::from_bytes(bytes.to_vec()) {
-            Ok(doc) => PdfPageCount::Ready(doc.page_count()),
-            Err(_) => PdfPageCount::Invalid,
-        }
-    }
-
-    fn render_pdf_page(
-        &self,
-        cache_key: &str,
-        bytes: &[u8],
-        page_index: usize,
-        scale: f32,
-    ) -> Option<PdfPreviewPage> {
-        let key: PdfPageKey = (cache_key.to_string(), page_index, scale.to_bits());
-        static CACHE: OnceLock<
-            RwLock<(HashMap<PdfPageKey, PdfPreviewPage>, VecDeque<PdfPageKey>)>,
-        > = OnceLock::new();
-        let cache = CACHE.get_or_init(|| RwLock::new((HashMap::new(), VecDeque::new())));
-        if !cache_key.is_empty()
-            && let Ok(guard) = cache.read()
-            && let Some(hit) = guard.0.get(&key)
-        {
-            return Some(hit.clone());
-        }
-        let renderer = HayroPdfRenderer::from_bytes(bytes.to_vec()).ok()?;
-        let page_count = renderer.page_count();
-        if page_index >= page_count {
-            return None;
-        }
-        let buf = renderer
-            .render_page(PdfRenderRequest::for_page(page_index, scale))
-            .ok()?;
-        let image = rgba_buffer_to_render_image(&buf)?;
-        let page = PdfPreviewPage {
-            page_index,
-            page_count,
-            image,
-            width_pt: buf.logical_width.max(1.0),
-            height_pt: buf.logical_height.max(1.0),
-        };
-        if !cache_key.is_empty()
-            && let Ok(mut guard) = cache.write()
-        {
-            let (map, order) = &mut *guard;
-            if !map.contains_key(&key) {
-                while map.len() >= 64 {
-                    let Some(oldest) = order.pop_front() else {
-                        break;
-                    };
-                    map.remove(&oldest);
-                }
-                order.push_back(key.clone());
-            }
-            map.insert(key, page.clone());
-        }
-        Some(page)
     }
 }
 
@@ -624,6 +560,11 @@ pub fn ensure_native_preview_providers_installed() {
             register_code_preview_provider(Some(Arc::new(NativeCodePreviewProvider)));
         }
     });
+}
+
+/// Restores the default built-in native `PdfPageProvider` after a test temporarily swaps in a mock.
+pub fn restore_native_pdf_page_provider() {
+    register_pdf_page_provider(Some(Arc::new(NativePdfPageProvider)));
 }
 
 #[cfg(test)]

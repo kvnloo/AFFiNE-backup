@@ -533,3 +533,34 @@ void test('mermaid SVG with width="100%" + viewBox rasterizes at intrinsic viewB
     env.restore();
   }
 });
+
+void test('registerFont forwards font bytes to mermaidWorker and re-syncs after restart', () => {
+  const env = createFakeDom();
+  try {
+    installPlaygroundPreviewBridge({});
+    const bridge = globalThis.window.__playgroundPreview;
+    const fontA = new Uint8Array([1, 2, 3, 4]);
+    const fontB = new Uint8Array([5, 6, 7, 8]);
+    bridge.registerFont(fontA);
+    assert.equal(env.workers.length, 0);
+
+    bridge.requestCodePreview('mermaid', 'flowchart LR; A-->B', false, 1);
+    assert.equal(env.workers.length, 1);
+    assert.equal(env.workers[0].posted[0].op, 'register_font');
+    assert.deepEqual(Array.from(env.workers[0].posted[0].fontBytes), [1, 2, 3, 4]);
+    assert.equal(env.workers[0].posted[1].source, 'flowchart LR; A-->B');
+
+    bridge.registerFont(fontB);
+    assert.equal(env.workers[0].posted[2].op, 'register_font');
+    assert.deepEqual(Array.from(env.workers[0].posted[2].fontBytes), [5, 6, 7, 8]);
+
+    env.workers[0].emit('error', new Error('crash'));
+    bridge.requestCodePreview('mermaid', 'flowchart LR; C-->D', false, 1);
+    assert.equal(env.workers.length, 2);
+    assert.equal(env.workers[1].posted[0].op, 'register_font');
+    assert.equal(env.workers[1].posted[1].op, 'register_font');
+    assert.equal(env.workers[1].posted[2].source, 'flowchart LR; C-->D');
+  } finally {
+    env.restore();
+  }
+});

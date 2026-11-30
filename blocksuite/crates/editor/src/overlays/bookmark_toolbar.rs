@@ -9,10 +9,7 @@ use ui::{
     SharedString, div, prelude::*, px,
 };
 
-use crate::{
-    block_flow::FlowRect,
-    theme::{Palette, TYPOGRAPHY},
-};
+use crate::theme::{Palette, TYPOGRAPHY};
 
 use super::{
     OverlayEvent, OverlayHost, OverlayScene, Overlays, POPOVER_BORDER, POPOVER_EDGE_MARGIN,
@@ -332,12 +329,7 @@ impl Overlays {
             let scroll_x = self.sync_touch_bar_scroll(&scroll_key, max_scroll);
 
             let rect = if touch {
-                FlowRect::new(
-                    (vp.x + (vp.w - width) * 0.5).round(),
-                    (vp.bottom() - height - POPOVER_EDGE_MARGIN).round(),
-                    width,
-                    height,
-                )
+                super::helpers::place_touch_docked_toolbar(vp, width, height)
             } else {
                 place_popover(
                     scene.world_to_screen(&block_world),

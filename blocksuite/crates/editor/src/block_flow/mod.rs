@@ -11,6 +11,7 @@
 //! line, and nested children indent by [`CHILD_INDENT`]. Paragraph and list text is laid
 //! out and painted by [`RichParagraph`]; single-style labels use the plain [`InlineLayout`].
 
+mod attachment_block;
 mod blocks;
 mod body;
 mod code_preview;
@@ -20,13 +21,17 @@ mod layout;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_fonts;
 #[cfg(not(target_arch = "wasm32"))]
+mod native_pdf_provider;
+#[cfg(not(target_arch = "wasm32"))]
 mod native_providers;
+mod pdf_preview;
 mod preview;
 mod rich_blocks;
 mod surface_ref;
 mod table_block;
 mod viewport;
 
+pub use attachment_block::format_attachment_byte_size;
 pub use body::{
     AttachmentPdfControls, BlockBody, BlockPaint, CodeScroll, EmbedCardState, EquationDraft,
     FlowBlock, FlowInput, FlowKind, FlowLayout, FlowStats, FlowText, FlowTextLayout, FormFactor,
@@ -46,13 +51,27 @@ pub use inline::{
 };
 pub use layout::BlockFlow;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native_providers::{ensure_native_preview_providers_installed, flush_native_code_previews};
+pub use native_pdf_provider::{
+    clear_native_pdf_scope, clear_staged_native_pdf_previews_for_source, flush_native_pdf_previews,
+    native_pdf_completed_renders, native_pdf_is_idle, native_pdf_staged_bytes,
+    native_pdf_staged_bytes_for_scope, prune_native_pdf_jobs_to_exact_keys,
+    prune_unstarted_native_pdf_jobs_for_source, register_native_pdf_scope,
+    retain_staged_native_pdf_previews_for_source,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_providers::{
+    ensure_native_preview_providers_installed, flush_native_code_previews,
+    restore_native_pdf_page_provider,
+};
 pub use preview::{
-    EmbeddedPdfDocument, MathPreviewProvider, MathRenderResult, MathRenderSlot, PdfPageCount,
-    PdfPageProvider, PdfParseResult, PdfPreviewPage, bump_latex_formula_revision,
-    bump_preview_revision, can_render_pdf_pages, hsla_to_css_hex, latex_formula_revision,
-    parse_pdf_document, parse_pdf_renderer, preview_revision, register_math_preview_provider,
-    register_pdf_page_provider, render_math_cached, render_pdf_page, rgba_pixels_to_render_image,
+    EmbeddedPdfDocument, MAX_SINGLE_PDF_PAGE_RGBA_BYTES, MathPreviewProvider, MathRenderResult,
+    MathRenderSlot, PdfAsyncPageResult, PdfPageCount, PdfPageProvider, PdfParseResult,
+    PdfPreviewPage, PdfStagingMailbox, bump_latex_formula_revision, bump_preview_revision,
+    can_render_pdf_pages, clamp_pdf_raster_scale, downsample_rgba_2x_until_cap,
+    fast_pdf_content_hash, hsla_to_css_hex, latex_formula_revision, parse_pdf_document,
+    parse_pdf_document_arc, parse_pdf_document_scoped, parse_pdf_renderer, preview_revision,
+    register_math_preview_provider, register_pdf_page_provider, render_math_cached,
+    render_pdf_page, request_pdf_page_for_ui, rgba_pixels_to_render_image,
 };
 pub use surface_ref::surface_ref_target_bounds;
 pub use viewport::{

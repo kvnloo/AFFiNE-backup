@@ -8,7 +8,9 @@ import WebKit
 func requireS3(_ condition: Bool, _ message: String) {
   if !condition {
     fputs("FAIL: \(message)\n", stderr)
-    exit(1)
+    fflush(stdout)
+    fflush(stderr)
+    _exit(1)
   }
 }
 
@@ -94,9 +96,14 @@ struct IosHostS3SmokeTest {
       try await testS6NativeEditorMountImeAndStageOneReadonly()
       try await test0275SameSignatureWebViewAndSqliteUpgradeRollbackDrill()
       print("ALL 7 SWIFT+RUST IOS HOST SMOKE TESTS PASSED")
+      fflush(stdout)
+      fflush(stderr)
+      _exit(0)
     } catch {
       fputs("UNHANDLED ERROR: \(error)\n", stderr)
-      exit(1)
+      fflush(stdout)
+      fflush(stderr)
+      _exit(1)
     }
   }
 
@@ -1658,9 +1665,9 @@ struct IosHostS3SmokeTest {
     // Under `simctl spawn` (`@main async` -> `dispatchMain()`), keep `CFRunLoopGetMain()` pumped
     // so cold `WKWebView` / `WebContent` XPC callbacks never starve on loaded CI runners.
     let runLoopPump = DispatchSource.makeTimerSource(queue: .main)
-    runLoopPump.schedule(deadline: .now(), repeating: .milliseconds(15))
+    runLoopPump.schedule(deadline: .now(), repeating: .milliseconds(5))
     runLoopPump.setEventHandler {
-      _ = CFRunLoopRunInMode(.defaultMode, 0.002, true)
+      _ = CFRunLoopRunInMode(.defaultMode, 0.004, false)
     }
     runLoopPump.resume()
     defer {

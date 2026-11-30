@@ -1,9 +1,17 @@
-//! Modal touch-gesture routing for `database_record_sheet`, `image_lightbox`, and text-input
-//! modal overlays so underlying `Page` / `Edgeless` surfaces never scroll behind an open modal.
+//! Modal touch-gesture routing for `pdf_viewer`, `image_lightbox`, `database_record_sheet`,
+//! and text-input modal overlays so underlying `Page` / `Edgeless` surfaces never scroll or pan
+//! behind an open modal.
 
 use ui::{Context, InertialDecay, TouchGesture, Window};
 
-use crate::{PlaygroundView, overlays::OverlayEvent};
+use crate::{
+    PlaygroundView,
+    overlays::{
+        GRABBER_DISMISS_THRESHOLD_PT, OverlayEvent, PDF_THUMBNAIL_PANEL_WIDTH,
+        PDF_VIEWER_DESKTOP_HEADER_H, PDF_VIEWER_PHONE_GRABBER_H, PDF_VIEWER_PHONE_HEADER_H,
+        PdfViewerEvent, compute_pdf_thumbnail_layout,
+    },
+};
 
 use super::{FLING_FRICTION, FLING_MIN_VELOCITY, TouchStrokeOwner};
 
@@ -20,7 +28,8 @@ impl PlaygroundView {
             self.database_record_sheet = None;
             cx.notify();
         }
-        self.overlays.image_lightbox().is_some()
+        self.pdf_viewer.is_open()
+            || self.overlays.image_lightbox().is_some()
             || self.overlays.bookmark_prompt().is_some()
             || self.overlays.equation_editor().is_some()
             || self.overlays.link_field().is_some()
@@ -33,8 +42,14 @@ impl PlaygroundView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.cancel_flings();
+        self.page_scroll_fling = None;
+        self.code_scroll_fling = None;
+        self.edgeless_pan_fling = None;
         for gesture in window.take_touch_gestures() {
+            if self.pdf_viewer.is_open() {
+                self.handle_pdf_viewer_touch_gesture(gesture, now_ms, window, cx);
+                continue;
+            }
             if self.overlays.image_lightbox().is_some() {
                 self.handle_lightbox_touch_gesture(gesture, window, cx);
                 continue;
@@ -176,6 +191,210 @@ impl PlaygroundView {
                     if step.abs() > 0.001 {
                         self.dispatch_overlay(OverlayEvent::ImageLightboxZoom(step), window, cx);
                     }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_pdf_viewer_touch_gesture(
+        &mut self,
+        gesture: TouchGesture,
+        now_ms: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let geom = self.pdf_viewer_geometry();
+        let phone_dismiss_h = PDF_VIEWER_PHONE_GRABBER_H + PDF_VIEWER_PHONE_HEADER_H;
+        let header_total = if geom.is_phone {
+            phone_dismiss_h + geom.subbar_h + 1.0
+        } else {
+            PDF_VIEWER_DESKTOP_HEADER_H + geom.subbar_h + 2.0
+        };
+        let body_top = geom.modal_y + header_total;
+        match gesture {
+            TouchGesture::PanStart { origin, .. } => {
+                self.active_touch_owner = TouchStrokeOwner::ModalOverlay;
+                self.pdf_viewer.scroll_fling_x = None;
+                self.pdf_viewer.scroll_fling_y = None;
+                let (x, y) = (f32::from(origin.x), f32::from(origin.y));
+                let in_modal_x = x >= geom.modal_x && x <= geom.modal_x + geom.modal_w;
+                if geom.is_phone
+                    && in_modal_x
+                    && y >= geom.modal_y
+                    && y <= geom.modal_y + phone_dismiss_h
+                {
+                    self.pdf_viewer.grabber_drag_start_y = Some(y);
+                    self.pdf_viewer.grabber_drag_delta_y = 0.0;
+                    self.pdf_viewer.pan_drag_last = None;
+                    self.pdf_viewer.thumb_drag_last = None;
+                } else if in_modal_x && y >= body_top && y <= geom.modal_y + geom.modal_h {
+                    self.pdf_viewer.grabber_drag_start_y = None;
+                    let hit_thumbs = self
+                        .pdf_viewer
+                        .state
+                        .as_ref()
+                        .filter(|s| s.thumbnails_open && s.page_count > 0)
+                        .is_some_and(|s| {
+                            let inset = if geom.is_phone { 12.0 } else { 24.0 };
+                            let panel_w = if geom.touch_ui {
+                                132.0
+                            } else {
+                                PDF_THUMBNAIL_PANEL_WIDTH
+                            };
+                            let thumb_layout = compute_pdf_thumbnail_layout(
+                                geom.thumb_list_max_h,
+                                s.page_count,
+                                &self.pdf_viewer.page_sizes,
+                                self.pdf_viewer_default_size(),
+                            );
+                            let strip_h = thumb_layout.total_height.min(geom.thumb_list_max_h);
+                            let right = geom.modal_x + geom.modal_w - inset;
+                            let left = right - panel_w;
+                            let bottom = geom.modal_y + geom.modal_h - inset - geom.indicator_h;
+                            let top = bottom - strip_h;
+                            x >= left && x <= right && y >= top && y <= bottom
+                        });
+                    if hit_thumbs {
+                        self.pdf_viewer.thumb_drag_last = Some(y);
+                        self.pdf_viewer.pan_drag_last = None;
+                    } else {
+                        self.pdf_viewer.pan_drag_last = Some((x, y));
+                        self.pdf_viewer.thumb_drag_last = None;
+                    }
+                }
+            }
+            TouchGesture::PanUpdate { position, .. } => {
+                let (nx, ny) = (f32::from(position.x), f32::from(position.y));
+                if let Some(y0) = self.pdf_viewer.grabber_drag_start_y {
+                    self.pdf_viewer.grabber_drag_delta_y = (ny - y0).max(0.0);
+                    cx.notify();
+                } else if let Some(ly) = self.pdf_viewer.thumb_drag_last {
+                    self.pdf_viewer.thumb_drag_last = Some(ny);
+                    self.dispatch_overlay(
+                        OverlayEvent::PdfViewer(PdfViewerEvent::ThumbScroll { delta_y: ly - ny }),
+                        window,
+                        cx,
+                    );
+                } else if let Some((lx, ly)) = self.pdf_viewer.pan_drag_last {
+                    self.pdf_viewer.pan_drag_last = Some((nx, ny));
+                    self.dispatch_overlay(
+                        OverlayEvent::PdfViewer(PdfViewerEvent::Scroll {
+                            delta_x: lx - nx,
+                            delta_y: ly - ny,
+                        }),
+                        window,
+                        cx,
+                    );
+                }
+            }
+            TouchGesture::PanEnd {
+                position,
+                velocity,
+                cancelled,
+                ..
+            } => {
+                self.touch_scroll_axis_lock = None;
+                let was_body_pan = self.pdf_viewer.pan_drag_last.take().is_some();
+                self.pdf_viewer.thumb_drag_last = None;
+                if let Some(y0) = self.pdf_viewer.grabber_drag_start_y.take() {
+                    let dy = (f32::from(position.y) - y0).max(0.0);
+                    self.pdf_viewer.grabber_drag_delta_y = 0.0;
+                    if !cancelled && dy >= GRABBER_DISMISS_THRESHOLD_PT {
+                        self.close_pdf_viewer(cx);
+                    } else {
+                        cx.notify();
+                    }
+                } else if was_body_pan && !cancelled {
+                    let vx = f32::from(velocity.x);
+                    let vy = f32::from(velocity.y);
+                    if let Some(state) = self.pdf_viewer.state.clone() {
+                        let layout = self.pdf_viewer_layout(&geom, &state);
+                        let mut started = false;
+                        if vx.abs() >= FLING_MIN_VELOCITY && layout.max_scroll_x > 0.0 {
+                            self.pdf_viewer.scroll_fling_x = Some(InertialDecay::new(
+                                f64::from(state.scroll_x),
+                                -f64::from(vx),
+                                FLING_FRICTION,
+                                now_ms,
+                            ));
+                            started = true;
+                        }
+                        if vy.abs() >= FLING_MIN_VELOCITY && layout.max_scroll > 0.0 {
+                            self.pdf_viewer.scroll_fling_y = Some(InertialDecay::new(
+                                f64::from(state.scroll_y),
+                                -f64::from(vy),
+                                FLING_FRICTION,
+                                now_ms,
+                            ));
+                            started = true;
+                        }
+                        if started {
+                            window.request_animation_frame();
+                        }
+                    }
+                }
+            }
+            TouchGesture::PinchStart { .. } => {
+                self.active_touch_owner = TouchStrokeOwner::ModalOverlay;
+                self.pdf_viewer.pan_drag_last = None;
+                self.pdf_viewer.thumb_drag_last = None;
+                self.pdf_viewer.scroll_fling_x = None;
+                self.pdf_viewer.scroll_fling_y = None;
+                self.pdf_viewer.pinch_start_zoom = self.pdf_viewer.state.as_ref().map(|s| s.zoom);
+            }
+            TouchGesture::PinchUpdate {
+                centroid,
+                translation,
+                total_scale,
+                ..
+            } => {
+                let start_zoom = self
+                    .pdf_viewer
+                    .pinch_start_zoom
+                    .or_else(|| self.pdf_viewer.state.as_ref().map(|s| s.zoom))
+                    .unwrap_or(1.0);
+                self.pdf_viewer.pinch_start_zoom = Some(start_zoom);
+                let tx = f32::from(translation.x);
+                let ty = f32::from(translation.y);
+                if tx.abs() > 0.01 || ty.abs() > 0.01 {
+                    self.dispatch_overlay(
+                        OverlayEvent::PdfViewer(PdfViewerEvent::Scroll {
+                            delta_x: -tx,
+                            delta_y: -ty,
+                        }),
+                        window,
+                        cx,
+                    );
+                }
+                let target_zoom = start_zoom * total_scale.clamp(0.1, 10.0);
+                self.dispatch_overlay(
+                    OverlayEvent::PdfViewer(PdfViewerEvent::ZoomToAnchored {
+                        zoom: target_zoom,
+                        anchor_x: f32::from(centroid.x),
+                        anchor_y: f32::from(centroid.y),
+                        debounce_raster: true,
+                    }),
+                    window,
+                    cx,
+                );
+            }
+            TouchGesture::PinchEnd { .. } => {
+                self.pdf_viewer.pinch_start_zoom = None;
+                self.flush_debounced_pdf_viewer_raster(cx);
+            }
+            TouchGesture::Tap { position, count: 1 } => {
+                let (x, y) = (f32::from(position.x), f32::from(position.y));
+                let outside = x < geom.modal_x
+                    || x > geom.modal_x + geom.modal_w
+                    || y < geom.modal_y
+                    || y > geom.modal_y + geom.modal_h;
+                if outside {
+                    self.dispatch_overlay(
+                        OverlayEvent::PdfViewer(PdfViewerEvent::Close),
+                        window,
+                        cx,
+                    );
                 }
             }
             _ => {}

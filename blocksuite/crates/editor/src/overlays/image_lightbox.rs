@@ -315,18 +315,15 @@ impl Overlays {
             );
         }
 
-        let mut backdrop = place(FlowRect::new(0.0, 0.0, win_w, win_h))
-            .id("image-lightbox")
-            .bg(ui::hsla(0.0, 0.0, 0.0, 0.72 * progress))
-            .opacity(progress)
+        let bottom_bar = div()
+            .absolute()
+            .left(px(0.0))
+            .right(px(0.0))
+            .bottom(px(18.0))
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .gap(px(14.0))
-            .snapshot("overlay.image_lightbox", Some("root.canvas"))
-            .snapshot_focused(interactive)
-            .child(image_el)
+            .gap(px(8.0))
             .when(!caption.is_empty(), |el| {
                 el.child(
                     div()
@@ -340,6 +337,20 @@ impl Overlays {
                 )
             })
             .child(controls);
+
+        let mut backdrop = place(FlowRect::new(0.0, 0.0, win_w, win_h))
+            .id("image-lightbox")
+            .bg(ui::hsla(0.0, 0.0, 0.0, 0.72 * progress))
+            .opacity(progress)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .pb(px(56.0))
+            .snapshot("overlay.image_lightbox", Some("root.canvas"))
+            .snapshot_focused(interactive)
+            .child(image_el)
+            .child(bottom_bar);
         if interactive {
             backdrop = backdrop
                 .occlude()
@@ -471,19 +482,21 @@ impl Overlays {
                     .as_mut()
                     .filter(|lb| !lb.presence.closing)
                     .and_then(|lb| {
+                        let (ox, oy) = lb.drag_origin?;
+                        if !lb.dragged {
+                            if lb.zoom <= 1.001 || (*x - ox).hypot(*y - oy) < 4.0 {
+                                return None;
+                            }
+                            lb.dragged = true;
+                            lb.drag_last = Some((*x, *y));
+                            return Some((*x - ox, *y - oy));
+                        }
                         let (lx, ly) = lb.drag_last?;
                         let (dx, dy) = (*x - lx, *y - ly);
                         if dx.hypot(dy) < 0.5 {
                             return None;
                         }
                         lb.drag_last = Some((*x, *y));
-                        if lb.zoom > 1.001
-                            && lb
-                                .drag_origin
-                                .is_some_and(|(ox, oy)| (*x - ox).hypot(*y - oy) >= 4.0)
-                        {
-                            lb.dragged = true;
-                        }
                         Some((dx, dy))
                     });
                 if let Some((dx, dy)) = delta {

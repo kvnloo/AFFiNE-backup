@@ -21,13 +21,20 @@ use blocksuite_playground_doc::read::{BlockContent, BlockNode, RichText};
 use blocksuite_preview::{
     FontPool, SvgRasterizer,
     math::{MathDisplayMode, MathRenderOptions, render_latex_rgba},
-    pdf::{HayroPdfRenderer, PdfPageRenderer, PdfRenderRequest},
     svg_raster::RgbaImageBuffer,
 };
 use ui::{Hsla, RenderImage};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::theme::{bundled_font_bytes, bundled_script_font_bytes};
+
+pub use super::pdf_preview::{
+    EmbeddedPdfDocument, MAX_SINGLE_PDF_PAGE_RGBA_BYTES, PdfAsyncPageResult, PdfPageCount,
+    PdfPageProvider, PdfParseResult, PdfPreviewPage, PdfStagingMailbox, can_render_pdf_pages,
+    clamp_pdf_raster_scale, downsample_rgba_2x_until_cap, fast_pdf_content_hash,
+    parse_pdf_document, parse_pdf_document_arc, parse_pdf_document_scoped, parse_pdf_renderer,
+    register_pdf_page_provider, render_pdf_page, request_pdf_page_for_ui,
+};
 
 /// Rasterized LaTeX formula ready to paint as a GPUI [`RenderImage`].
 #[derive(Clone)]
@@ -48,47 +55,6 @@ pub enum MathRenderResult {
     Ready(MathRenderSlot),
     Pending,
     Error,
-}
-
-/// Rasterized PDF page preview ready to paint inside an `affine:attachment` block.
-#[derive(Clone)]
-pub struct PdfPreviewPage {
-    pub page_index: usize,
-    pub page_count: usize,
-    pub image: Arc<RenderImage>,
-    pub width_pt: f32,
-    pub height_pt: f32,
-}
-
-/// Three-state outcome of querying a PDF's page count.
-///
-/// Distinguishes an asynchronous Web Worker computation still in flight (`Pending`) from a
-/// corrupt/empty PDF (`Invalid`) so callers never permanently mark an in-flight PDF as failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PdfPageCount {
-    Ready(usize),
-    Pending,
-    Invalid,
-}
-
-/// Three-state outcome of parsing an [`EmbeddedPdfDocument`].
-pub enum PdfParseResult {
-    Ready(EmbeddedPdfDocument),
-    Pending,
-    Invalid,
-}
-
-/// Narrow port allowing platform hosts (Web PDF worker, iOS PDFKit, Android PdfRenderer)
-/// or tests to supply rasterized PDF pages.
-pub trait PdfPageProvider: Send + Sync {
-    fn page_count(&self, cache_key: &str, bytes: &[u8]) -> PdfPageCount;
-    fn render_pdf_page(
-        &self,
-        cache_key: &str,
-        bytes: &[u8],
-        page_index: usize,
-        scale: f32,
-    ) -> Option<PdfPreviewPage>;
 }
 
 /// Narrow port allowing platform hosts (Web RaTeX math worker) or tests to supply
@@ -228,35 +194,9 @@ pub(super) fn node_preview_fingerprint(
     if touched { hasher.finish() } else { 0 }
 }
 
-pub(super) fn pdf_provider_slot() -> &'static RwLock<Option<Arc<dyn PdfPageProvider>>> {
-    static SLOT: OnceLock<RwLock<Option<Arc<dyn PdfPageProvider>>>> = OnceLock::new();
-    SLOT.get_or_init(|| RwLock::new(None))
-}
-
 pub(super) fn math_provider_slot() -> &'static RwLock<Option<Arc<dyn MathPreviewProvider>>> {
     static SLOT: OnceLock<RwLock<Option<Arc<dyn MathPreviewProvider>>>> = OnceLock::new();
     SLOT.get_or_init(|| RwLock::new(None))
-}
-
-/// Register a host/worker [`PdfPageProvider`] for embedded PDF attachment previews.
-pub fn register_pdf_page_provider(provider: Option<Arc<dyn PdfPageProvider>>) {
-    if let Ok(mut guard) = pdf_provider_slot().write() {
-        *guard = provider;
-    }
-    bump_preview_revision();
-}
-
-/// Whether PDF page rasterization is available in this runtime (built-in Hayro on native
-/// targets or a host-registered [`PdfPageProvider`] on Web).
-pub fn can_render_pdf_pages() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        true
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        pdf_provider_slot().read().ok().is_some_and(|g| g.is_some())
-    }
 }
 
 /// Register a host/worker [`MathPreviewProvider`] for rasterized LaTeX previews.
@@ -265,40 +205,6 @@ pub fn register_math_preview_provider(provider: Option<Arc<dyn MathPreviewProvid
         *guard = provider;
     }
     bump_preview_revision();
-}
-
-/// Parsed PDF handle used to rasterize attachment preview pages on demand.
-pub struct EmbeddedPdfDocument {
-    #[cfg(not(target_arch = "wasm32"))]
-    renderer: Option<HayroPdfRenderer>,
-    #[cfg(not(target_arch = "wasm32"))]
-    provider_key: String,
-    #[cfg(not(target_arch = "wasm32"))]
-    provider_bytes: Vec<u8>,
-    #[cfg(not(target_arch = "wasm32"))]
-    provider_page_count: usize,
-    #[cfg(target_arch = "wasm32")]
-    cache_key: String,
-    #[cfg(target_arch = "wasm32")]
-    bytes: Vec<u8>,
-    #[cfg(target_arch = "wasm32")]
-    page_count: usize,
-}
-
-impl EmbeddedPdfDocument {
-    /// Total number of pages in this PDF without rasterizing any page.
-    pub fn page_count(&self) -> usize {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.renderer
-                .as_ref()
-                .map_or(self.provider_page_count, |r| r.page_count())
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.page_count
-        }
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -459,118 +365,6 @@ pub fn render_math_cached(
     {
         let _ = (display, font_size_pt, color, norm_dpr);
         MathRenderResult::Pending
-    }
-}
-
-/// Render a single PDF page from an [`EmbeddedPdfDocument`] into a [`PdfPreviewPage`].
-pub fn render_pdf_page(
-    doc: &EmbeddedPdfDocument,
-    page_index: usize,
-    scale: f32,
-) -> Option<PdfPreviewPage> {
-    if let Ok(guard) = pdf_provider_slot().read()
-        && let Some(provider) = guard.as_ref()
-    {
-        let total = doc.page_count();
-        if total == 0 {
-            return None;
-        }
-        let idx = page_index.min(total - 1);
-        #[cfg(target_arch = "wasm32")]
-        {
-            return provider.render_pdf_page(&doc.cache_key, &doc.bytes, idx, scale);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            return provider.render_pdf_page(&doc.provider_key, &doc.provider_bytes, idx, scale);
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let renderer = doc.renderer.as_ref()?;
-        let page_count = renderer.page_count();
-        if page_count == 0 {
-            return None;
-        }
-        let idx = page_index.min(page_count - 1);
-        let buf = renderer
-            .render_page(PdfRenderRequest::for_page(idx, scale))
-            .ok()?;
-        let image = rgba_buffer_to_render_image(&buf)?;
-        Some(PdfPreviewPage {
-            page_index: idx,
-            page_count,
-            image,
-            width_pt: buf.logical_width,
-            height_pt: buf.logical_height,
-        })
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (doc, page_index, scale);
-        None
-    }
-}
-
-/// Parse an [`EmbeddedPdfDocument`] with explicit `Pending` vs `Invalid` outcome so async Web
-/// Worker page-count lookups never permanently poison attachment preview caches.
-pub fn parse_pdf_document(cache_key: &str, bytes: &[u8]) -> PdfParseResult {
-    if !bytes.starts_with(b"%PDF-") {
-        return PdfParseResult::Invalid;
-    }
-    if let Ok(guard) = pdf_provider_slot().read()
-        && let Some(provider) = guard.as_ref()
-    {
-        return match provider.page_count(cache_key, bytes) {
-            PdfPageCount::Ready(0) | PdfPageCount::Invalid => PdfParseResult::Invalid,
-            PdfPageCount::Pending => PdfParseResult::Pending,
-            PdfPageCount::Ready(page_count) => PdfParseResult::Ready(EmbeddedPdfDocument {
-                #[cfg(not(target_arch = "wasm32"))]
-                renderer: None,
-                #[cfg(not(target_arch = "wasm32"))]
-                provider_key: cache_key.to_string(),
-                #[cfg(not(target_arch = "wasm32"))]
-                provider_bytes: bytes.to_vec(),
-                #[cfg(not(target_arch = "wasm32"))]
-                provider_page_count: page_count,
-                #[cfg(target_arch = "wasm32")]
-                cache_key: cache_key.to_string(),
-                #[cfg(target_arch = "wasm32")]
-                bytes: bytes.to_vec(),
-                #[cfg(target_arch = "wasm32")]
-                page_count,
-            }),
-        };
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = cache_key;
-        match HayroPdfRenderer::from_bytes(bytes.to_vec()) {
-            Ok(renderer) if renderer.page_count() > 0 => {
-                PdfParseResult::Ready(EmbeddedPdfDocument {
-                    renderer: Some(renderer),
-                    provider_key: String::new(),
-                    provider_bytes: Vec::new(),
-                    provider_page_count: 0,
-                })
-            }
-            _ => PdfParseResult::Invalid,
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = cache_key;
-        PdfParseResult::Pending
-    }
-}
-
-/// Construct an [`EmbeddedPdfDocument`] from raw PDF bytes when immediately ready.
-pub fn parse_pdf_renderer(bytes: &[u8]) -> Option<EmbeddedPdfDocument> {
-    match parse_pdf_document("", bytes) {
-        PdfParseResult::Ready(doc) => Some(doc),
-        PdfParseResult::Pending | PdfParseResult::Invalid => None,
     }
 }
 

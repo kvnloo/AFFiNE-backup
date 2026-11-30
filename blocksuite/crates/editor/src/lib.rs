@@ -47,6 +47,7 @@ pub fn default_font_fallbacks() -> ui::FontFallbacks {
                 "Droid Sans Fallback".to_string(),
                 "Apple Color Emoji".to_string(),
                 "Noto Color Emoji".to_string(),
+                "Segoe UI Emoji".to_string(),
             ]))
         })
         .clone()

@@ -51,6 +51,22 @@ pub(super) fn push_toggle_code_wrap(
     }
 }
 
+pub(super) fn place_touch_docked_toolbar(
+    vp: crate::block_flow::FlowRect,
+    width: f32,
+    height: f32,
+) -> crate::block_flow::FlowRect {
+    let clamped_w = width.min((vp.w - 2.0 * super::POPOVER_EDGE_MARGIN).max(width.min(200.0)));
+    crate::block_flow::FlowRect::new(
+        (vp.x + (vp.w - clamped_w) * 0.5).round(),
+        (vp.bottom() - height - super::POPOVER_EDGE_MARGIN)
+            .max(vp.y + super::POPOVER_EDGE_MARGIN)
+            .round(),
+        clamped_w,
+        height,
+    )
+}
+
 pub(super) fn normalize_code_language(language: &str) -> y_octo::Any {
     let trimmed = language.trim();
     if trimmed.is_empty()
@@ -520,6 +536,7 @@ impl Overlays {
         self.code_lang_picker = None;
         self.image_lightbox = None;
         self.image_toolbar_rect = None;
+        self.attachment_toolbar_rect = None;
         self.bookmark_toolbar_rect = None;
         self.callout_toolbar_rect = None;
         self.callout_icon_picker_block = None;

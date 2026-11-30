@@ -7,10 +7,7 @@ use ui::{
     SharedString, div, prelude::*, px,
 };
 
-use crate::{
-    block_flow::FlowRect,
-    theme::{Palette, TYPOGRAPHY},
-};
+use crate::theme::{Palette, TYPOGRAPHY};
 
 use super::{
     DocEdit, OverlayEffects, OverlayEvent, OverlayHost, OverlayScene, Overlays, POPOVER_BORDER,
@@ -246,12 +243,7 @@ impl Overlays {
             let scroll_key = format!("co:{block_id_owned}");
             let scroll_x = self.sync_touch_bar_scroll(&scroll_key, max_scroll);
 
-            let rect = FlowRect::new(
-                (vp.x + (vp.w - width) * 0.5).round(),
-                (vp.bottom() - height - POPOVER_EDGE_MARGIN).round(),
-                width,
-                height,
-            );
+            let rect = super::helpers::place_touch_docked_toolbar(vp, width, height);
             self.callout_toolbar_rect = Some(rect);
 
             let mut swatch_items: Vec<(f32, Box<dyn FnOnce(bool) -> AnyElement>)> = Vec::new();

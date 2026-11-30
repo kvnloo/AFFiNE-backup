@@ -166,6 +166,7 @@ impl PlaygroundView {
                 cx,
             )
         });
+        let modal_blocks_input = self.has_non_text_modal_open();
         surface
             .children(page_elements(
                 &layout,
@@ -178,20 +179,22 @@ impl PlaygroundView {
                 &paint,
             ))
             .children(local)
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, cx| {
-                        window.handle_input(
-                            &focus,
-                            ui::ElementInputHandler::new(bounds, entity),
-                            cx,
-                        )
-                    },
+            .when(!modal_blocks_input, |el| {
+                el.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, cx| {
+                            window.handle_input(
+                                &focus,
+                                ui::ElementInputHandler::new(bounds, entity),
+                                cx,
+                            )
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
                 )
-                .absolute()
-                .size_full(),
-            )
+            })
             .children(controls)
             .children(table_toolbar)
             .children(scrollbar)
@@ -319,7 +322,8 @@ impl PlaygroundView {
             snapshot: &render_snapshot,
             doc_rev: self.doc_rev,
             env_rev: self.env_rev,
-            preview_rev: crate::block_flow::preview_revision(),
+            preview_rev: crate::block_flow::preview_revision()
+                .wrapping_add(self.pdf_viewer.preview_rev),
             preedit_nonce,
             theme: self.theme,
             palette,
@@ -343,9 +347,10 @@ impl PlaygroundView {
             zoom_controls,
             toolbar,
         );
-        let needs_text_input = self.edgeless.authoring.inline_edit.is_some()
-            || self.overlays.active_text_field().is_some()
-            || !self.edgeless_readonly;
+        let needs_text_input = !self.has_non_text_modal_open()
+            && (self.edgeless.authoring.inline_edit.is_some()
+                || self.overlays.active_text_field().is_some()
+                || !self.edgeless_readonly);
         let input_overlay = needs_text_input.then(|| {
             let focus = self.editor_focus.clone();
             let entity = cx.entity();
@@ -440,8 +445,9 @@ impl ui::Render for PlaygroundView {
             .max(0.0)
             .floor();
         let new_window_size = (viewport_width, f32::from(viewport.height).floor());
+        let window_resized = self.window_size != new_window_size;
         #[cfg(target_family = "wasm")]
-        if self.window_size != new_window_size && self.form_factor == crate::FormFactor::Desktop {
+        if window_resized && self.form_factor == crate::FormFactor::Desktop {
             if let Some(web_win) = web_sys::window() {
                 self.pointer_kind =
                     if crate::view_room::web_is_touch_modality(&web_win, viewport_width) {
@@ -452,6 +458,9 @@ impl ui::Render for PlaygroundView {
             }
         }
         self.window_size = new_window_size;
+        if window_resized && self.pdf_viewer.is_open() {
+            self.refresh_pdf_viewer_pages();
+        }
 
         let presences = self.remote_presences(&palette);
         let switcher_left = ((viewport_width - PILL_WIDTH) / 2.0).floor().max(0.0);
@@ -504,6 +513,10 @@ impl ui::Render for PlaygroundView {
             window.layout_direction(),
             cx,
         ));
+        popovers.extend(self.render_pdf_viewer(&palette, window, cx));
+        if self.images.has_droppable_pending() {
+            window.request_animation_frame();
+        }
 
         div()
             .relative()
