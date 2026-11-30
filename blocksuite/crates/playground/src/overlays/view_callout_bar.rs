@@ -152,7 +152,7 @@ impl PlaygroundView {
             BookmarkToolbarAction::Caption => {
                 if !self.page_readonly {
                     self.dispatch_overlay_event(
-                        OverlayEvent::OpenCaptionPrompt {
+                        OverlayEvent::EditCaption {
                             block_id: block_id.to_string(),
                         },
                         window,

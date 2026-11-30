@@ -76,6 +76,7 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         }
     }
 
@@ -210,6 +211,7 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         }
     }
 
@@ -233,20 +235,35 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         }
     }
 
     /// Append a centered caption across the full block width (matching `0.27.5`
     /// `captioned-block-component.ts:47-62` + `block-caption.ts:30,37`).
-    pub(super) fn push_caption(&self, body: &mut BlockBody, caption: &str) {
-        if caption.is_empty() {
-            return;
-        }
+    /// Emits a [`CaptionSlot`] whenever `caption` is non-empty or `block_id` is being edited in place.
+    pub(super) fn push_caption(&self, block_id: &str, body: &mut BlockBody, caption: &str) {
+        let draft = self.caption_draft.filter(|d| d.block_id == block_id);
+        let (text, is_placeholder, color) = match draft {
+            Some(draft) if draft.text.is_empty() => {
+                ("Write a caption", true, self.palette.placeholder)
+            }
+            Some(draft) => (draft.text.as_str(), false, self.palette.icon),
+            None if !caption.is_empty() => (caption, false, self.palette.icon),
+            None => return,
+        };
         let w = body.width.max(1.0);
-        let style = InlineStyle::new(FONT_SANS, TYPOGRAPHY.font_sm_px, 400.0, self.palette.icon);
-        let layout = self.plain_inline(caption, style, w, 22.0, InlineAlign::Center);
+        let style = InlineStyle::new(FONT_SANS, TYPOGRAPHY.font_sm_px, 400.0, color);
+        let layout = self.plain_inline(text, style, w, 22.0, InlineAlign::Center);
         let y = body.height + 4.0;
-        body.height = y + layout.height();
+        let slot_h = layout.height().max(22.0);
+        body.height = y + slot_h;
+        body.caption_slot = Some(super::CaptionSlot {
+            rect: FlowRect::new(0.0, y, w, slot_h),
+            text_origin: (0.0, y),
+            layout: layout.clone(),
+            is_placeholder,
+        });
         body.prims.push(Prim::Text {
             x: 0.0,
             y,
@@ -268,7 +285,7 @@ impl FlowPass<'_> {
         width: f32,
     ) -> BlockBody {
         const CODE_COLLAPSED_LINES: usize = 8;
-        let (pad_y, pad_x) = CODE_PADDING;
+        let (pad_y, pad_x) = super::code_padding_for_form_factor(self.input.form_factor);
         let line_height = TYPOGRAPHY.font_xs_px + 8.0;
         let code_style = InlineStyle::new(
             FONT_CODE,
@@ -283,7 +300,7 @@ impl FlowPass<'_> {
             self.palette.text_secondary,
         );
         let show_line_numbers =
-            explicit_line_number.unwrap_or(self.input.form_factor != super::FormFactor::Phone);
+            explicit_line_number.unwrap_or(super::code_line_number_default(self.input.form_factor));
         let code_x = if show_line_numbers {
             pad_x + CODE_GUTTER
         } else {
@@ -377,7 +394,7 @@ impl FlowPass<'_> {
             });
             y += height;
         }
-        let height = y + pad_y;
+        let height = if is_collapsed_cut { y } else { y + pad_y };
         let max_scroll_x = (widest_line - code_width).max(0.0).ceil();
         let code_scroll = (!wrap && max_scroll_x > 0.0).then(|| CodeScroll {
             area: FlowRect::new(code_x, pad_y, code_width, y - pad_y),
@@ -396,54 +413,27 @@ impl FlowPass<'_> {
             },
         );
         if is_collapsed_cut {
-            // 3-band bottom gradient fade mask over the lower 36px of collapsed code blocks.
-            let fade_h = 36.0_f32.min(height * 0.4);
-            let band_h = (fade_h / 3.0).ceil();
-            for (i, alpha) in [0.28_f32, 0.62, 0.92].into_iter().enumerate() {
+            // 80px linear bottom fade mask over collapsed code blocks (`padding-bottom: 0`).
+            const FADE_BANDS: usize = 10;
+            let fade_h = 80.0_f32.min(height);
+            let band_h = fade_h / FADE_BANDS as f32;
+            for i in 0..FADE_BANDS {
+                let t = (i + 1) as f32 / FADE_BANDS as f32;
                 let by = (height - fade_h + i as f32 * band_h).max(0.0);
-                let bh = (height - by).min(band_h + 1.0).max(0.0);
+                let bh = (height - by).min(band_h + 0.75).max(0.0);
                 prims.push(Prim::Quad {
                     rect: FlowRect::new(0.0, by, width, bh),
-                    fill: Some(self.palette.code_background.opacity(alpha)),
+                    fill: Some(self.palette.code_background.opacity(t)),
                     border: None,
-                    radius: if i == 2 { CODE_RADIUS } else { 0.0 },
+                    radius: if i + 1 == FADE_BANDS {
+                        CODE_RADIUS
+                    } else {
+                        0.0
+                    },
                     dashed: false,
                 });
             }
         }
-        let label_text = crate::overlays::display_code_language(language);
-        let label_style = InlineStyle::new(
-            FONT_SANS,
-            TYPOGRAPHY.font_xs_px,
-            500.0,
-            self.palette.text_secondary,
-        );
-        let max_label_w = (width - 2.0 * pad_x).clamp(48.0, 132.0);
-        let text_max_w = (max_label_w - 14.0).max(24.0);
-        let truncated_label = truncate_to_width(self.window, &label_text, &label_style, text_max_w);
-        let label_layout = self.plain_inline(
-            &truncated_label.text,
-            label_style,
-            text_max_w,
-            16.0,
-            InlineAlign::Left,
-        );
-        prims.push(Prim::Text {
-            x: pad_x,
-            y: 8.0,
-            layout: label_layout,
-            clip: Some(FlowRect::new(pad_x, 8.0, text_max_w, 16.0)),
-        });
-        prims.push(Prim::Icon {
-            rect: FlowRect::new(
-                pad_x + f32::from(truncated_label.width) + 3.0,
-                11.0,
-                10.0,
-                10.0,
-            ),
-            icon: IconPaint::named("ToggleDownIcon"),
-            color: self.palette.text_secondary,
-        });
 
         let mut body = BlockBody {
             kind: FlowKind::Code,
@@ -470,8 +460,9 @@ impl FlowPass<'_> {
             code_scroll,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         };
-        self.push_caption(&mut body, caption);
+        self.push_caption(block_id, &mut body, caption);
         body
     }
 
@@ -644,13 +635,16 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         };
-        self.push_caption(&mut body, caption);
+        self.push_caption(block_id, &mut body, caption);
         body
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn bookmark_body(
         &mut self,
+        block_id: &str,
         url: &str,
         title: Option<&str>,
         description: Option<&str>,
@@ -766,8 +760,9 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         };
-        self.push_caption(&mut body, caption);
+        self.push_caption(block_id, &mut body, caption);
         body
     }
 }
@@ -952,10 +947,10 @@ mod tests {
                             .iter()
                             .filter(|p| matches!(p, Prim::Quad { .. }))
                             .count();
-                        // Base background quad (1) + optional 3 fade bands when cut.
+                        // Base background quad (1) + optional 10 fade bands (80px) when cut.
                         assert_eq!(
                             quad_count,
-                            if expect_fade { 4 } else { 1 },
+                            if expect_fade { 11 } else { 1 },
                             "{label}: fade band quad count mismatch"
                         );
                     }

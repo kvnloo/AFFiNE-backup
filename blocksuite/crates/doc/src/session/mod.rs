@@ -704,20 +704,20 @@ impl PageDocSession {
         })
     }
 
-    /// Set or clear `prop:caption` (`Any::Null` when empty, `Any::String` when non-empty) in one
-    /// tracked undo step.
+    /// Set `prop:caption` as an untrimmed `Any::String` (including `""` when cleared),
+    /// coalescing within the 500 ms undo capture window.
     pub fn set_block_caption(
         &mut self,
         block_id: &str,
         caption: &str,
         now_ms: u64,
     ) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
-        let val = if caption.is_empty() {
-            SessionValue::Any(Any::Null)
-        } else {
-            SessionValue::Any(Any::String(caption.to_string()))
-        };
-        self.set_block_prop(block_id, "prop:caption", val, now_ms)
+        self.set_block_prop(
+            block_id,
+            "prop:caption",
+            SessionValue::Any(Any::String(caption.to_string())),
+            now_ms,
+        )
     }
 
     pub(super) fn unique_children_with_dups(

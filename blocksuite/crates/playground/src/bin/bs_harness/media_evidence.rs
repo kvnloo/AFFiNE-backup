@@ -60,7 +60,7 @@ pub(super) fn render_editor_media_evidence(out_dir: &Path) -> Result<()> {
             block_id: "showcase-image".into(),
             action: ImageToolbarAction::Align(BlockAlign::Left),
         })?;
-        session.overlay(OverlayEvent::OpenCaptionPrompt {
+        session.overlay(OverlayEvent::EditCaption {
             block_id: "showcase-image".into(),
         })?;
         session.key("a", false, true);

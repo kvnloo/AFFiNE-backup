@@ -108,7 +108,7 @@ impl Overlays {
             return None;
         }
         let node = scene.snapshot.block(block_id)?;
-        let (url, has_caption) = match &node.content {
+        let (url, _has_caption) = match &node.content {
             BlockContent::Bookmark { url, caption, .. } => (url.as_str(), !caption.is_empty()),
             _ => return None,
         };
@@ -298,8 +298,8 @@ impl Overlays {
             ));
             items.push(make_touch_icon(
                 "caption",
-                "AddTextIcon",
-                has_caption,
+                "CaptionIcon",
+                false,
                 false,
                 BookmarkToolbarAction::Caption,
                 cx,
@@ -552,8 +552,8 @@ impl Overlays {
             ))
             .child(make_icon_btn(
                 "caption",
-                "AddTextIcon",
-                has_caption,
+                "CaptionIcon",
+                false,
                 false,
                 BookmarkToolbarAction::Caption,
                 cx,

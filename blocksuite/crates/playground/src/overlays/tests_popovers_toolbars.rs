@@ -1664,13 +1664,16 @@ mod tests {
             "phone 360 initial code controls audit must pass"
         );
         assert!(
-            initial_phone
+            !initial_phone
                 .elements
-                .contains_key("page.block.b-code.line_number")
-                && initial_phone
+                .contains_key("page.block.b-code.toolbar")
+                && !initial_phone
+                    .elements
+                    .contains_key("page.block.b-code.language")
+                && !initial_phone
                     .elements
                     .contains_key("page.block.b-code.collapse"),
-            "360pt phone code header must expose >=44pt line_number and collapse controls"
+            "360pt phone must hide the desktop hover code toolbar"
         );
 
         for (blk, tb_id, del_id, scrolled_id, png_name) in [

@@ -195,14 +195,14 @@ impl Overlays {
                         );
                     }
                 }
-                FlowKind::Code => self.push_code_controls(
+                FlowKind::Code => self.push_code_toolbar(
                     block,
                     rect,
-                    hovered,
                     scene,
                     viewport,
                     palette,
                     hover_filled,
+                    now_ms,
                     cx,
                     &mut elements,
                 ),
@@ -443,6 +443,52 @@ impl Overlays {
                     );
                 }
                 _ => {}
+            }
+            if !scene.page_readonly
+                && let Some(slot) = block.body.caption_slot.as_ref()
+            {
+                let cap_world = slot.rect.translated(rect.x, rect.y);
+                let cap_rect = FlowRect::new(
+                    cap_world.x.round(),
+                    cap_world.y.round(),
+                    cap_world.w.round().max(CONTROL_HIT_SIZE),
+                    cap_world.h.round().max(CONTROL_HIT_SIZE),
+                );
+                if viewport.intersects(&cap_rect) {
+                    let bid = block.block_id.clone();
+                    let mut cap = place(viewport.to_local(&cap_rect))
+                        .id(SharedString::from(format!(
+                            "block-caption-{}",
+                            block.block_id
+                        )))
+                        .cursor(ui::CursorStyle::IBeam)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view: &mut V, ev: &MouseDownEvent, w, cx| {
+                                cx.stop_propagation();
+                                view.dispatch_overlay(
+                                    OverlayEvent::CaptionMouseDown {
+                                        block_id: bid.clone(),
+                                        screen_pos: (
+                                            f32::from(ev.position.x),
+                                            f32::from(ev.position.y),
+                                        ),
+                                        click_count: ev.click_count,
+                                        shift: ev.modifiers.shift,
+                                    },
+                                    w,
+                                    cx,
+                                );
+                            }),
+                        );
+                    if viewport.fully_visible(&cap_rect) {
+                        cap = cap.snapshot(
+                            SharedString::from(format!("{}.caption", block.snapshot_id)),
+                            Some(PAGE_SURFACE_ID),
+                        );
+                    }
+                    elements.push(cap.into_any_element());
+                }
             }
             if let Some(body_text) = &block.body.text {
                 let is_desktop = scene.form_factor == crate::block_flow::FormFactor::Desktop;

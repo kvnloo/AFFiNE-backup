@@ -60,6 +60,9 @@ impl PlaygroundView {
         if let Some(cell) = self.table_cell.as_ref() {
             return cell.input.selection.is_empty();
         }
+        if let Some(ed) = self.caption_editor.as_ref() {
+            return ed.input.selection.is_empty();
+        }
         if let Some(db) = self.database_input.as_ref() {
             return db.anchored.input.selection.is_empty();
         }
@@ -441,6 +444,7 @@ impl PlaygroundView {
         if !suppress_caret
             && self.overlays.active_text_field().is_none()
             && self.table_cell.is_none()
+            && self.caption_editor.is_none()
             && let Some(p) = self.visual_focus()
             && let Some(rect) = layout
                 .block(&p.block_id)
@@ -491,6 +495,7 @@ impl PlaygroundView {
             }
         }
         el.extend(self.table_cell_selection_elements(layout, v, palette, caret_alpha));
+        el.extend(self.caption_selection_elements(layout, v, palette, caret_alpha));
         el
     }
     pub(super) fn replacement_selection(

@@ -194,22 +194,6 @@ impl PlaygroundView {
                 window,
                 cx,
             ),
-            DocEdit::SetCaption { block_id, caption } => {
-                let before = self.selection_snapshot();
-                let page = self.page_mut()?;
-                page.stop_capturing()?;
-                let commit = page.set_block_caption(&block_id, &caption, now)?;
-                if commit.is_some()
-                    && let Some(before) = before
-                {
-                    page.set_undo_selection_snapshot(before)?;
-                }
-                page.stop_capturing()?;
-                self.editor.last_typing = None;
-                self.did_edit(commit, None, window, cx);
-                self.editor.reveal = false;
-                Ok(())
-            }
             DocEdit::SetCalloutIcon { block_id, unicode } => {
                 let before = self.selection_snapshot();
                 let page = self.page_mut()?;

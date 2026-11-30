@@ -14,8 +14,8 @@ use crate::{
 };
 
 use super::{
-    BlockBody, CARD_BLOCK_MARGIN, CODE_PADDING, CODE_RADIUS, FlowKind, FlowPass, FlowRect,
-    InlineAlign, InlineStyle, Prim, preview::bump_preview_revision,
+    BlockBody, CARD_BLOCK_MARGIN, CODE_RADIUS, FlowKind, FlowPass, FlowRect, InlineAlign,
+    InlineStyle, Prim, preview::bump_preview_revision,
 };
 
 /// Code-block languages that support live visual preview switching when backed by a provider.
@@ -269,23 +269,29 @@ pub fn query_code_preview_provider(
 impl<'a> FlowPass<'a> {
     /// Build a live visual preview body for a `mermaid`, `typst`, or `html` code block
     /// without mutating CRDT state (`0 writeback`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn code_preview_body(
         &mut self,
+        block_id: &str,
         kind: CodePreviewKind,
-        language: &str,
+        _language: &str,
         text: &str,
         caption: &str,
         width: f32,
     ) -> BlockBody {
         use crate::theme::{FONT_SANS, TYPOGRAPHY};
 
-        let (raw_pad_x, pad_y) = CODE_PADDING;
+        let (pad_y, raw_pad_x) = super::code_padding_for_form_factor(self.input.form_factor);
         let pad_x = if kind == CodePreviewKind::Mermaid && width < 440.0 {
             8.0
         } else {
             raw_pad_x
         };
-        let header_h = 34.0;
+        let header_h = if self.input.form_factor == super::FormFactor::Desktop {
+            34.0
+        } else {
+            pad_y
+        };
         let inner_w = (width - pad_x * 2.0).max(40.0);
 
         let mut prims = vec![Prim::Quad {
@@ -295,24 +301,6 @@ impl<'a> FlowPass<'a> {
             radius: CODE_RADIUS,
             dashed: false,
         }];
-
-        let lang_label = if language.trim().is_empty() {
-            kind.label()
-        } else {
-            language.trim()
-        };
-        let label_style = InlineStyle::new(
-            FONT_SANS,
-            TYPOGRAPHY.font_xs_px,
-            500.0,
-            self.palette.text_secondary,
-        );
-        prims.push(Prim::Text {
-            x: pad_x,
-            y: 9.0,
-            layout: self.plain_inline(lang_label, label_style, 180.0, 18.0, InlineAlign::Left),
-            clip: None,
-        });
 
         let content_h = if kind == CodePreviewKind::Html {
             // Only `wasm32` enables HTML code preview (backed by a real `#embed-layer`
@@ -425,8 +413,9 @@ impl<'a> FlowPass<'a> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         };
-        self.push_caption(&mut body, caption);
+        self.push_caption(block_id, &mut body, caption);
         body
     }
 }

@@ -72,6 +72,10 @@ impl PlaygroundView {
             closed = true;
         }
 
+        if self.finish_caption_editor(end, cx.as_deref_mut()) {
+            closed = true;
+        }
+
         if matches!(
             self.edgeless.authoring.inline_edit,
             Some(EdgelessInlineEdit::Label(_))

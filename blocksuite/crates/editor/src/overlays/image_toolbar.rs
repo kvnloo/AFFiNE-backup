@@ -137,7 +137,7 @@ impl Overlays {
         if !scene.anchor_visible(&img_world) {
             return None;
         }
-        let (has_caption, current_align, has_blob) =
+        let (_has_caption, current_align, has_blob) =
             scene
                 .snapshot
                 .block(block_id)
@@ -234,18 +234,9 @@ impl Overlays {
                 btn,
                 make_touch_btn(
                     "caption",
-                    has_caption,
+                    false,
                     ImageToolbarAction::Caption,
-                    icon(
-                        "AddTextIcon",
-                        16.0,
-                        if has_caption {
-                            palette.brand
-                        } else {
-                            palette.icon
-                        },
-                    )
-                    .into_any_element(),
+                    icon("CaptionIcon", 16.0, palette.icon).into_any_element(),
                     cx,
                 ),
             )];
@@ -417,18 +408,9 @@ impl Overlays {
         let mut row = div().flex().items_center().gap(px(TOOLBAR_GAP));
         row = row.child(make_btn(
             "caption",
-            has_caption,
+            false,
             ImageToolbarAction::Caption,
-            icon(
-                "AddTextIcon",
-                16.0,
-                if has_caption {
-                    palette.brand
-                } else {
-                    palette.icon
-                },
-            )
-            .into_any_element(),
+            icon("CaptionIcon", 16.0, palette.icon).into_any_element(),
             cx,
         ));
         row = row.child(sep());

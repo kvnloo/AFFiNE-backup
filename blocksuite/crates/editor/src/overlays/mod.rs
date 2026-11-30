@@ -8,7 +8,9 @@ mod block_menu;
 mod bookmark_prompt;
 mod bookmark_toolbar;
 mod callout_bar;
+mod caption_editor;
 mod code_lang_picker;
+mod code_toolbar;
 mod context_menu;
 mod drag;
 mod embed_url;
@@ -39,8 +41,13 @@ pub use block_menu::{BLOCK_MENU_WIDTH, BlockMenuAction, BlockMenuState};
 pub use bookmark_prompt::{BookmarkPrompt, BookmarkPromptKind};
 pub use bookmark_toolbar::{BookmarkCardStyle, BookmarkToolbarAction};
 pub use callout_bar::{CALLOUT_BG_COLORS, CALLOUT_ICON_PRESETS, CalloutAction};
+pub use caption_editor::{InlineCaptionEditor, block_caption_text};
 pub use code_lang_picker::{
     CODE_LANGUAGES, CodeLangPicker, display_code_language, filter_code_languages,
+};
+pub use code_toolbar::{
+    CODE_MORE_MENU_WIDTH, CODE_TOOLBAR_FADE_MS, CODE_TOOLBAR_LEAVE_DELAY_MS, CodeMoreActionKind,
+    CodeMoreMenuState, CodeToolbarHover,
 };
 pub use context_menu::{
     CONTEXT_MENU_PADDING, CONTEXT_MENU_RADIUS, CONTEXT_MENU_ROW_HEIGHT, CONTEXT_MENU_WIDTH,
@@ -195,7 +202,6 @@ pub const DROP_INDICATOR_THICKNESS: f32 = 3.0;
 /// Side of the hit target of a to-do box, a toggle chevron and a heading chevron.
 pub const CONTROL_HIT_SIZE: f32 = 24.0;
 pub(super) const COPY_BUTTON_SIZE: f32 = 28.0;
-pub(super) const COPY_BUTTON_INSET: f32 = 4.0;
 /// A pointer this close to a block's row still counts as hovering it.
 pub(super) const HOVER_SLACK: f32 = 9.0;
 
@@ -262,8 +268,6 @@ pub enum DocEdit {
         url: String,
         remove_empty_block: bool,
     },
-    /// Update `prop:caption` on `block_id` as one undo step.
-    SetCaption { block_id: String, caption: String },
     /// Set or clear `prop:icon` (`IconData` Map `{"type":"emoji","unicode":...}` or `Null`) on a Callout.
     SetCalloutIcon { block_id: String, unicode: String },
     /// Update custom alias (`reference.title`) on an inline `@reference` chip as one undo step.
@@ -464,13 +468,32 @@ pub enum OverlayEvent {
     OpenBookmarkPrompt {
         block_id: String,
     },
-    /// Open the caption editor anchored to `block_id`.
-    OpenCaptionPrompt {
+    /// Toggle the code block `⋮` More menu anchored to `anchor` in screen space.
+    ToggleCodeMoreMenu {
+        block_id: String,
+        anchor: FlowRect,
+    },
+    /// Dismiss the code block `⋮` More menu.
+    CloseCodeMoreMenu,
+    /// Execute an action from the code block `⋮` More menu.
+    CodeMoreAction {
+        block_id: String,
+        action: CodeMoreActionKind,
+    },
+    /// Focus the in-place caption editor for `block_id` (toolbar Caption button).
+    EditCaption {
         block_id: String,
     },
-    /// Commit the bookmark URL or caption prompt (no-op if empty/invalid or unchanged).
+    /// Pointer press inside a block's in-place caption slot.
+    CaptionMouseDown {
+        block_id: String,
+        screen_pos: (f32, f32),
+        click_count: usize,
+        shift: bool,
+    },
+    /// Commit the bookmark URL prompt (no-op if empty/invalid or unchanged).
     BookmarkApply,
-    /// Dismiss the bookmark URL or caption prompt without mutating the document.
+    /// Dismiss the bookmark URL prompt without mutating the document.
     CloseBookmarkPrompt,
     /// Select an `affine:image` block in Page mode.
     SelectImageBlock(String),
@@ -703,6 +726,8 @@ pub struct Overlays {
     pub(super) equation: Option<EquationEditor>,
     pub(super) bookmark: Option<BookmarkPrompt>,
     pub(super) code_lang_picker: Option<CodeLangPicker>,
+    pub(super) code_toolbar_hover: Option<CodeToolbarHover>,
+    pub(super) code_more_menu: Option<CodeMoreMenuState>,
     pub(super) image_lightbox: Option<ImageLightboxState>,
     pub(super) image_toolbar_rect: Option<FlowRect>,
     pub(super) bookmark_toolbar_rect: Option<FlowRect>,

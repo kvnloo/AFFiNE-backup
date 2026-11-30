@@ -201,6 +201,7 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         }
     }
 
@@ -406,8 +407,9 @@ impl FlowPass<'_> {
                     page_count: pdf.page_count,
                 }),
                 table_cells: Vec::new(),
+                caption_slot: None,
             };
-            self.push_caption(&mut body, caption);
+            self.push_caption(block_id, &mut body, caption);
             return body;
         }
 
@@ -482,8 +484,9 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         };
-        self.push_caption(&mut body, caption);
+        self.push_caption(block_id, &mut body, caption);
         body
     }
 
@@ -571,7 +574,7 @@ impl FlowPass<'_> {
                     && let Some(kind) = CodePreviewKind::from_language(language)
                     && super::code_preview::code_preview_supported(kind)
                 {
-                    return self.code_preview_body(kind, language, text, caption, width);
+                    return self.code_preview_body(&node.id, kind, language, text, caption, width);
                 }
                 let explicit_line_number =
                     node.props.get("prop:lineNumber").and_then(|v| v.as_bool());
@@ -614,6 +617,7 @@ impl FlowPass<'_> {
             } => {
                 let style = node.props.get("prop:style").and_then(|v| v.as_str());
                 self.bookmark_body(
+                    &node.id,
                     url,
                     title.as_deref(),
                     description.as_deref(),
@@ -672,9 +676,9 @@ impl FlowPass<'_> {
             ),
             BlockContent::EmbedLinkedDoc {
                 page_id, caption, ..
-            } => self.embed_linked_doc_body(page_id, caption, width),
+            } => self.embed_linked_doc_body(&node.id, page_id, caption, width),
             BlockContent::EmbedSyncedDoc { page_id, caption } => {
-                self.embed_synced_doc_body(page_id, caption, width)
+                self.embed_synced_doc_body(&node.id, page_id, caption, width)
             }
             BlockContent::SurfaceRef {
                 reference,
@@ -691,6 +695,7 @@ impl FlowPass<'_> {
             } => {
                 let effective = self.effective_embed_state(&node.id);
                 self.external_embed_body(
+                    &node.id,
                     *kind,
                     url,
                     title.as_deref(),

@@ -479,26 +479,6 @@ impl Overlays {
         self.todo_pulses.contains_key(block_id)
     }
 
-    pub(super) fn open_caption_for_block(
-        &mut self,
-        block_id: String,
-        scene: Option<&super::OverlayScene<'_>>,
-        now_ms: f64,
-    ) {
-        use blocksuite_playground_doc::read::BlockContent;
-        let initial = scene
-            .and_then(|s| s.snapshot.block(&block_id))
-            .map(|node| match &node.content {
-                BlockContent::Image { caption, .. }
-                | BlockContent::Code { caption, .. }
-                | BlockContent::Bookmark { caption, .. }
-                | BlockContent::Attachment { caption, .. } => caption.clone(),
-                _ => String::new(),
-            })
-            .unwrap_or_default();
-        self.open_caption_prompt(block_id, initial, now_ms);
-    }
-
     /// Drop every popover, hover and gesture at once, e.g. when the page is hidden or
     /// replaced.
     pub fn reset(&mut self) {
@@ -518,6 +498,8 @@ impl Overlays {
         self.equation = None;
         self.bookmark = None;
         self.code_lang_picker = None;
+        self.code_toolbar_hover = None;
+        self.code_more_menu = None;
         self.image_lightbox = None;
         self.image_toolbar_rect = None;
         self.bookmark_toolbar_rect = None;
@@ -581,6 +563,14 @@ impl Overlays {
                 .code_lang_picker
                 .as_ref()
                 .is_some_and(|p| p.presence.in_flight(now_ms) || p.presence.closing)
+            || self
+                .code_toolbar_hover
+                .as_ref()
+                .is_some_and(|h| h.in_flight(now_ms))
+            || self
+                .code_more_menu
+                .as_ref()
+                .is_some_and(|m| m.presence.in_flight(now_ms) || m.presence.closing)
             || self
                 .image_lightbox
                 .as_ref()
@@ -703,6 +693,14 @@ impl Overlays {
         {
             self.code_lang_picker = None;
         }
+        if self
+            .code_more_menu
+            .as_ref()
+            .is_some_and(|m| m.presence.gone(now_ms) || layout.block(&m.block_id).is_none())
+        {
+            self.code_more_menu = None;
+        }
+        self.sync_code_toolbar_hover(scene, now_ms);
         if self
             .image_lightbox
             .as_ref()

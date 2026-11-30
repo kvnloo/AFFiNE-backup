@@ -63,6 +63,7 @@ impl PlaygroundView {
             || self.overlays.linked_doc_menu().is_some()
             || self.overlays.equation_editor().is_some()
             || self.overlays.bookmark_prompt().is_some()
+            || self.overlays.code_more_menu().is_some()
             || self.overlays.context_menu().is_some()
             || self.overlays.active_text_field().is_some()
             || self.overlays.dragged_block().is_some()
@@ -592,7 +593,7 @@ impl PlaygroundView {
                 match action {
                     ImageToolbarAction::Caption => {
                         self.dispatch_overlay(
-                            OverlayEvent::OpenCaptionPrompt {
+                            OverlayEvent::EditCaption {
                                 block_id: block_id.clone(),
                             },
                             window,

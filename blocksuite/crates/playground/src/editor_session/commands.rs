@@ -653,13 +653,13 @@ impl PlaygroundView {
         {
             return;
         }
-        // Focused in-place table cell intercepts keys before document commands.
-        if self.table_cell_key_down(e, w, cx) {
+        // Focused in-place table cell or caption editor intercepts keys before document commands.
+        if self.table_cell_key_down(e, w, cx) || self.caption_editor_key_down(e, w, cx) {
             w.prevent_default();
             cx.stop_propagation();
             return;
         }
-        if self.table_cell.is_some() {
+        if self.table_cell.is_some() || self.caption_editor.is_some() {
             return;
         }
         if self.database_authoring_key_down(e, w, cx) {

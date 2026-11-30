@@ -87,6 +87,7 @@ impl FlowPass<'_> {
 
     pub(super) fn embed_linked_doc_body(
         &mut self,
+        block_id: &str,
         page_id: &str,
         caption: &str,
         width: f32,
@@ -213,13 +214,15 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         };
-        self.push_caption(&mut body, caption);
+        self.push_caption(block_id, &mut body, caption);
         body
     }
 
     pub(super) fn embed_synced_doc_body(
         &mut self,
+        block_id: &str,
         page_id: &str,
         caption: &str,
         width: f32,
@@ -396,8 +399,9 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         };
-        self.push_caption(&mut body, caption);
+        self.push_caption(block_id, &mut body, caption);
         body
     }
 
@@ -407,6 +411,7 @@ impl FlowPass<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn external_embed_body(
         &mut self,
+        block_id: &str,
         kind: blocksuite_playground_doc::read::ExternalEmbedKind,
         url: &str,
         title: Option<&str>,
@@ -595,8 +600,9 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         };
-        self.push_caption(&mut body, caption);
+        self.push_caption(block_id, &mut body, caption);
         body
     }
 }

@@ -23,6 +23,12 @@ impl EntityInputHandler for PlaygroundView {
             }
             return;
         }
+        if self.caption_editor.is_some() {
+            if let Some(text) = item.text() {
+                let _ = self.caption_editor_edit(w, cx, |ed| ed.input.replace(None, &text));
+            }
+            return;
+        }
         if self.edgeless.authoring.label_editor().is_some() {
             if let Some(text) = item.text() {
                 let _ = self.edgeless_label_edit(w, cx, |ed| ed.replace(None, &text));
@@ -69,6 +75,11 @@ impl EntityInputHandler for PlaygroundView {
             *adjusted = Some(covered);
             return Some(text);
         }
+        if let Some(ed) = self.caption_editor.as_ref() {
+            let (text, covered) = ed.input.text_for_range(range);
+            *adjusted = Some(covered);
+            return Some(text);
+        }
         if let Some(ed) = self.edgeless.authoring.label_editor() {
             let (text, covered) = ed.text_for_range(range);
             *adjusted = Some(covered);
@@ -103,6 +114,10 @@ impl EntityInputHandler for PlaygroundView {
         }
         if let Some(cell) = self.table_cell.as_ref() {
             let (range, reversed) = cell.input.shown_selection();
+            return Some(UTF16Selection { range, reversed });
+        }
+        if let Some(ed) = self.caption_editor.as_ref() {
+            let (range, reversed) = ed.input.shown_selection();
             return Some(UTF16Selection { range, reversed });
         }
         if let Some(ed) = self.edgeless.authoring.label_editor() {
@@ -145,6 +160,9 @@ impl EntityInputHandler for PlaygroundView {
         if let Some(cell) = self.table_cell.as_ref() {
             return Some(cell.input.display_text().encode_utf16().count());
         }
+        if let Some(ed) = self.caption_editor.as_ref() {
+            return Some(ed.input.display_text().encode_utf16().count());
+        }
         if let Some(ed) = self.edgeless.authoring.label_editor() {
             return Some(ed.display_text().encode_utf16().count());
         }
@@ -167,6 +185,12 @@ impl EntityInputHandler for PlaygroundView {
         }
         if self
             .table_cell_input(w, cx, |cell| cell.input.select(r.clone()))
+            .is_some()
+        {
+            return;
+        }
+        if self
+            .caption_editor_input(w, cx, |ed| ed.input.select(r.clone()))
             .is_some()
         {
             return;
@@ -206,6 +230,9 @@ impl EntityInputHandler for PlaygroundView {
         if let Some(cell) = self.table_cell.as_ref() {
             return cell.input.marked_range();
         }
+        if let Some(ed) = self.caption_editor.as_ref() {
+            return ed.input.marked_range();
+        }
         if let Some(ed) = self.edgeless.authoring.label_editor() {
             return ed.marked_range();
         }
@@ -228,6 +255,12 @@ impl EntityInputHandler for PlaygroundView {
         }
         if self
             .table_cell_edit(w, cx, |cell| cell.input.unmark())
+            .is_some()
+        {
+            return;
+        }
+        if self
+            .caption_editor_edit(w, cx, |ed| ed.input.unmark())
             .is_some()
         {
             return;
@@ -270,6 +303,12 @@ impl EntityInputHandler for PlaygroundView {
         }
         if self
             .table_cell_edit(w, cx, |cell| cell.input.replace(r.clone(), text))
+            .is_some()
+        {
+            return;
+        }
+        if self
+            .caption_editor_edit(w, cx, |ed| ed.input.replace(r.clone(), text))
             .is_some()
         {
             return;
@@ -330,6 +369,12 @@ impl EntityInputHandler for PlaygroundView {
             .table_cell_input(w, cx, |cell| {
                 cell.input.mark(r.clone(), text, selected.clone())
             })
+            .is_some()
+        {
+            return;
+        }
+        if self
+            .caption_editor_input(w, cx, |ed| ed.input.mark(r.clone(), text, selected.clone()))
             .is_some()
         {
             return;
@@ -436,6 +481,16 @@ impl EntityInputHandler for PlaygroundView {
             }
             return vec![];
         }
+        if self.caption_editor.is_some() {
+            if let Some(layout) = self.ensure_layout(
+                self.current_page_geometry(f32::from(w.viewport_size().width))
+                    .column_width,
+                w,
+            ) {
+                return self.caption_selection_bounds(r, &layout, w);
+            }
+            return vec![];
+        }
         if let Some(bounds) = self.database_authoring_input_bounds(r.clone(), w) {
             return vec![bounds];
         }
@@ -524,6 +579,9 @@ impl EntityInputHandler for PlaygroundView {
         if self.table_cell.is_some() {
             return self.table_cell_character_index_for_point(p, w);
         }
+        if self.caption_editor.is_some() {
+            return self.caption_character_index_for_point(p, w);
+        }
         if self.database_input.is_some() {
             return self.database_inline_character_index_for_point(p, w);
         }
@@ -545,7 +603,10 @@ impl EntityInputHandler for PlaygroundView {
             suggestions: true,
             input_action: ui::TextInputAction::Enter,
         };
-        if self.table_cell.is_some() || self.edgeless.authoring.label_editor().is_some() {
+        if self.table_cell.is_some()
+            || self.caption_editor.is_some()
+            || self.edgeless.authoring.label_editor().is_some()
+        {
             return prose;
         }
         if self.editor.selection.is_some() {
@@ -562,6 +623,7 @@ impl PlaygroundView {
     pub fn wants_code_input_mode(&self) -> bool {
         if self.overlays.active_text_field().is_some()
             || self.table_cell.is_some()
+            || self.caption_editor.is_some()
             || self.edgeless.authoring.label_editor().is_some()
         {
             return false;

@@ -77,6 +77,17 @@ const CORE_ICONS = [
   ['MOVE_LEFT', 'MoveLeftIcon'],
   ['MOVE_RIGHT', 'MoveRightIcon'],
   ['INVISIBLE', 'InvisibleIcon'],
+  // Code toolbar, captions & filterable menus
+  ['CAPTION', 'CaptionIcon'],
+  ['WRAP', 'WrapIcon'],
+  ['CANCEL_WRAP', 'CancelWrapIcon'],
+  ['COLLAPSE', 'CollapseIcon'],
+  ['EXPAND', 'ExpandIcon'],
+  ['ARROW_DOWN_SMALL', 'ArrowDownSmallIcon'],
+  ['MORE_VERTICAL', 'MoreVerticalIcon'],
+  ['DONE', 'DoneIcon'],
+  ['SEARCH', 'SearchIcon'],
+  ['COMMENT', 'CommentIcon'],
 ];
 
 /**

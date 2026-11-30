@@ -107,6 +107,7 @@ impl Overlays {
         elements.extend(self.render_bookmark_toolbar(scene, palette, cx));
         elements.extend(self.render_callout_toolbar(scene, palette, cx));
         elements.extend(self.render_code_lang_picker(scene, palette, now_ms, window, cx));
+        elements.extend(self.render_code_more_menu(scene, palette, now_ms, window, cx));
         elements.extend(self.render_slash(scene, palette, now_ms, cx));
         elements.extend(self.render_linked_doc(scene, palette, now_ms, cx));
         elements.extend(self.render_link_popup(scene, palette, now_ms, cx));

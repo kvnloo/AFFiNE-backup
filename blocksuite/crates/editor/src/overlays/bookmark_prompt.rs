@@ -15,7 +15,7 @@ const BOOKMARK_CANCEL_WIDTH: f32 = 56.0;
 const BOOKMARK_PAD: f32 = 6.0;
 const BOOKMARK_GAP: f32 = 4.0;
 
-/// Mode of the single-line block prompt (`Bookmark` URL creation/edit, `Embed` URL, `Caption`, or `@reference` alias).
+/// Mode of the single-line block prompt (`Bookmark` URL creation/edit, `Embed` URL, or `@reference` alias).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BookmarkPromptKind {
     /// Insert an `affine:bookmark` card after `block_id` (optionally replacing an empty
@@ -28,8 +28,6 @@ pub enum BookmarkPromptKind {
     },
     /// Update `prop:url` on an existing `affine:bookmark` block.
     BookmarkEdit { initial_url: String },
-    /// Edit `prop:caption` on `block_id` (`initial` skips no-op writes).
-    Caption { initial: String },
     /// Edit custom display alias (`reference.title`) on an inline `@reference` chip.
     ReferenceAlias {
         utf16_offset: usize,
@@ -38,7 +36,7 @@ pub enum BookmarkPromptKind {
     },
 }
 
-/// Floating single-line prompt shared by `Bookmark` URL insertion and `Caption` editing.
+/// Floating single-line prompt for `Bookmark`/`Embed` URL insertion and `@reference` alias editing.
 /// Cancelling (`Escape`, `Cancel`, outside press, or empty/invalid URL) writes zero blocks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BookmarkPrompt {
@@ -96,17 +94,6 @@ impl Overlays {
                 remove_empty_block,
             },
             String::new(),
-            now_ms,
-        );
-    }
-
-    /// Open and focus the block caption editor anchored to `block_id` with `initial` text.
-    pub fn open_caption_prompt(&mut self, block_id: String, initial: String, now_ms: f64) {
-        let seed = initial.clone();
-        self.open_single_line_prompt(
-            block_id,
-            BookmarkPromptKind::Caption { initial },
-            seed,
             now_ms,
         );
     }
@@ -244,15 +231,6 @@ impl Overlays {
                     });
                 }
             }
-            BookmarkPromptKind::Caption { initial } => {
-                let trimmed = raw.trim().to_string();
-                if trimmed != *initial {
-                    effects.edits.push(DocEdit::SetCaption {
-                        block_id,
-                        caption: trimmed,
-                    });
-                }
-            }
             BookmarkPromptKind::ReferenceAlias {
                 utf16_offset,
                 page_id,
@@ -348,13 +326,6 @@ impl Overlays {
                 "overlay.bookmark_prompt.input",
                 "overlay.bookmark_prompt.apply",
                 "overlay.bookmark_prompt.cancel",
-            ),
-            BookmarkPromptKind::Caption { .. } => (
-                "Write a caption",
-                "overlay.caption_prompt",
-                "overlay.caption_prompt.input",
-                "overlay.caption_prompt.apply",
-                "overlay.caption_prompt.cancel",
             ),
             BookmarkPromptKind::ReferenceAlias { .. } => (
                 "Custom alias (empty resets)",

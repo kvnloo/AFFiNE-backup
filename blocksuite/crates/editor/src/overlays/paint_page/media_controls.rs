@@ -67,37 +67,6 @@ impl Overlays {
             elements.push(card.into_any_element());
         }
 
-        if !scene.page_readonly && block.body.height > img_local.bottom() + 1.0 {
-            let cap_y = (rect.y + img_local.bottom()).round();
-            let cap_h = (rect.bottom() - cap_y).max(CONTROL_HIT_SIZE).round();
-            let cap_rect = FlowRect::new(
-                rect.x.round(),
-                cap_y,
-                rect.w.round().max(CONTROL_HIT_SIZE),
-                cap_h,
-            );
-            if viewport.intersects(&cap_rect) {
-                let cap_ev = OverlayEvent::OpenCaptionPrompt {
-                    block_id: block.block_id.clone(),
-                };
-                let mut cap = place(viewport.to_local(&cap_rect))
-                    .id(SharedString::from(format!(
-                        "image-caption-{}",
-                        block.block_id
-                    )))
-                    .cursor(ui::CursorStyle::IBeam)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(emit(cx, move |_: &ClickEvent| cap_ev.clone()));
-                if viewport.fully_visible(&cap_rect) {
-                    cap = cap.snapshot(
-                        SharedString::from(format!("{}.caption", block.snapshot_id)),
-                        Some(PAGE_SURFACE_ID),
-                    );
-                }
-                elements.push(cap.into_any_element());
-            }
-        }
-
         if resizable {
             let img_align = scene
                 .snapshot

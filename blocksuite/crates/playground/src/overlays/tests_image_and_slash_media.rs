@@ -253,8 +253,12 @@ fn image_selection_toolbar_resize_align_caption_and_card_view_undo_cleanly() {
         });
     }
 
-    // 4. Caption prompt: no-op Apply writes 0 commits; edited caption updates `prop:caption` in 1 step.
-    let rev_before = app.update(|cx| win.update(cx, |v, _, _| v.doc_rev).unwrap());
+    // 4. In-place caption editor: focusing without typing writes 0 CRDT commits; typing updates
+    //    `prop:caption` live in place without opening any detached modal.
+    let page_rev_before = app.update(|cx| {
+        win.update(cx, |v, _, _| v.page().unwrap().revision())
+            .unwrap()
+    });
     app.update(|cx| {
         win.update(cx, |v, w, cx| {
             v.dispatch_overlay(
@@ -265,31 +269,38 @@ fn image_selection_toolbar_resize_align_caption_and_card_view_undo_cleanly() {
                 w,
                 cx,
             );
-            v.dispatch_overlay(OverlayEvent::BookmarkApply, w, cx);
         })
         .unwrap();
     });
-    let rev_noop = app.update(|cx| win.update(cx, |v, _, _| v.doc_rev).unwrap());
+    assert!(
+        app.update(|cx| win
+            .update(cx, |v, _, _| v.active_caption_editor().is_some())
+            .unwrap()),
+        "Caption button must focus the in-place caption editor"
+    );
+    assert!(
+        app.update(|cx| win
+            .update(cx, |v, _, _| v.overlays().bookmark_prompt().is_none())
+            .unwrap()),
+        "Caption editing must never open a detached prompt popover"
+    );
+    let page_rev_noop = app.update(|cx| {
+        win.update(cx, |v, _, _| v.page().unwrap().revision())
+            .unwrap()
+    });
     assert_eq!(
-        rev_before, rev_noop,
-        "unchanged caption must not write CRDT"
+        page_rev_before, page_rev_noop,
+        "focusing caption without editing must not write CRDT"
     );
 
     app.update(|cx| {
         win.update(cx, |v, w, cx| {
-            v.dispatch_overlay(
-                OverlayEvent::OpenCaptionPrompt {
-                    block_id: "showcase-image".into(),
-                },
-                w,
-                cx,
-            );
-            let _ = v.link_input(w, cx, |bar| {
-                let len = bar.text().encode_utf16().count();
-                bar.input.select(0..len);
-                bar.replace(None, "Architecture overview");
+            let _ = v.caption_editor_edit(w, cx, |ed| {
+                let len = ed.input.text.encode_utf16().count();
+                ed.input.select(0..len);
+                ed.input.replace(None, "Architecture overview")
             });
-            v.dispatch_overlay(OverlayEvent::BookmarkApply, w, cx);
+            v.finish_inline_targets(super::InlineTargetEnd::CommitPreedit, Some(w), Some(cx));
         })
         .unwrap();
     });

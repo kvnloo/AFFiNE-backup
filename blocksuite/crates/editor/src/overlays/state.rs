@@ -34,6 +34,7 @@ impl Overlays {
         self.close_equation_editor_at(now_ms);
         self.close_bookmark_prompt_at(now_ms);
         self.close_code_lang_picker(now_ms);
+        self.close_code_more_menu(now_ms);
         self.callout_icon_picker_block = None;
         self.drag = None;
         self.drop_indicator_motion = None;
@@ -175,6 +176,7 @@ impl Overlays {
                         self.callout_toolbar_rect,
                         self.callout_icon_picker_rect,
                         self.code_lang_picker().and_then(|p| p.rect),
+                        self.code_more_menu().and_then(|m| m.rect),
                         self.equation_editor().and_then(|editor| editor.rect),
                         self.bookmark_prompt().and_then(|prompt| prompt.rect),
                         self.context_menu().and_then(|menu| menu.rect),
@@ -512,9 +514,17 @@ impl Overlays {
                 self.open_bookmark_prompt(block_id.clone(), now_ms);
                 effects.redraw = true;
             }
-            OverlayEvent::OpenCaptionPrompt { block_id } => {
-                self.open_caption_for_block(block_id, scene, now_ms);
+            OverlayEvent::EditCaption { .. }
+            | OverlayEvent::CaptionMouseDown { .. }
+            | OverlayEvent::CodeMoreAction { .. } => {}
+            OverlayEvent::ToggleCodeMoreMenu { block_id, anchor } => {
+                self.toggle_code_more_menu(block_id, anchor, now_ms);
                 effects.redraw = true;
+            }
+            OverlayEvent::CloseCodeMoreMenu => {
+                if self.close_code_more_menu(now_ms) {
+                    effects.redraw = true;
+                }
             }
             OverlayEvent::BookmarkApply => self.apply_bookmark(now_ms, &mut effects),
             OverlayEvent::CloseBookmarkPrompt => {
@@ -645,6 +655,11 @@ impl Overlays {
             return effects;
         }
         if key == "escape" && self.close_callout_icon_picker() {
+            effects.handled = true;
+            effects.redraw = true;
+            return effects;
+        }
+        if key == "escape" && self.close_code_more_menu(now_ms) {
             effects.handled = true;
             effects.redraw = true;
             return effects;

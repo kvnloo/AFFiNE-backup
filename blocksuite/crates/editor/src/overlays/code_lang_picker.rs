@@ -531,9 +531,9 @@ impl Overlays {
                 let current = scene
                     .and_then(|s| s.snapshot.block(block_id))
                     .and_then(|n| n.props.get("prop:lineNumber").and_then(|v| v.as_bool()))
-                    .unwrap_or(
-                        scene.is_none_or(|s| s.form_factor != crate::block_flow::FormFactor::Phone),
-                    );
+                    .unwrap_or(scene.is_none_or(|s| {
+                        crate::block_flow::code_line_number_default(s.form_factor)
+                    }));
                 effects.edits.push(super::DocEdit::SetProp {
                     block_id: block_id.clone(),
                     key: "prop:lineNumber",

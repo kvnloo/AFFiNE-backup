@@ -551,7 +551,7 @@ fn touch_pinch_handoff_fling_form_factor_code_and_edgeless_k2() {
         })
         .unwrap()
     });
-    assert_eq!(desktop_code_x, tablet_code_x);
+    assert_eq!(tablet_code_x, phone_code_x);
     assert!(phone_code_x < desktop_code_x);
 
     hw.dispatch_input(PlatformInput::Touch(touch_ev(

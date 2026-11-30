@@ -196,6 +196,7 @@ impl FlowPass<'_> {
             code_scroll,
             pdf_controls: None,
             table_cells,
+            caption_slot: None,
         }
     }
 
@@ -295,6 +296,7 @@ impl FlowPass<'_> {
             code_scroll: output.code_scroll,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         }
     }
 }

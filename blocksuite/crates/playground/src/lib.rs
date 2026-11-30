@@ -244,6 +244,7 @@ pub struct PlaygroundView {
     pub(crate) ime_insets: chrome::ImeInsetsState,
     /// Focused in-place `affine:table` cell editor, if active.
     pub(crate) table_cell: Option<overlays::InlineTableCell>,
+    pub(crate) caption_editor: Option<overlays::InlineCaptionEditor>,
     /// Most recent document id opened via clicking an `embed-linked-doc` / `embed-synced-doc` card.
     pub(crate) last_opened_embed_doc: Option<String>,
     /// Stack of previously visited page ids for in-workspace back navigation.
@@ -411,6 +412,7 @@ impl PlaygroundView {
             keyboard_toolbar_dismissed: false,
             ime_insets: chrome::ImeInsetsState::default(),
             table_cell: None,
+            caption_editor: None,
             doc_panel_tab: None,
             doc_panel_scroll_y: 0.0,
             last_opened_embed_doc: None,
@@ -3194,7 +3196,6 @@ pub(crate) mod tests {
 
             let layout = session.view(|v, _| v.edgeless.cached_note_layout("p-note").unwrap());
             for (id, name, dx, dy, width, height) in [
-                ("p-code", "language", 20., 8., 30., 16.),
                 ("p-code", "body", 52., 32., 320., 20.),
                 ("p-bookmark", "description", 13., 39., 390., 20.),
             ] {

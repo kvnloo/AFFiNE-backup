@@ -25,6 +25,9 @@ pub(super) enum OverlayState {
     ListCollapseHover,
     CodeHover,
     CodeHoverCopied,
+    CodeMoreMenu,
+    CodeCaptionEdit,
+    CodePreviewHover,
     EdgelessSelected,
     EdgelessMarquee,
     EdgelessInlineEdit,
@@ -74,6 +77,9 @@ impl OverlayState {
             Self::ListCollapseHover => "list_collapse_hover",
             Self::CodeHover => "code_hover",
             Self::CodeHoverCopied => "code_hover_copied",
+            Self::CodeMoreMenu => "code_more_menu",
+            Self::CodeCaptionEdit => "code_caption_edit",
+            Self::CodePreviewHover => "code_preview_hover",
             Self::EdgelessSelected => "edgeless_selected",
             Self::EdgelessMarquee => "edgeless_marquee",
             Self::EdgelessInlineEdit => "edgeless_inline_edit",
@@ -86,6 +92,11 @@ impl OverlayState {
         Self::ALL
             .into_iter()
             .chain(Self::ALL_EDGELESS)
+            .chain([
+                Self::CodeMoreMenu,
+                Self::CodeCaptionEdit,
+                Self::CodePreviewHover,
+            ])
             .find(|state| state.name() == value)
     }
 
@@ -124,6 +135,12 @@ impl OverlayState {
             Self::DragDropIndicator => &["overlay.drag_handle", "overlay.drop_indicator"],
             Self::ListCollapseHover => &["page.block.showcase-bullet.collapse"],
             Self::CodeHover | Self::CodeHoverCopied => &["page.block.showcase-code.copy"],
+            Self::CodeMoreMenu => &["page.block.showcase-code.more", "overlay.code_more_menu"],
+            Self::CodeCaptionEdit => &["page.caption_focus"],
+            Self::CodePreviewHover => &[
+                "page.block.showcase-code.preview",
+                "page.block.showcase-code.preview_code",
+            ],
             Self::EdgelessSelected => &[
                 "edgeless.viewport",
                 "chrome.edgeless_toolbar",
@@ -271,6 +288,29 @@ pub(super) fn apply_overlay_state(session: &HeadlessSession, state: OverlayState
                 let (x, y) = element_center(&snapshot, &format!("page.block.{CODE}.copy"))?;
                 session.headless_win.simulate_click(point(px(x), px(y)));
             }
+        }
+        OverlayState::CodeMoreMenu => {
+            let snapshot = session.scroll_block_to(CODE, 120.0)?;
+            let (x, y) = element_center(&snapshot, &format!("page.block.{CODE}"))?;
+            session.pointer_move(x, y, false);
+            let snapshot = session.frame()?;
+            let (mx, my) = element_center(&snapshot, &format!("page.block.{CODE}.more"))?;
+            session.headless_win.simulate_click(point(px(mx), px(my)));
+        }
+        OverlayState::CodeCaptionEdit => {
+            let _ = session.scroll_block_to(CODE, 120.0)?;
+            session.overlay(OverlayEvent::EditCaption {
+                block_id: CODE.into(),
+            })?;
+        }
+        OverlayState::CodePreviewHover => {
+            session.overlay(OverlayEvent::SetCodeLanguage {
+                block_id: CODE.into(),
+                language: "mermaid".into(),
+            })?;
+            let snapshot = session.scroll_block_to(CODE, 120.0)?;
+            let (x, y) = element_center(&snapshot, &format!("page.block.{CODE}"))?;
+            session.pointer_move(x, y, false);
         }
         OverlayState::EdgelessSelected => {
             session.frame()?;

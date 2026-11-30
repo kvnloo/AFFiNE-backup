@@ -641,7 +641,7 @@ impl FlowPass<'_> {
             clip: None,
         });
 
-        BlockBody {
+        let mut body = BlockBody {
             kind: FlowKind::SurfaceRef,
             width,
             height: card_h,
@@ -654,6 +654,9 @@ impl FlowPass<'_> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
-        }
+            caption_slot: None,
+        };
+        self.push_caption(surface_ref_block_id, &mut body, caption);
+        body
     }
 }

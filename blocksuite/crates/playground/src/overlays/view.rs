@@ -230,6 +230,30 @@ impl PlaygroundView {
                 );
                 return;
             }
+            OverlayEvent::EditCaption { block_id } => {
+                self.focus_caption(block_id.clone(), None, 1, false, window, cx);
+                return;
+            }
+            OverlayEvent::CaptionMouseDown {
+                block_id,
+                screen_pos,
+                click_count,
+                shift,
+            } => {
+                self.focus_caption(
+                    block_id.clone(),
+                    Some(*screen_pos),
+                    *click_count,
+                    *shift,
+                    window,
+                    cx,
+                );
+                return;
+            }
+            OverlayEvent::CodeMoreAction { block_id, action } => {
+                self.handle_code_more_action(block_id.clone(), *action, window, cx);
+                return;
+            }
             _ if self.handle_embed_and_code_event(&event, window, cx) => return,
             _ if self.handle_bookmark_and_callout_event(&event, window, cx) => return,
             _ if self.handle_context_menu_event(&event, window, cx) => return,

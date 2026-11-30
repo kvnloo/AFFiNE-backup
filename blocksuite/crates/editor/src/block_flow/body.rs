@@ -250,6 +250,8 @@ pub struct BlockBody {
     pub pdf_controls: Option<AttachmentPdfControls>,
     /// Cell hit boxes of an `affine:table` block.
     pub table_cells: Vec<TableCellHit>,
+    /// Laid-out caption slot of a captioned block, when non-empty or actively edited.
+    pub caption_slot: Option<CaptionSlot>,
     pub(super) prims: Vec<Prim>,
 }
 
@@ -815,6 +817,7 @@ mod tests {
                 code_scroll: None,
                 pdf_controls: None,
                 table_cells: Vec::new(),
+                caption_slot: None,
                 prims: Vec::new(),
             }
         }

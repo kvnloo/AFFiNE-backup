@@ -2,6 +2,7 @@
 
 mod view;
 mod view_callout_bar;
+mod view_caption;
 mod view_context_menu;
 mod view_edits;
 mod view_embed_controls;
@@ -21,6 +22,8 @@ mod tests_e1;
 mod tests_e2_treednd_edgeless;
 #[cfg(test)]
 mod tests_image_and_slash_media;
+#[cfg(test)]
+mod tests_inline_caption_and_code_toolbar;
 #[cfg(test)]
 mod tests_media_picker_and_touch;
 #[cfg(test)]
@@ -1806,11 +1809,13 @@ mod tests {
         let hovered = session.frame();
         assert_no_violations(&hovered, "code hovered");
         let copy = element(&hovered, "page.block.showcase-code.copy");
+        let more = element(&hovered, "page.block.showcase-code.more");
         assert_eq!(copy.text.as_deref(), Some("Copy"));
         assert!(copy.interactive);
         assert_eq!((copy.bounds.width, copy.bounds.height), (28.0, 28.0));
-        assert_eq!(copy.bounds.right(), code.right() - 4.0);
+        assert_eq!(more.bounds.right(), code.right() - 20.0);
         assert_eq!(copy.bounds.y, code.y + 4.0);
+        let copy_right = copy.bounds.right();
         session.click(&hovered, "page.block.showcase-code.copy");
         let clipboard = session
             .app
@@ -1823,7 +1828,7 @@ mod tests {
         assert_no_violations(&copied, "code copied");
         let label = element(&copied, "page.block.showcase-code.copy");
         assert_eq!(label.text.as_deref(), Some("Copied"));
-        assert_eq!(label.bounds.right(), code.right() - 4.0);
+        assert_eq!(label.bounds.right(), copy_right);
         // The label holds on the scheduler clock, also with the pointer gone.
         session.pointer(900.0, 60.0, false);
         session.platform.advance_clock(Duration::from_millis(1_400));
@@ -1835,6 +1840,9 @@ mod tests {
             Some("Copied")
         );
         session.platform.advance_clock(Duration::from_millis(200));
+        session.platform.run_until_parked();
+        let _ = session.frame();
+        session.platform.advance_clock(Duration::from_millis(400));
         session.platform.run_until_parked();
         assert!(
             !session

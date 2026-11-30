@@ -260,22 +260,23 @@ mod tests {
         session.pointer(code_bounds.x + 16.0, code_bounds.y + 16.0, false);
         let hovered = session.frame();
         let copy_before = element(&hovered, &format!("page.block.{code_id}.copy")).bounds;
-        let wrap_before = element(&hovered, &format!("page.block.{code_id}.wrap")).bounds;
+        let collapse_before = element(&hovered, &format!("page.block.{code_id}.collapse")).bounds;
         assert_eq!(copy_before.width, 28.0);
         assert_eq!(copy_before.height, 28.0);
 
         session.click(&hovered, &format!("page.block.{code_id}.copy"));
         let copied_frame = session.frame();
         let copy_after = element(&copied_frame, &format!("page.block.{code_id}.copy"));
-        let wrap_after = element(&copied_frame, &format!("page.block.{code_id}.wrap")).bounds;
+        let collapse_after =
+            element(&copied_frame, &format!("page.block.{code_id}.collapse")).bounds;
         assert_eq!(
             copy_after.bounds.width, 28.0,
             "Copy button must stay fixed 28px when copied"
         );
         assert_eq!(copy_after.bounds.height, 28.0);
         assert_eq!(
-            wrap_after.x, wrap_before.x,
-            "Wrap button must not shift horizontally when Copy is clicked"
+            collapse_after.x, collapse_before.x,
+            "Adjacent code toolbar button must not shift horizontally when Copy is clicked"
         );
         assert_eq!(copy_after.text.as_deref(), Some("Copied"));
         assert!(

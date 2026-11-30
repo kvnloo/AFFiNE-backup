@@ -41,6 +41,8 @@ pub struct BlockFlow {
     pub text_color_override: Option<Hsla>,
     /// Transient `(block_id, width, height)` preview during an interactive Page `affine:image` resize drag.
     pub image_resize_preview: Option<(String, f32, f32)>,
+    /// Transient in-place caption editing state so only the active captioned block re-lays out.
+    pub caption_draft: Option<CaptionDraft>,
 }
 
 pub(super) struct FlowPass<'a> {
@@ -65,6 +67,7 @@ pub(super) struct FlowPass<'a> {
     pub(super) embeds_shielded: bool,
     pub(super) text_color_override: Option<Hsla>,
     pub(super) image_resize_preview: Option<(&'a str, f32, f32)>,
+    pub(super) caption_draft: Option<&'a CaptionDraft>,
     pub(super) blocks: Vec<FlowBlock>,
     pub(super) stats: FlowStats,
     pub(super) y: f32,
@@ -181,6 +184,7 @@ impl BlockFlow {
                 .image_resize_preview
                 .as_ref()
                 .map(|(id, w, h)| (id.as_str(), *w, *h)),
+            caption_draft: self.caption_draft.as_ref(),
             blocks: Vec::new(),
             stats: FlowStats::default(),
             y: 0.0,
@@ -297,6 +301,7 @@ impl BlockFlow {
                 .image_resize_preview
                 .as_ref()
                 .map(|(id, w, h)| (id.as_str(), *w, *h)),
+            caption_draft: self.caption_draft.as_ref(),
             blocks: Vec::new(),
             stats: FlowStats::default(),
             y: 0.0,
@@ -508,6 +513,7 @@ impl<'a> FlowPass<'a> {
                 },
                 _ => 0,
             };
+            let caption_draft_for_node = self.caption_draft.filter(|d| d.block_id == node.id);
             let fingerprint = (
                 &node.content,
                 node.children.is_empty(),
@@ -527,6 +533,7 @@ impl<'a> FlowPass<'a> {
                     local_collapsed,
                     image_preview_sig,
                     extra_prop_sig,
+                    caption_draft_for_node,
                 ),
             );
             let body = self.body(&node.id, &fingerprint, |pass| {
@@ -780,6 +787,7 @@ impl<'a> FlowPass<'a> {
             code_scroll: None,
             pdf_controls: None,
             table_cells: Vec::new(),
+            caption_slot: None,
         }
     }
 }
