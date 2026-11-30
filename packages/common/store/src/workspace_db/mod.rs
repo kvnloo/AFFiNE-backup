@@ -4,7 +4,7 @@ pub mod tables;
 
 pub use root_doc::{
     CreatePageOutcome, PageIdSource, PageMetaEntry, RemoteRootApply, WorkspaceRootDoc,
-    derive_page_id_for_op,
+    derive_page_id_for_op, rotate_doc_session_client_if_required,
 };
 pub use tables::{
     DELETED_FLAG_KEY, DocCustomPropertyInfoRow, DocIntegrationRefRow, DocPropertiesRow,
@@ -185,6 +185,15 @@ impl WorkspaceDb {
     /// Restore a trashed page in the root doc and record any emitted update.
     pub fn restore_page(&mut self, page_id: &str) -> StoreResult<Option<Vec<u8>>> {
         let update = self.root.restore_page(page_id)?;
+        if let Some(ref bytes) = update {
+            self.record_update(self.space_id.clone(), bytes.clone());
+        }
+        Ok(update)
+    }
+
+    /// Permanently delete a page from the root doc and record any emitted update.
+    pub fn delete_page(&mut self, page_id: &str) -> StoreResult<Option<Vec<u8>>> {
+        let update = self.root.delete_page(page_id)?;
         if let Some(ref bytes) = update {
             self.record_update(self.space_id.clone(), bytes.clone());
         }

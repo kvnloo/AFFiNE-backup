@@ -75,6 +75,18 @@ pub struct RemoteRootApply {
     pub newly_discovered_subdocs: Vec<String>,
 }
 
+/// Rotate `doc`'s client ID via OS CSPRNG if applying an update reused its active `client_id`.
+pub fn rotate_doc_session_client_if_required<Tag: Clone + Send + Sync + 'static>(
+    doc: &mut DocSession<Tag>,
+) -> StoreResult<()> {
+    if doc.client_required() {
+        let next_id = blocksuite_playground_doc::try_random_client_id()
+            .map_err(|err| StoreError::YOcto(err.to_string()))?;
+        doc.set_client(next_id);
+    }
+    Ok(())
+}
+
 /// Authoritative coordinator for the AFFiNE workspace root YDoc (`meta.pages` + `spaces[pageId]`).
 pub struct WorkspaceRootDoc {
     space_id: String,
@@ -119,6 +131,7 @@ impl WorkspaceRootDoc {
                 .root
                 .apply_update_v1(update)
                 .map_err(|err| StoreError::InvalidBinary(err.to_string()))?;
+            rotate_doc_session_client_if_required(&mut doc.root)?;
             doc.local_writeback = commits.iter().any(|c| {
                 c.origin_kind == y_octo::SessionOriginKind::FormattingCleanup
                     && !c.update.is_empty()
@@ -409,6 +422,46 @@ impl WorkspaceRootDoc {
         })
     }
 
+    /// Permanently remove `page_id` from `meta.pages` and `spaces`.
+    pub fn delete_page(&mut self, page_id: &str) -> StoreResult<Option<Vec<u8>>> {
+        let pages_target = TypeTarget::Path(TypePath::root("meta").key("pages"));
+        let spaces_target = TypeTarget::Path(TypePath::root("spaces"));
+        let mut indices = Vec::new();
+        if let Ok(items) = self.root.read_array(&pages_target) {
+            for (idx, item) in items.into_iter().enumerate() {
+                if let SessionReadValue::Map(map_id) = item {
+                    let target = TypeTarget::Identity(map_id);
+                    if matches!(
+                        self.root
+                            .get_map_value(&target, "id")
+                            .map_err(|err| StoreError::YOcto(err.to_string()))?,
+                        Some(SessionReadValue::Any(Any::String(ref id))) if id == page_id
+                    ) {
+                        indices.push(idx as u64);
+                    }
+                }
+            }
+        }
+        let has_space = matches!(
+            self.root.get_map_value(&spaces_target, page_id),
+            Ok(Some(_))
+        );
+        if indices.is_empty() && !has_space {
+            return Err(StoreError::DocNotFound(page_id.to_string()));
+        }
+        self.with_tx(|root| {
+            for idx in indices.into_iter().rev() {
+                root.array_remove(&pages_target, idx, 1)
+                    .map_err(|err| StoreError::YOcto(err.to_string()))?;
+            }
+            if has_space {
+                root.map_remove(&spaces_target, page_id)
+                    .map_err(|err| StoreError::YOcto(err.to_string()))?;
+            }
+            Ok(())
+        })
+    }
+
     /// Apply a remote update to the root document and report newly discovered subdoc GUIDs.
     pub fn apply_remote_update(&mut self, bytes: &[u8]) -> StoreResult<RemoteRootApply> {
         let before: BTreeSet<String> = self.subdoc_guids()?.into_values().collect();
@@ -416,6 +469,7 @@ impl WorkspaceRootDoc {
             .root
             .apply_update_v1(bytes)
             .map_err(|err| StoreError::InvalidBinary(err.to_string()))?;
+        rotate_doc_session_client_if_required(&mut self.root)?;
         if !bytes.is_empty() && bytes != [0, 0] {
             self.revision = self.revision.wrapping_add(1);
         }

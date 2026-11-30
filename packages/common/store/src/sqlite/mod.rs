@@ -15,7 +15,7 @@ pub use migrations::{FROZEN_SCHEMA_VERSION, MIGRATIONS, get_migrator};
 pub use paths::{
     resolve_allowlisted_workspace_paths, resolve_workspace_db_path, sanitize_peer_name,
 };
-pub use storage::SqliteDocStorage;
+pub use storage::{SqliteDocStorage, SqliteImmediateWriteLock};
 
 /// Convert Unix epoch milliseconds to a UTC `NaiveDateTime`.
 pub fn millis_to_naive_utc(ms: i64) -> NaiveDateTime {

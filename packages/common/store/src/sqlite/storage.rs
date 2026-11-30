@@ -11,10 +11,29 @@ use sqlx::{
 use super::migrations::{get_migrator, try_repair_migration_3_checksum};
 use crate::error::StoreResult;
 
+/// Independent SQLite connection holding an active `BEGIN IMMEDIATE` write lock on a file-backed
+/// workspace database (used for deterministic write-contention and cancellation verification).
+pub struct SqliteImmediateWriteLock {
+    conn: Option<sqlx::SqliteConnection>,
+}
+
+impl SqliteImmediateWriteLock {
+    /// Roll back and close the write-locked connection.
+    pub async fn release(mut self) -> StoreResult<()> {
+        if let Some(mut conn) = self.conn.take() {
+            use sqlx::Connection as _;
+            let _ = sqlx::query("ROLLBACK;").execute(&mut conn).await;
+            let _ = conn.close().await;
+        }
+        Ok(())
+    }
+}
+
 /// Macro-free SQLite workspace storage engine compatible with 0.27.4 / 0.27.5 in-place databases.
 pub struct SqliteDocStorage {
     pub(super) pool: Pool<Sqlite>,
     path: String,
+    pub(super) read_only: bool,
 }
 
 impl SqliteDocStorage {
@@ -35,13 +54,98 @@ impl SqliteDocStorage {
                 .idle_timeout(None)
                 .max_lifetime(None)
                 .connect_lazy_with(base_options);
-            Self { pool, path }
+            Self {
+                pool,
+                path,
+                read_only: false,
+            }
         } else {
             let pool = SqlitePoolOptions::new()
                 .max_connections(4)
                 .connect_lazy_with(base_options.journal_mode(SqliteJournalMode::Wal));
-            Self { pool, path }
+            Self {
+                pool,
+                path,
+                read_only: false,
+            }
         }
+    }
+
+    /// Open an existing SQLite database in read-only mode (`read_only(true)`, `immutable(false)`,
+    /// `create_if_missing(false)`): performs zero migrations and zero compaction writeback while
+    /// preserving standard SHM/WAL visibility so subsequent commits from concurrent writers remain
+    /// immediately observable. For standalone static `.affine` backup archives where zero `-wal` /
+    /// `-shm` sidecar creation is required, call [`Self::open_backup_immutable`] explicitly.
+    pub fn open_read_only(path: impl Into<String>) -> Self {
+        let raw_path = path.into();
+        let path = if raw_path == ":memory:" {
+            raw_path
+        } else {
+            std::fs::canonicalize(&raw_path)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or(raw_path)
+        };
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .read_only(true)
+            .immutable(false)
+            .create_if_missing(false)
+            .busy_timeout(std::time::Duration::from_millis(5_000));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_lazy_with(options);
+        Self {
+            pool,
+            path,
+            read_only: true,
+        }
+    }
+
+    /// Open a standalone static `.affine` / `.db` backup archive with `immutable(true)` and zero
+    /// `-wal` / `-shm` sidecar creation. Rejects active databases that currently have a `-wal` or
+    /// `-shm` sidecar on disk so live writers are never bypassed.
+    pub fn open_backup_immutable(path: impl Into<String>) -> StoreResult<Self> {
+        let raw_path = path.into();
+        if raw_path == ":memory:" {
+            return Err(crate::error::StoreError::InvalidPath(
+                "cannot open :memory: as immutable backup".into(),
+            ));
+        }
+        let path = std::fs::canonicalize(&raw_path)
+            .map(|p| p.to_string_lossy().into_owned())
+            .map_err(|e| crate::error::StoreError::InvalidPath(format!("{raw_path}: {e}")))?;
+        let wal_absent = matches!(
+            std::fs::metadata(format!("{path}-wal")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+        let shm_absent = matches!(
+            std::fs::metadata(format!("{path}-shm")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+        if !wal_absent || !shm_absent {
+            return Err(crate::error::StoreError::InvalidPath(format!(
+                "refusing immutable open while WAL/SHM sidecar exists for {path}"
+            )));
+        }
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .read_only(true)
+            .immutable(true)
+            .create_if_missing(false)
+            .busy_timeout(std::time::Duration::from_millis(5_000));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_lazy_with(options);
+        Ok(Self {
+            pool,
+            path,
+            read_only: true,
+        })
+    }
+
+    /// Return whether this storage handle was opened in strict read-only mode.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Return the underlying database path string.
@@ -131,6 +235,24 @@ impl SqliteDocStorage {
         ];
         Ok(required.iter().all(|table| names.contains(*table)))
     }
+
+    /// Open an independent SQLite connection to [`Self::path`] and acquire a `BEGIN IMMEDIATE`
+    /// write lock so concurrent writers block until [`SqliteImmediateWriteLock::release`] runs.
+    pub async fn acquire_immediate_write_lock(&self) -> StoreResult<SqliteImmediateWriteLock> {
+        use sqlx::Connection as _;
+        if self.path == ":memory:" {
+            return Err(crate::error::StoreError::InvalidPath(
+                "cannot acquire external file write lock on :memory: database".into(),
+            ));
+        }
+        let opts = SqliteConnectOptions::new()
+            .filename(&self.path)
+            .journal_mode(SqliteJournalMode::Wal)
+            .busy_timeout(std::time::Duration::from_millis(5_000));
+        let mut conn = sqlx::SqliteConnection::connect_with(&opts).await?;
+        sqlx::query("BEGIN IMMEDIATE;").execute(&mut conn).await?;
+        Ok(SqliteImmediateWriteLock { conn: Some(conn) })
+    }
 }
 
 #[cfg(test)]
@@ -200,6 +322,17 @@ mod tests {
             .await
             .unwrap();
         storage.close().await;
+
+        let ro_legacy = SqliteDocStorage::open_read_only(&path_str);
+        assert!(
+            ro_legacy
+                .list_pending_remote_delete_tombstones()
+                .await
+                .unwrap()
+                .is_empty(),
+            "read-only open of pre-v5 0.27.4 database must return empty tombstones without error"
+        );
+        ro_legacy.close().await;
 
         let upgraded = SqliteDocStorage::new(&path_str);
         upgraded.connect().await.unwrap();

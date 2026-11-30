@@ -27,8 +27,20 @@ class ShareDiskInbox(
     const val INVALID_DIR_NAME: String = "invalid"
     const val MAX_INGEST_ATTEMPTS: Int = 3
     const val MAX_BATCH_ITEMS: Int = 256
+    const val MAX_PENDING_BATCHES: Int = 64
+    const val MAX_TOTAL_INBOX_BYTES: Long = 128L * 1024L * 1024L
+    const val MAX_INVALID_QUARANTINE_BYTES: Long = 16L * 1024L * 1024L
+    const val ORPHAN_SWEEP_AGE_MS: Long = 60_000L
+    private const val MAX_MANIFEST_STRING_BYTES: Int = 16 * 1024 * 1024
     private const val MANIFEST_MAGIC: Int = 0x41465348 // "AFSH"
-    private const val MANIFEST_VERSION: Int = 1
+    private const val MANIFEST_VERSION_LEGACY: Int = 1
+    private const val MANIFEST_VERSION: Int = 2
+    private val inboxLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    private fun lockFor(dir: File): Any {
+      val key = runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
+      return inboxLocks.computeIfAbsent(key) { Any() }
+    }
   }
 
   data class PersistedShareItem(
@@ -46,9 +58,20 @@ class ShareDiskInbox(
     val items: List<PersistedShareItem>,
   )
 
+  enum class ShareRejectReason {
+    NONE,
+    UNSUPPORTED_PAYLOAD,
+    STREAM_UNREADABLE,
+    OVERSIZE_ITEM,
+    BATCH_LIMIT_EXCEEDED,
+    QUOTA_EXCEEDED,
+    STORAGE_UNAVAILABLE,
+  }
+
   data class WriteBatchResult(
     val batch: PersistedShareBatch?,
     val skippedCount: Int,
+    val rejectReason: ShareRejectReason = ShareRejectReason.NONE,
   )
 
   val invalidDir: File
@@ -89,6 +112,46 @@ class ShareDiskInbox(
     }
   }
 
+  private fun writeLengthPrefixedUtf8(out: DataOutputStream, value: String) {
+    val utf8 = value.toByteArray(Charsets.UTF_8)
+    if (utf8.size > MAX_MANIFEST_STRING_BYTES) {
+      throw IllegalArgumentException("manifest string exceeds $MAX_MANIFEST_STRING_BYTES bytes")
+    }
+    out.writeInt(utf8.size)
+    out.write(utf8)
+  }
+
+  private fun readLengthPrefixedUtf8(input: DataInputStream): String {
+    val len = input.readInt()
+    if (len < 0 || len > MAX_MANIFEST_STRING_BYTES) {
+      throw IllegalArgumentException("invalid manifest string length: $len")
+    }
+    val buf = ByteArray(len)
+    input.readFully(buf)
+    return String(buf, Charsets.UTF_8)
+  }
+
+  private fun pruneInvalidDirIfNeeded() {
+    val dir = invalidDir
+    if (!dir.isDirectory) return
+    val files = dir.listFiles { f -> f.isFile }?.sortedWith(
+      compareBy<File> { it.lastModified() }.thenBy { it.name },
+    )?.toMutableList() ?: return
+    var total = files.sumOf { it.length() }
+    while (total > MAX_INVALID_QUARANTINE_BYTES && files.isNotEmpty()) {
+      val oldest = files.removeAt(0)
+      val len = oldest.length()
+      if (runCatching { oldest.delete() }.getOrDefault(false)) {
+        total = (total - len).coerceAtLeast(0L)
+      }
+    }
+  }
+
+  private fun totalInboxBytesRecursive(): Long {
+    if (!inboxDir.isDirectory) return 0L
+    return inboxDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+  }
+
   private fun quarantineCorruptManifest(manifestFile: File, batchPrefix: String) {
     val targetDir = invalidDir
     val attPrefix = "$batchPrefix-att-"
@@ -100,9 +163,51 @@ class ShareDiskInbox(
       }
     }
     moveFileIntoDir(manifestFile, targetDir)
+    pruneInvalidDirIfNeeded()
   }
 
-  /** Fast non-blocking check for whether any `.manifest` file is waiting in `<filesDir>/share-inbox/`. */
+  /**
+   * Sweeps top-level unmanifested crash leftovers (`*-att-*.bin`, `*.tmp`, `*.attempts` without a
+   * matching `<batchId>.manifest`). Under normal writes, leaves files younger than
+   * [ORPHAN_SWEEP_AGE_MS] untouched; when `aggressive == true` (quota pressure), reclaims all
+   * unmanifested leftovers immediately. Concurrent in-process writes are serialized by
+   * `lockFor(inboxDir)`, which the caller must hold.
+   */
+  private fun sweepUnmanifestedOrphansLocked(nowMs: Long, aggressive: Boolean = false) {
+    if (!inboxDir.isDirectory) return
+    val topFiles = inboxDir.listFiles { f -> f.isFile } ?: return
+    val manifestPrefixes = HashSet<String>()
+    for (file in topFiles) {
+      if (file.name.endsWith(".manifest")) {
+        manifestPrefixes.add(file.name.removeSuffix(".manifest"))
+      }
+    }
+    for (file in topFiles) {
+      val name = file.name
+      if (name.endsWith(".manifest")) continue
+      val ageMs = nowMs - file.lastModified()
+      if (!aggressive && ageMs < ORPHAN_SWEEP_AGE_MS) continue
+      val orphanPrefix: String? = when {
+        name.endsWith(".manifest.tmp") -> name.removeSuffix(".manifest.tmp")
+        name.contains("-att-") && name.endsWith(".bin.tmp") -> name.substringBefore("-att-")
+        name.endsWith(".tmp") -> name.removeSuffix(".tmp")
+        name.endsWith(".attempts") -> {
+          val prefix = name.removeSuffix(".attempts")
+          if (!manifestPrefixes.contains(prefix)) prefix else null
+        }
+        name.contains("-att-") && name.endsWith(".bin") -> {
+          val prefix = name.substringBefore("-att-")
+          if (!manifestPrefixes.contains(prefix)) prefix else null
+        }
+        else -> null
+      }
+      if (orphanPrefix != null) {
+        runCatching { file.delete() }
+      }
+    }
+  }
+
+  /** Fast lock-free check for whether any `.manifest` file is waiting in `<filesDir>/share-inbox/`. */
   fun hasPendingManifests(): Boolean {
     if (!inboxDir.isDirectory) return false
     val names = inboxDir.list() ?: return false
@@ -111,7 +216,11 @@ class ShareDiskInbox(
 
   /**
    * Validates and atomically persists one incoming share intent to `<filesDir>/share-inbox/`,
-   * returning both the persisted batch (or `null`) and the count of skipped/rejected items.
+   * returning both the persisted batch (or `null`), the count of skipped/rejected items, and
+   * the specific [ShareRejectReason] when `batch == null`.
+   *
+   * Single counting contract: `preOversizeCount`, `preUnavailableCount`, and `preCappedCount`
+   * strictly count URIs filtered out before `streamUris` (and therefore absent from `streamUris`).
    */
   fun writeBatchWithStats(
     action: String,
@@ -121,6 +230,9 @@ class ShareDiskInbox(
     streamUris: List<String>,
     streamBytes: Map<String, ByteArray>,
     streamMimeTypes: Map<String, String> = emptyMap(),
+    preOversizeCount: Int = 0,
+    preUnavailableCount: Int = 0,
+    preCappedCount: Int = 0,
     batchId: String = UUID.randomUUID().toString(),
     createdAtMs: Long = System.currentTimeMillis(),
   ): WriteBatchResult {
@@ -136,88 +248,157 @@ class ShareDiskInbox(
       idPrefix = safeBatchId,
     )
     val parsed = parsedResult.items
+    val totalSkippedBeforeWrite =
+      parsedResult.skippedCount +
+        preOversizeCount.coerceAtLeast(0) +
+        preUnavailableCount.coerceAtLeast(0) +
+        preCappedCount.coerceAtLeast(0)
     if (parsed.isEmpty()) {
-      return WriteBatchResult(batch = null, skippedCount = parsedResult.skippedCount)
-    }
-    if (!inboxDir.exists() && !inboxDir.mkdirs()) {
-      return WriteBatchResult(batch = null, skippedCount = parsedResult.skippedCount + parsed.size)
-    }
-
-    val writtenAttachments = mutableListOf<File>()
-    val persistedItems = mutableListOf<PersistedShareItem>()
-    try {
-      parsed.forEachIndexed { idx, candidate ->
-        val attName = if (candidate.bytes != null) {
-          val name = "$safeBatchId-att-$idx.bin"
-          val dest = safeChildFile(name) ?: throw IllegalStateException("unsafe attachment path")
-          val tmp = safeChildFile("$name.tmp") ?: throw IllegalStateException("unsafe temp path")
-          FileOutputStream(tmp).use { out ->
-            out.write(candidate.bytes)
-            out.fd.sync()
-          }
-          if (!tmp.renameTo(dest)) {
-            tmp.copyTo(dest, overwrite = true)
-            tmp.delete()
-          }
-          writtenAttachments.add(dest)
-          name
-        } else {
-          null
-        }
-        persistedItems.add(
-          PersistedShareItem(
-            id = candidate.id,
-            kind = candidate.kind,
-            title = candidate.title,
-            content = candidate.content,
-            mimeType = candidate.mimeType,
-            attachmentFileName = attName,
-          ),
-        )
+      val reason = when {
+        parsedResult.oversizeCount + preOversizeCount > 0 -> ShareRejectReason.OVERSIZE_ITEM
+        parsedResult.unreadableCount + preUnavailableCount > 0 -> ShareRejectReason.STREAM_UNREADABLE
+        parsedResult.cappedCount + preCappedCount > 0 -> ShareRejectReason.BATCH_LIMIT_EXCEEDED
+        else -> ShareRejectReason.UNSUPPORTED_PAYLOAD
       }
+      return WriteBatchResult(
+        batch = null,
+        skippedCount = totalSkippedBeforeWrite,
+        rejectReason = reason,
+      )
+    }
 
-      val manifestTmp = safeChildFile("$safeBatchId.manifest.tmp")
-        ?: throw IllegalStateException("unsafe manifest tmp")
-      val manifestDest = safeChildFile("$safeBatchId.manifest")
-        ?: throw IllegalStateException("unsafe manifest dest")
-      FileOutputStream(manifestTmp).use { fos ->
-        val out = DataOutputStream(fos)
+    val persistedItems = parsed.mapIndexed { idx, candidate ->
+      PersistedShareItem(
+        id = candidate.id,
+        kind = candidate.kind,
+        title = candidate.title,
+        content = candidate.content,
+        mimeType = candidate.mimeType,
+        attachmentFileName = if (candidate.bytes != null) "$safeBatchId-att-$idx.bin" else null,
+      )
+    }
+    val manifestBytes = try {
+      val baos = ByteArrayOutputStream()
+      DataOutputStream(baos).use { out ->
         out.writeInt(MANIFEST_MAGIC)
         out.writeInt(MANIFEST_VERSION)
-        out.writeUTF(safeBatchId)
+        writeLengthPrefixedUtf8(out, safeBatchId)
         out.writeLong(createdAtMs)
         out.writeInt(persistedItems.size)
         for (item in persistedItems) {
-          out.writeUTF(item.id)
+          writeLengthPrefixedUtf8(out, item.id)
           out.writeInt(item.kind)
-          out.writeUTF(item.title)
-          out.writeUTF(item.content)
-          out.writeUTF(item.mimeType)
+          writeLengthPrefixedUtf8(out, item.title)
+          writeLengthPrefixedUtf8(out, item.content)
+          writeLengthPrefixedUtf8(out, item.mimeType)
           out.writeBoolean(item.attachmentFileName != null)
           if (item.attachmentFileName != null) {
-            out.writeUTF(item.attachmentFileName)
+            writeLengthPrefixedUtf8(out, item.attachmentFileName)
           }
         }
         out.flush()
-        fos.fd.sync()
       }
-      if (!manifestTmp.renameTo(manifestDest)) {
-        manifestTmp.copyTo(manifestDest, overwrite = true)
-        manifestTmp.delete()
-      }
-      return WriteBatchResult(
-        batch = PersistedShareBatch(
-          batchId = safeBatchId,
-          createdAtMs = createdAtMs,
-          items = persistedItems,
-        ),
-        skippedCount = parsedResult.skippedCount,
-      )
+      baos.toByteArray()
     } catch (_: Throwable) {
-      writtenAttachments.forEach { runCatching { it.delete() } }
-      safeChildFile("$safeBatchId.manifest.tmp")?.delete()
-      safeChildFile("$safeBatchId.manifest")?.delete()
-      return WriteBatchResult(batch = null, skippedCount = parsedResult.skippedCount + parsed.size)
+      return WriteBatchResult(
+        batch = null,
+        skippedCount = totalSkippedBeforeWrite + parsed.size,
+        rejectReason = ShareRejectReason.OVERSIZE_ITEM,
+      )
+    }
+    val attachmentBytes = parsed.sumOf { (it.bytes?.size ?: 0).toLong() }
+
+    return synchronized(lockFor(inboxDir)) {
+      if (!inboxDir.exists() && !inboxDir.mkdirs()) {
+        return@synchronized WriteBatchResult(
+          batch = null,
+          skippedCount = totalSkippedBeforeWrite + parsed.size,
+          rejectReason = ShareRejectReason.STORAGE_UNAVAILABLE,
+        )
+      }
+      pruneInvalidDirIfNeeded()
+      sweepUnmanifestedOrphansLocked(createdAtMs)
+      val topFiles = inboxDir.listFiles { f -> f.isFile } ?: emptyArray()
+      val pendingManifestCount = topFiles.count { it.name.endsWith(".manifest") }
+      if (pendingManifestCount >= MAX_PENDING_BATCHES) {
+        return@synchronized WriteBatchResult(
+          batch = null,
+          skippedCount = totalSkippedBeforeWrite + parsed.size,
+          rejectReason = ShareRejectReason.QUOTA_EXCEEDED,
+        )
+      }
+      if (safeChildFile("$safeBatchId.manifest")?.exists() == true) {
+        return@synchronized WriteBatchResult(
+          batch = null,
+          skippedCount = totalSkippedBeforeWrite + parsed.size,
+          rejectReason = ShareRejectReason.STORAGE_UNAVAILABLE,
+        )
+      }
+
+      var existingBytes = totalInboxBytesRecursive()
+      if (existingBytes + attachmentBytes + manifestBytes.size.toLong() > MAX_TOTAL_INBOX_BYTES) {
+        sweepUnmanifestedOrphansLocked(createdAtMs, aggressive = true)
+        existingBytes = totalInboxBytesRecursive()
+        if (existingBytes + attachmentBytes + manifestBytes.size.toLong() > MAX_TOTAL_INBOX_BYTES) {
+          return@synchronized WriteBatchResult(
+            batch = null,
+            skippedCount = totalSkippedBeforeWrite + parsed.size,
+            rejectReason = ShareRejectReason.QUOTA_EXCEEDED,
+          )
+        }
+      }
+
+      val writtenAttachments = mutableListOf<File>()
+      try {
+        parsed.forEachIndexed { idx, candidate ->
+          if (candidate.bytes != null) {
+            val name = "$safeBatchId-att-$idx.bin"
+            val dest = safeChildFile(name) ?: throw IllegalStateException("unsafe attachment path")
+            val tmp = safeChildFile("$name.tmp") ?: throw IllegalStateException("unsafe temp path")
+            FileOutputStream(tmp).use { out ->
+              out.write(candidate.bytes)
+              out.fd.sync()
+            }
+            if (!tmp.renameTo(dest)) {
+              tmp.copyTo(dest, overwrite = true)
+              tmp.delete()
+            }
+            writtenAttachments.add(dest)
+          }
+        }
+
+        val manifestTmp = safeChildFile("$safeBatchId.manifest.tmp")
+          ?: throw IllegalStateException("unsafe manifest tmp")
+        val manifestDest = safeChildFile("$safeBatchId.manifest")
+          ?: throw IllegalStateException("unsafe manifest dest")
+        FileOutputStream(manifestTmp).use { fos ->
+          fos.write(manifestBytes)
+          fos.flush()
+          fos.fd.sync()
+        }
+        if (!manifestTmp.renameTo(manifestDest)) {
+          manifestTmp.copyTo(manifestDest, overwrite = true)
+          manifestTmp.delete()
+        }
+        WriteBatchResult(
+          batch = PersistedShareBatch(
+            batchId = safeBatchId,
+            createdAtMs = createdAtMs,
+            items = persistedItems,
+          ),
+          skippedCount = totalSkippedBeforeWrite,
+          rejectReason = ShareRejectReason.NONE,
+        )
+      } catch (_: Throwable) {
+        writtenAttachments.forEach { runCatching { it.delete() } }
+        safeChildFile("$safeBatchId.manifest.tmp")?.delete()
+        safeChildFile("$safeBatchId.manifest")?.delete()
+        WriteBatchResult(
+          batch = null,
+          skippedCount = totalSkippedBeforeWrite + parsed.size,
+          rejectReason = ShareRejectReason.STORAGE_UNAVAILABLE,
+        )
+      }
     }
   }
 
@@ -248,18 +429,26 @@ class ShareDiskInbox(
   ).batch
 
   /** Lists pending persisted batches in deterministic `(createdAtMs, batchId)` FIFO order. */
-  fun listPendingBatches(): List<PersistedShareBatch> {
-    val files = inboxDir.listFiles { f -> f.isFile && f.name.endsWith(".manifest") } ?: return emptyList()
+  fun listPendingBatches(
+    nowMs: Long = System.currentTimeMillis(),
+  ): List<PersistedShareBatch> = synchronized(lockFor(inboxDir)) {
+    sweepUnmanifestedOrphansLocked(nowMs)
+    val files = inboxDir.listFiles { f -> f.isFile && f.name.endsWith(".manifest") } ?: return@synchronized emptyList()
     val batches = mutableListOf<PersistedShareBatch>()
     for (file in files) {
       val decoded = runCatching {
         DataInputStream(FileInputStream(file)).use { input ->
           val magic = input.readInt()
           val version = input.readInt()
-          if (magic != MANIFEST_MAGIC || version != MANIFEST_VERSION) {
+          if (magic != MANIFEST_MAGIC || (version != MANIFEST_VERSION && version != MANIFEST_VERSION_LEGACY)) {
             return@use null
           }
-          val batchId = input.readUTF()
+          val readStr: () -> String = if (version == MANIFEST_VERSION) {
+            { readLengthPrefixedUtf8(input) }
+          } else {
+            { input.readUTF() }
+          }
+          val batchId = readStr()
           val createdAtMs = input.readLong()
           val count = input.readInt()
           if (count <= 0 || count > MAX_BATCH_ITEMS) {
@@ -267,13 +456,13 @@ class ShareDiskInbox(
           }
           val items = ArrayList<PersistedShareItem>(count)
           repeat(count) {
-            val id = input.readUTF()
+            val id = readStr()
             val kind = input.readInt()
-            val title = input.readUTF()
-            val content = input.readUTF()
-            val mimeType = input.readUTF()
+            val title = readStr()
+            val content = readStr()
+            val mimeType = readStr()
             val hasAtt = input.readBoolean()
-            val attName = if (hasAtt) input.readUTF() else null
+            val attName = if (hasAtt) readStr() else null
             items.add(
               PersistedShareItem(
                 id = id,
@@ -296,33 +485,33 @@ class ShareDiskInbox(
       }
     }
     batches.sortWith(compareBy<PersistedShareBatch> { it.createdAtMs }.thenBy { it.batchId })
-    return batches
+    batches
   }
 
-  fun readAttachmentBytes(item: PersistedShareItem): ByteArray? {
-    val name = item.attachmentFileName ?: return null
-    val file = safeChildFile(name) ?: return null
-    if (!file.isFile) return null
+  fun readAttachmentBytes(item: PersistedShareItem): ByteArray? = synchronized(lockFor(inboxDir)) {
+    val name = item.attachmentFileName ?: return@synchronized null
+    val file = safeChildFile(name) ?: return@synchronized null
+    if (!file.isFile) return@synchronized null
     val len = file.length()
-    if (len <= 0L || len > ShareIntentBridge.MAX_ATTACHMENT_BYTES.toLong()) return null
-    return runCatching { file.readBytes() }.getOrNull()
+    if (len <= 0L || len > ShareIntentBridge.MAX_ATTACHMENT_BYTES.toLong()) return@synchronized null
+    runCatching { file.readBytes() }.getOrNull()
   }
 
-  fun incrementAttempts(batchId: String): Int {
-    val file = safeChildFile("$batchId.attempts") ?: return MAX_INGEST_ATTEMPTS
+  fun incrementAttempts(batchId: String): Int = synchronized(lockFor(inboxDir)) {
+    val file = safeChildFile("$batchId.attempts") ?: return@synchronized MAX_INGEST_ATTEMPTS
     val prev = runCatching {
       if (file.isFile) file.readText().trim().toIntOrNull() ?: 0 else 0
     }.getOrDefault(0)
     val next = prev + 1
     runCatching { file.writeText(next.toString()) }
-    return next
+    next
   }
 
-  fun clearAttempts(batchId: String) {
+  fun clearAttempts(batchId: String): Unit = synchronized(lockFor(inboxDir)) {
     safeChildFile("$batchId.attempts")?.delete()
   }
 
-  fun quarantineBatch(batch: PersistedShareBatch) {
+  fun quarantineBatch(batch: PersistedShareBatch): Unit = synchronized(lockFor(inboxDir)) {
     val targetDir = invalidDir
     for (item in batch.items) {
       val name = item.attachmentFileName ?: continue
@@ -330,9 +519,10 @@ class ShareDiskInbox(
     }
     safeChildFile("${batch.batchId}.manifest")?.let { moveFileIntoDir(it, targetDir) }
     clearAttempts(batch.batchId)
+    pruneInvalidDirIfNeeded()
   }
 
-  fun removeCommittedBatch(batch: PersistedShareBatch) {
+  fun removeCommittedBatch(batch: PersistedShareBatch): Unit = synchronized(lockFor(inboxDir)) {
     for (item in batch.items) {
       val name = item.attachmentFileName ?: continue
       safeChildFile(name)?.delete()
@@ -410,6 +600,16 @@ class ShareIntentBridge(
     data class ParseShareResult(
       val items: List<ParsedShareCandidate>,
       val skippedCount: Int,
+      val oversizeCount: Int = 0,
+      val unreadableCount: Int = 0,
+      val cappedCount: Int = 0,
+    )
+
+    data class ResolvedStreamsResult(
+      val bytesByUri: Map<String, ByteArray>,
+      val oversizeCount: Int,
+      val unavailableCount: Int = 0,
+      val cappedCount: Int = 0,
     )
 
     /**
@@ -428,6 +628,9 @@ class ShareIntentBridge(
     ): ParseShareResult {
       val out = mutableListOf<ParsedShareCandidate>()
       var skipped = 0
+      var oversize = 0
+      var unreadable = 0
+      var capped = 0
       var remainingBudget = MAX_ATTACHMENT_BYTES
       if (action == "android.intent.action.SEND") {
         if (!text.isNullOrBlank()) {
@@ -450,6 +653,7 @@ class ShareIntentBridge(
         }
         streamUris.forEachIndexed { idx, uriString ->
           if (out.size >= MAX_BATCH_ITEMS) {
+            capped += 1
             skipped += 1
             return@forEachIndexed
           }
@@ -464,6 +668,11 @@ class ShareIntentBridge(
           }
           val bytes = streamBytes[uriString]
           if (bytes == null || bytes.isEmpty() || bytes.size > remainingBudget) {
+            if (bytes != null && bytes.size > remainingBudget) {
+              oversize += 1
+            } else {
+              unreadable += 1
+            }
             skipped += 1
             return@forEachIndexed
           }
@@ -493,6 +702,7 @@ class ShareIntentBridge(
       } else if (action == "android.intent.action.SEND_MULTIPLE") {
         streamUris.forEachIndexed { idx, uriString ->
           if (out.size >= MAX_BATCH_ITEMS) {
+            capped += 1
             skipped += 1
             return@forEachIndexed
           }
@@ -507,6 +717,11 @@ class ShareIntentBridge(
           }
           val bytes = streamBytes[uriString]
           if (bytes == null || bytes.isEmpty() || bytes.size > remainingBudget) {
+            if (bytes != null && bytes.size > remainingBudget) {
+              oversize += 1
+            } else {
+              unreadable += 1
+            }
             skipped += 1
             return@forEachIndexed
           }
@@ -533,7 +748,13 @@ class ShareIntentBridge(
           )
         }
       }
-      return ParseShareResult(items = out, skippedCount = skipped)
+      return ParseShareResult(
+        items = out,
+        skippedCount = skipped,
+        oversizeCount = oversize,
+        unreadableCount = unreadable,
+        cappedCount = capped,
+      )
     }
 
     fun buildParsedItems(
@@ -556,19 +777,21 @@ class ShareIntentBridge(
       idPrefix = idPrefix,
     ).items
 
-    /**
-     * Reads up to `MAX_ATTACHMENT_BYTES` from a `content://` URI via `ContentResolver`.
-     * Rejects `file://` or other schemes, unreadable/empty streams, and payloads exceeding 64 MiB.
-     */
-    fun readContentUriBounded(
+    private sealed interface BoundedUriRead {
+      data class Ok(val bytes: ByteArray) : BoundedUriRead
+      data object Oversize : BoundedUriRead
+      data object Unavailable : BoundedUriRead
+    }
+
+    private fun readContentUriBoundedDetailed(
       resolver: ContentResolver,
       uri: Uri,
       remainingBudgetBytes: Int = MAX_ATTACHMENT_BYTES,
-    ): ByteArray? {
-      val scheme = uri.scheme?.lowercase() ?: return null
-      if (scheme != "content") return null
+    ): BoundedUriRead {
+      val scheme = uri.scheme?.lowercase() ?: return BoundedUriRead.Unavailable
+      if (scheme != "content") return BoundedUriRead.Unavailable
       val cap = remainingBudgetBytes.coerceIn(0, MAX_ATTACHMENT_BYTES)
-      if (cap <= 0) return null
+      if (cap <= 0) return BoundedUriRead.Oversize
       return runCatching {
         resolver.openInputStream(uri)?.use { input ->
           val out = ByteArrayOutputStream()
@@ -579,15 +802,25 @@ class ShareIntentBridge(
             if (n < 0) break
             if (n == 0) continue
             if (total + n > cap) {
-              return null
+              return BoundedUriRead.Oversize
             }
             out.write(buf, 0, n)
             total += n
           }
-          if (total <= 0) null else out.toByteArray()
-        }
-      }.getOrNull()
+          if (total <= 0) BoundedUriRead.Unavailable else BoundedUriRead.Ok(out.toByteArray())
+        } ?: BoundedUriRead.Unavailable
+      }.getOrElse { BoundedUriRead.Unavailable }
     }
+
+    /**
+     * Reads up to `MAX_ATTACHMENT_BYTES` from a `content://` URI via `ContentResolver`.
+     * Rejects `file://` or other schemes, unreadable/empty streams, and payloads exceeding 64 MiB.
+     */
+    fun readContentUriBounded(
+      resolver: ContentResolver,
+      uri: Uri,
+      remainingBudgetBytes: Int = MAX_ATTACHMENT_BYTES,
+    ): ByteArray? = (readContentUriBoundedDetailed(resolver, uri, remainingBudgetBytes) as? BoundedUriRead.Ok)?.bytes
 
     fun extractStreamUrisStatic(intent: Intent?): List<Uri> {
       if (intent == null) return emptyList()
@@ -604,21 +837,46 @@ class ShareIntentBridge(
       return out
     }
 
-    fun resolveStreamBytesStatic(resolver: ContentResolver, uris: List<Uri>): Map<String, ByteArray> {
-      if (uris.isEmpty()) return emptyMap()
+    fun resolveStreamsWithStatsStatic(
+      resolver: ContentResolver,
+      uris: List<Uri>,
+    ): ResolvedStreamsResult {
+      if (uris.isEmpty()) return ResolvedStreamsResult(emptyMap(), 0, 0, 0)
       val resolved = LinkedHashMap<String, ByteArray>()
+      var oversizeCount = 0
+      var unavailableCount = 0
+      var cappedCount = 0
       var remaining = MAX_ATTACHMENT_BYTES
       for (uri in uris) {
-        if (resolved.size >= MAX_BATCH_ITEMS) break
         val key = uri.toString()
         if (resolved.containsKey(key)) continue
-        val bytes = readContentUriBounded(resolver, uri, remaining) ?: continue
-        resolved[key] = bytes
-        remaining -= bytes.size
-        if (remaining <= 0) break
+        if (resolved.size >= MAX_BATCH_ITEMS) {
+          cappedCount += 1
+          continue
+        }
+        if (remaining <= 0) {
+          oversizeCount += 1
+          continue
+        }
+        when (val read = readContentUriBoundedDetailed(resolver, uri, remaining)) {
+          is BoundedUriRead.Ok -> {
+            resolved[key] = read.bytes
+            remaining -= read.bytes.size
+          }
+          BoundedUriRead.Oversize -> oversizeCount += 1
+          BoundedUriRead.Unavailable -> unavailableCount += 1
+        }
       }
-      return resolved
+      return ResolvedStreamsResult(
+        bytesByUri = resolved,
+        oversizeCount = oversizeCount,
+        unavailableCount = unavailableCount,
+        cappedCount = cappedCount,
+      )
     }
+
+    fun resolveStreamBytesStatic(resolver: ContentResolver, uris: List<Uri>): Map<String, ByteArray> =
+      resolveStreamsWithStatsStatic(resolver, uris).bytesByUri
 
     /**
      * Maps `(bootstrapCompleted, outcome)` onto the canonical [ShareDrainTarget] contract:
@@ -739,10 +997,11 @@ class ShareIntentBridge(
       var mountedWorkspaceAttempted = false
       var batchCommittedCount = 0
       var readyForBatch = false
+      var nativeBlockCompleted = false
 
       runNative {
         val handle = handleProvider()
-        if (handle == 0L || !isReady()) {
+        if (handle == 0L || !isReady() || NativeBridge.nativeIsPageReadonly(handle)) {
           return@runNative
         }
         val target = drainTargetProvider()
@@ -804,10 +1063,11 @@ class ShareIntentBridge(
             NativeBridge.nativeShareIsConsumed(handle, item.id)
           }
         }
+        nativeBlockCompleted = true
       }
 
       totalCommitted += batchCommittedCount
-      if (!readyForBatch) {
+      if (!readyForBatch || !nativeBlockCompleted) {
         break
       }
       if (shouldRemoveBatch) {
