@@ -280,14 +280,7 @@ impl PlaygroundView {
         }
         let now_ms = self.now_ms(cx);
         self.step_edgeless_fling(now_ms, window);
-        let (zoom_controls, toolbar) = self.step_edgeless_controls_and_toolbar(
-            vp_origin,
-            vp_size,
-            viewport_width,
-            palette,
-            window,
-            cx,
-        );
+        self.step_edgeless_camera_transition(now_ms, vp_size, window);
 
         let render_snapshot = self
             .preedit_snapshot()
@@ -311,6 +304,46 @@ impl PlaygroundView {
 
         let (_, utc_offset_minutes) = self.local_calendar_now(cx);
         let offset_at = self.utc_offset_resolver();
+        let preview_rev = crate::block_flow::preview_revision();
+        let direction = window.layout_direction();
+        // Prepare the spatial scene once before building floating selection chrome so
+        // `painted_items` reflects same-frame font-size, stroke-width, and lock updates.
+        let prepared = {
+            let doc_dir: &dyn crate::directory::WorkspaceDocDirectory = self
+                .custom_doc_directory
+                .as_deref()
+                .unwrap_or(&self.default_doc_directory);
+            let prep_input = edgeless::EdgelessRenderInput {
+                snapshot: &render_snapshot,
+                doc_rev: self.doc_rev,
+                env_rev: self.env_rev,
+                preview_rev,
+                preedit_nonce,
+                theme: self.theme,
+                palette,
+                page_titles: &self.page_titles,
+                images: &self.images,
+                pdf_previews: Some(&self.pdf_previews),
+                doc_directory: Some(doc_dir),
+                viewport_width,
+                viewport_height,
+                direction,
+                form_factor: self.form_factor,
+                utc_offset_minutes,
+                utc_offset_at: Some(&offset_at),
+                editing_selection: None,
+                local_collapsed: Some(&self.flow.local_collapsed),
+            };
+            edgeless::prepare_edgeless_scene(&mut self.edgeless, &prep_input, window)
+        };
+        let (zoom_controls, toolbar) = self.step_edgeless_controls_and_toolbar(
+            vp_origin,
+            vp_size,
+            viewport_width,
+            palette,
+            window,
+            cx,
+        );
         let doc_dir: &dyn crate::directory::WorkspaceDocDirectory = self
             .custom_doc_directory
             .as_deref()
@@ -319,7 +352,7 @@ impl PlaygroundView {
             snapshot: &render_snapshot,
             doc_rev: self.doc_rev,
             env_rev: self.env_rev,
-            preview_rev: crate::block_flow::preview_revision(),
+            preview_rev,
             preedit_nonce,
             theme: self.theme,
             palette,
@@ -329,15 +362,16 @@ impl PlaygroundView {
             doc_directory: Some(doc_dir),
             viewport_width,
             viewport_height,
-            direction: window.layout_direction(),
+            direction,
             form_factor: self.form_factor,
             utc_offset_minutes,
             utc_offset_at: Some(&offset_at),
             editing_selection,
             local_collapsed: Some(&self.flow.local_collapsed),
         };
-        let layer = edgeless::build_edgeless_layer(
+        let layer = edgeless::build_edgeless_layer_prepared(
             &mut self.edgeless,
+            prepared,
             &input,
             window,
             zoom_controls,

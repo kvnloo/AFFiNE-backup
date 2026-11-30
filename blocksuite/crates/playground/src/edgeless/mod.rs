@@ -8,12 +8,20 @@ mod copy_cut;
 #[cfg(test)]
 mod edgeless_guards_tests;
 #[cfg(test)]
+mod edgeless_text_fontsize_tests;
+#[cfg(test)]
+mod edgeless_toolbar_bounds_tests;
+#[cfg(test)]
+mod edgeless_toolbar_interop_tests;
+#[cfg(test)]
 mod edgeless_toolbar_tests;
 mod element_toolbar;
+mod element_toolbar_color;
 mod gestures;
 mod group_ops;
 mod inline_edit;
 mod label_hit;
+mod lock_ops;
 mod mindmap_ops;
 mod note_slicer;
 mod paste;
@@ -101,9 +109,12 @@ impl crate::PlaygroundView {
     /// Returns `true` if a popover was open and dismissed.
     pub(crate) fn dismiss_edgeless_element_popovers(&mut self) -> bool {
         let had = self.edgeless_element_color_picker.is_some()
-            || self.edgeless.authoring.open_sub_menu.is_some();
+            || self.edgeless.authoring.open_sub_menu.is_some()
+            || self.edgeless.authoring.custom_color_editing;
         self.edgeless_element_color_picker = None;
         self.edgeless.authoring.open_sub_menu = None;
+        self.edgeless.authoring.custom_color_editing = false;
+        self.edgeless.authoring.custom_color_hex.clear();
         had
     }
 

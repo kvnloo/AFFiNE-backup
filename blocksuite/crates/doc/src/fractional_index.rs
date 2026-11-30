@@ -261,6 +261,48 @@ pub fn generate_key_between(a: Option<&str>, b: Option<&str>) -> Result<String, 
     }
 }
 
+/// Generate `n` valid `fractional-indexing@3.2.0` keys strictly between `a` and `b` in
+/// ascending lexicographic order, matching BlockSuite's `generateNKeysBetween`.
+pub fn generate_n_keys_between(
+    a: Option<&str>,
+    b: Option<&str>,
+    n: usize,
+) -> Result<Vec<String>, String> {
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    if n == 1 {
+        return Ok(vec![generate_key_between(a, b)?]);
+    }
+    if b.is_none() {
+        let mut c = generate_key_between(a, None)?;
+        let mut out = Vec::with_capacity(n);
+        out.push(c.clone());
+        for _ in 0..(n - 1) {
+            c = generate_key_between(Some(&c), None)?;
+            out.push(c.clone());
+        }
+        return Ok(out);
+    }
+    if a.is_none() {
+        let mut c = generate_key_between(None, b)?;
+        let mut out = Vec::with_capacity(n);
+        out.push(c.clone());
+        for _ in 0..(n - 1) {
+            c = generate_key_between(None, Some(&c))?;
+            out.push(c.clone());
+        }
+        out.reverse();
+        return Ok(out);
+    }
+    let mid = n / 2;
+    let c = generate_key_between(a, b)?;
+    let mut out = generate_n_keys_between(a, Some(&c), mid)?;
+    out.push(c.clone());
+    out.extend(generate_n_keys_between(Some(&c), b, n - mid - 1)?);
+    Ok(out)
+}
+
 const NON_ZERO_BASE_62_DIGITS: &[u8] =
     b"123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 

@@ -2,7 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use blocksuite_playground_doc::schema::SurfaceElementSpec;
+use blocksuite_playground_doc::{
+    DocResult,
+    read::{BlockContent, PageSnapshot, SurfaceElementKind},
+    schema::SurfaceElementSpec,
+    session::PageDocSession,
+};
 use ui::Context;
 use y_octo::{Any, SessionValue};
 
@@ -12,6 +17,61 @@ use super::{
     EdgelessTool, SpatialItemInfo, SpatialItemKind, commands::min_spatial_index, max_spatial_index,
     mindmap_ops::plan_mindmap_deletes, next_index_after, next_spatial_index, prev_index_before,
 };
+
+/// Compute the next JS-compatible Group title (`"Group 1"`, `"Group 2"`, ...) matching
+/// BlockSuite `gfx/group/src/command/group-api.ts` (`Group ${groups.length + 1}`).
+pub(super) fn next_group_title(snapshot: Option<&PageSnapshot>) -> String {
+    let existing = snapshot
+        .and_then(|s| s.root.as_ref())
+        .map(|root| {
+            root.walk()
+                .filter_map(|node| match &node.content {
+                    BlockContent::Surface { elements, .. } => Some(elements.iter()),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|el| matches!(el.kind, SurfaceElementKind::Group { .. }))
+                .count()
+        })
+        .unwrap_or(0);
+    format!("Group {}", existing + 1)
+}
+
+/// Create a `Group` surface element (optionally locked) inside an active `structural_edit`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_surface_group(
+    page: &mut PageDocSession,
+    group_id: String,
+    index: &str,
+    seed: i32,
+    title: String,
+    children: Vec<String>,
+    locked: bool,
+    now_ms: u64,
+) -> DocResult<String> {
+    let surface_id = page.ensure_surface_block(now_ms)?;
+    page.add_surface_element(
+        &surface_id,
+        group_id.clone(),
+        index,
+        SurfaceElementSpec::Group {
+            seed,
+            title,
+            children,
+        },
+        now_ms,
+    )?;
+    if locked {
+        page.set_surface_element_field(
+            &surface_id,
+            &group_id,
+            "lockedBySelf",
+            SessionValue::Any(Any::True),
+            now_ms,
+        )?;
+    }
+    Ok(surface_id)
+}
 
 impl PlaygroundView {
     /// Wrap the current non-empty Edgeless selection inside a new Frame and populate `prop:childElementIds`.
@@ -112,20 +172,19 @@ impl PlaygroundView {
         };
         let group_id = self.edgeless.authoring.next_id("group", cid);
         let seed = (self.edgeless.authoring.next_id_seq as i32 + 71) * 53;
+        let title = next_group_title(self.snapshot.as_deref());
         let now_ms = self.now_ms(cx) as u64;
         let group_id_clone = group_id.clone();
         let commit = self.page_mut().ok().and_then(|page| {
             page.structural_edit(now_ms, move |page| {
-                let surface_id = page.ensure_surface_block(now_ms)?;
-                page.add_surface_element(
-                    &surface_id,
+                add_surface_group(
+                    page,
                     group_id_clone.clone(),
                     &next_idx,
-                    SurfaceElementSpec::Group {
-                        seed,
-                        title: "Group".into(),
-                        children: members.clone(),
-                    },
+                    seed,
+                    title.clone(),
+                    members.clone(),
+                    false,
                     now_ms,
                 )?;
                 Ok(())
@@ -150,30 +209,34 @@ impl PlaygroundView {
         let Some(snapshot) = self.snapshot.as_deref() else {
             return false;
         };
-        let mut groups: Vec<(String, String)> = Vec::new();
+        let direct_parent_group = super::lock_ops::collect_direct_parent_groups(snapshot);
+        let mut plans = Vec::new();
         let mut next_selection: BTreeSet<String> = self.edgeless.authoring.selection.clone();
         for id in &self.edgeless.authoring.selection {
-            if let Some((surface_id, el)) = super::find_surface_element(snapshot, id)
+            if let Some((_, el)) = super::find_surface_element(snapshot, id)
                 && !el.locked_by_self
-                && let blocksuite_playground_doc::read::SurfaceElementKind::Group {
-                    children, ..
-                } = &el.kind
+                && matches!(
+                    el.kind,
+                    blocksuite_playground_doc::read::SurfaceElementKind::Group { .. }
+                )
+                && let Some(plan) =
+                    super::lock_ops::plan_ungroup_operation(snapshot, id, &direct_parent_group)
             {
-                groups.push((surface_id.to_string(), id.clone()));
                 next_selection.remove(id);
-                for cid in children {
-                    next_selection.insert(cid.clone());
+                for child in &plan.ordered_children {
+                    next_selection.insert(child.id.clone());
                 }
+                plans.push(plan);
             }
         }
-        if groups.is_empty() {
+        if plans.is_empty() {
             return false;
         }
         let now_ms = self.now_ms(cx) as u64;
         let commit = self.page_mut().ok().and_then(|page| {
             page.structural_edit(now_ms, move |page| {
-                for (surface_id, group_id) in &groups {
-                    page.remove_surface_element(surface_id, group_id, now_ms)?;
+                for plan in &plans {
+                    super::lock_ops::apply_ungroup_plan(page, plan, now_ms)?;
                 }
                 Ok(())
             })

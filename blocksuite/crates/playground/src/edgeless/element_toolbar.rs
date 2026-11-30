@@ -2,17 +2,21 @@
 //! single-undo-step property updates and common actions across selected Shape / Note /
 //! Connector / Text / Frame items.
 
-use blocksuite_playground_doc::read::{
-    BlockContent, EndpointStyle, NoteDisplayMode, StrokeStyle, SurfaceElementKind,
+use blocksuite_playground_doc::{
+    read::{
+        BlockContent, ColorValue, EndpointStyle, NoteDisplayMode, StrokeStyle, SurfaceElementKind,
+    },
+    session::PageDocSession,
 };
-use ui::{Context, Window};
+use ui::{Context, Window, WindowTextSystem};
 use y_octo::{AHashMap, Any, SessionValue};
 
 use crate::PlaygroundView;
 
 use super::{
     DragItemInitial, EdgelessElementAction, EdgelessElementToolbarHost, ElementColorSlot,
-    ShapePreset, SpatialItemKind,
+    ShapePreset, SpatialItemKind, element_toolbar_color::apply_color_to_element,
+    is_neutral_shape_text_color, measure_surface_text_xywh, parse_custom_hex_color,
 };
 
 fn endpoint_style_wire(ep: EndpointStyle) -> &'static str {
@@ -90,6 +94,8 @@ impl PlaygroundView {
                         *s == slot && *sel == self.edgeless.authoring.selection
                     });
                 self.edgeless.authoring.open_sub_menu = None;
+                self.edgeless.authoring.custom_color_editing = false;
+                self.edgeless.authoring.custom_color_hex.clear();
                 self.edgeless_element_color_picker = if same {
                     None
                 } else {
@@ -100,6 +106,8 @@ impl PlaygroundView {
             }
             EdgelessElementAction::ToggleSubMenu(menu) => {
                 self.edgeless_element_color_picker = None;
+                self.edgeless.authoring.custom_color_editing = false;
+                self.edgeless.authoring.custom_color_hex.clear();
                 self.edgeless.authoring.open_sub_menu =
                     if self.edgeless.authoring.open_sub_menu == Some(menu) {
                         None
@@ -107,6 +115,31 @@ impl PlaygroundView {
                         Some(menu)
                     };
                 cx.notify();
+                return;
+            }
+            EdgelessElementAction::BeginCustomColorInput => {
+                self.edgeless.authoring.custom_color_editing = true;
+                cx.notify();
+                return;
+            }
+            EdgelessElementAction::ApplyCustomColor(slot) => {
+                if let Some(hex) = parse_custom_hex_color(&self.edgeless.authoring.custom_color_hex)
+                {
+                    self.edgeless.authoring.custom_color_editing = false;
+                    self.edgeless.authoring.custom_color_hex.clear();
+                    self.apply_edgeless_element_action(
+                        EdgelessElementAction::SetColor {
+                            slot,
+                            color: ColorValue::Single(hex),
+                        },
+                        cx,
+                    );
+                }
+                return;
+            }
+            EdgelessElementAction::ToggleLock => {
+                self.dismiss_edgeless_element_popovers();
+                self.edgeless_toggle_lock_selection(cx);
                 return;
             }
             EdgelessElementAction::BringToFront => {
@@ -212,11 +245,13 @@ impl PlaygroundView {
 
         if matches!(
             action,
-            EdgelessElementAction::SetFillColor(_)
+            EdgelessElementAction::SetColor { .. }
+                | EdgelessElementAction::SetFillColor(_)
                 | EdgelessElementAction::SetStrokeColor(_)
                 | EdgelessElementAction::SetTextColor(_)
         ) {
             self.edgeless_element_color_picker = None;
+            self.edgeless.authoring.custom_color_editing = false;
         }
         if matches!(
             action,
@@ -224,21 +259,20 @@ impl PlaygroundView {
                 | EdgelessElementAction::SetConnectorFrontEndpoint(_)
                 | EdgelessElementAction::SetConnectorRearEndpoint(_)
                 | EdgelessElementAction::FlipConnectorDirection
+                | EdgelessElementAction::SetStrokeWidth(_)
+                | EdgelessElementAction::SetFontSize(_)
         ) {
             self.edgeless.authoring.open_sub_menu = None;
         }
         let Some(snapshot) = self.snapshot.clone() else {
             return;
         };
-        let is_toggle_lock = matches!(action, EdgelessElementAction::ToggleLock);
         let selected: Vec<(String, SpatialItemKind, Option<String>)> = self
             .edgeless
             .authoring
             .painted_items
             .iter()
-            .filter(|i| {
-                self.edgeless.authoring.selection.contains(&i.id) && (is_toggle_lock || !i.locked)
-            })
+            .filter(|i| self.edgeless.authoring.selection.contains(&i.id) && !i.locked)
             .map(|i| (i.id.clone(), i.kind, i.surface_id.clone()))
             .collect();
         if selected.is_empty() {
@@ -257,60 +291,69 @@ impl PlaygroundView {
             NoteDisplayMode::Both.as_str()
         };
 
-        // Pre-read connector label styles for font-size updates (preserving existing fields).
+        // Pre-read connector label styles and recompute SurfaceText bounds for font-size updates.
         let mut connector_label_styles: Vec<(String, Any)> = Vec::new();
+        let mut surface_text_xywhs: Vec<(String, String)> = Vec::new();
         if let EdgelessElementAction::SetFontSize(fs) = &action
             && let Some(root) = snapshot.root.as_ref()
         {
+            let ts = WindowTextSystem::new(cx.text_system().clone());
             for node in root.walk() {
                 if let BlockContent::Surface { elements, .. } = &node.content {
                     for el in elements {
                         if !self.edgeless.authoring.selection.contains(&el.id) {
                             continue;
                         }
-                        if let SurfaceElementKind::Connector(conn) = &el.kind {
-                            let mut map = AHashMap::default();
-                            let color_any = match &conn.label_style.color {
-                                blocksuite_playground_doc::read::ColorValue::Single(s) => {
-                                    Any::String(s.clone())
-                                }
-                                blocksuite_playground_doc::read::ColorValue::Themed {
-                                    light,
-                                    dark,
-                                } => {
-                                    let mut c = AHashMap::default();
-                                    c.insert("light".into(), Any::String(light.clone()));
-                                    c.insert("dark".into(), Any::String(dark.clone()));
-                                    Any::Object(Box::new(c))
-                                }
-                            };
-                            map.insert("color".into(), color_any);
-                            map.insert("fontSize".into(), Any::Float64((*fs).into()));
-                            map.insert(
-                                "fontFamily".into(),
-                                Any::String(conn.label_style.font_family.clone()),
-                            );
-                            map.insert(
-                                "fontWeight".into(),
-                                Any::String(conn.label_style.font_weight.clone()),
-                            );
-                            map.insert(
-                                "fontStyle".into(),
-                                Any::String(conn.label_style.font_style.clone()),
-                            );
-                            map.insert(
-                                "textAlign".into(),
-                                Any::String(conn.label_style.text_align.as_str().into()),
-                            );
-                            connector_label_styles
-                                .push((el.id.clone(), Any::Object(Box::new(map))));
+                        match &el.kind {
+                            SurfaceElementKind::Connector(conn) => {
+                                let mut map = AHashMap::default();
+                                let color_any = match &conn.label_style.color {
+                                    blocksuite_playground_doc::read::ColorValue::Single(s) => {
+                                        Any::String(s.clone())
+                                    }
+                                    blocksuite_playground_doc::read::ColorValue::Themed {
+                                        light,
+                                        dark,
+                                    } => {
+                                        let mut c = AHashMap::default();
+                                        c.insert("light".into(), Any::String(light.clone()));
+                                        c.insert("dark".into(), Any::String(dark.clone()));
+                                        Any::Object(Box::new(c))
+                                    }
+                                };
+                                map.insert("color".into(), color_any);
+                                map.insert("fontSize".into(), Any::Float64((*fs).into()));
+                                map.insert(
+                                    "fontFamily".into(),
+                                    Any::String(conn.label_style.font_family.clone()),
+                                );
+                                map.insert(
+                                    "fontWeight".into(),
+                                    Any::String(conn.label_style.font_weight.clone()),
+                                );
+                                map.insert(
+                                    "fontStyle".into(),
+                                    Any::String(conn.label_style.font_style.clone()),
+                                );
+                                map.insert(
+                                    "textAlign".into(),
+                                    Any::String(conn.label_style.text_align.as_str().into()),
+                                );
+                                connector_label_styles
+                                    .push((el.id.clone(), Any::Object(Box::new(map))));
+                            }
+                            SurfaceElementKind::Text(t) => {
+                                let xywh = measure_surface_text_xywh(t, *fs, self.theme, &ts);
+                                surface_text_xywhs
+                                    .push((el.id.clone(), PageDocSession::format_xywh(xywh)));
+                            }
+                            _ => {}
                         }
                     }
                 }
             }
         }
 
-        let next_locked = !summary.as_ref().is_some_and(|s| s.is_locked);
         let mut flipped_connectors: Vec<(String, Any, Any)> = Vec::new();
         if matches!(action, EdgelessElementAction::FlipConnectorDirection)
             && let Some(root) = snapshot.root.as_ref()
@@ -349,6 +392,38 @@ impl PlaygroundView {
                 }
             }
         }
+        let mut auto_shape_text_ids = std::collections::HashSet::new();
+        if matches!(
+            action,
+            EdgelessElementAction::SetColor {
+                slot: ElementColorSlot::Fill,
+                ..
+            } | EdgelessElementAction::SetFillColor(_)
+        ) && let Some(root) = snapshot.root.as_ref()
+        {
+            for node in root.walk() {
+                if let BlockContent::Surface { elements, .. } = &node.content {
+                    for el in elements {
+                        if self.edgeless.authoring.selection.contains(&el.id)
+                            && let SurfaceElementKind::Shape(s) = &el.kind
+                            && is_neutral_shape_text_color(&s.color)
+                        {
+                            auto_shape_text_ids.insert(el.id.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let mixed_highlighter_and_standard = selected
+            .iter()
+            .any(|(_, k, _)| *k == SpatialItemKind::Highlighter)
+            && selected.iter().any(|(_, k, _)| {
+                matches!(
+                    k,
+                    SpatialItemKind::Brush | SpatialItemKind::Shape | SpatialItemKind::Connector
+                )
+            });
+
         let now_ms = self.now_ms(cx) as u64;
         let Ok(page) = self.page_mut() else {
             return;
@@ -356,91 +431,55 @@ impl PlaygroundView {
         let commit_res = page.structural_edit(now_ms, move |page| {
             for (id, kind, surface_id) in &selected {
                 match (&action, kind) {
-                    (EdgelessElementAction::SetFillColor(token), SpatialItemKind::Shape) => {
-                        if let Some(sid) = surface_id {
-                            let transparent = token.eq_ignore_ascii_case("transparent");
-                            page.set_surface_element_field(
-                                sid,
-                                id,
-                                "filled",
-                                SessionValue::Any(if transparent { Any::False } else { Any::True }),
-                                now_ms,
-                            )?;
-                            page.set_surface_element_field(
-                                sid,
-                                id,
-                                "fillColor",
-                                SessionValue::Any(Any::String(token.clone())),
-                                now_ms,
-                            )?;
-                        }
-                    }
-                    (EdgelessElementAction::SetFillColor(token), SpatialItemKind::Note) => {
-                        let note_token = token.strip_prefix("--affine-palette-shape-").map_or_else(
-                            || token.clone(),
-                            |hue| format!("--affine-v2-edgeless-note-{hue}"),
-                        );
-                        page.set_block_prop(
+                    (EdgelessElementAction::SetColor { slot, color }, _) => {
+                        apply_color_to_element(
+                            page,
                             id,
-                            "prop:background",
-                            SessionValue::Any(Any::String(note_token)),
+                            *kind,
+                            surface_id.as_deref(),
+                            *slot,
+                            color,
+                            false,
+                            auto_shape_text_ids.contains(id),
                             now_ms,
                         )?;
                     }
-                    (EdgelessElementAction::SetFillColor(token), SpatialItemKind::Frame) => {
-                        page.set_block_prop(
+                    (EdgelessElementAction::SetFillColor(token), _) => {
+                        apply_color_to_element(
+                            page,
                             id,
-                            "prop:background",
-                            SessionValue::Any(Any::String(token.clone())),
+                            *kind,
+                            surface_id.as_deref(),
+                            ElementColorSlot::Fill,
+                            &ColorValue::Single(token.clone()),
+                            true,
+                            auto_shape_text_ids.contains(id),
                             now_ms,
                         )?;
                     }
-                    (EdgelessElementAction::SetStrokeColor(token), SpatialItemKind::Shape) => {
-                        if let Some(sid) = surface_id {
-                            page.set_surface_element_field(
-                                sid,
-                                id,
-                                "strokeColor",
-                                SessionValue::Any(Any::String(token.clone())),
-                                now_ms,
-                            )?;
-                        }
-                    }
-                    (EdgelessElementAction::SetStrokeColor(token), SpatialItemKind::Connector) => {
-                        if let Some(sid) = surface_id {
-                            page.set_surface_element_field(
-                                sid,
-                                id,
-                                "stroke",
-                                SessionValue::Any(Any::String(token.clone())),
-                                now_ms,
-                            )?;
-                        }
-                    }
-                    (
-                        EdgelessElementAction::SetStrokeColor(token),
-                        SpatialItemKind::SurfaceText
-                        | SpatialItemKind::Brush
-                        | SpatialItemKind::Highlighter,
-                    ) => {
-                        if let Some(sid) = surface_id {
-                            page.set_surface_element_field(
-                                sid,
-                                id,
-                                "color",
-                                SessionValue::Any(Any::String(token.clone())),
-                                now_ms,
-                            )?;
-                        }
-                    }
-                    (
-                        EdgelessElementAction::SetStrokeColor(token),
-                        SpatialItemKind::EdgelessText,
-                    ) => {
-                        page.set_block_prop(
+                    (EdgelessElementAction::SetStrokeColor(token), _) => {
+                        apply_color_to_element(
+                            page,
                             id,
-                            "prop:color",
-                            SessionValue::Any(Any::String(token.clone())),
+                            *kind,
+                            surface_id.as_deref(),
+                            ElementColorSlot::Stroke,
+                            &ColorValue::Single(token.clone()),
+                            false,
+                            false,
+                            now_ms,
+                        )?;
+                    }
+                    (EdgelessElementAction::SetTextColor(token), _) => {
+                        apply_color_to_element(
+                            page,
+                            id,
+                            *kind,
+                            surface_id.as_deref(),
+                            ElementColorSlot::Text,
+                            &ColorValue::Single(token.clone()),
+                            false,
+                            false,
                             now_ms,
                         )?;
                     }
@@ -462,7 +501,7 @@ impl PlaygroundView {
                         EdgelessElementAction::SetStrokeWidth(width),
                         SpatialItemKind::Shape | SpatialItemKind::Connector,
                     ) => {
-                        if let Some(sid) = surface_id {
+                        if !mixed_highlighter_and_standard && let Some(sid) = surface_id {
                             page.set_surface_element_field(
                                 sid,
                                 id,
@@ -476,7 +515,7 @@ impl PlaygroundView {
                         EdgelessElementAction::SetStrokeWidth(width),
                         SpatialItemKind::Brush | SpatialItemKind::Highlighter,
                     ) => {
-                        if let Some(sid) = surface_id {
+                        if !mixed_highlighter_and_standard && let Some(sid) = surface_id {
                             page.set_surface_element_field(
                                 sid,
                                 id,
@@ -544,10 +583,7 @@ impl PlaygroundView {
                             now_ms,
                         )?;
                     }
-                    (
-                        EdgelessElementAction::SetFontSize(fs),
-                        SpatialItemKind::Shape | SpatialItemKind::SurfaceText,
-                    ) => {
+                    (EdgelessElementAction::SetFontSize(fs), SpatialItemKind::Shape) => {
                         if let Some(sid) = surface_id {
                             page.set_surface_element_field(
                                 sid,
@@ -556,6 +592,28 @@ impl PlaygroundView {
                                 SessionValue::Any(Any::Float64((*fs).into())),
                                 now_ms,
                             )?;
+                        }
+                    }
+                    (EdgelessElementAction::SetFontSize(fs), SpatialItemKind::SurfaceText) => {
+                        if let Some(sid) = surface_id {
+                            page.set_surface_element_field(
+                                sid,
+                                id,
+                                "fontSize",
+                                SessionValue::Any(Any::Float64((*fs).into())),
+                                now_ms,
+                            )?;
+                            if let Some((_, xywh)) =
+                                surface_text_xywhs.iter().find(|(tid, _)| tid == id)
+                            {
+                                page.set_surface_element_field(
+                                    sid,
+                                    id,
+                                    "xywh",
+                                    SessionValue::Any(Any::String(xywh.clone())),
+                                    now_ms,
+                                )?;
+                            }
                         }
                     }
                     (EdgelessElementAction::SetFontSize(_), SpatialItemKind::Connector) => {
@@ -568,17 +626,6 @@ impl PlaygroundView {
                                 id,
                                 "labelStyle",
                                 SessionValue::Any(style_any.clone()),
-                                now_ms,
-                            )?;
-                        }
-                    }
-                    (EdgelessElementAction::SetTextColor(token), SpatialItemKind::Shape) => {
-                        if let Some(sid) = surface_id {
-                            page.set_surface_element_field(
-                                sid,
-                                id,
-                                "color",
-                                SessionValue::Any(Any::String(token.clone())),
                                 now_ms,
                             )?;
                         }
@@ -673,40 +720,12 @@ impl PlaygroundView {
                             now_ms,
                         )?;
                     }
-                    (EdgelessElementAction::ToggleLock, k) if k.is_block() => {
-                        page.set_block_prop(
-                            id,
-                            "prop:lockedBySelf",
-                            SessionValue::Any(if next_locked { Any::True } else { Any::False }),
-                            now_ms,
-                        )?;
-                    }
-                    (EdgelessElementAction::ToggleLock, _) => {
-                        if let Some(sid) = surface_id {
-                            page.set_surface_element_field(
-                                sid,
-                                id,
-                                "lockedBySelf",
-                                SessionValue::Any(if next_locked { Any::True } else { Any::False }),
-                                now_ms,
-                            )?;
-                        }
-                    }
                     _ => {}
                 }
             }
             Ok(())
         });
         if let Ok(Some(commit)) = commit_res {
-            if is_toggle_lock {
-                let mut next_painted = self.edgeless.authoring.painted_items.to_vec();
-                for item in &mut next_painted {
-                    if self.edgeless.authoring.selection.contains(&item.id) {
-                        item.locked = next_locked;
-                    }
-                }
-                self.edgeless.authoring.painted_items = next_painted.into();
-            }
             self.did_edgeless_doc_commit(commit, cx);
         }
     }

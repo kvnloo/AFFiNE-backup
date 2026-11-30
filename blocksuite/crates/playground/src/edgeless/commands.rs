@@ -17,19 +17,22 @@ use blocksuite_playground_doc::fractional_index::generate_key_between;
 #[cfg(test)]
 use y_octo::Any;
 
-/// Helper to compute the highest existing fractional index across all spatial items in a snapshot.
+/// Helper to compute the highest existing valid fractional index across all spatial items in a snapshot.
 pub fn max_spatial_index(snapshot: &PageSnapshot) -> Option<String> {
     let root = snapshot.root.as_ref()?;
     let mut max_idx: Option<String> = None;
     for node in root.walk() {
         if let Some(idx) = node.props.get("prop:index").and_then(|v| v.as_str())
+            && blocksuite_playground_doc::fractional_index::validate_order_key(idx).is_ok()
             && max_idx.as_deref().is_none_or(|m| idx > m)
         {
             max_idx = Some(idx.to_string());
         }
         if let BlockContent::Surface { elements, .. } = &node.content {
             for e in elements {
-                if max_idx.as_deref().is_none_or(|m| e.index.as_str() > m) {
+                if blocksuite_playground_doc::fractional_index::validate_order_key(&e.index).is_ok()
+                    && max_idx.as_deref().is_none_or(|m| e.index.as_str() > m)
+                {
                     max_idx = Some(e.index.clone());
                 }
             }
@@ -48,13 +51,16 @@ pub fn min_spatial_index(snapshot: &PageSnapshot) -> Option<String> {
                 | BlockContent::Frame { .. }
                 | BlockContent::EdgelessText { .. }
         ) && let Some(idx) = node.props.get("prop:index").and_then(|v| v.as_str())
+            && blocksuite_playground_doc::fractional_index::validate_order_key(idx).is_ok()
             && min_idx.as_deref().is_none_or(|m| idx < m)
         {
             min_idx = Some(idx.to_string());
         }
         if let BlockContent::Surface { elements, .. } = &node.content {
             for e in elements {
-                if min_idx.as_deref().is_none_or(|m| e.index.as_str() < m) {
+                if blocksuite_playground_doc::fractional_index::validate_order_key(&e.index).is_ok()
+                    && min_idx.as_deref().is_none_or(|m| e.index.as_str() < m)
+                {
                     min_idx = Some(e.index.clone());
                 }
             }
@@ -223,6 +229,13 @@ impl PlaygroundView {
             self.doc_panel_tab = None;
             cx.notify();
             return true;
+        }
+
+        // Custom `#RRGGBB` input inside the element toolbar color picker.
+        if self.edgeless.authoring.custom_color_editing
+            && self.edgeless_element_color_picker.is_some()
+        {
+            return self.handle_edgeless_custom_color_key_down(e, key, cx);
         }
 
         // 1. Active inline label editor (Shape / Connector / SurfaceText / Frame title).

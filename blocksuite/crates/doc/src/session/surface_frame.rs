@@ -411,4 +411,69 @@ impl PageDocSession {
             now_ms,
         )
     }
+
+    /// Incrementally add or remove child IDs in a `Group` surface element's `children` `Y.Map`
+    /// without replacing the map, preserving concurrent peer updates.
+    pub fn update_group_children_delta(
+        &mut self,
+        surface_block_id: &str,
+        group_id: &str,
+        add_ids: &[String],
+        remove_ids: &[String],
+        now_ms: u64,
+    ) -> DocResult<()> {
+        if add_ids.is_empty() && remove_ids.is_empty() {
+            return Ok(());
+        }
+        self.advance_time(now_ms);
+        let group_target = TypeTarget::Path(
+            TypePath::root("blocks")
+                .key(surface_block_id)
+                .key("prop:elements")
+                .key("value")
+                .key(group_id),
+        );
+        match self.session.get_map_value(&group_target, "children")? {
+            Some(SessionReadValue::Map(map_id)) => {
+                let target = TypeTarget::Identity(map_id);
+                for id in remove_ids {
+                    let _ = self.session.map_remove(&target, id);
+                }
+                for id in add_ids {
+                    self.session
+                        .map_set(&target, id.clone(), SessionValue::Any(Any::True))?;
+                }
+            }
+            Some(SessionReadValue::Any(Any::Object(obj))) => {
+                let mut entries: Vec<(String, SessionValue)> = obj
+                    .into_iter()
+                    .filter(|(k, v)| *v == Any::True && !remove_ids.iter().any(|r| r == k))
+                    .map(|(k, _)| (k, SessionValue::Any(Any::True)))
+                    .collect();
+                for id in add_ids {
+                    if !entries.iter().any(|(k, _)| k == id) {
+                        entries.push((id.clone(), SessionValue::Any(Any::True)));
+                    }
+                }
+                self.session.map_set(
+                    &group_target,
+                    "children".into(),
+                    SessionValue::Map(entries),
+                )?;
+            }
+            _ if !add_ids.is_empty() => {
+                let entries = add_ids
+                    .iter()
+                    .map(|id| (id.clone(), SessionValue::Any(Any::True)))
+                    .collect();
+                self.session.map_set(
+                    &group_target,
+                    "children".into(),
+                    SessionValue::Map(entries),
+                )?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }

@@ -1,22 +1,23 @@
 //! Sub-popovers anchored above `chrome.edgeless_element_toolbar`:
-//! color swatches, multi-select Align & Distribute, Connector endpoints, Note shadow, and Mindmap style/layout.
+//! line-width rail, font-size dropdown, multi-select Align & Distribute, Connector endpoints,
+//! Note shadow, and Mindmap style/layout.
 
 use blocksuite_playground_doc::read::{EndpointStyle, MindmapLayoutType, MindmapStyle};
 use ui::{
-    AnyElement, BorderStyle, Bounds, Context, Corners, Edges, FontWeight, MouseButton,
-    SharedString, canvas, div, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, FontWeight, MouseButton, SharedString, canvas, div, point,
+    prelude::*, px, size,
 };
 
 use crate::{
     block_flow::FlowRect,
     overlays::{PlacedPopover, Placement, place_popover},
-    theme::{Palette, PlaygroundTheme, TYPOGRAPHY},
+    theme::{Palette, TYPOGRAPHY},
 };
 
 use super::{
-    AlignOp, EDGELESS_VIEWPORT_ID, EdgelessAuthoringState, EdgelessCamera, EdgelessElementAction,
-    EdgelessElementToolbarHost, ElementColorSlot, ElementSubMenu, ElementToolbarSummary,
-    FILL_PALETTE, NOTE_SHADOW_PRESETS, STROKE_PALETTE, SpatialItemKind,
+    AlignOp, BRUSH_LINE_WIDTHS, EDGELESS_VIEWPORT_ID, EdgelessAuthoringState, EdgelessCamera,
+    EdgelessElementAction, EdgelessElementToolbarHost, ElementSubMenu, ElementToolbarSummary,
+    FONT_SIZE_LIST, HIGHLIGHTER_LINE_WIDTHS, NOTE_SHADOW_PRESETS, SpatialItemKind,
 };
 
 /// Place the floating toolbar above `anchor` while clearing any visible Frame header pill
@@ -80,22 +81,31 @@ pub(super) fn place_clearing_frame_pills(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
-    slot: ElementColorSlot,
+fn build_line_width_panel<V: EdgelessElementToolbarHost>(
+    summary: &ElementToolbarSummary,
     bar_rect: FlowRect,
     viewport_width: f32,
     viewport_height: f32,
     palette: &Palette,
-    theme: PlaygroundTheme,
     shadows: Vec<ui::BoxShadow>,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let swatches = match slot {
-        ElementColorSlot::Fill => &FILL_PALETTE,
-        ElementColorSlot::Stroke | ElementColorSlot::Text => &STROKE_PALETTE,
+    let widths: &[f64] = if summary.is_highlighter_width {
+        &HIGHLIGHTER_LINE_WIDTHS
+    } else {
+        &BRUSH_LINE_WIDTHS
     };
-    let sub_w = swatches.len() as f32 * 24.0 + (swatches.len() - 1) as f32 * 4.0 + 12.0;
-    let sub_h = 34.0;
+    const CELL: f32 = 26.0;
+    const GAP: f32 = 4.0;
+    const PAD: f32 = 6.0;
+    const READOUT_W: f32 = 38.0;
+    let sub_w = widths.len() as f32 * CELL
+        + widths.len().saturating_sub(1) as f32 * GAP
+        + GAP
+        + READOUT_W
+        + 2.0 * PAD
+        + 2.0;
+    let sub_h = CELL + 2.0 * PAD + 2.0;
     let vp_rect = FlowRect::new(0.0, 0.0, viewport_width, viewport_height);
     let placed_sub = place_popover(
         bar_rect,
@@ -106,94 +116,219 @@ pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
         8.0,
     );
     let hover_bg = palette.hover;
-    let border_col = palette.border;
+    let brand = palette.brand;
+    let icon_col = palette.icon;
+    let rail_col = palette.border;
+
     let mut sub = div()
         .absolute()
         .left(px(placed_sub.rect.x))
         .top(px(placed_sub.rect.y))
-        .p(px(5.0))
+        .p(px(PAD))
         .rounded(px(8.0))
         .bg(palette.panel)
         .border_1()
         .border_color(palette.border)
         .flex()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(GAP))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .snapshot(
-            "chrome.edgeless_element_toolbar.color_picker",
+            "chrome.edgeless_element_toolbar.sub_menu",
             Some(EDGELESS_VIEWPORT_ID),
         );
-    for (name, token) in swatches {
-        let color = theme.css_color(token).unwrap_or(palette.brand);
-        let token_owned = (*token).to_string();
-        let slot_tag = match slot {
-            ElementColorSlot::Fill => "fill",
-            ElementColorSlot::Stroke => "stroke",
-            ElementColorSlot::Text => "text",
-        };
-        let snap_id = SharedString::from(format!(
-            "chrome.edgeless_element_toolbar.color.{slot_tag}.{name}"
-        ));
+
+    for (idx, &w_val) in widths.iter().enumerate() {
+        let active = (summary.stroke_width - w_val).abs() < 0.5;
+        let dot_px = 5.0 + idx as f32 * 2.0;
+        let w_int = w_val.round() as i32;
+        let show_left_rail = idx > 0;
+        let show_right_rail = idx + 1 < widths.len();
         sub = sub.child(
             div()
-                .id(SharedString::from(format!(
-                    "el-tb-swatch-{slot_tag}-{name}"
-                )))
-                .w(px(24.0))
-                .h(px(24.0))
-                .rounded(px(12.0))
+                .id(SharedString::from(format!("el-tb-lw-{w_int}")))
+                .w(px(CELL))
+                .h(px(CELL))
+                .rounded(px(4.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
+                .when(active, |el| el.bg(brand.opacity(0.14)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        let act = match slot {
-                            ElementColorSlot::Fill => {
-                                EdgelessElementAction::SetFillColor(token_owned.clone())
-                            }
-                            ElementColorSlot::Stroke => {
-                                EdgelessElementAction::SetStrokeColor(token_owned.clone())
-                            }
-                            ElementColorSlot::Text => {
-                                EdgelessElementAction::SetTextColor(token_owned.clone())
-                            }
-                        };
-                        this.edgeless_element_action(act, window, cx);
+                        this.edgeless_element_action(
+                            EdgelessElementAction::SetStrokeWidth(w_val),
+                            window,
+                            cx,
+                        );
                     }),
                 )
                 .snapshot(
-                    snap_id,
-                    Some("chrome.edgeless_element_toolbar.color_picker"),
+                    SharedString::from(format!("chrome.edgeless_element_toolbar.sub.lw_{w_int}")),
+                    Some("chrome.edgeless_element_toolbar.sub_menu"),
                 )
+                .snapshot_text(format!("{w_int}px"))
                 .child(
                     canvas(
                         |_, _, _| (),
                         move |bounds, _, window, _| {
-                            let inset = 3.0;
-                            let side = (f32::from(bounds.size.width) - 2.0 * inset).max(12.0);
-                            window.paint_quad(ui::quad(
-                                Bounds::new(
-                                    point(bounds.origin.x + px(inset), bounds.origin.y + px(inset)),
-                                    size(px(side), px(side)),
-                                ),
-                                Corners::all(px(side * 0.5)),
-                                color,
-                                Edges::all(px(1.0)),
-                                border_col,
-                                BorderStyle::Solid,
-                            ));
+                            let ox = f32::from(bounds.origin.x);
+                            let oy = f32::from(bounds.origin.y);
+                            let bw = f32::from(bounds.size.width);
+                            let bh = f32::from(bounds.size.height);
+                            let cx_b = ox + bw * 0.5;
+                            let cy_b = oy + bh * 0.5;
+                            if show_left_rail {
+                                window.paint_quad(ui::fill(
+                                    Bounds::new(
+                                        point(px(ox), px(cy_b - 0.75)),
+                                        size(px(bw * 0.5), px(1.5)),
+                                    ),
+                                    rail_col,
+                                ));
+                            }
+                            if show_right_rail {
+                                window.paint_quad(ui::fill(
+                                    Bounds::new(
+                                        point(px(cx_b), px(cy_b - 0.75)),
+                                        size(px(bw * 0.5), px(1.5)),
+                                    ),
+                                    rail_col,
+                                ));
+                            }
+                            let r = dot_px * 0.5;
+                            window.paint_quad(
+                                ui::fill(
+                                    Bounds::new(
+                                        point(px(cx_b - r), px(cy_b - r)),
+                                        size(px(dot_px), px(dot_px)),
+                                    ),
+                                    if active { brand } else { icon_col },
+                                )
+                                .corner_radii(px(r)),
+                            );
                         },
                     )
-                    .w(px(22.0))
-                    .h(px(22.0)),
+                    .w(px(CELL))
+                    .h(px(CELL)),
                 ),
         );
     }
+
+    let readout = format!("{}px", summary.stroke_width.round() as i32);
+    sub = sub.child(
+        div()
+            .w(px(READOUT_W))
+            .h(px(CELL))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(TYPOGRAPHY.font_xs_px))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.text_secondary)
+            .child(readout),
+    );
+
+    if !shadows.is_empty() {
+        sub = sub.shadow(shadows.into());
+    }
+    sub.into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_font_size_dropdown<V: EdgelessElementToolbarHost>(
+    summary: &ElementToolbarSummary,
+    bar_rect: FlowRect,
+    viewport_width: f32,
+    viewport_height: f32,
+    palette: &Palette,
+    shadows: Vec<ui::BoxShadow>,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    const ROW_H: f32 = 28.0;
+    const GAP: f32 = 2.0;
+    const PAD: f32 = 4.0;
+    const SUB_W: f32 = 84.0;
+    let sub_h = FONT_SIZE_LIST.len() as f32 * ROW_H
+        + FONT_SIZE_LIST.len().saturating_sub(1) as f32 * GAP
+        + 2.0 * PAD
+        + 2.0;
+    let vp_rect = FlowRect::new(0.0, 0.0, viewport_width, viewport_height);
+    let placed_sub = place_popover(
+        bar_rect,
+        (SUB_W, sub_h),
+        vp_rect,
+        Placement::Above,
+        6.0,
+        8.0,
+    );
+    let hover_bg = palette.hover;
+    let brand = palette.brand;
+
+    let mut sub = div()
+        .absolute()
+        .left(px(placed_sub.rect.x))
+        .top(px(placed_sub.rect.y))
+        .w(px(SUB_W))
+        .p(px(PAD))
+        .rounded(px(8.0))
+        .bg(palette.panel)
+        .border_1()
+        .border_color(palette.border)
+        .flex()
+        .flex_col()
+        .gap(px(GAP))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .snapshot(
+            "chrome.edgeless_element_toolbar.sub_menu",
+            Some(EDGELESS_VIEWPORT_ID),
+        );
+
+    for &fs in &FONT_SIZE_LIST {
+        let active = (summary.font_size - fs).abs() < 0.5;
+        let fs_int = fs.round() as i32;
+        let label = format!("{fs_int}");
+        let text_col = if active { brand } else { palette.text_primary };
+        sub = sub.child(
+            div()
+                .id(SharedString::from(format!("el-tb-fs-{fs_int}")))
+                .w_full()
+                .h(px(ROW_H))
+                .px(px(10.0))
+                .rounded(px(4.0))
+                .flex()
+                .items_center()
+                .text_size(px(TYPOGRAPHY.font_xs_px))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(text_col)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .when(active, |el| el.bg(brand.opacity(0.14)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.edgeless_element_action(
+                            EdgelessElementAction::SetFontSize(fs),
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+                .snapshot(
+                    SharedString::from(format!("chrome.edgeless_element_toolbar.sub.fs_{fs_int}")),
+                    Some("chrome.edgeless_element_toolbar.sub_menu"),
+                )
+                .snapshot_text(label.clone())
+                .child(div().flex_1().child(label))
+                .child(if active { "\u{2713}" } else { "" }),
+        );
+    }
+
     if !shadows.is_empty() {
         sub = sub.shadow(shadows.into());
     }
@@ -211,6 +346,28 @@ pub(super) fn build_sub_menu_pill<V: EdgelessElementToolbarHost>(
     shadows: Vec<ui::BoxShadow>,
     cx: &mut Context<V>,
 ) -> Option<AnyElement> {
+    if menu == ElementSubMenu::LineWidth && summary.has_stroke_width {
+        return Some(build_line_width_panel(
+            summary,
+            bar_rect,
+            viewport_width,
+            viewport_height,
+            palette,
+            shadows,
+            cx,
+        ));
+    }
+    if menu == ElementSubMenu::FontSize && summary.has_font_size {
+        return Some(build_font_size_dropdown(
+            summary,
+            bar_rect,
+            viewport_width,
+            viewport_height,
+            palette,
+            shadows,
+            cx,
+        ));
+    }
     let vp_rect = FlowRect::new(0.0, 0.0, viewport_width, viewport_height);
     let hover_bg = palette.hover;
     let items: Vec<(&'static str, &'static str, bool, EdgelessElementAction)> = match menu {

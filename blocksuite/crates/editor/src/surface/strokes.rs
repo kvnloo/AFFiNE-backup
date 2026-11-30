@@ -238,9 +238,16 @@ pub(super) fn group_bounds(
             if el.hidden {
                 continue;
             }
-            if let SurfaceElementKind::Group { children, .. } = &el.kind {
-                stack.extend(children.iter().map(String::as_str));
-                continue;
+            match &el.kind {
+                SurfaceElementKind::Group { children, .. } => {
+                    stack.extend(children.iter().map(String::as_str));
+                    continue;
+                }
+                SurfaceElementKind::Mindmap(mm) => {
+                    stack.extend(mm.nodes.keys().map(String::as_str));
+                    continue;
+                }
+                _ => {}
             }
         }
         if let Some(b) = bounds.get(id) {
@@ -280,6 +287,50 @@ mod tests {
         assert_eq!(
             group_bounds(&["group".into()], &elements, &bounds),
             Some(block)
+        );
+    }
+
+    #[test]
+    fn group_bounds_expands_mindmap_nodes_and_sibling_shape() {
+        let make = |id: &str, props| {
+            SurfaceElement::from_properties(id.into(), props, RichText::default())
+        };
+        let mindmap = make(
+            "mm",
+            json!({
+                "type": "mindmap",
+                "children": {
+                    "mm-root": { "index": "a0" },
+                    "mm-leaf": { "index": "a1", "parent": "mm-root" }
+                }
+            }),
+        );
+        let group = make(
+            "grp",
+            json!({ "type": "group", "children": { "mm": true, "sh": true } }),
+        );
+        let elements = BTreeMap::from([("grp", &group), ("mm", &mindmap)]);
+        let root_b = WorldBounds {
+            xywh: [10., 20., 100., 40.],
+            rotate: 0.,
+        };
+        let leaf_b = WorldBounds {
+            xywh: [160., 10., 90., 50.],
+            rotate: 0.,
+        };
+        let shape_b = WorldBounds {
+            xywh: [300., 100., 80., 60.],
+            rotate: 0.,
+        };
+        let bounds = BTreeMap::from([
+            ("mm-root".into(), root_b),
+            ("mm-leaf".into(), leaf_b),
+            ("sh".into(), shape_b),
+        ]);
+        let expected = root_b.union(leaf_b).union(shape_b);
+        assert_eq!(
+            group_bounds(&["grp".into()], &elements, &bounds),
+            Some(expected)
         );
     }
 }

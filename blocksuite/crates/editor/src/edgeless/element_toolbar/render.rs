@@ -11,9 +11,9 @@ use crate::{
 
 use super::{
     EDGELESS_VIEWPORT_ID, EdgelessAuthoringState, EdgelessCamera, EdgelessElementAction,
-    EdgelessElementToolbarHost, ElementColorSlot, ElementSubMenu, FONT_SIZE_TIERS,
-    STROKE_WIDTH_TIERS, ShapePreset,
-    popovers::{build_color_picker_pill, build_sub_menu_pill, place_clearing_frame_pills},
+    EdgelessElementToolbarHost, ElementColorSlot, ElementSubMenu, ShapePreset,
+    color_popover::build_color_picker_pill,
+    popovers::{build_sub_menu_pill, place_clearing_frame_pills},
     summarize_element_toolbar,
     widgets::{
         align_action_btn, icon_action_btn, stroke_style_btn, swatch_btn, text_action_btn,
@@ -43,14 +43,6 @@ fn next_text_align(current: TextAlign) -> TextAlign {
         TextAlign::Center => TextAlign::Right,
         TextAlign::Right => TextAlign::Left,
     }
-}
-
-fn next_tier(current: f64, tiers: &[f64]) -> f64 {
-    tiers
-        .iter()
-        .copied()
-        .find(|&t| t > current + 0.5)
-        .unwrap_or(tiers[0])
 }
 
 fn shape_preset_icon(preset: ShapePreset) -> &'static str {
@@ -510,15 +502,14 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     }
 
     if summary.has_stroke_width {
-        let next_w = next_tier(summary.stroke_width, &STROKE_WIDTH_TIERS);
         bar = bar.child(text_action_btn(
             "el-tb-stroke-width",
             "chrome.edgeless_element_toolbar.stroke_width",
             format!("{}px", summary.stroke_width.round() as i32),
             WIDE_BTN,
-            false,
+            open_sub == Some(ElementSubMenu::LineWidth),
             palette,
-            EdgelessElementAction::SetStrokeWidth(next_w),
+            EdgelessElementAction::ToggleSubMenu(ElementSubMenu::LineWidth),
             cx,
         ));
     }
@@ -585,15 +576,14 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     }
 
     if summary.has_font_size {
-        let next_fs = next_tier(summary.font_size, &FONT_SIZE_TIERS);
         bar = bar.child(text_action_btn(
             "el-tb-font-size",
             "chrome.edgeless_element_toolbar.font_size",
             format!("{}px", summary.font_size.round() as i32),
             WIDE_BTN,
-            false,
+            open_sub == Some(ElementSubMenu::FontSize),
             palette,
-            EdgelessElementAction::SetFontSize(next_fs),
+            EdgelessElementAction::ToggleSubMenu(ElementSubMenu::FontSize),
             cx,
         ));
     }
@@ -718,6 +708,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     {
         wrapper = wrapper.child(build_color_picker_pill(
             slot,
+            &summary,
+            authoring,
             placed.rect,
             viewport_width,
             viewport_height,

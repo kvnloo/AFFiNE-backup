@@ -1,13 +1,13 @@
 use blocksuite_playground_doc::read::{
-    BlockContent, ConnectorMode, EndpointStyle, NoteDisplayMode, PageSnapshot, ShapeStyle,
-    ShapeType, StrokeStyle, SurfaceElementKind, TextAlign,
+    BlockContent, ColorValue, ConnectorMode, EndpointStyle, NoteDisplayMode, PageSnapshot,
+    ShapeStyle, ShapeType, StrokeStyle, SurfaceElementKind, TextAlign,
 };
 
 use crate::theme::{Palette, PlaygroundTheme};
 
 use super::{
     EdgelessAuthoringState, ElementToolbarSummary, MindmapToolbarSummary, ShapePreset,
-    SpatialItemKind, note_shadow_type, resolve_edgeless_color,
+    SpatialItemKind, json_to_color_value, note_shadow_type, resolve_edgeless_color,
 };
 
 fn shape_preset_from_read(shape_type: ShapeType, radius: f64) -> ShapePreset {
@@ -99,6 +99,11 @@ pub fn summarize_element_toolbar(
     let mut has_connector_props = false;
     let mut has_note_display = false;
     let mut has_note_shadow = false;
+    let mut has_highlighter_width = false;
+    let mut has_standard_width = false;
+    let mut has_note_fill = false;
+    let mut has_non_note_fill = false;
+    let mut is_shape_text = false;
 
     let mut fill_color = theme
         .css_color("--affine-palette-shape-yellow")
@@ -107,16 +112,22 @@ pub fn summarize_element_toolbar(
         .css_color("--affine-palette-line-black")
         .unwrap_or(palette.text_primary);
     let mut text_color = palette.text_primary;
+    let mut fill_color_value = ColorValue::Single("#fcd34d".into());
+    let mut stroke_color_value = ColorValue::Themed {
+        light: "#000000".into(),
+        dark: "#ffffff".into(),
+    };
+    let mut text_color_value = ColorValue::Single("#000000".into());
     let mut text_align = TextAlign::Center;
     let mut stroke_style = StrokeStyle::Solid;
     let mut stroke_width = 2.0;
     let mut scribbled = false;
-    let mut font_size = 20.0;
+    let mut font_size = 16.0;
     let mut shape_preset = ShapePreset::Rect;
     let mut connector_mode = ConnectorMode::Curve;
     let mut front_endpoint = EndpointStyle::None;
     let mut rear_endpoint = EndpointStyle::Arrow;
-    let mut note_in_page = true;
+    let mut note_in_page = false;
     let mut note_shadow = "--affine-note-shadow-box".to_string();
 
     let mut got_fill = false;
@@ -132,17 +143,23 @@ pub fn summarize_element_toolbar(
     let mut got_note_shadow = false;
 
     for item in &selected_items {
+        if item.locked {
+            is_locked = true;
+        }
         match item.kind {
             SpatialItemKind::Shape => {
                 if mindmap.is_none() {
                     has_fill = true;
+                    has_non_note_fill = true;
                     has_stroke = true;
                     has_stroke_style = true;
                     has_stroke_width = true;
+                    has_standard_width = true;
                     has_rough_style = true;
                     has_shape_type = true;
                 }
                 has_text_color = true;
+                is_shape_text = true;
                 has_text_align = true;
                 has_font_size = true;
             }
@@ -150,13 +167,20 @@ pub fn summarize_element_toolbar(
                 has_stroke = true;
                 has_stroke_style = true;
                 has_stroke_width = true;
+                has_standard_width = true;
                 has_rough_style = true;
                 has_font_size = true;
                 has_connector_props = true;
             }
-            SpatialItemKind::Brush | SpatialItemKind::Highlighter => {
+            SpatialItemKind::Brush => {
                 has_stroke = true;
                 has_stroke_width = true;
+                has_standard_width = true;
+            }
+            SpatialItemKind::Highlighter => {
+                has_stroke = true;
+                has_stroke_width = true;
+                has_highlighter_width = true;
             }
             SpatialItemKind::SurfaceText => {
                 has_stroke = true;
@@ -169,11 +193,13 @@ pub fn summarize_element_toolbar(
             }
             SpatialItemKind::Note => {
                 has_fill = true;
+                has_note_fill = true;
                 has_note_display = true;
                 has_note_shadow = true;
             }
             SpatialItemKind::Frame => {
                 has_fill = true;
+                has_non_note_fill = true;
             }
             SpatialItemKind::Group | SpatialItemKind::SurfaceBlock => {}
         }
@@ -189,9 +215,13 @@ pub fn summarize_element_toolbar(
                 if matches!(item.kind, SpatialItemKind::Note | SpatialItemKind::Frame)
                     && !got_fill
                     && let Some(bg) = node.props.get("prop:background")
-                    && let Some(c) = resolve_edgeless_color(bg, theme)
                 {
-                    fill_color = c;
+                    if let Some(c) = resolve_edgeless_color(bg, theme) {
+                        fill_color = c;
+                    }
+                    if let Some(cv) = json_to_color_value(bg) {
+                        fill_color_value = cv;
+                    }
                     got_fill = true;
                 }
                 if item.kind == SpatialItemKind::Note {
@@ -206,11 +236,13 @@ pub fn summarize_element_toolbar(
                     }
                 }
                 if item.kind == SpatialItemKind::EdgelessText {
-                    if !got_stroke
-                        && let Some(col) = node.props.get("prop:color")
-                        && let Some(c) = resolve_edgeless_color(col, theme)
-                    {
-                        stroke_color = c;
+                    if !got_stroke && let Some(col) = node.props.get("prop:color") {
+                        if let Some(c) = resolve_edgeless_color(col, theme) {
+                            stroke_color = c;
+                        }
+                        if let Some(cv) = json_to_color_value(col) {
+                            stroke_color_value = cv;
+                        }
                         got_stroke = true;
                     }
                     if !got_text_align
@@ -243,18 +275,25 @@ pub fn summarize_element_toolbar(
                         if let Some(c) = theme.resolve_color_value(&s.fill_color) {
                             fill_color = c;
                         }
+                        fill_color_value = if s.filled {
+                            s.fill_color.clone()
+                        } else {
+                            ColorValue::Single("transparent".into())
+                        };
                         got_fill = true;
                     }
                     if !got_stroke {
                         if let Some(c) = theme.resolve_color_value(&s.stroke_color) {
                             stroke_color = c;
                         }
+                        stroke_color_value = s.stroke_color.clone();
                         got_stroke = true;
                     }
                     if !got_text_color {
                         if let Some(c) = theme.resolve_color_value(&s.color) {
                             text_color = c;
                         }
+                        text_color_value = s.color.clone();
                         got_text_color = true;
                     }
                     if !got_text_align {
@@ -284,6 +323,7 @@ pub fn summarize_element_toolbar(
                         if let Some(col) = theme.resolve_color_value(&c.stroke) {
                             stroke_color = col;
                         }
+                        stroke_color_value = c.stroke.clone();
                         got_stroke = true;
                     }
                     if !got_style {
@@ -307,10 +347,15 @@ pub fn summarize_element_toolbar(
                     }
                 }
                 SurfaceElementKind::Brush(s) | SurfaceElementKind::Highlighter(s) => {
+                    let is_highlighter = matches!(el.kind, SurfaceElementKind::Highlighter(_));
                     if !got_stroke {
-                        if let Some(col) = theme.resolve_color_value(&s.color) {
+                        if let Some(mut col) = theme.resolve_color_value(&s.color) {
+                            if is_highlighter && col.a > 0.0 {
+                                col.a = 1.0;
+                            }
                             stroke_color = col;
                         }
+                        stroke_color_value = s.color.clone();
                         got_stroke = true;
                     }
                     if !got_style {
@@ -323,6 +368,7 @@ pub fn summarize_element_toolbar(
                         if let Some(col) = theme.resolve_color_value(&t.color) {
                             stroke_color = col;
                         }
+                        stroke_color_value = t.color.clone();
                         got_stroke = true;
                     }
                     if !got_font {
@@ -349,7 +395,7 @@ pub fn summarize_element_toolbar(
         has_text_color,
         has_text_align,
         has_stroke_style,
-        has_stroke_width,
+        has_stroke_width: has_stroke_width && !(has_highlighter_width && has_standard_width),
         has_rough_style,
         has_font_size,
         has_shape_type,
@@ -358,10 +404,16 @@ pub fn summarize_element_toolbar(
         has_note_shadow,
         has_frame_actions,
         has_group_actions,
+        is_highlighter_width: has_highlighter_width && !has_standard_width,
+        is_note_fill: has_note_fill && !has_non_note_fill,
+        is_shape_text,
         mindmap,
         fill_color,
         stroke_color,
         text_color,
+        fill_color_value,
+        stroke_color_value,
+        text_color_value,
         text_align,
         stroke_style,
         stroke_width,

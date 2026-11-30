@@ -8,12 +8,23 @@ use ui::{
 
 use crate::theme::{Palette, PlaygroundTheme};
 
-use super::{EDGELESS_VIEWPORT_ID, EdgelessToolbarHost, STROKE_PALETTE};
+use super::{
+    BRUSH_LINE_WIDTHS, EDGELESS_VIEWPORT_ID, EdgelessToolbarHost, HIGHLIGHTER_LINE_WIDTHS,
+};
 
-/// Preset brush line widths in world pixels.
-pub const BRUSH_WIDTH_TIERS: [f64; 5] = [2.0, 4.0, 6.0, 8.0, 12.0];
-/// Preset highlighter line widths in world pixels.
-pub const HIGHLIGHTER_WIDTH_TIERS: [f64; 4] = [16.0, 22.0, 28.0, 36.0];
+/// Preset brush line widths in world pixels (`model/src/consts/line.ts`).
+pub const BRUSH_WIDTH_TIERS: [f64; 6] = BRUSH_LINE_WIDTHS;
+/// Preset highlighter line widths in world pixels (`model/src/consts/line.ts`).
+pub const HIGHLIGHTER_WIDTH_TIERS: [f64; 6] = HIGHLIGHTER_LINE_WIDTHS;
+/// Quick stroke palette tokens for the bottom Brush / Highlighter tool strip.
+const BRUSH_TOOL_SWATCHES: [(&str, &str); 6] = [
+    ("black", "--affine-palette-line-black"),
+    ("blue", "--affine-palette-line-blue"),
+    ("green", "--affine-palette-line-green"),
+    ("red", "--affine-palette-line-red"),
+    ("purple", "--affine-palette-line-purple"),
+    ("orange", "--affine-palette-line-orange"),
+];
 /// Default brush color token.
 pub const DEFAULT_BRUSH_COLOR: &str = "--affine-palette-line-black";
 /// Default highlighter color token.
@@ -41,8 +52,8 @@ pub(super) fn build_brush_panel<V: EdgelessToolbarHost>(
     const SWATCH: f32 = 24.0;
     const GAP: f32 = 2.0;
     const SEP_W: f32 = 5.0;
-    let total_w = STROKE_PALETTE.len() as f32 * SWATCH
-        + (STROKE_PALETTE.len() - 1) as f32 * GAP
+    let total_w = BRUSH_TOOL_SWATCHES.len() as f32 * SWATCH
+        + (BRUSH_TOOL_SWATCHES.len() - 1) as f32 * GAP
         + SEP_W
         + widths.len() as f32 * SWATCH
         + (widths.len() - 1) as f32 * GAP
@@ -80,7 +91,7 @@ pub(super) fn build_brush_panel<V: EdgelessToolbarHost>(
             Some(EDGELESS_VIEWPORT_ID),
         );
 
-    for (name, token) in STROKE_PALETTE {
+    for (name, token) in BRUSH_TOOL_SWATCHES {
         let color = theme.css_color(token).unwrap_or(palette.text_primary);
         let display_color = if highlighter {
             color.opacity(0.45)

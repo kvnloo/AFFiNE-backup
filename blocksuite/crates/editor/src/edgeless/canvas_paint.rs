@@ -22,6 +22,20 @@ pub fn build_edgeless_layer(
     zoom_controls: AnyElement,
     toolbar: Option<AnyElement>,
 ) -> AnyElement {
+    let prepared = prepare_edgeless_scene(state, input, window);
+    build_edgeless_layer_prepared(state, prepared, input, window, zoom_controls, toolbar)
+}
+
+/// Build the Edgeless spatial canvas layer from a `PreparedEdgelessScene` already prepared for
+/// this frame so callers can refresh `painted_items` before laying out floating selection Chrome.
+pub fn build_edgeless_layer_prepared(
+    state: &mut EdgelessCanvasState,
+    prepared: PreparedEdgelessScene,
+    input: &EdgelessRenderInput<'_>,
+    window: &Window,
+    zoom_controls: AnyElement,
+    toolbar: Option<AnyElement>,
+) -> AnyElement {
     let PreparedEdgelessScene {
         frames,
         notes,
@@ -29,7 +43,7 @@ pub fn build_edgeless_layer(
         surface_blocks,
         surfaces,
         order,
-    } = prepare_edgeless_scene(state, input, window);
+    } = prepared;
     if !state.camera_initialized && input.viewport_width > 0.0 && input.viewport_height > 0.0 {
         let bounds = state.scene_world_bounds(input.snapshot);
         state.camera.fit_to_bounds(

@@ -1,16 +1,26 @@
 //! Floating property toolbar (`Element Toolbar`) above selected Edgeless elements
 //! (`Shape`, `Note`, `Connector`, `Brush`/`Highlighter`, `Text`, `Frame`, `Group`, `Mindmap`, multi-select).
 
+mod color_popover;
+mod palettes;
 mod popovers;
 mod render;
 mod summary;
 mod widgets;
 
+pub use palettes::{
+    BRUSH_LINE_WIDTHS, DEFAULT_HIGHLIGHTER_LINE_WIDTH, DEFAULT_PALETTES, FONT_SIZE_LIST,
+    HIGHLIGHTER_LINE_WIDTHS, NOTE_BACKGROUND_PALETTES, PaletteSwatch, SHAPE_TEXT_PALETTES,
+    adjust_color_alpha, color_value_matches_swatch, is_neutral_shape_text_color,
+    is_transparent_color, json_to_color_value, measure_surface_text_xywh, palette_for_slot,
+    parse_custom_hex_color, shape_text_color_for_fill,
+};
 pub use render::build_edgeless_element_toolbar;
 pub use summary::summarize_element_toolbar;
 
 use blocksuite_playground_doc::read::{
-    ConnectorMode, EndpointStyle, MindmapLayoutType, MindmapStyle, StrokeStyle, TextAlign,
+    ColorValue, ConnectorMode, EndpointStyle, MindmapLayoutType, MindmapStyle, StrokeStyle,
+    TextAlign,
 };
 use ui::{Context, Hsla, Window};
 
@@ -18,26 +28,6 @@ use super::{
     EDGELESS_VIEWPORT_ID, EdgelessAuthoringState, EdgelessCamera, ShapePreset, SpatialItemKind,
     note_shadow_type, prop_bool, resolve_edgeless_color,
 };
-
-/// BlockSuite standard shape/note/frame fill palette tokens.
-pub const FILL_PALETTE: [(&str, &str); 6] = [
-    ("yellow", "--affine-palette-shape-yellow"),
-    ("blue", "--affine-palette-shape-blue"),
-    ("green", "--affine-palette-shape-green"),
-    ("red", "--affine-palette-shape-red"),
-    ("purple", "--affine-palette-shape-purple"),
-    ("white", "--affine-palette-shape-white"),
-];
-
-/// BlockSuite standard line/stroke/text palette tokens.
-pub const STROKE_PALETTE: [(&str, &str); 6] = [
-    ("black", "--affine-palette-line-black"),
-    ("blue", "--affine-palette-line-blue"),
-    ("green", "--affine-palette-line-green"),
-    ("red", "--affine-palette-line-red"),
-    ("purple", "--affine-palette-line-purple"),
-    ("orange", "--affine-palette-line-orange"),
-];
 
 /// Note shadow style presets matching BlockSuite `blocks/note/src/configs/toolbar.ts`.
 pub const NOTE_SHADOW_PRESETS: [(&str, &str, &str); 5] = [
@@ -47,11 +37,6 @@ pub const NOTE_SHADOW_PRESETS: [(&str, &str, &str); 5] = [
     ("paper", "Paper", "--affine-note-shadow-paper"),
     ("none", "None", ""),
 ];
-
-/// Supported stroke width tiers in world pixels.
-pub const STROKE_WIDTH_TIERS: [f64; 4] = [2.0, 4.0, 6.0, 8.0];
-/// Supported font size tiers in world pixels.
-pub const FONT_SIZE_TIERS: [f64; 4] = [16.0, 20.0, 24.0, 32.0];
 
 /// Which color swatch picker sub-pill is currently open on the element toolbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +51,8 @@ pub enum ElementColorSlot {
 pub enum ElementSubMenu {
     Align,
     ConnectorCaps,
+    LineWidth,
+    FontSize,
     NoteShadow,
     MindmapStyle,
     MindmapLayout,
@@ -90,6 +77,12 @@ pub enum AlignOp {
 pub enum EdgelessElementAction {
     ToggleColorPicker(ElementColorSlot),
     ToggleSubMenu(ElementSubMenu),
+    SetColor {
+        slot: ElementColorSlot,
+        color: ColorValue,
+    },
+    BeginCustomColorInput,
+    ApplyCustomColor(ElementColorSlot),
     SetFillColor(String),
     SetStrokeColor(String),
     SetTextColor(String),
@@ -168,10 +161,16 @@ pub struct ElementToolbarSummary {
     pub has_note_shadow: bool,
     pub has_frame_actions: bool,
     pub has_group_actions: bool,
+    pub is_highlighter_width: bool,
+    pub is_note_fill: bool,
+    pub is_shape_text: bool,
     pub mindmap: Option<MindmapToolbarSummary>,
     pub fill_color: Hsla,
     pub stroke_color: Hsla,
     pub text_color: Hsla,
+    pub fill_color_value: ColorValue,
+    pub stroke_color_value: ColorValue,
+    pub text_color_value: ColorValue,
     pub text_align: TextAlign,
     pub stroke_style: StrokeStyle,
     pub stroke_width: f64,

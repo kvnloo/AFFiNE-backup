@@ -34,11 +34,15 @@ pub use canvas::{
     note_shadow_type, prop_bool, prop_f32, resolve_edgeless_color, rotated_bounds, spatial_blocks,
     world_bounds, world_rect,
 };
-pub use canvas_paint::build_edgeless_layer;
+pub use canvas_paint::{build_edgeless_layer, build_edgeless_layer_prepared};
 pub use element_toolbar::{
-    AlignOp, EdgelessElementAction, EdgelessElementToolbarHost, ElementColorSlot, ElementSubMenu,
-    ElementToolbarSummary, FILL_PALETTE, FONT_SIZE_TIERS, MindmapToolbarSummary,
-    NOTE_SHADOW_PRESETS, STROKE_PALETTE, STROKE_WIDTH_TIERS, build_edgeless_element_toolbar,
+    AlignOp, BRUSH_LINE_WIDTHS, DEFAULT_HIGHLIGHTER_LINE_WIDTH, DEFAULT_PALETTES,
+    EdgelessElementAction, EdgelessElementToolbarHost, ElementColorSlot, ElementSubMenu,
+    ElementToolbarSummary, FONT_SIZE_LIST, HIGHLIGHTER_LINE_WIDTHS, MindmapToolbarSummary,
+    NOTE_BACKGROUND_PALETTES, NOTE_SHADOW_PRESETS, PaletteSwatch, SHAPE_TEXT_PALETTES,
+    adjust_color_alpha, build_edgeless_element_toolbar, color_value_matches_swatch,
+    is_neutral_shape_text_color, is_transparent_color, json_to_color_value,
+    measure_surface_text_xywh, palette_for_slot, parse_custom_hex_color, shape_text_color_for_fill,
     summarize_element_toolbar,
 };
 pub use frame_membership::{

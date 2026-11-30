@@ -7,7 +7,24 @@ use crate::{PlaygroundView, theme::Palette};
 use super::{CameraTransition, EdgelessCamera, ShapePickerVisualState};
 
 impl PlaygroundView {
-    /// Step active Edgeless camera/shape-picker transitions and build the zoom bar + toolbar.
+    /// Step any in-flight `170ms` camera zoom/fit transition before preparing the Edgeless scene.
+    pub(crate) fn step_edgeless_camera_transition(
+        &mut self,
+        now_ms: f64,
+        vp_size: Size<Pixels>,
+        window: &mut Window,
+    ) {
+        if let Some(transition) = self.edgeless_camera_transition {
+            self.edgeless.camera = transition.camera_at(now_ms, vp_size);
+            if transition.is_finished(now_ms) {
+                self.edgeless_camera_transition = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
+    }
+
+    /// Step active Edgeless shape-picker transitions and build the zoom bar + toolbar.
     pub(crate) fn step_edgeless_controls_and_toolbar(
         &mut self,
         vp_origin: ui::Point<Pixels>,
@@ -18,14 +35,6 @@ impl PlaygroundView {
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<AnyElement>) {
         let now_ms = self.now_ms(cx);
-        if let Some(transition) = self.edgeless_camera_transition {
-            self.edgeless.camera = transition.camera_at(now_ms, vp_size);
-            if transition.is_finished(now_ms) {
-                self.edgeless_camera_transition = None;
-            } else {
-                window.request_animation_frame();
-            }
-        }
         // Structural invariant: whenever the Shape tool or its subpanel is no longer active,
         // ensure any open subpanel presence begins its 230ms close transition.
         if (!self.edgeless.authoring.tool.is_shape() || !self.edgeless.authoring.shape_picker_open)

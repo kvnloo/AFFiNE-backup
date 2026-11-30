@@ -478,7 +478,9 @@ pub fn prepare_edgeless_scene(
                     .collect();
             let mut direct_parent_group: std::collections::HashMap<String, String> =
                 std::collections::HashMap::new();
-            let mut mindmap_member_ids: std::collections::HashSet<String> =
+            let mut mindmap_of_node: std::collections::HashMap<&str, (&str, bool)> =
+                std::collections::HashMap::new();
+            let mut locked_group_ids: std::collections::HashSet<String> =
                 std::collections::HashSet::new();
             for (_, elements) in &surface_nodes {
                 for el in *elements {
@@ -487,19 +489,41 @@ pub fn prepare_edgeless_scene(
                             children,
                             ..
                         } => {
+                            if el.locked_by_self {
+                                locked_group_ids.insert(el.id.clone());
+                            }
                             for cid in children {
                                 direct_parent_group.insert(cid.clone(), el.id.clone());
                             }
                         }
                         blocksuite_playground_doc::read::SurfaceElementKind::Mindmap(mm) => {
                             for nid in mm.nodes.keys() {
-                                mindmap_member_ids.insert(nid.clone());
+                                mindmap_of_node
+                                    .insert(nid.as_str(), (el.id.as_str(), el.locked_by_self));
                             }
                         }
                         _ => {}
                     }
                 }
             }
+            let has_locked_ancestor_group = |id: &str| -> bool {
+                let mut cur = direct_parent_group.get(id).map(String::as_str);
+                let mut depth = 0;
+                while let Some(gid) = cur {
+                    if locked_group_ids.contains(gid) {
+                        return true;
+                    }
+                    if depth >= 16 {
+                        break;
+                    }
+                    cur = direct_parent_group
+                        .get(gid)
+                        .map(String::as_str)
+                        .filter(|next| *next != gid);
+                    depth += 1;
+                }
+                false
+            };
             let resolve_outermost_group = |id: &str| -> Option<String> {
                 let mut cur = direct_parent_group.get(id)?.as_str();
                 let mut depth = 0;
@@ -531,7 +555,7 @@ pub fn prepare_edgeless_scene(
                             group_children: Vec::new(),
                             parent_group_id: resolve_outermost_group(&f.id),
                             title_pill_rect: (!f.title_hidden).then_some(f.title_pill_rect),
-                            locked: f.locked,
+                            locked: f.locked || has_locked_ancestor_group(&f.id),
                             in_mindmap: false,
                         });
                     }
@@ -552,7 +576,7 @@ pub fn prepare_edgeless_scene(
                             group_children: Vec::new(),
                             parent_group_id: resolve_outermost_group(&n.id),
                             title_pill_rect: None,
-                            locked: n.locked,
+                            locked: n.locked || has_locked_ancestor_group(&n.id),
                             in_mindmap: false,
                         });
                     }
@@ -576,7 +600,8 @@ pub fn prepare_edgeless_scene(
                             locked: input
                                 .snapshot
                                 .block(&t.id)
-                                .is_some_and(|n| prop_bool(n, "prop:lockedBySelf", false)),
+                                .is_some_and(|n| prop_bool(n, "prop:lockedBySelf", false))
+                                || has_locked_ancestor_group(&t.id),
                             in_mindmap: false,
                         });
                     }
@@ -600,7 +625,8 @@ pub fn prepare_edgeless_scene(
                             locked: input
                                 .snapshot
                                 .block(&b.id)
-                                .is_some_and(|n| prop_bool(n, "prop:lockedBySelf", false)),
+                                .is_some_and(|n| prop_bool(n, "prop:lockedBySelf", false))
+                                || has_locked_ancestor_group(&b.id),
                             in_mindmap: false,
                         });
                     }
@@ -698,8 +724,14 @@ pub fn prepare_edgeless_scene(
                             group_children,
                             parent_group_id,
                             title_pill_rect: None,
-                            locked: el.locked_by_self,
-                            in_mindmap: mindmap_member_ids.contains(&el.id),
+                            locked: el.locked_by_self
+                                || has_locked_ancestor_group(&el.id)
+                                || mindmap_of_node.get(el.id.as_str()).is_some_and(
+                                    |&(mm_id, mm_locked)| {
+                                        mm_locked || has_locked_ancestor_group(mm_id)
+                                    },
+                                ),
+                            in_mindmap: mindmap_of_node.contains_key(el.id.as_str()),
                         });
                     }
                 }
