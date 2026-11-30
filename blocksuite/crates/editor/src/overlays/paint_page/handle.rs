@@ -37,6 +37,32 @@ const TODO_PHASE2_OFFSETS: [(f32, f32); 6] = [
     (-32.0, -16.0),
 ];
 
+/// The outermost Callout that contains `block_id` under `node`: `None` when `node` does not
+/// contain the block, `Some(None)` when no Callout contains it. One pass from the top that only
+/// enters blocks with children and stops at the block.
+fn outermost_callout_of<'a>(
+    node: &'a blocksuite_playground_doc::read::BlockNode,
+    block_id: &str,
+    outer: Option<&'a str>,
+) -> Option<Option<&'a str>> {
+    let outer = outer.or_else(|| {
+        matches!(
+            node.content,
+            blocksuite_playground_doc::read::BlockContent::Callout { .. }
+        )
+        .then_some(node.id.as_str())
+    });
+    node.children.iter().find_map(|child| {
+        if child.id == block_id {
+            Some(outer)
+        } else if child.children.is_empty() {
+            None
+        } else {
+            outermost_callout_of(child, block_id, outer)
+        }
+    })
+}
+
 /// Compute a block's gutter handle rect in world space, shifting Callout child blocks outside
 /// the Callout card's outer border so `+⋮⋮` never overlaps the Callout's `ⓘ` / emoji icon.
 pub(crate) fn effective_drag_handle_rect(
@@ -52,29 +78,17 @@ pub(crate) fn effective_drag_handle_rect(
     if block.x <= 0.5 {
         return Some(base);
     }
-    if let Some(root) = scene.snapshot.root.as_ref() {
-        let mut cur = block.block_id.as_str();
-        let mut outer_callout_id: Option<&str> = None;
-        while let Some((parent, _)) = find_parent(root, cur) {
-            if matches!(
-                parent.content,
-                blocksuite_playground_doc::read::BlockContent::Callout { .. }
-            ) {
-                outer_callout_id = Some(parent.id.as_str());
-            }
-            cur = parent.id.as_str();
-        }
-        if let Some(callout_id) = outer_callout_id
-            && let Some(callout_block) = scene.layout.block(callout_id)
-            && let Some(callout_handle) = drag_handle_rect(
-                callout_block,
-                scene.geometry.column_x,
-                scene.window.0,
-                scene.direction,
-            )
-        {
-            base.x = callout_handle.x;
-        }
+    if let Some(root) = scene.snapshot.root.as_ref()
+        && let Some(Some(callout_id)) = outermost_callout_of(root, &block.block_id, None)
+        && let Some(callout_block) = scene.layout.block(callout_id)
+        && let Some(callout_handle) = drag_handle_rect(
+            callout_block,
+            scene.geometry.column_x,
+            scene.window.0,
+            scene.direction,
+        )
+    {
+        base.x = callout_handle.x;
     }
     Some(base)
 }
@@ -467,6 +481,246 @@ impl Overlays {
                     box_el = box_el.snapshot("overlay.page_marquee", Some(PAGE_SURFACE_ID));
                 }
                 elements.push(box_el.into_any_element());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+    use blocksuite_playground_doc::{
+        read::{BlockContent, BlockNode, NoteDisplayMode, PageSnapshot, RichText},
+        schema::{ListType, ParagraphType},
+    };
+    use ui::{AppContext, Application, Direction, HeadlessPlatform, WindowOptions};
+
+    use super::*;
+    use crate::block_flow::{BlockFlow, FlowBlock, FlowInput, FormFactor, page_geometry};
+
+    fn node(id: &str, content: BlockContent, children: Vec<BlockNode>) -> BlockNode {
+        BlockNode {
+            id: id.to_string(),
+            flavour: String::new(),
+            version: None,
+            content,
+            props: BTreeMap::new(),
+            children,
+        }
+    }
+
+    fn text(id: &str) -> RichText {
+        RichText {
+            plain: id.to_string(),
+            delta: vec![y_octo::TextDeltaOp::Insert {
+                insert: y_octo::TextInsert::Text(id.to_string()),
+                format: None,
+            }],
+        }
+    }
+
+    fn paragraph(id: &str, kind: ParagraphType, children: Vec<BlockNode>) -> BlockNode {
+        let content = BlockContent::Paragraph {
+            kind,
+            text: text(id),
+            collapsed: false,
+            text_align: None,
+        };
+        node(id, content, children)
+    }
+
+    fn list(id: &str, children: Vec<BlockNode>) -> BlockNode {
+        let content = BlockContent::List {
+            kind: ListType::Bulleted,
+            checked: false,
+            collapsed: false,
+            text: text(id),
+            order: None,
+            numbered_index: None,
+            text_align: None,
+        };
+        node(id, content, children)
+    }
+
+    fn callout(id: &str, children: Vec<BlockNode>) -> BlockNode {
+        let content = BlockContent::Callout {
+            icon: "💡".to_string(),
+            text: text(""),
+            background_color: None,
+        };
+        node(id, content, children)
+    }
+
+    /// The handle rect from one whole-tree parent lookup for each ancestor level of the block.
+    fn handle_rect_by_parent_lookups(
+        scene: &OverlayScene<'_>,
+        block: &FlowBlock,
+    ) -> Option<FlowRect> {
+        let own_rect = |block: &FlowBlock| {
+            drag_handle_rect(
+                block,
+                scene.geometry.column_x,
+                scene.window.0,
+                scene.direction,
+            )
+        };
+        let mut base = own_rect(block)?;
+        let root = scene.snapshot.root.as_ref()?;
+        let mut current = block.block_id.as_str();
+        let mut outer_callout = None;
+        while let Some((parent, _)) = find_parent(root, current) {
+            if matches!(parent.content, BlockContent::Callout { .. }) {
+                outer_callout = Some(parent.id.as_str());
+            }
+            current = parent.id.as_str();
+        }
+        if block.x > 0.5
+            && let Some(handle) = outer_callout
+                .and_then(|id| scene.layout.block(id))
+                .and_then(own_rect)
+        {
+            base.x = handle.x;
+        }
+        Some(base)
+    }
+
+    #[test]
+    fn drag_handle_rect_equals_parent_lookups_and_callout_blocks_use_outer_handle() {
+        let text_paragraph = |id: &str, children| paragraph(id, ParagraphType::Text, children);
+        let mut blocks: Vec<BlockNode> = (0..300)
+            .map(|index| text_paragraph(&format!("flat-{index}"), vec![]))
+            .collect();
+        blocks.push(callout(
+            "outer",
+            vec![
+                text_paragraph("outer-p", vec![text_paragraph("outer-p-child", vec![])]),
+                list("outer-l", vec![list("outer-l-child", vec![])]),
+                callout(
+                    "inner",
+                    vec![
+                        text_paragraph("inner-p", vec![]),
+                        list("inner-l", vec![list("inner-l-child", vec![])]),
+                    ],
+                ),
+            ],
+        ));
+        blocks.push(paragraph(
+            "quote",
+            ParagraphType::Quote,
+            vec![text_paragraph("quote-child", vec![])],
+        ));
+        blocks.extend((0..12).rev().fold(Vec::new(), |children, depth| {
+            vec![list(&format!("deep-{depth}"), children)]
+        }));
+        let note = node(
+            "note",
+            BlockContent::Note {
+                display_mode: NoteDisplayMode::Both,
+                xywh: String::new(),
+                background: serde_json::Value::Null,
+                hidden: false,
+            },
+            blocks,
+        );
+        let snapshot = PageSnapshot {
+            doc_id: "doc:handle".to_string(),
+            root: Some(node(
+                "page",
+                BlockContent::Page {
+                    title: text("Handles"),
+                },
+                vec![note],
+            )),
+            detached: vec![],
+        };
+
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).expect("register fonts");
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| ui::EmptyView))
+            })
+            .expect("open window");
+        let (titles, images, local_collapsed) = (BTreeMap::new(), HashMap::new(), BTreeSet::new());
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            for window_width in [1280.0_f32, 320.0] {
+                let geometry = page_geometry(window_width);
+                let input = FlowInput {
+                    snapshot: &snapshot,
+                    width: geometry.column_width,
+                    theme: crate::theme::PlaygroundTheme::Light,
+                    page_titles: &titles,
+                    images: &images,
+                    pdf_previews: None,
+                    doc_directory: None,
+                    equation_draft: None,
+                    env_rev: 0,
+                    direction,
+                    form_factor: FormFactor::Desktop,
+                    utc_offset_minutes: 0,
+                    utc_offset_at: None,
+                };
+                let layout = app.update(|cx| {
+                    win.update(cx, |_, window, _| BlockFlow::new().layout(&input, window))
+                        .expect("layout")
+                });
+                let scene = OverlayScene {
+                    snapshot: &snapshot,
+                    layout: &layout,
+                    geometry,
+                    window: (window_width, 800.0),
+                    bottom_inset: 0.0,
+                    bottom_toolbar_inset: 0.0,
+                    scroll_y: 0.0,
+                    direction,
+                    form_factor: FormFactor::Desktop,
+                    is_touch: false,
+                    focused_code_block: None,
+                    selected_image_block: None,
+                    selected_bookmark_block: None,
+                    selected_callout_block: None,
+                    selected_latex_block: None,
+                    selection: None,
+                    screen_transform: None,
+                    suppress_floating_format_buttons: false,
+                    page_readonly: false,
+                    local_collapsed: &local_collapsed,
+                };
+                let bits =
+                    |rect: Option<FlowRect>| rect.map(|r| [r.x, r.y, r.w, r.h].map(f32::to_bits));
+                let case = format!("{direction:?} at {window_width} px");
+                assert_eq!(layout.blocks.len(), 1 + 300 + 9 + 2 + 12, "{case}");
+                for block in &layout.blocks {
+                    assert_eq!(
+                        bits(effective_drag_handle_rect(&scene, block)),
+                        bits(handle_rect_by_parent_lookups(&scene, block)),
+                        "{case}: block {}",
+                        block.block_id
+                    );
+                }
+                let handle_x = |id: &str| {
+                    let block = layout.block(id).expect("block");
+                    effective_drag_handle_rect(&scene, block).map(|rect| rect.x.to_bits())
+                };
+                // Each block in a Callout, also in a nested one, has the handle of the outer one.
+                for id in [
+                    "outer-p",
+                    "outer-p-child",
+                    "outer-l-child",
+                    "inner",
+                    "inner-p",
+                    "inner-l-child",
+                ] {
+                    assert_eq!(handle_x(id), handle_x("outer"), "{case}: block {id}");
+                }
+                // A list block outside a Callout keeps the handle of its own indent level.
+                if window_width > 1000.0 {
+                    assert_ne!(handle_x("deep-11"), handle_x("deep-0"), "{case}");
+                    assert_ne!(handle_x("quote-child"), handle_x("quote"), "{case}");
+                }
             }
         }
     }

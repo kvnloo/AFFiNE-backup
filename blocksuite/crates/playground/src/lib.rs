@@ -179,6 +179,8 @@ type LayoutKey = (
     block_flow::FormFactor,
     i32,
     i64,
+    u64,
+    u64,
 );
 
 #[cfg(test)]
@@ -1608,6 +1610,9 @@ pub(crate) mod tests {
 
     #[test]
     fn editing_one_block_lays_out_only_that_block_again() {
+        let _global_lock = crate::GLOBAL_PREVIEW_PROVIDER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let session = open(1280, 800, PlaygroundOptions::default());
         session.frame();
         let first = session.view(|view, _| view.flow_layout().expect("layout"));

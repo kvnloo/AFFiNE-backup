@@ -207,7 +207,6 @@ impl PlaygroundView {
         if mutated {
             self.sync_after_database_mutation(before_sv, cx);
         } else {
-            self.env_rev += 1;
             cx.notify();
         }
         true
@@ -248,7 +247,6 @@ impl PlaygroundView {
             if mutated {
                 self.sync_after_database_mutation(before_sv, cx);
             } else {
-                self.env_rev += 1;
                 cx.notify();
             }
         }

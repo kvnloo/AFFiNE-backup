@@ -540,7 +540,6 @@ impl PlaygroundView {
             column_id,
             target_bucket_key: next_key,
         });
-        self.env_rev += 1;
         cx.notify();
         true
     }
@@ -640,7 +639,6 @@ impl PlaygroundView {
             self.sync_after_database_mutation(before_sv, cx);
             return true;
         }
-        self.env_rev += 1;
         cx.notify();
         true
     }
@@ -693,7 +691,6 @@ impl PlaygroundView {
                     calendar_day_index: Some(origin_day),
                 });
                 self.editor_focus.focus(window, cx);
-                self.env_rev += 1;
                 cx.notify();
                 self.sync_database_authoring_input(Some(window), cx);
                 self.place_database_inline_caret_at_point(
@@ -775,7 +772,6 @@ impl PlaygroundView {
                 }
             }
         }
-        self.env_rev += 1;
         cx.notify();
         true
     }

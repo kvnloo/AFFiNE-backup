@@ -29,6 +29,8 @@ mod tests_inline_and_popovers;
 mod tests_kanban_and_richtext;
 #[cfg(test)]
 mod tests_scalar_edgeless_calendar;
+#[cfg(test)]
+mod tests_view_state_layout_reuse;
 
 pub(crate) use dnd::DatabaseDropSettle;
 pub(crate) use dnd_table::TableHoverState;
@@ -176,28 +178,21 @@ impl PlaygroundView {
             }
         }
         if keep_block.is_none() {
-            if self.database_drag.take().is_some() {
-                changed = true;
-            }
-            if self.database_input.take().is_some() {
-                changed = true;
-            }
-            if self.database_settle.take().is_some() {
-                changed = true;
-            }
-            if self.database_hover_table.take().is_some() {
-                changed = true;
-            }
-        } else if self
+            changed |= self.database_drag.take().is_some();
+            changed |= self.database_settle.take().is_some();
+            changed |= self.database_hover_table.take().is_some();
+        }
+        if let Some(session) = self
             .database_input
-            .as_ref()
-            .is_some_and(|d| Some(d.target.block_id()) != keep_block)
+            .take_if(|d| keep_block != Some(d.target.block_id()))
         {
-            self.database_input = None;
+            // The layout of the session's block can show the preedit of the session.
+            self.flow
+                .database_state
+                .mark_dirty(session.target.block_id());
             changed = true;
         }
         if changed {
-            self.env_rev += 1;
             cx.notify();
         }
     }
@@ -240,7 +235,6 @@ impl PlaygroundView {
             self.send_page_update(&page_id, diff);
         }
         self.refresh_document();
-        self.env_rev += 1;
         cx.notify();
     }
 
@@ -338,7 +332,6 @@ impl PlaygroundView {
                     .authoring_mut(block_id)
                     .dismiss_popovers();
                 self.sync_database_authoring_input(window, cx);
-                self.env_rev += 1;
                 cx.notify();
                 if dismissed_calendar_inline {
                     return true;
@@ -374,7 +367,6 @@ impl PlaygroundView {
                     column_id: column_id.clone(),
                     preview_width_px: *current_width_px,
                 });
-                self.env_rev += 1;
                 if let Some(w) = window {
                     self.editor_focus.focus(w, cx);
                 }
@@ -451,7 +443,6 @@ impl PlaygroundView {
                     column_id: column_id.clone(),
                     value,
                 });
-                self.env_rev += 1;
                 if let Some(w) = window {
                     self.editor_focus.focus(w, cx);
                 }
@@ -562,7 +553,6 @@ impl PlaygroundView {
                 if res.doc_mutated {
                     self.sync_after_database_mutation(before_sv, cx);
                 } else {
-                    self.env_rev += 1;
                     cx.notify();
                 }
                 self.sync_database_authoring_input(window, cx);
@@ -619,7 +609,6 @@ impl PlaygroundView {
                     column_id,
                     preview_width_px: next_w,
                 });
-                self.env_rev += 1;
                 cx.notify();
                 true
             }
@@ -652,7 +641,6 @@ impl PlaygroundView {
                     column_id,
                     value,
                 });
-                self.env_rev += 1;
                 cx.notify();
                 true
             }
@@ -739,7 +727,6 @@ impl PlaygroundView {
                         origin_day,
                         target_day: next_day,
                     });
-                    self.env_rev += 1;
                 }
                 cx.notify();
                 true

@@ -331,7 +331,6 @@ impl PlaygroundView {
             start_y,
             promoted: true,
         });
-        self.env_rev += 1;
         cx.notify();
         true
     }
@@ -464,7 +463,6 @@ impl PlaygroundView {
             promoted: true,
             pending_click: None,
         });
-        self.env_rev += 1;
         cx.notify();
         true
     }
@@ -527,7 +525,6 @@ impl PlaygroundView {
             self.sync_after_database_mutation(before_sv, cx);
             return true;
         }
-        self.env_rev += 1;
         cx.notify();
         true
     }
@@ -616,7 +613,6 @@ impl PlaygroundView {
             self.sync_after_database_mutation(before_sv, cx);
             return true;
         }
-        self.env_rev += 1;
         cx.notify();
         true
     }

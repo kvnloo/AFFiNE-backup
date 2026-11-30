@@ -578,7 +578,6 @@ impl PlaygroundView {
             select_filter: String::new(),
             calendar_day_index: None,
         });
-        self.env_rev += 1;
         let mut window = window;
         if let Some(w) = window.as_deref_mut() {
             self.editor_focus.focus(w, cx);
@@ -634,37 +633,12 @@ impl PlaygroundView {
                 }
             }
         }
-        let mut changed = false;
-        for (bid, st) in &mut self.flow.database_state.ui_states {
-            let desired_day = hit_target
+        if self.flow.database_state.update_pointer_hover(
+            hit_target.as_ref().map(|(id, day)| (id.as_str(), *day)),
+            kanban_target
                 .as_ref()
-                .and_then(|(hb, d)| (hb == bid).then_some(*d));
-            if st.calendar_hovered_day != desired_day {
-                st.calendar_hovered_day = desired_day;
-                changed = true;
-            }
-            let desired_lane = kanban_target
-                .as_ref()
-                .and_then(|(hb, k)| (hb == bid).then(|| k.clone()));
-            if st.kanban_hovered_lane != desired_lane {
-                st.kanban_hovered_lane = desired_lane;
-                changed = true;
-            }
-        }
-        if let Some((hb, d)) = hit_target {
-            changed |= self
-                .flow
-                .database_state
-                .set_calendar_hovered_day(&hb, Some(d));
-        }
-        if let Some((hb, k)) = kanban_target {
-            changed |= self
-                .flow
-                .database_state
-                .set_kanban_hovered_lane(&hb, Some(k));
-        }
-        if changed {
-            self.env_rev += 1;
+                .map(|(id, key)| (id.as_str(), key.as_str())),
+        ) {
             cx.notify();
         }
     }

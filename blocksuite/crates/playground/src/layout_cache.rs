@@ -683,32 +683,30 @@ impl PlaygroundView {
                     latex: editor.committed_draft().to_string(),
                 },
             });
-        let draft_hash = {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            equation_draft.hash(&mut h);
-            h.finish()
-        };
-        let focused_table_block = (!self.table_is_readonly())
-            .then(|| self.table_cell.as_ref().map(|c| c.block_id.clone()))
+        let focused_table = (!self.table_is_readonly())
+            .then(|| self.table_cell.as_ref().map(|c| c.block_id.as_str()))
             .flatten();
-        if self.flow.focused_table_block != focused_table_block {
-            self.flow.focused_table_block = focused_table_block;
-            self.env_rev = self.env_rev.wrapping_add(1);
+        fn hash_of(value: impl Hash) -> u64 {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            value.hash(&mut h);
+            h.finish()
         }
-        let effective_env_rev = self
-            .env_rev
-            .wrapping_add(self.flow.database_state.revision());
+        let (draft_hash, table_focus_hash) = (hash_of(&equation_draft), hash_of(focused_table));
+        // Database view state and table focus are local to one block. They are in the key, but
+        // not in `FlowInput::env_rev`, which every block hashes.
         let key = (
             self.doc_rev,
             width.to_bits(),
             self.theme,
-            effective_env_rev,
+            self.env_rev,
             preview_rev,
             draft_hash,
             is_rtl,
             self.form_factor,
             utc_offset_minutes,
             local_day,
+            self.flow.database_state.revision(),
+            table_focus_hash,
         );
         if let Some((cached, layout)) = &self.layout
             && *cached == key
@@ -748,6 +746,17 @@ impl PlaygroundView {
                 }
             }
         }
+        // A pass over the changed blocks also lays out each database block whose view state
+        // changed and the tables that lost and got the focus. It reuses all other blocks.
+        let mut db_dirty = self.flow.database_state.take_dirty_blocks();
+        if self.flow.focused_table_block.as_deref() != focused_table {
+            db_dirty.extend(self.flow.focused_table_block.take());
+            self.flow.focused_table_block = focused_table.map(str::to_string);
+            db_dirty.extend(self.flow.focused_table_block.clone());
+        }
+        if let Some(set) = &mut dirty {
+            set.append(&mut db_dirty);
+        }
         self.flow.database_state.mobile_readonly = self.database_readonly;
         self.flow.database_state.clock_ms = now_ms;
         let offset_at = self.utc_offset_resolver();
@@ -765,7 +774,7 @@ impl PlaygroundView {
                 pdf_previews: Some(&self.pdf_previews),
                 doc_directory: Some(doc_dir),
                 equation_draft: equation_draft.as_ref(),
-                env_rev: effective_env_rev,
+                env_rev: self.env_rev,
                 direction: window.layout_direction(),
                 form_factor: self.form_factor,
                 utc_offset_minutes,
