@@ -12,6 +12,7 @@ use ui::{App, Bounds, Corners, Hsla, Pixels, Point, SharedString, Window, point,
 
 use crate::{
     rich_text::{CaretPosition, LaidOutRichParagraph, WrapAffinity},
+    scroll::snap_device_pixel,
     theme::{IconPaint, PlaygroundTheme},
 };
 
@@ -405,35 +406,31 @@ impl BlockBody {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if self.kind == FlowKind::Table
-            && let Some(scroll_cfg) = self.code_scroll
+        let scale = window.scale_factor();
+        if let Some(scroll_cfg) = self.code_scroll
+            && matches!(self.kind, FlowKind::Table | FlowKind::Database)
         {
-            let scroll = state.code_scroll_x.clamp(0.0, scroll_cfg.max_x);
+            let scroll = snap_device_pixel(state.code_scroll_x.clamp(0.0, scroll_cfg.max_x), scale);
             let shifted = point(origin.x - px(scroll), origin.y);
             let bounds = scroll_cfg.area.bounds(origin);
-            window.with_local_paint_mask(ui::ContentMask { bounds }, |window| {
-                self.paint_prims(shifted, state, window, cx);
-            });
-            return;
-        }
-        if self.kind == FlowKind::Database
-            && let Some(scroll_cfg) = self.code_scroll
-        {
-            let scroll = state.code_scroll_x.clamp(0.0, scroll_cfg.max_x);
-            let shifted = point(origin.x - px(scroll), origin.y);
-            let split_y = scroll_cfg.area.y;
-            // Two passes over the prims in place: the fixed ones, then the scrolled ones.
-            let fixed = |idx: usize, prim: &Prim| idx == 0 || prim_top_y(prim) < split_y;
-            let prims = || self.prims.iter().enumerate();
-            for (_, prim) in prims().filter(|(idx, prim)| fixed(*idx, prim)) {
-                self.paint_single_prim(prim, origin, state, window, cx);
-            }
-            let bounds = scroll_cfg.area.bounds(origin);
-            window.with_local_paint_mask(ui::ContentMask { bounds }, |window| {
-                for (_, prim) in prims().filter(|(idx, prim)| !fixed(*idx, prim)) {
-                    self.paint_single_prim(prim, shifted, state, window, cx);
+            if self.kind == FlowKind::Table {
+                window.with_local_paint_mask(ui::ContentMask { bounds }, |window| {
+                    self.paint_prims(shifted, state, window, cx);
+                });
+            } else {
+                let split_y = scroll_cfg.area.y;
+                // Two passes over the prims in place: the fixed ones, then the scrolled ones.
+                let fixed = |idx: usize, prim: &Prim| idx == 0 || prim_top_y(prim) < split_y;
+                let prims = || self.prims.iter().enumerate();
+                for (_, prim) in prims().filter(|(idx, prim)| fixed(*idx, prim)) {
+                    self.paint_single_prim(prim, origin, state, window, cx);
                 }
-            });
+                window.with_local_paint_mask(ui::ContentMask { bounds }, |window| {
+                    for (_, prim) in prims().filter(|(idx, prim)| !fixed(*idx, prim)) {
+                        self.paint_single_prim(prim, shifted, state, window, cx);
+                    }
+                });
+            }
             return;
         }
         self.paint_prims(origin, state, window, cx);
@@ -461,9 +458,10 @@ impl BlockBody {
     ) {
         match prim {
             Prim::CodeLine { x, y, layout, clip } => {
-                let scroll = self
-                    .code_scroll
-                    .map_or(0.0, |code| state.code_scroll_x.clamp(0.0, code.max_x));
+                let scale = window.scale_factor();
+                let scroll = self.code_scroll.map_or(0.0, |c| {
+                    snap_device_pixel(state.code_scroll_x.clamp(0.0, c.max_x), scale)
+                });
                 let text_origin = point(origin.x + px(*x - scroll), origin.y + px(*y));
                 window.with_local_paint_mask(
                     ui::ContentMask {

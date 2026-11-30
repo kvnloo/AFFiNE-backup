@@ -402,10 +402,13 @@ impl PlaygroundView {
                             .w_full()
                             .overflow_hidden()
                             .on_scroll(cx.listener(move |this, ev: &ui::ScrollEvent, _, cx| {
-                                let dy = f32::from(ev.delta.pixel_delta(px(20.0)).y);
-                                let next = (this.doc_panel_scroll_y - dy).clamp(0.0, max_scroll);
-                                if (next - this.doc_panel_scroll_y).abs() > 0.1 {
-                                    this.doc_panel_scroll_y = next;
+                                let (_, dy) = blocksuite_editor::scroll::wheel_delta(ev, list_h);
+                                let mut axis = blocksuite_editor::scroll::ScrollAxis::new(
+                                    this.doc_panel_scroll_y,
+                                    max_scroll,
+                                );
+                                if axis.apply(dy) {
+                                    this.doc_panel_scroll_y = axis.offset;
                                     cx.notify();
                                 }
                                 cx.stop_propagation();

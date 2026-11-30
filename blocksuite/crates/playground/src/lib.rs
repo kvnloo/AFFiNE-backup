@@ -166,7 +166,7 @@ pub(crate) const PILL_EDGELESS_X: f64 = 94.0;
 pub(crate) const PILL_TRANSITION_MS: f64 = 200.0;
 pub(crate) const THEME_TOGGLE_SIZE: f32 = 32.0;
 pub(crate) const TOPBAR_EDGE: f32 = 12.0;
-pub(crate) const SCROLL_LINE: f32 = 20.0;
+pub(crate) const SCROLL_LINE: f32 = blocksuite_editor::scroll::SCROLL_LINE_PX;
 
 type LayoutKey = (
     u64,
@@ -278,6 +278,7 @@ pub struct PlaygroundView {
     pub(crate) code_scroll_fling: Option<(String, ui::InertialDecay)>,
     pub(crate) edgeless_pan_fling: Option<(ui::InertialDecay, ui::InertialDecay)>,
     pub(crate) touch_scroll_axis_lock: Option<TouchScrollAxis>,
+    pub(crate) scroll_axis_latch: blocksuite_editor::scroll::AxisLatch,
     pub(crate) active_touch_owner: TouchStrokeOwner,
     pub(crate) last_touch_scroll_ms: Option<f64>,
     pub(crate) keep_keyboard_on_block_selection: bool,
@@ -442,6 +443,7 @@ impl PlaygroundView {
             code_scroll_fling: None,
             edgeless_pan_fling: None,
             touch_scroll_axis_lock: None,
+            scroll_axis_latch: blocksuite_editor::scroll::AxisLatch::default(),
             active_touch_owner: TouchStrokeOwner::None,
             last_touch_scroll_ms: None,
             keep_keyboard_on_block_selection: false,

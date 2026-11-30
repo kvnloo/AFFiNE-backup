@@ -309,11 +309,9 @@ impl Overlays {
             .border_color(palette.border)
             .shadow(palette.theme.shadows("--affine-toolbar-shadow").into())
             .occlude()
-            .on_scroll(emit(cx, |event: &ScrollEvent| {
-                let d = event.delta.pixel_delta(px(20.0));
-                let dx = f32::from(d.x);
-                let step = if dx != 0.0 { dx } else { f32::from(d.y) };
-                OverlayEvent::KeyboardToolbarScroll(step)
+            .on_scroll(emit(cx, move |event: &ScrollEvent| {
+                let (dx, dy) = crate::scroll::wheel_delta(event, rect.h);
+                OverlayEvent::KeyboardToolbarScroll(crate::scroll::dominant_axis_delta(dx, dy))
             }))
             .snapshot("overlay.keyboard_toolbar", Some("root.canvas"));
 

@@ -12,6 +12,7 @@ mod probes;
 mod render;
 mod s3_evidence;
 mod s3_evidence_fixtures;
+mod scroll_picker_evidence;
 mod states;
 
 use bench::run_bench;
@@ -535,6 +536,14 @@ fn main() -> Result<()> {
             );
             let prefix = args.next().unwrap_or_else(|| "after".to_string());
             edgeless_selection_evidence::render_edgeless_selection_evidence(&out_dir, &prefix)
+        }
+        "render-scroll-picker-evidence" => {
+            let out_dir = PathBuf::from(
+                args.next()
+                    .context("render-scroll-picker-evidence requires an output directory")?,
+            );
+            let prefix = args.next().unwrap_or_else(|| "after".to_string());
+            scroll_picker_evidence::render_scroll_picker_evidence(&out_dir, &prefix)
         }
         "record-edgeless-demo" => record_edgeless_demo(
             args.next()

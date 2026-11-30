@@ -2,7 +2,7 @@ use blocksuite_playground_doc::read::BlockContent;
 use ui::Keystroke;
 use y_octo::Any;
 
-use crate::block_flow::FlowRect;
+use crate::block_flow::{FlowKind, FlowRect};
 
 use super::*;
 
@@ -190,6 +190,20 @@ impl Overlays {
                         hover_block(scene, x, y)
                     };
                     let (world_x, world_y) = scene.screen_to_world(x, y);
+                    let hscroll_hovered = if shielded {
+                        self.hscroll_hovered.clone()
+                    } else {
+                        scene
+                            .layout
+                            .blocks
+                            .iter()
+                            .find(|b| {
+                                matches!(b.body.kind, FlowKind::Table | FlowKind::Database)
+                                    && b.body.code_scroll.is_some_and(|c| c.max_x > 0.0)
+                                    && b.rect().contains(world_x, world_y)
+                            })
+                            .map(|b| b.block_id.clone())
+                    };
                     let handle_hot = !shielded
                         && !scene.page_readonly
                         && hovered
@@ -197,8 +211,12 @@ impl Overlays {
                             .and_then(|block_id| scene.layout.block(block_id))
                             .and_then(|block| paint_page::effective_drag_handle_rect(scene, block))
                             .is_some_and(|handle| handle.contains(world_x, world_y));
-                    if hovered != self.hovered || handle_hot != self.handle_hot {
+                    if hovered != self.hovered
+                        || hscroll_hovered != self.hscroll_hovered
+                        || handle_hot != self.handle_hot
+                    {
                         self.hovered = hovered;
+                        self.hscroll_hovered = hscroll_hovered;
                         self.set_handle_hot(handle_hot, now_ms);
                         effects.redraw = true;
                     }
@@ -440,6 +458,8 @@ impl Overlays {
             OverlayEvent::SetCodeLanguage { .. }
             | OverlayEvent::OpenCodeLangPicker(_)
             | OverlayEvent::CodeLangPickerScroll(_)
+            | OverlayEvent::CodeLangPickerHover(_)
+            | OverlayEvent::SetBlockScrollX { .. }
             | OverlayEvent::CloseCodeLangPicker
             | OverlayEvent::ToggleCodeLineNumber(_)
             | OverlayEvent::ToggleCodeCollapsed(_)

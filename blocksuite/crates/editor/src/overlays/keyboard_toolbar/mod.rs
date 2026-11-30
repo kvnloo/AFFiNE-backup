@@ -516,9 +516,8 @@ impl Overlays {
             self.keyboard_toolbar.strip_scroll = 0.0;
             return true;
         }
-        self.keyboard_toolbar.strip_scroll = (self.keyboard_toolbar.strip_scroll - delta_x)
-            .clamp(0.0, max_scroll)
-            .round();
+        self.keyboard_toolbar.strip_scroll =
+            (self.keyboard_toolbar.strip_scroll - delta_x).clamp(0.0, max_scroll);
         true
     }
 
@@ -554,7 +553,7 @@ impl Overlays {
         if !bar_rect.contains(x, y) {
             return false;
         }
-        let step = if delta_x != 0.0 { delta_x } else { delta_y };
+        let step = crate::scroll::dominant_axis_delta(delta_x, delta_y);
         self.scroll_keyboard_toolbar_strip(scene, step)
     }
 
@@ -689,9 +688,8 @@ impl Overlays {
             }
         }
         let max_scroll = (cursor_y - list_h).max(0.0);
-        self.keyboard_toolbar.panel_scroll = (self.keyboard_toolbar.panel_scroll - delta_y)
-            .clamp(0.0, max_scroll)
-            .round();
+        self.keyboard_toolbar.panel_scroll =
+            (self.keyboard_toolbar.panel_scroll - delta_y).clamp(0.0, max_scroll);
         true
     }
 

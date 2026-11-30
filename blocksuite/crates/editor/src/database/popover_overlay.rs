@@ -16,9 +16,9 @@ use crate::{
 use super::{
     DatabaseUiState,
     authoring::{DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabasePopoverAnchor},
-    cell_editor, column_ops, eval_database_filter_with_titles, filter_sort_bar,
+    column_ops, eval_database_filter_with_titles, filter_sort_bar,
     render::{DatabasePrim, DbRenderCtx, tab_label_for},
-    sort_database_rows_with_titles,
+    select_popover, sort_database_rows_with_titles,
 };
 
 /// Screen-space geometry, paint primitives, and hit targets for an active database popover.
@@ -160,7 +160,7 @@ pub fn layout_database_popover_overlay(
             .as_ref()
             .filter(|e| matches!(e.col_type.as_str(), "select" | "multi-select"))
     {
-        let size = cell_editor::measure_select_popover_size(&ctx, ed)?;
+        let size = select_popover::measure_select_popover_size(&ctx, ed)?;
         let placed = place_popover(
             anchor_screen,
             size,
@@ -170,7 +170,7 @@ pub fn layout_database_popover_overlay(
             8.0,
         );
         let input_rect =
-            cell_editor::render_select_popover_at(&ctx, ed, placed.rect, &mut prims, &mut hits);
+            select_popover::render_select_popover_at(&ctx, ed, placed.rect, &mut prims, &mut hits);
         (placed.rect, input_rect)
     } else if !mobile_readonly && let Some(panel) = auth.toolbar_panel {
         let size = filter_sort_bar::measure_toolbar_panel_size(&ctx, active_view, panel);

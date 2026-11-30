@@ -24,7 +24,7 @@ pub struct BlockFlow {
     database_popover_anchors: HashMap<String, crate::database::DatabasePopoverAnchor>,
     database_active_cells: HashMap<String, crate::database::DatabaseActiveCellLayout>,
     database_overflow_tabs: HashMap<String, Vec<usize>>,
-    database_view_tabs_max_scroll: HashMap<String, (i32, i32)>,
+    database_view_tabs_max_scroll: HashMap<String, (f32, f32)>,
     pub database_state: crate::database::DatabaseFlowState,
     /// `affine:code` block ids currently toggled into visual preview mode (zero CRDT writeback).
     pub code_preview_blocks: BTreeSet<String>,
@@ -57,7 +57,7 @@ pub(super) struct FlowPass<'a> {
     pub(super) database_popover_anchors: HashMap<String, crate::database::DatabasePopoverAnchor>,
     pub(super) database_active_cells: HashMap<String, crate::database::DatabaseActiveCellLayout>,
     pub(super) database_overflow_tabs: HashMap<String, Vec<usize>>,
-    pub(super) database_view_tabs_max_scroll: HashMap<String, (i32, i32)>,
+    pub(super) database_view_tabs_max_scroll: HashMap<String, (f32, f32)>,
     pub(super) code_preview_blocks: &'a BTreeSet<String>,
     pub(super) local_collapsed: &'a BTreeSet<String>,
     pub(super) focused_table_block: Option<&'a str>,
@@ -124,16 +124,16 @@ impl BlockFlow {
     }
 
     /// Measured `(scroll_px, max_scroll_px)` of `block_id`'s touch view-tab strip.
-    pub fn database_view_tabs_metrics(&self, block_id: &str) -> (i32, i32) {
+    pub fn database_view_tabs_metrics(&self, block_id: &str) -> (f32, f32) {
         self.database_view_tabs_max_scroll
             .get(block_id)
             .copied()
-            .unwrap_or((0, 0))
+            .unwrap_or((0.0, 0.0))
     }
 
-    /// Measured horizontal overflow (whole px, `0` when not overflowing) of `block_id`'s
+    /// Measured horizontal overflow (logical px, `0.0` when not overflowing) of `block_id`'s
     /// touch view-tab strip from the latest layout pass.
-    pub fn database_view_tabs_max_scroll(&self, block_id: &str) -> i32 {
+    pub fn database_view_tabs_max_scroll(&self, block_id: &str) -> f32 {
         self.database_view_tabs_metrics(block_id).1
     }
 

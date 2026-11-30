@@ -19,6 +19,7 @@ mod render_kanban;
 mod render_kanban_card;
 mod render_table;
 mod render_types;
+mod select_popover;
 mod sort_key;
 
 use std::collections::{BTreeSet, HashMap};
@@ -68,6 +69,7 @@ pub use query::{eval_database_filter_with_titles, sort_database_rows_with_titles
 pub use render::{DatabaseLayoutOutput, DatabasePrim, layout_database_block};
 pub use render_calendar::resolve_calendar_display_month;
 pub use render_types::DatabaseActiveCellLayout;
+pub use select_popover::{SELECT_POPOVER_MAX_HEIGHT, select_popover_max_scroll};
 
 /// Unified logical-to-physical horizontal coordinate mapper shared by `affine:table`
 /// and `affine:database` (`Table`, `Kanban`, and `Calendar` views).
@@ -135,7 +137,7 @@ impl InlineAxis {
 }
 
 /// View-layer (zero-CRDT-writeback) state for one `affine:database` block.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DatabaseUiState {
     /// Currently selected view id (mirrors `currentViewStorage` in `0.27.5`).
     pub active_view_id: Option<String>,
@@ -147,8 +149,8 @@ pub struct DatabaseUiState {
     pub calendar_hovered_day: Option<i64>,
     /// Hovered bucket key in Desktop Kanban view (reveals lane footer `+ Add` button).
     pub kanban_hovered_lane: Option<String>,
-    /// Horizontal scroll offset (whole px) for the touch database view tab strip.
-    pub view_tabs_scroll_px: i32,
+    /// Horizontal scroll offset (subpixel logical px) for the touch database view tab strip.
+    pub view_tabs_scroll_px: f32,
     /// One-shot hint set when switching `active_view_id` so the next layout pass brings the newly
     /// activated tab into view without overriding subsequent manual horizontal scrolling.
     pub reveal_active_tab: bool,
@@ -241,12 +243,12 @@ impl DatabaseFlowState {
         true
     }
 
-    pub fn scroll_view_tabs(&mut self, block_id: &str, delta_px: i32, max_px: i32) -> bool {
+    pub fn scroll_view_tabs(&mut self, block_id: &str, delta_px: f32, max_px: f32) -> bool {
         let entry = self.ui_states.entry(block_id.to_string()).or_default();
         entry.reveal_active_tab = false;
-        let next = (entry.view_tabs_scroll_px - delta_px).clamp(0, max_px.max(0));
-        if next != entry.view_tabs_scroll_px {
-            entry.view_tabs_scroll_px = next;
+        let mut axis = crate::scroll::ScrollAxis::new(entry.view_tabs_scroll_px, max_px);
+        if axis.apply(delta_px) {
+            entry.view_tabs_scroll_px = axis.offset;
             self.revision = self.revision.wrapping_add(1);
             true
         } else {
@@ -257,9 +259,9 @@ impl DatabaseFlowState {
     pub fn scroll_view_tabs_from(
         &mut self,
         block_id: &str,
-        base_scroll_px: i32,
-        delta_px: i32,
-        max_px: i32,
+        base_scroll_px: f32,
+        delta_px: f32,
+        max_px: f32,
     ) -> bool {
         let entry = self.ui_states.entry(block_id.to_string()).or_default();
         let start = if entry.reveal_active_tab {
@@ -269,9 +271,10 @@ impl DatabaseFlowState {
         };
         let was_revealing = entry.reveal_active_tab;
         entry.reveal_active_tab = false;
-        let next = (start - delta_px).clamp(0, max_px.max(0));
-        if next != start || was_revealing {
-            entry.view_tabs_scroll_px = next;
+        let mut axis = crate::scroll::ScrollAxis::new(start, max_px);
+        let moved = axis.apply(delta_px);
+        if moved || was_revealing {
+            entry.view_tabs_scroll_px = axis.offset;
             self.revision = self.revision.wrapping_add(1);
             true
         } else {

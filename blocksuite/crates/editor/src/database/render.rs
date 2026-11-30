@@ -265,8 +265,8 @@ pub fn layout_database_block(
     let mut more_views_anchor: Option<FlowRect> = None;
     let mut wrap_toolbar_below = false;
     let mut overflow_tabs: Vec<usize> = Vec::new();
-    let mut view_tabs_scroll_px = 0_i32;
-    let mut view_tabs_max_scroll_px = 0_i32;
+    let mut view_tabs_scroll_px = 0.0_f32;
+    let mut view_tabs_max_scroll_px = 0.0_f32;
     if is_touch {
         // Phone / Tablet: single-row horizontal scroll strip with clean clipping;
         // auto-scroll into view runs only when `reveal_active_tab` is set by a view switch
@@ -277,8 +277,8 @@ pub fn layout_database_block(
         let total_w: f32 = measured_tabs.iter().map(|t| t.w).sum::<f32>()
             + measured_tabs.len().saturating_sub(1) as f32 * tab_gap;
         let max_scroll = (total_w - strip_w).max(0.0);
-        view_tabs_max_scroll_px = max_scroll.ceil() as i32;
-        let mut scroll_x = (ui_state.view_tabs_scroll_px as f32).clamp(0.0, max_scroll);
+        view_tabs_max_scroll_px = max_scroll;
+        let mut scroll_x = ui_state.view_tabs_scroll_px.clamp(0.0, max_scroll);
         if ui_state.reveal_active_tab {
             let mut tab_offset = 0.0_f32;
             let last_idx = measured_tabs.len().saturating_sub(1);
@@ -306,9 +306,10 @@ pub fn layout_database_block(
                 tab_offset += tab.w + tab_gap;
             }
         }
-        view_tabs_scroll_px = scroll_x.round() as i32;
+        view_tabs_scroll_px = scroll_x;
+        let snapped_scroll_x = crate::scroll::snap_device_pixel(scroll_x, window.scale_factor());
         let clip_rect = axis.map_rect(FlowRect::new(strip_left, y, strip_w, tab_h));
-        let mut cursor = strip_left - scroll_x;
+        let mut cursor = strip_left - snapped_scroll_x;
         let mut active_bounds: Option<(f32, f32)> = None;
         for tab in &measured_tabs {
             let tab_right = cursor + tab.w;

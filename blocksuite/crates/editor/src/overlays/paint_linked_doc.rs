@@ -444,7 +444,7 @@ impl Overlays {
                 menu.scroll = sel_y + sel_h - list_height;
             }
         }
-        menu.scroll = menu.scroll.clamp(0.0, max_scroll).round();
+        menu.scroll = menu.scroll.clamp(0.0, max_scroll);
         let scroll = menu.scroll;
         let row_width = if max_scroll > 0.0 {
             (list_width - SLASH_SCROLL_GUTTER).max(0.0)
@@ -472,8 +472,8 @@ impl Overlays {
         if interactive {
             panel = panel
                 .occlude()
-                .on_scroll(emit(cx, |event: &ScrollEvent| {
-                    OverlayEvent::LinkedDocScroll(f32::from(event.delta.pixel_delta(px(20.0)).y))
+                .on_scroll(emit(cx, move |event: &ScrollEvent| {
+                    OverlayEvent::LinkedDocScroll(crate::scroll::wheel_delta(event, viewport.h).1)
                 }))
                 .on_mouse_down_out(emit(cx, |_: &MouseDownEvent| {
                     OverlayEvent::CloseLinkedDocMenu

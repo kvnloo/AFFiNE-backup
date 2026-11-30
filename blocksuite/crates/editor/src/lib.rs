@@ -14,6 +14,7 @@ pub mod highlight;
 pub mod inline_input;
 pub mod overlays;
 pub mod rich_text;
+pub mod scroll;
 pub mod surface;
 pub mod theme;
 

@@ -31,11 +31,23 @@ pub(super) fn single_line_scroll_x(text_width: f32, caret_x: f32, text_room: f32
     }
 }
 
-/// Paint the scrollable inner viewport of a single-line [`LinkBar`] input.
+/// Paint the scrollable inner viewport of a single-line [`LinkBar`] input at default `font_xs`.
 pub(super) fn paint_single_line_input_inner(
     bar: &LinkBar,
     shown: &SharedString,
     spec: SingleLineInputSpec,
+    palette: &Palette,
+    window: &mut Window,
+) -> ui::Div {
+    paint_single_line_input_inner_sized(bar, shown, spec, TYPOGRAPHY.font_xs_px, palette, window)
+}
+
+/// Paint the scrollable inner viewport of a single-line [`LinkBar`] input at an explicit `font_size`.
+pub(super) fn paint_single_line_input_inner_sized(
+    bar: &LinkBar,
+    shown: &SharedString,
+    spec: SingleLineInputSpec,
+    font_size: f32,
     palette: &Palette,
     window: &mut Window,
 ) -> ui::Div {
@@ -46,7 +58,7 @@ pub(super) fn paint_single_line_input_inner(
     font.fallbacks = Some(crate::default_font_fallbacks());
     let line = window.text_system().shape_line(
         shown.clone(),
-        px(TYPOGRAPHY.font_xs_px),
+        px(font_size),
         &[TextRun {
             len: shown.len(),
             font,

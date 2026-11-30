@@ -314,10 +314,9 @@ impl Overlays {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(|_: &MouseDownEvent, _, _| {})
-                .on_scroll(emit(cx, |event: &ScrollEvent| {
-                    let d = event.delta.pixel_delta(px(20.0));
-                    let dx = f32::from(d.x);
-                    OverlayEvent::TouchContextBarScroll(if dx != 0.0 { dx } else { f32::from(d.y) })
+                .on_scroll(emit(cx, move |event: &ScrollEvent| {
+                    let (dx, dy) = crate::scroll::wheel_delta(event, rect.h);
+                    OverlayEvent::TouchContextBarScroll(crate::scroll::dominant_axis_delta(dx, dy))
                 }))
                 .p(px(TOOLBAR_PADDING))
                 .rounded(px(TOOLBAR_RADIUS))
@@ -481,7 +480,7 @@ impl Overlays {
 
         let root = place(placed.rect)
             .id("image-toolbar")
-            .occlude()
+            .block_mouse_except_scroll()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(|_: &MouseDownEvent, _, _| {})
             .p(px(TOOLBAR_PADDING))

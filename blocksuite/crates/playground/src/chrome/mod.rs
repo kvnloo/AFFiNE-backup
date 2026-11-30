@@ -129,10 +129,12 @@ impl PlaygroundView {
                 self.show_database_readonly_toast_once(cx);
             }
         }
+        let paint_scroll_y =
+            blocksuite_editor::scroll::snap_device_pixel(self.scroll_y, window.scale_factor());
         let viewport = PageViewport {
             column_x: geometry.column_x,
             height: viewport_height,
-            scroll_y: self.scroll_y,
+            scroll_y: paint_scroll_y,
         };
         let caret_alpha = self.caret_blink_alpha(self.now_ms(cx));
         let mut local = self.local_selection_elements(&layout, viewport, palette, caret_alpha);

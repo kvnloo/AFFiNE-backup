@@ -70,8 +70,8 @@ pub struct DatabaseLayoutOutput {
     pub popover_anchor: Option<DatabasePopoverAnchor>,
     pub active_cell: Option<DatabaseActiveCellLayout>,
     pub overflow_tabs: Vec<usize>,
-    pub view_tabs_scroll_px: i32,
-    pub view_tabs_max_scroll_px: i32,
+    pub view_tabs_scroll_px: f32,
+    pub view_tabs_max_scroll_px: f32,
 }
 
 /// Shared rendering context passed into Table / Kanban / Calendar view painters.

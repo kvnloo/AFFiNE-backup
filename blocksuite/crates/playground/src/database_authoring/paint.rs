@@ -724,4 +724,45 @@ impl PlaygroundView {
         }
         true
     }
+
+    /// Scroll an open Database `Select` / `Multi-select` dropdown popover when the pointer is
+    /// inside its bounds (contained scroll, never leaking to the page behind it).
+    pub(crate) fn try_scroll_database_popover(
+        &mut self,
+        event: &ui::ScrollEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(layout) = self.flow_layout() else {
+            return false;
+        };
+        let Some((block_id, overlay)) = self.database_popover_overlay(&layout, window) else {
+            return false;
+        };
+        let (sx, sy) = (f32::from(event.position.x), f32::from(event.position.y));
+        if !overlay.bounds.contains(sx, sy) {
+            return false;
+        }
+        let Some(db_data) = self.database_snapshot_data(&block_id) else {
+            return true;
+        };
+        let (_, dy) = blocksuite_editor::scroll::wheel_delta(event, overlay.bounds.h);
+        if dy != 0.0 {
+            let auth = self.flow.database_state.authoring_mut(&block_id);
+            if let Some(ed) = auth
+                .active_cell
+                .as_ref()
+                .filter(|e| matches!(e.col_type.as_str(), "select" | "multi-select"))
+            {
+                let max_scroll = database::select_popover_max_scroll(&db_data, ed);
+                let mut axis =
+                    blocksuite_editor::scroll::ScrollAxis::new(auth.select_scroll_y, max_scroll);
+                if axis.apply(dy) {
+                    auth.select_scroll_y = axis.offset;
+                    cx.notify();
+                }
+            }
+        }
+        true
+    }
 }

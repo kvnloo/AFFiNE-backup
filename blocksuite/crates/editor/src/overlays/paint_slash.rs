@@ -139,7 +139,7 @@ impl Overlays {
                 menu.scroll = y + row_height - list_height;
             }
         }
-        menu.scroll = menu.scroll.clamp(0.0, max_scroll).round();
+        menu.scroll = menu.scroll.clamp(0.0, max_scroll);
         let scroll = menu.scroll;
         let selected = menu.selected;
         let submenu_open = menu.submenu_open && menu.query.trim().is_empty();
@@ -372,8 +372,8 @@ impl Overlays {
         if interactive {
             root = root
                 .occlude()
-                .on_scroll(emit(cx, |event: &ScrollEvent| {
-                    OverlayEvent::SlashScroll(f32::from(event.delta.pixel_delta(px(20.0)).y))
+                .on_scroll(emit(cx, move |event: &ScrollEvent| {
+                    OverlayEvent::SlashScroll(crate::scroll::wheel_delta(event, viewport.h).1)
                 }))
                 .on_mouse_down_out(cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     let (mx, my) = (f32::from(ev.position.x), f32::from(ev.position.y));

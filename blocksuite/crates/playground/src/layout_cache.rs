@@ -498,12 +498,14 @@ impl PlaygroundView {
                         .as_ref()
                         .is_some_and(|s| s.grabber_drag_start_y.is_some());
                     if !drag_in_header {
-                        let dy = f32::from(event.delta.pixel_delta(px(SCROLL_LINE)).y);
+                        let (_, dy) =
+                            blocksuite_editor::scroll::wheel_delta(event, self.window_size.1);
                         if let Some(s) = self.database_record_sheet.as_mut() {
                             s.scroll_fling = None;
-                            let next = (s.scroll_y - dy).clamp(0.0, max_scroll).round();
-                            if (next - s.scroll_y).abs() > 0.5 {
-                                s.scroll_y = next;
+                            let mut axis =
+                                blocksuite_editor::scroll::ScrollAxis::new(s.scroll_y, max_scroll);
+                            if axis.apply(dy) {
+                                s.scroll_y = axis.offset;
                                 cx.notify();
                             }
                         }
@@ -519,12 +521,13 @@ impl PlaygroundView {
                     .as_ref()
                     .is_some_and(|s| s.grabber_drag_start_y.is_some());
                 if !drag_in_header {
-                    let dy = f32::from(event.delta.pixel_delta(px(SCROLL_LINE)).y);
+                    let (_, dy) = blocksuite_editor::scroll::wheel_delta(event, self.window_size.1);
                     if let Some(s) = self.database_record_sheet.as_mut() {
                         s.scroll_fling = None;
-                        let next = (s.scroll_y - dy).clamp(0.0, max_scroll).round();
-                        if (next - s.scroll_y).abs() > 0.5 {
-                            s.scroll_y = next;
+                        let mut axis =
+                            blocksuite_editor::scroll::ScrollAxis::new(s.scroll_y, max_scroll);
+                        if axis.apply(dy) {
+                            s.scroll_y = axis.offset;
                             cx.notify();
                         }
                     }
@@ -534,66 +537,53 @@ impl PlaygroundView {
             self.database_record_sheet = None;
             cx.notify();
         }
-        if self.overlays.bookmark_prompt().is_some()
-            || self.overlays.equation_editor().is_some()
-            || self.overlays.active_text_field().is_some()
-        {
+        if self.try_scroll_database_popover(event, window, cx) {
             return;
         }
         if self.touch_selection_menu_open {
             self.touch_selection_menu_open = false;
             cx.notify();
         }
-        let raw_delta = event.delta.pixel_delta(px(SCROLL_LINE));
-        let (mut dx, mut dy) = (f32::from(raw_delta.x), f32::from(raw_delta.y));
+        let (raw_dx, raw_dy) = blocksuite_editor::scroll::wheel_delta(event, self.window_size.1);
+        let (mut dx, mut dy) = (raw_dx, raw_dy);
         // On Windows/Linux, Shift+wheel delivers a vertical delta with `modifiers.shift`:
         // convert it to horizontal scroll for wide tables, code blocks, and databases.
-        if event.source != ui::ScrollSource::Touch
+        let shift_horizontal = event.source != ui::ScrollSource::Touch
             && event.modifiers.shift
             && dx.abs() < f32::EPSILON
-            && dy.abs() > f32::EPSILON
-        {
+            && dy.abs() > f32::EPSILON;
+        if shift_horizontal {
             dx = dy;
             dy = 0.0;
         }
-        // Touch scroll axis lock — once a touch drag establishes a dominant axis,
-        // suppress orthogonal jitter until the gesture ends, restarts, or pauses >160ms.
-        if event.source == ui::ScrollSource::Touch {
-            let now_ms = self.now_ms(cx);
-            if self
-                .last_touch_scroll_ms
-                .is_some_and(|prev| now_ms - prev > 160.0)
-            {
-                self.touch_scroll_axis_lock = None;
-            }
-            match event.touch_phase {
-                ui::TouchPhase::Started => {
-                    self.touch_scroll_axis_lock = None;
-                    self.last_touch_scroll_ms = Some(now_ms);
-                }
-                ui::TouchPhase::Ended | ui::TouchPhase::Cancelled => {
-                    self.touch_scroll_axis_lock = None;
-                    self.last_touch_scroll_ms = None;
-                }
-                ui::TouchPhase::Moved => {
-                    self.last_touch_scroll_ms = Some(now_ms);
-                }
-            }
-            if self.touch_scroll_axis_lock.is_none() && (dx.abs() >= 4.0 || dy.abs() >= 4.0) {
-                self.touch_scroll_axis_lock = Some(if dx.abs() > dy.abs() * 1.2 {
-                    crate::TouchScrollAxis::Horizontal
-                } else {
-                    crate::TouchScrollAxis::Vertical
-                });
-            }
-            match self.touch_scroll_axis_lock {
-                Some(crate::TouchScrollAxis::Horizontal) => dy = 0.0,
-                Some(crate::TouchScrollAxis::Vertical) => dx = 0.0,
-                None => {}
-            }
+        // Axis latch shared by Touch and precise Magic Trackpad gestures (scheduler-clocked,
+        // 160 ms idle reset). Discrete wheel notches bypass latching.
+        if event.source == ui::ScrollSource::Touch && self.touch_scroll_axis_lock.is_none() {
+            self.scroll_axis_latch.reset();
         }
+        let now_ms = self.now_ms(cx);
+        let (latched_dx, latched_dy) = self.scroll_axis_latch.filter(event, dx, dy, now_ms);
+        if event.source == ui::ScrollSource::Touch {
+            self.touch_scroll_axis_lock = self.scroll_axis_latch.locked().map(|lock| match lock {
+                blocksuite_editor::scroll::ScrollAxisLock::Horizontal => {
+                    crate::TouchScrollAxis::Horizontal
+                }
+                blocksuite_editor::scroll::ScrollAxisLock::Vertical => {
+                    crate::TouchScrollAxis::Vertical
+                }
+            });
+            self.last_touch_scroll_ms = matches!(
+                event.touch_phase,
+                ui::TouchPhase::Started | ui::TouchPhase::Moved
+            )
+            .then_some(now_ms);
+        }
+        dx = latched_dx;
+        dy = latched_dy;
         // Horizontal scroll over a touch database view tab strip scrolls the tab strip.
-        if dx.abs() > dy.abs()
+        let mut changed = false;
+        let mut horizontal_consumed = false;
+        if dx != 0.0
             && self.form_factor.is_touch_form_factor()
             && let Some(layout) = self.flow_layout()
         {
@@ -613,22 +603,23 @@ impl PlaygroundView {
                 } else {
                     dx
                 };
-                if max_px > 0
-                    && self.flow.database_state.scroll_view_tabs_from(
-                        &block_id,
-                        cur_px,
-                        logical_dx.round() as i32,
-                        max_px,
-                    )
+                if max_px > 0.0
+                    && self
+                        .flow
+                        .database_state
+                        .scroll_view_tabs_from(&block_id, cur_px, logical_dx, max_px)
                 {
                     self.env_rev += 1;
-                    cx.notify();
-                    return;
+                    changed = true;
+                    horizontal_consumed = true;
                 }
             }
         }
-        // A sideways scroll over an unwrapped code block or wide table scrolls it, not the page.
-        if let Some((snapshot, layout)) = self.snapshot.clone().zip(self.flow_layout()) {
+        // Split-axis routing: dx scrolls unwrapped code/table/database blocks without swallowing dy.
+        let mut vertical_consumed = false;
+        if !horizontal_consumed
+            && let Some((snapshot, layout)) = self.snapshot.clone().zip(self.flow_layout())
+        {
             let local_collapsed = self.flow.local_collapsed.clone();
             let scene = self.overlay_scene(
                 &snapshot,
@@ -637,20 +628,39 @@ impl PlaygroundView {
                 None,
                 &local_collapsed,
             );
-            if self.overlays.scroll_code(
+            let outcome = self.overlays.scroll_code_split(
                 &scene,
                 f32::from(event.position.x),
                 f32::from(event.position.y),
                 dx,
                 dy,
-            ) {
-                cx.notify();
-                return;
+            );
+            if outcome.changed {
+                changed = true;
+            }
+            horizontal_consumed = outcome.consumed_x;
+            vertical_consumed = outcome.consumed_y;
+        }
+        // When a non-touch horizontal gesture hits the horizontal edge (not consumed), chain
+        // the original vertical component to the page (overscroll-behavior: auto).
+        if !vertical_consumed
+            && !horizontal_consumed
+            && event.source != ui::ScrollSource::Touch
+            && !shift_horizontal
+            && dy == 0.0
+            && raw_dy != 0.0
+        {
+            dy = raw_dy;
+        }
+        if !vertical_consumed && dy != 0.0 {
+            let mut page_axis =
+                blocksuite_editor::scroll::ScrollAxis::new(self.scroll_y, self.max_scroll);
+            if page_axis.apply(dy) {
+                self.scroll_y = page_axis.offset;
+                changed = true;
             }
         }
-        let target = (self.scroll_y - dy).clamp(0.0, self.max_scroll).round();
-        if target != self.scroll_y {
-            self.scroll_y = target;
+        if changed {
             cx.notify();
         }
     }

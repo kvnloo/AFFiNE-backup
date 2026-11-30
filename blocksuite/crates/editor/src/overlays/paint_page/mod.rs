@@ -206,6 +206,35 @@ impl Overlays {
                     cx,
                     &mut elements,
                 ),
+                FlowKind::Database => {
+                    if (hovered || self.hscroll_hovered.as_deref() == Some(block.block_id.as_str()))
+                        && !scene.is_touch
+                        && scene.form_factor == crate::block_flow::FormFactor::Desktop
+                        && let Some(code) = block.body.code_scroll
+                        && code.max_x > 0.0
+                    {
+                        let bar_world = FlowRect::new(
+                            rect.x + code.area.x,
+                            rect.y + code.area.bottom(),
+                            code.area.w,
+                            scrollbar::HSCROLLBAR_HIT_HEIGHT,
+                        );
+                        if viewport.intersects(&bar_world)
+                            && let Some(el) = scrollbar::build_block_hscrollbar(
+                                &block.block_id,
+                                &block.snapshot_id,
+                                viewport.to_local(&bar_world),
+                                self.code_scroll_x_for(&block.block_id, code),
+                                code.max_x,
+                                window.scale_factor(),
+                                palette,
+                                cx,
+                            )
+                        {
+                            elements.push(el);
+                        }
+                    }
+                }
                 FlowKind::Image => self.push_image_controls(
                     block,
                     rect,
@@ -274,6 +303,33 @@ impl Overlays {
                     &mut elements,
                 ),
                 FlowKind::Table => {
+                    if (hovered || self.hscroll_hovered.as_deref() == Some(block.block_id.as_str()))
+                        && !scene.is_touch
+                        && scene.form_factor == crate::block_flow::FormFactor::Desktop
+                        && let Some(code) = block.body.code_scroll
+                        && code.max_x > 0.0
+                    {
+                        let bar_world = FlowRect::new(
+                            rect.x + code.area.x,
+                            rect.y + code.area.bottom(),
+                            code.area.w,
+                            scrollbar::HSCROLLBAR_HIT_HEIGHT,
+                        );
+                        if viewport.intersects(&bar_world)
+                            && let Some(el) = scrollbar::build_block_hscrollbar(
+                                &block.block_id,
+                                &block.snapshot_id,
+                                viewport.to_local(&bar_world),
+                                self.code_scroll_x_for(&block.block_id, code),
+                                code.max_x,
+                                window.scale_factor(),
+                                palette,
+                                cx,
+                            )
+                        {
+                            elements.push(el);
+                        }
+                    }
                     let table_cells = scene.snapshot.block(&block.block_id).and_then(|n| match &n
                         .content
                     {

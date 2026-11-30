@@ -1214,10 +1214,23 @@ mod tests {
             "align_block_selection must not pollute non-text Code block with prop:textAlign"
         );
 
-        // 6. Scrollable 25-language CodeLangPicker reaches index 24 (`docker` / `Dockerfile`).
+        // 6. Scrollable CodeLangPicker reaches `docker` / `Dockerfile` via keyboard navigation.
         session.overlay(OverlayEvent::OpenCodeLangPicker("b-code".into()));
         let _ = session.settle();
-        for _ in 0..23 {
+        let docker_idx = session
+            .view(|v, _| {
+                v.overlays().code_lang_picker().and_then(|p| {
+                    blocksuite_editor::overlays::filter_code_languages_ordered(
+                        "",
+                        &p.current_lang,
+                        &[],
+                    )
+                    .iter()
+                    .position(|(id, _)| *id == "docker")
+                })
+            })
+            .expect("docker must exist in language catalog");
+        for _ in 0..docker_idx {
             session.key("down");
         }
         let scrolled_picker = session.frame();
@@ -1225,7 +1238,7 @@ mod tests {
             scrolled_picker
                 .elements
                 .contains_key("overlay.code_lang_picker.item.docker"),
-            "scrolling down through all 25 languages must expose docker"
+            "scrolling down through the language catalog must expose docker"
         );
         session.key("enter");
         let docker_lang = session.view(|v, _| {
@@ -1741,8 +1754,9 @@ mod tests {
             );
         }
 
-        // Phone CodeLangPicker uses 5-row window (>=44pt rows), scrolls Go into view on Down from
-        // Python (row 4 -> row 5), commits Go on Enter, and closes on Android Back!
+        // Phone CodeLangPicker uses >=44pt rows capped at <=440px, pins active language (`python`)
+        // first, scrolls an offscreen language (`html`) into view via Down, commits it on Enter,
+        // and closes on Android Back.
         phone.overlay(OverlayEvent::SetCodeLanguage {
             block_id: "b-code".into(),
             language: "python".into(),
@@ -1759,16 +1773,31 @@ mod tests {
         assert!(
             !picker_frame
                 .elements
-                .contains_key("overlay.code_lang_picker.item.go"),
-            "Go (idx 5) starts below the 5-row touch window (0..5)"
+                .contains_key("overlay.code_lang_picker.item.html"),
+            "HTML starts below the 440px touch picker window"
         );
-        phone.key("down");
+        let html_idx = phone
+            .view(|v, _| {
+                v.overlays().code_lang_picker().and_then(|p| {
+                    blocksuite_editor::overlays::filter_code_languages_ordered(
+                        "",
+                        &p.current_lang,
+                        &[],
+                    )
+                    .iter()
+                    .position(|(id, _)| *id == "html")
+                })
+            })
+            .expect("html must exist in language catalog");
+        for _ in 0..html_idx {
+            phone.key("down");
+        }
         let picker_down = phone.frame();
         assert!(
             picker_down
                 .elements
-                .contains_key("overlay.code_lang_picker.item.go"),
-            "pressing Down from Python on 5-row touch CodeLangPicker must scroll Go into view"
+                .contains_key("overlay.code_lang_picker.item.html"),
+            "pressing Down on touch CodeLangPicker must scroll HTML into view"
         );
         phone.key("enter");
         let committed_lang = phone.view(|v, _| {
@@ -1779,7 +1808,7 @@ mod tests {
                     _ => None,
                 })
         });
-        assert_eq!(committed_lang.as_deref(), Some("go"));
+        assert_eq!(committed_lang.as_deref(), Some("html"));
         phone.overlay(OverlayEvent::OpenCodeLangPicker("b-code".into()));
         let _ = phone.settle();
         let back_consumed = phone
@@ -1948,7 +1977,7 @@ mod tests {
         let dp_bounds = element(&dp, "overlay.code_lang_picker").bounds;
         let initial_offset = desk
             .view(|v, _| v.overlays().code_lang_picker().map(|p| p.scroll_offset))
-            .unwrap_or(0);
+            .unwrap_or(0.0);
         desk.headless
             .dispatch_input(ui::PlatformInput::Scroll(ui::ScrollEvent {
                 position: ui::point(
@@ -1964,7 +1993,7 @@ mod tests {
         let _ = desk.frame();
         let scrolled_offset = desk
             .view(|v, _| v.overlays().code_lang_picker().map(|p| p.scroll_offset))
-            .unwrap_or(0);
+            .unwrap_or(0.0);
         assert!(
             scrolled_offset != initial_offset,
             "CodeLangPicker wheel scroll must change scroll_offset and persist across repaints (before={initial_offset}, after={scrolled_offset})"

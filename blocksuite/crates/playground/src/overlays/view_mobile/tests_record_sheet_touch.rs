@@ -479,7 +479,7 @@ fn rtl_mobile_database_view_tabs_swipe_exposes_and_activates_last_view() {
         let b = layout.block("db-rtl").unwrap();
         (b.x, b.y, v.flow.database_view_tabs_max_scroll("db-rtl"))
     });
-    assert!(max_scroll > 100);
+    assert!(max_scroll > 100.0);
     let strip_y = crate::TOPBAR_HEIGHT + block_y + 54.0;
 
     // Swipe finger RIGHT (dx > 0) in RTL to reveal trailing views v-9 on the left side.
@@ -493,7 +493,7 @@ fn rtl_mobile_database_view_tabs_swipe_exposes_and_activates_last_view() {
             .view_tabs_scroll_px
     });
     assert!(
-        scroll_px >= max_scroll - 2,
+        scroll_px >= max_scroll - 2.0,
         "RTL rightward swipe must advance view_tabs_scroll_px to expose v-9 (got {scroll_px}/{max_scroll})"
     );
 

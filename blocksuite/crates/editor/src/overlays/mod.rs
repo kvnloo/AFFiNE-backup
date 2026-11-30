@@ -40,7 +40,9 @@ pub use bookmark_prompt::{BookmarkPrompt, BookmarkPromptKind};
 pub use bookmark_toolbar::{BookmarkCardStyle, BookmarkToolbarAction};
 pub use callout_bar::{CALLOUT_BG_COLORS, CALLOUT_ICON_PRESETS, CalloutAction};
 pub use code_lang_picker::{
-    CODE_LANGUAGES, CodeLangPicker, display_code_language, filter_code_languages,
+    CODE_LANGUAGE_CATALOG, CODE_LANGUAGES, CodeLangPicker, CodeLanguageSpec,
+    canonical_code_language, display_code_language, filter_code_languages,
+    filter_code_languages_ordered,
 };
 pub use context_menu::{
     CONTEXT_MENU_PADDING, CONTEXT_MENU_RADIUS, CONTEXT_MENU_ROW_HEIGHT, CONTEXT_MENU_WIDTH,
@@ -60,7 +62,9 @@ pub use equation::{EquationEditor, EquationTarget};
 use helpers::typed_text;
 pub use image_lightbox::ImageLightboxState;
 pub use image_toolbar::{ImageResizeSide, ImageToolbarAction};
-use input_field::{SingleLineInputSpec, paint_single_line_input_inner};
+use input_field::{
+    SingleLineInputSpec, paint_single_line_input_inner, paint_single_line_input_inner_sized,
+};
 pub use keyboard_toolbar::{
     DEFAULT_KEYBOARD_TOOLBAR_ITEMS, HighlightColor, KEYBOARD_TOOL_PANEL_HEIGHT,
     KEYBOARD_TOOLBAR_BUTTON, KEYBOARD_TOOLBAR_HEIGHT, KeyboardToolbarAction,
@@ -83,7 +87,7 @@ pub use paint_page::{
 pub use paint_popovers::{PlacedPopover, Placement, PopoverSide, place_popover};
 pub use scrollbar::{
     SCROLLBAR_EDGE_INSET, SCROLLBAR_HIT_WIDTH, SCROLLBAR_MIN_THUMB, SCROLLBAR_VERTICAL_INSET,
-    SCROLLBAR_WIDTH, ScrollbarDrag, ScrollbarMetrics, build_page_scrollbar,
+    SCROLLBAR_WIDTH, ScrollCodeOutcome, ScrollbarDrag, ScrollbarMetrics, build_page_scrollbar,
 };
 pub use selection_cache::{
     BlockFormatCache, BlockSelectionRectsCache, FormatCache, LayoutCacheKey,
@@ -335,8 +339,15 @@ pub enum OverlayEvent {
     },
     /// Open or toggle the searchable code-block language picker.
     OpenCodeLangPicker(String),
-    /// Scroll the searchable code-block language picker list by `delta_rows`.
-    CodeLangPickerScroll(isize),
+    /// Scroll the searchable code-block language picker list by `delta_y` logical pixels.
+    CodeLangPickerScroll(f32),
+    /// Synchronize the focused row index of the code-block language picker on pointer hover.
+    CodeLangPickerHover(usize),
+    /// Set the horizontal scroll offset of a wide code, table, or database block.
+    SetBlockScrollX {
+        block_id: String,
+        scroll_x: f32,
+    },
     /// Dismiss the searchable code-block language picker.
     CloseCodeLangPicker,
     /// Toggle `prop:lineNumber` on an `affine:code` block as one undo step.
@@ -676,6 +687,9 @@ impl OverlayScene<'_> {
 #[derive(Default)]
 pub struct Overlays {
     pub(super) hovered: Option<String>,
+    /// Wide Table/Database block whose body is under the pointer (used to reveal its horizontal
+    /// scrollbar even when `hovered` hides the outer Page drag handle inside a Database body).
+    pub(super) hscroll_hovered: Option<String>,
     /// Whether the pointer is on the hovered block's drag handle itself.
     pub(super) handle_hot: bool,
     /// Smooth 250 ms grabber hover-stretch progress (`0.0` rest -> `1.0` stretched).
@@ -703,6 +717,7 @@ pub struct Overlays {
     pub(super) equation: Option<EquationEditor>,
     pub(super) bookmark: Option<BookmarkPrompt>,
     pub(super) code_lang_picker: Option<CodeLangPicker>,
+    pub(super) recent_code_languages: Vec<String>,
     pub(super) image_lightbox: Option<ImageLightboxState>,
     pub(super) image_toolbar_rect: Option<FlowRect>,
     pub(super) bookmark_toolbar_rect: Option<FlowRect>,

@@ -28,6 +28,8 @@ mod tests_mouse_and_touch_resize;
 #[cfg(test)]
 mod tests_popovers_toolbars;
 #[cfg(test)]
+mod tests_scroll_and_picker;
+#[cfg(test)]
 mod tests_slash_linked_table;
 #[cfg(test)]
 mod tests_tree_dnd_and_marquee;

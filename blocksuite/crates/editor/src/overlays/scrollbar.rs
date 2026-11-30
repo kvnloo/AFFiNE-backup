@@ -101,9 +101,7 @@ impl ScrollbarMetrics {
             return 0.0;
         }
         let top = (local_y - grab_offset_y - self.track_y).clamp(0.0, self.travel);
-        ((top / self.travel) * max_scroll)
-            .clamp(0.0, max_scroll)
-            .round()
+        ((top / self.travel) * max_scroll).clamp(0.0, max_scroll)
     }
 
     /// Compute the new `scroll_y` when clicking the track outside the thumb (page jump).
@@ -120,7 +118,7 @@ impl ScrollbarMetrics {
         } else {
             current_scroll_y + step
         };
-        next.clamp(0.0, max_scroll).round()
+        next.clamp(0.0, max_scroll)
     }
 
     /// Whether `local_y` (relative to the page viewport top) hits the thumb.
@@ -191,30 +189,142 @@ pub fn build_page_scrollbar<V: 'static>(
         .into_any_element()
 }
 
+/// Interactive hit-target height of a block's hover-revealed horizontal scrollbar gutter (`>= 24px`).
+pub const HSCROLLBAR_HIT_HEIGHT: f32 = 24.0;
+/// Idle visual height of a block's horizontal scrollbar thumb (expands to `8px` on hover).
+pub const HSCROLLBAR_IDLE_HEIGHT: f32 = 4.0;
+/// Hovered visual height of a block's horizontal scrollbar thumb.
+pub const HSCROLLBAR_HOVER_HEIGHT: f32 = 8.0;
+/// Minimum horizontal scrollbar thumb width in logical pixels.
+pub const HSCROLLBAR_MIN_THUMB: f32 = 32.0;
+
+/// Build a hover-revealed `4 -> 8px` horizontal scrollbar along the bottom edge of a wide
+/// `affine:table` or `affine:database` (Table / Kanban) block.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_block_hscrollbar<V: super::OverlayHost>(
+    block_id: &str,
+    snapshot_id: &str,
+    local_rect: crate::block_flow::FlowRect,
+    scroll_x: f32,
+    max_x: f32,
+    scale_factor: f32,
+    palette: &Palette,
+    cx: &mut Context<V>,
+) -> Option<AnyElement> {
+    if max_x <= 0.0 || local_rect.w <= 16.0 {
+        return None;
+    }
+    let track_inset = 4.0_f32;
+    let track_w = (local_rect.w - 2.0 * track_inset).max(8.0);
+    let content_w = local_rect.w + max_x;
+    let min_thumb = HSCROLLBAR_MIN_THUMB.min(track_w);
+    let thumb_w = ((local_rect.w / content_w) * track_w).clamp(min_thumb, track_w);
+    let travel = (track_w - thumb_w).max(0.0);
+    let ratio = (scroll_x / max_x).clamp(0.0, 1.0);
+    let thumb_left = track_inset + crate::scroll::snap_device_pixel(ratio * travel, scale_factor);
+    let group_name: ui::SharedString = format!("hscroll-{block_id}").into();
+    let thumb_idle = palette.text_secondary.opacity(0.35);
+    let thumb_hover = palette.text_secondary.opacity(0.55);
+    let bid = block_id.to_string();
+    let bar_left = local_rect.x;
+
+    Some(
+        div()
+            .id(ui::SharedString::from(format!("hscrollbar-{block_id}")))
+            .group(group_name.clone())
+            .absolute()
+            .left(px(local_rect.x))
+            .top(px(local_rect.y))
+            .w(px(local_rect.w))
+            .h(px(local_rect.h))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view: &mut V, ev: &MouseDownEvent, w, cx| {
+                    cx.stop_propagation();
+                    let click_x = f32::from(ev.position.x) - bar_left - track_inset;
+                    let target_ratio = if travel > 0.0 {
+                        ((click_x - thumb_w * 0.5) / travel).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    view.dispatch_overlay(
+                        super::OverlayEvent::SetBlockScrollX {
+                            block_id: bid.clone(),
+                            scroll_x: target_ratio * max_x,
+                        },
+                        w,
+                        cx,
+                    );
+                }),
+            )
+            .snapshot(
+                ui::SharedString::from(format!("{snapshot_id}.hscrollbar")),
+                Some(PAGE_SURFACE_ID),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(thumb_left))
+                    .top(px(2.0))
+                    .w(px(thumb_w))
+                    .h(px(HSCROLLBAR_IDLE_HEIGHT))
+                    .rounded(px(HSCROLLBAR_IDLE_HEIGHT * 0.5))
+                    .bg(thumb_idle)
+                    .group_hover(group_name, move |s| {
+                        s.h(px(HSCROLLBAR_HOVER_HEIGHT))
+                            .rounded(px(HSCROLLBAR_HOVER_HEIGHT * 0.5))
+                            .bg(thumb_hover)
+                    }),
+            )
+            .into_any_element(),
+    )
+}
+
+/// Per-axis consumption outcome for horizontal block and docked-toolbar scroll routing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScrollCodeOutcome {
+    /// Whether the horizontal delta was consumed by a code/table/database block or toolbar.
+    pub consumed_x: bool,
+    /// Whether the vertical delta was consumed by a contained overlay (e.g. docked keyboard panel).
+    pub consumed_y: bool,
+    /// Whether any visible scroll offset changed and requires a redraw.
+    pub changed: bool,
+}
+
 impl super::Overlays {
-    /// Set the horizontal scroll offset (clamped `>= 0.0`) of a code or database block directly.
+    /// Set the horizontal scroll offset (clamped `>= 0.0`, unrounded subpixel `f32`) of a code,
+    /// table, or database block directly.
     pub fn set_code_scroll_x(&mut self, block_id: &str, scroll_x: f32) {
         self.code_scroll
-            .insert(block_id.to_string(), scroll_x.max(0.0).round());
+            .insert(block_id.to_string(), scroll_x.max(0.0));
     }
 
-    /// Scroll the unwrapped code block under a screen-space point sideways. Returns whether
-    /// the scroll belonged to a code block or docked keyboard toolbar (and must not scroll the page).
-    pub fn scroll_code(
+    /// Split-axis scroll router for docked keyboard toolbars and horizontally scrollable blocks
+    /// (code, table, database).
+    ///
+    /// Horizontal deltas route to the block under `(x, y)` using subpixel [`crate::scroll::ScrollAxis`]
+    /// without consuming `delta_y`, so diagonal gestures and edge overscroll still chain `delta_y`
+    /// to the page.
+    pub fn scroll_code_split(
         &mut self,
         scene: &super::OverlayScene<'_>,
         x: f32,
         y: f32,
         delta_x: f32,
         delta_y: f32,
-    ) -> bool {
+    ) -> ScrollCodeOutcome {
         if self.scroll_keyboard_toolbar_at(scene, x, y, delta_x, delta_y)
             || self.scroll_keyboard_tool_panel(scene, x, y, delta_y)
         {
-            return true;
+            return ScrollCodeOutcome {
+                consumed_x: true,
+                consumed_y: true,
+                changed: true,
+            };
         }
-        if delta_x == 0.0 || delta_x.abs() < delta_y.abs() {
-            return false;
+        if delta_x == 0.0 {
+            return ScrollCodeOutcome::default();
         }
         let (world_x, world_y) = scene.screen_to_world(x, y);
         for block in &scene.layout.blocks {
@@ -225,11 +335,33 @@ impl super::Overlays {
                 continue;
             }
             let current = self.code_scroll_x_for(&block.block_id, code);
-            let next = (current - delta_x).clamp(0.0, code.max_x).round();
-            self.code_scroll.insert(block.block_id.clone(), next);
-            return true;
+            let mut axis = crate::scroll::ScrollAxis::new(current, code.max_x);
+            let (consumed, _) = axis.scroll_by(delta_x);
+            if consumed != 0.0 {
+                self.code_scroll.insert(block.block_id.clone(), axis.offset);
+                return ScrollCodeOutcome {
+                    consumed_x: true,
+                    consumed_y: false,
+                    changed: true,
+                };
+            }
+            return ScrollCodeOutcome::default();
         }
-        false
+        ScrollCodeOutcome::default()
+    }
+
+    /// Scroll the unwrapped code, table, or database block under a screen-space point sideways.
+    /// Returns whether any axis was consumed.
+    pub fn scroll_code(
+        &mut self,
+        scene: &super::OverlayScene<'_>,
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+    ) -> bool {
+        let out = self.scroll_code_split(scene, x, y, delta_x, delta_y);
+        out.consumed_x || out.consumed_y
     }
 }
 

@@ -158,7 +158,7 @@ impl Overlays {
             .snapshot("overlay.format_toolbar", Some("root.canvas"))
             .snapshot_focused(interactive);
         if interactive {
-            root = root.occlude();
+            root = root.block_mouse_except_scroll();
         }
 
         if !link_only {

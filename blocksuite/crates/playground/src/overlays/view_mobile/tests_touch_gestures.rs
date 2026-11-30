@@ -209,7 +209,7 @@ fn touch_axis_lock_calendar_month_and_record_sheet_scroll_escape() {
     let _ = touch.frame();
     assert_eq!(
         touch.view(|v| v.flow.database_view_tabs_max_scroll("db-long")),
-        0,
+        0.0,
         "single-tab database must have view_tabs_max_scroll == 0"
     );
     touch.app.update(|cx| {
@@ -744,7 +744,7 @@ fn touch_axis_lock_calendar_month_and_record_sheet_scroll_escape() {
     let _ = touch.frame();
     let max_tabs_scroll = touch.view(|v| v.flow.database_view_tabs_max_scroll("db-tabs"));
     assert!(
-        max_tabs_scroll > 400,
+        max_tabs_scroll > 400.0,
         "10 views at 390pt must overflow horizontally, got {max_tabs_scroll}"
     );
     touch.app.update(|cx| {
