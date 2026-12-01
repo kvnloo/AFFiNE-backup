@@ -448,11 +448,7 @@ impl PlaygroundView {
                     sanitize_external_link_url(url)
                 }
                 BlockContent::EmbedLinkedDoc { page_id, .. } if !page_id.is_empty() => {
-                    Some(crate::edgeless::linked_card_url(
-                        self.state.workspace.room(),
-                        page_id,
-                        block.props.get("prop:params"),
-                    ))
+                    Some(self.canvas_linked_card_url(page_id, block.props.get("prop:params")))
                 }
                 _ => None,
             };
@@ -629,8 +625,7 @@ impl PlaygroundView {
             ContextMenuAction::Paste => self.run_selection_paste(menu_target, window, cx),
             ContextMenuAction::OpenLink(url) => {
                 if let Some(clean) = sanitize_external_link_url(&url) {
-                    self.last_opened_link_url = Some(clean.clone());
-                    cx.open_url(&clean);
+                    self.open_editor_url(clean, cx);
                 }
             }
             ContextMenuAction::CopyLink(url) => {
@@ -819,6 +814,115 @@ mod tests {
         let hw = platform.windows().into_iter().next().unwrap();
         hw.request_frame();
         (platform, app, win, hw)
+    }
+
+    #[test]
+    fn context_menu_opens_canvas_and_cross_workspace_block_links_through_the_host() {
+        use std::{cell::RefCell, rc::Rc};
+        use ui::EntityInputHandler;
+
+        let (_, app, win, hw) = open_view(
+            1280,
+            800,
+            PlaygroundOptions {
+                mode: PlaygroundMode::Edgeless,
+                ..Default::default()
+            },
+        );
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let origin = "https://team.example:8443";
+        let (room, canvas_url) = app.update(|cx| {
+            win.update(cx, |v, w, cx| {
+                v.set_block_link_origin(Some(origin));
+                let opened = opened.clone();
+                v.set_block_link_handler(move |target, url, _| {
+                    opened.borrow_mut().push((target, url.to_owned()));
+                });
+                let room = v.state.workspace.room().to_owned();
+                let url = crate::BlockLink::url(origin, &room, "doc", "b1");
+                v.paste(ui::ClipboardItem::new_string(url.clone()), w, cx);
+                (room, url)
+            })
+            .unwrap()
+        });
+
+        hw.request_frame();
+        let other_url = crate::BlockLink::url(origin, "other-workspace", "other-doc", "b2");
+        app.update(|cx| {
+            win.update(cx, |v, w, cx| {
+                let (x, y) = v
+                    .edgeless
+                    .authoring
+                    .single_selected()
+                    .unwrap()
+                    .rect
+                    .center();
+                let (origin, _) = v.canvas_rect(w);
+                let position = v
+                    .edgeless
+                    .camera
+                    .world_to_screen(point(px(x), px(y)), origin);
+                v.edgeless_right_mouse_down(
+                    &MouseDownEvent {
+                        button: MouseButton::Right,
+                        position,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    },
+                    w,
+                    cx,
+                );
+                let open = v
+                    .overlays
+                    .context_menu()
+                    .unwrap()
+                    .entries()
+                    .into_iter()
+                    .find_map(|(enabled, action)| {
+                        (enabled && matches!(action, ContextMenuAction::OpenLink(_)))
+                            .then_some(action)
+                    })
+                    .unwrap();
+                assert_eq!(open, ContextMenuAction::OpenLink(canvas_url.clone()));
+                v.dispatch_overlay(OverlayEvent::ContextMenuAction(open), w, cx);
+                assert_eq!(v.last_opened_link_url(), Some(canvas_url.as_str()));
+
+                v.set_mode(PlaygroundMode::Page, w, cx);
+                for url in [other_url.as_str(), "https://external.example/read"] {
+                    v.dispatch_overlay(
+                        OverlayEvent::ContextMenuAction(ContextMenuAction::OpenLink(url.into())),
+                        w,
+                        cx,
+                    );
+                    assert_eq!(v.last_opened_link_url(), Some(url));
+                }
+            })
+            .unwrap();
+        });
+        assert_eq!(
+            *opened.borrow(),
+            [
+                (
+                    crate::BlockLink {
+                        origin: origin.into(),
+                        workspace_id: room,
+                        doc_id: "doc".into(),
+                        block_id: "b1".into(),
+                    },
+                    canvas_url,
+                ),
+                (
+                    crate::BlockLink {
+                        origin: origin.into(),
+                        workspace_id: "other-workspace".into(),
+                        doc_id: "other-doc".into(),
+                        block_id: "b2".into(),
+                    },
+                    other_url,
+                ),
+            ],
+        );
     }
 
     #[test]
