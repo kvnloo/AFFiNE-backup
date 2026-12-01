@@ -41,6 +41,52 @@ pub(super) struct EmbeddingTarget {
   pub(super) endpoint_fingerprint: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum EmbeddingProviderError {
+  InvalidInput(String),
+  Unauthorized(String),
+  RateLimited(String),
+  Unavailable(String),
+}
+
+impl EmbeddingProviderError {
+  pub(super) fn code(&self) -> &'static str {
+    match self {
+      Self::InvalidInput(_) => "provider_invalid_input",
+      Self::Unauthorized(_) => "provider_unauthorized",
+      Self::RateLimited(_) => "provider_rate_limited",
+      Self::Unavailable(_) => "provider_unavailable",
+    }
+  }
+
+  pub(super) fn detail(&self) -> Option<String> {
+    let raw = match self {
+      Self::InvalidInput(message)
+      | Self::Unauthorized(message)
+      | Self::RateLimited(message)
+      | Self::Unavailable(message) => message.trim(),
+    };
+    if raw.is_empty() {
+      return None;
+    }
+    const MAX_DETAIL_CHARS: usize = 512;
+    let mut detail = String::new();
+    for ch in raw.chars().take(MAX_DETAIL_CHARS) {
+      detail.push(ch);
+    }
+    Some(detail)
+  }
+
+  pub(super) fn into_runtime_error(self) -> RuntimeError {
+    match self {
+      Self::InvalidInput(message) => RuntimeError::invalid_input(message),
+      Self::Unauthorized(message) | Self::RateLimited(message) | Self::Unavailable(message) => {
+        RuntimeError::invalid_state(message)
+      }
+    }
+  }
+}
+
 #[derive(Clone)]
 pub(super) struct BackgroundEmbeddingProvider {
   pool: sqlx::PgPool,
@@ -129,13 +175,21 @@ impl BackgroundEmbeddingProvider {
     expected_fingerprint: &str,
     inputs: Vec<String>,
     task_type: &str,
-  ) -> RuntimeResult<Vec<Vec<f32>>> {
-    let authorized = self.route(workspace_id).await?;
-    let target = target_from_route(&authorized)?;
+  ) -> Result<Vec<Vec<f32>>, EmbeddingProviderError> {
+    let authorized = self
+      .route(workspace_id)
+      .await
+      .map_err(|error| EmbeddingProviderError::Unavailable(error.to_string()))?;
+    let target =
+      target_from_route(&authorized).map_err(|error| EmbeddingProviderError::Unavailable(error.to_string()))?;
     if target.fingerprint != expected_fingerprint {
-      return Err(RuntimeError::invalid_state("embedding_space_changed"));
+      return Err(EmbeddingProviderError::Unavailable(
+        "embedding_space_changed".to_string(),
+      ));
     }
-    let managed_credential = resolve_managed_credential(&authorized.targets, &self.managed_token_providers).await?;
+    let managed_credential = resolve_managed_credential(&authorized.targets, &self.managed_token_providers)
+      .await
+      .map_err(|error| EmbeddingProviderError::Unavailable(error.to_string()))?;
     let request = llm_adapter::router::ExecutableRequest::Embedding(llm_adapter::core::EmbeddingRequest {
       model: target.model_id,
       inputs,
@@ -150,7 +204,7 @@ impl BackgroundEmbeddingProvider {
       dispatch::execute_embeddings(config, slot, request, profiles, targets, managed_credential)
     })
     .await
-    .map_err(|error| RuntimeError::invalid_state(format!("embedding execution task failed: {error}")))?
+    .map_err(|error| EmbeddingProviderError::Unavailable(format!("embedding execution task failed: {error}")))?
   }
 }
 

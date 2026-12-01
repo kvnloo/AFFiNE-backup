@@ -47,7 +47,7 @@ use napi::{Result, Status, bindgen_prelude::Buffer, threadsafe_function::Threads
 pub(crate) use search::SEARCH_TEST_LOCK;
 use search::SearchRuntime;
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Row};
+use sqlx::PgPool;
 use tokio::sync::Mutex;
 pub(super) use workspace_state::{completed as workspace_lifecycle_completed, ensure_migration_active};
 use zeroize::Zeroizing;
