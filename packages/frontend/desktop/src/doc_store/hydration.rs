@@ -1,10 +1,30 @@
-//! SQLite lazy hydration and editor update intake for [`DesktopDocStore`].
+//! Lazy document hydration and editor update intake for [`DesktopDocStore`].
 
 use super::{
-    DesktopDocStore, DocHydrationState, mutations::merge_into_replica,
+    DesktopDocStore, DocHydrationState,
+    mutations::{adopt_client_if_required, merge_into_replica},
     populate_note_and_surface_ids,
 };
-use blocksuite_playground_doc::read::BlockContent;
+use blocksuite_playground_doc::read::{BlockContent, PageSnapshot};
+
+/// The first non-empty paragraph or list text of `snapshot`, cut to 120 characters.
+pub(crate) fn snapshot_summary(snapshot: &PageSnapshot) -> String {
+    let Some(root) = &snapshot.root else {
+        return String::new();
+    };
+    for node in root.walk() {
+        match &node.content {
+            BlockContent::Paragraph { text, .. } | BlockContent::List { text, .. } => {
+                let t = text.plain.trim();
+                if !t.is_empty() {
+                    return t.chars().take(120).collect();
+                }
+            }
+            _ => {}
+        }
+    }
+    String::new()
+}
 
 impl DesktopDocStore {
     /// Returns `true` when this store is backed by an opened read-only SQLite `.affine` file.
@@ -41,47 +61,55 @@ impl DesktopDocStore {
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(backing) = self.sqlite_backing.clone() {
-            let maybe_bytes = backing
+            let bytes = backing
                 .load_doc_update(doc_id)
                 .map_err(|e| format!("failed to read SQLite doc `{doc_id}`: {e}"))?;
-            let Some(entry) = self.docs.get_mut(doc_id) else {
-                return Ok(false);
-            };
-            let Some(bytes) = maybe_bytes else {
-                entry.hydration = DocHydrationState::DocumentLoading;
-                return Err(format!(
-                    "DocumentLoading: `{doc_id}` has no local SQLite data"
-                ));
-            };
-            if !bytes.is_empty() && bytes.as_slice() != [0, 0] {
-                entry
-                    .session
-                    .apply_remote_update_v1(&bytes)
-                    .map_err(|e| format!("failed to apply CRDT update for `{doc_id}`: {e}"))?;
-                super::mutations::adopt_client_if_required(&mut entry.session);
-            }
-            let snap = entry
-                .session
-                .read_page_snapshot()
-                .map_err(|e| format!("failed to read page snapshot for `{doc_id}`: {e}"))?;
-            populate_note_and_surface_ids(entry, &snap);
-            let summary_filled = entry.meta.summary.is_empty();
-            if summary_filled {
-                entry.meta.summary = crate::sqlite_loader::extract_snapshot_summary(&snap);
-            }
-            entry.snapshot = snap;
-            entry.revision = entry.session.revision();
-            entry.hydration = DocHydrationState::Hydrated;
-            if summary_filled {
-                self.touch_meta();
-            }
-            return Ok(true);
+            return self.hydrate_doc(doc_id, bytes);
         }
         if let Some(entry) = self.docs.get_mut(doc_id) {
             entry.hydration = DocHydrationState::Hydrated;
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Merge the stored state of `doc_id` into its entry and mark the entry hydrated. With no
+    /// stored state, marks it [`DocHydrationState::DocumentLoading`] and returns `Err`.
+    pub(crate) fn hydrate_doc(
+        &mut self,
+        doc_id: &str,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<bool, String> {
+        let Some(entry) = self.docs.get_mut(doc_id) else {
+            return Ok(false);
+        };
+        let Some(bytes) = bytes else {
+            entry.hydration = DocHydrationState::DocumentLoading;
+            return Err(format!("DocumentLoading: `{doc_id}` has no local data"));
+        };
+        if !bytes.is_empty() && bytes.as_slice() != [0, 0] {
+            entry
+                .session
+                .apply_remote_update_v1(&bytes)
+                .map_err(|e| format!("failed to apply CRDT update for `{doc_id}`: {e}"))?;
+            adopt_client_if_required(&mut entry.session);
+        }
+        let snap = entry
+            .session
+            .read_page_snapshot()
+            .map_err(|e| format!("failed to read page snapshot for `{doc_id}`: {e}"))?;
+        populate_note_and_surface_ids(entry, &snap);
+        let summary_filled = entry.meta.summary.is_empty();
+        if summary_filled {
+            entry.meta.summary = snapshot_summary(&snap);
+        }
+        entry.snapshot = snap;
+        entry.revision = entry.session.revision();
+        entry.hydration = DocHydrationState::Hydrated;
+        if summary_filled {
+            self.touch_meta();
+        }
+        Ok(true)
     }
 
     /// Apply a Yjs V1 update originated by a mounted `Entity<PlaygroundView>` into the shared doc

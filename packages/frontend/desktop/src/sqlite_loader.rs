@@ -13,18 +13,15 @@ use std::{
 
 use affine_client::{LinkGraph, WeightedSearchEngine};
 use affine_store::{
-    directory::{DocMode, WorkspaceDirectory},
     sqlite::SqliteDocStorage,
-    workspace_db::{DocPropertiesRow, FolderRow, WorkspaceDb, WorkspaceDbTableName},
+    workspace_db::{WorkspaceDb, WorkspaceDbTableName},
 };
 use anyhow::{Context as _, Result};
-use blocksuite_playground_doc::{
-    read::BlockContent, session::PageDocSession, try_random_client_id,
-};
+use blocksuite_playground_doc::try_random_client_id;
 
 use crate::doc_store::{
-    DesktopCollection, DesktopDocMeta, DesktopDocStore, DesktopWorkspace, DocHydrationState,
-    LiveDocEntry, WorkspaceKind,
+    DesktopCollection, DesktopDocStore, DesktopWorkspace, LoadedWorkspace, WorkspaceKind,
+    load_workspace,
 };
 
 type WorkspaceOpenPayload = (String, Vec<u8>, Vec<(WorkspaceDbTableName, Vec<u8>)>, usize);
@@ -409,80 +406,11 @@ pub fn open_sqlite_workspace(path: impl AsRef<Path>) -> Result<(DesktopDocStore,
         })?;
     }
     let pending_writebacks = db.pending_updates().len();
-
-    let folder_rows: Vec<FolderRow> = match db.db_table(WorkspaceDbTableName::Folders) {
-        Some(table) => table.list_rows::<FolderRow>().with_context(|| {
-            format!(
-                "failed to read rows from SQLite workspace table `{}`",
-                WorkspaceDbTableName::Folders.local_doc_id()
-            )
-        })?,
-        None => Vec::new(),
-    };
-    let doc_props: Vec<DocPropertiesRow> = match db.db_table(WorkspaceDbTableName::DocProperties) {
-        Some(table) => table.list_rows::<DocPropertiesRow>().with_context(|| {
-            format!(
-                "failed to read rows from SQLite workspace table `{}`",
-                WorkspaceDbTableName::DocProperties.local_doc_id()
-            )
-        })?,
-        None => Vec::new(),
-    };
-    let props_by_id: BTreeMap<String, DocPropertiesRow> =
-        doc_props.into_iter().map(|p| (p.id.clone(), p)).collect();
-    let root_pages = if !root_bytes.is_empty() {
-        db.root()
-            .list_pages()
-            .with_context(|| format!("failed to list pages from workspace root `{space_id}`"))?
-    } else {
-        Vec::new()
-    };
-    let directory = WorkspaceDirectory::new(db);
-
-    let mut docs = BTreeMap::new();
-    for page in &root_pages {
-        let props = props_by_id.get(&page.id);
-        let default_mode = DocMode::from_wire(props.and_then(|p| p.primary_mode.as_deref()));
-        let journal_date = props
-            .and_then(|p| p.journal.clone())
-            .filter(|s| !s.is_empty());
-        let trashed = page.trashed;
-        let updated_at_ms = page.updated_date_ms.unwrap_or(page.create_date_ms);
-        let is_favorite = props
-            .and_then(|p| p.custom_fields.get("favorite"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let meta = DesktopDocMeta {
-            id: page.id.clone(),
-            title: if page.title.trim().is_empty() {
-                "Untitled".to_string()
-            } else {
-                page.title.clone()
-            },
-            summary: String::new(),
-            default_mode,
-            tags: page.tags.clone(),
-            is_favorite,
-            trashed,
-            journal_date,
-            updated_at_ms,
-            outgoing_refs: Vec::new(),
-        };
-        let session = PageDocSession::new(&page.id, client_id)?;
-        let snapshot = session.read_page_snapshot()?;
-        docs.insert(
-            page.id.clone(),
-            LiveDocEntry {
-                meta,
-                session,
-                note_id: String::new(),
-                surface_id: String::new(),
-                snapshot,
-                revision: 0,
-                hydration: DocHydrationState::Unchecked,
-            },
-        );
-    }
+    let LoadedWorkspace {
+        directory,
+        docs,
+        folder_rows,
+    } = load_workspace(db, client_id)?;
 
     let mut store = DesktopDocStore {
         workspaces: vec![DesktopWorkspace {
@@ -528,33 +456,17 @@ pub fn open_sqlite_workspace(path: impl AsRef<Path>) -> Result<(DesktopDocStore,
     Ok((store, stats))
 }
 
-/// Extract a brief plain-text summary from a hydrated `PageSnapshot`.
-pub(crate) fn extract_snapshot_summary(
-    snapshot: &blocksuite_playground_doc::read::PageSnapshot,
-) -> String {
-    let Some(root) = &snapshot.root else {
-        return String::new();
-    };
-    for node in root.walk() {
-        match &node.content {
-            BlockContent::Paragraph { text, .. } | BlockContent::List { text, .. } => {
-                let t = text.plain.trim();
-                if !t.is_empty() {
-                    return t.chars().take(120).collect();
-                }
-            }
-            _ => {}
-        }
-    }
-    String::new()
-}
-
 #[cfg(test)]
 mod tests {
-    use affine_store::workspace_db::PageIdSource;
+    use affine_store::{
+        directory::DocMode,
+        workspace_db::{DocPropertiesRow, FolderRow, PageIdSource},
+    };
     use blocksuite_playground_doc::{
         random_client_id,
+        read::BlockContent,
         schema::{BlockSpec, ParagraphType},
+        session::PageDocSession,
     };
 
     use super::*;

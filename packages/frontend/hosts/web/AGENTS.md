@@ -2,6 +2,7 @@
 
 This directory holds the zero-build Web Mobile host and the `desktop/` Workbench entry for AFFiNE.
 It uses plain HTML and standard ES modules with JSDoc types.
+`desktop/start.js` keeps each Workbench workspace in the same IndexedDB v3 store as the Web Mobile host (`src/idb-storage.js`), passes the stored update frames to `wasm_desktop_main`, and calls `flush_web_desktop` when the page is hidden or unloaded.
 
 ## Hard boundaries
 
@@ -40,4 +41,10 @@ node hosts/web/scripts/verify-idb-real-browser.mjs
 node hosts/web/scripts/verify-s3-web-real-browser.mjs
 node hosts/web/scripts/verify-canary-dual-shell-browser.mjs /tmp/preview-wasm
 node hosts/web/scripts/verify-canary-dual-shell-e2e.mjs --out-dir /tmp/canary-e2e
+```
+
+After building `affine-desktop` for `wasm32-unknown-unknown` and running `wasm-bindgen --target web --out-name affine_desktop` into `<pkg>`, verify that the Workbench keeps created and edited documents across a reload:
+
+```sh
+node hosts/web/scripts/verify-desktop-persistence.mjs --pkg <pkg> --out /tmp/desktop-persistence
 ```

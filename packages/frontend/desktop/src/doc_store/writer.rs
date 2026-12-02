@@ -34,7 +34,6 @@ pub fn merge_pending_updates(
 }
 
 /// The connected session bound to one workspace of the store.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub struct SessionWriter {
     workspace_id: String,
     session: Arc<Mutex<WorkspaceSession>>,
@@ -62,7 +61,6 @@ impl SessionWriter {
     }
 
     /// Lock the session after merging every queued edit into it.
-    #[cfg(not(target_family = "wasm"))]
     fn lock(&mut self, now_ms: i64) -> ClientResult<std::sync::MutexGuard<'_, WorkspaceSession>> {
         self.last_ms = self.last_ms.max(now_ms);
         let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
@@ -88,9 +86,7 @@ impl SessionWriter {
 }
 
 impl DesktopDocStore {
-    /// Make `writer` the single durable writer of its workspace. Native hosts only: Web
-    /// Desktop has no SQLite session to bind.
-    #[cfg(not(target_family = "wasm"))]
+    /// Make `writer` the single durable writer of its workspace.
     pub fn bind_writer(&mut self, writer: SessionWriter) {
         self.writer = Some(writer);
     }
@@ -108,7 +104,6 @@ impl DesktopDocStore {
 
     /// Run `op` on the connected session of the active workspace after it merged every
     /// queued edit. Returns `None` when the active workspace has no connected session.
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn with_session<T>(
         &mut self,
         now_ms: i64,
@@ -116,16 +111,6 @@ impl DesktopDocStore {
     ) -> Option<ClientResult<T>> {
         let writer = self.active_writer()?;
         Some(writer.lock(now_ms).and_then(|mut session| op(&mut session)))
-    }
-
-    /// Web Desktop binds no session writer, so session operations never run and are not linked.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn with_session<T>(
-        &mut self,
-        _now_ms: i64,
-        _op: impl FnOnce(&mut WorkspaceSession) -> ClientResult<T>,
-    ) -> Option<ClientResult<T>> {
-        None
     }
 
     /// Queue a document edit for the connected session of the active workspace.

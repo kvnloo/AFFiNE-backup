@@ -51,6 +51,18 @@ export const V1_CONST_TIMESTAMP = new Date(1893456000000);
  */
 
 /**
+ * Raw stored frames of a document, as `getDocRaw` reads them.
+ *
+ * @typedef {Object} RawDoc
+ * @property {string} docId
+ * @property {Uint8Array | null} snapshot
+ * @property {Date | null} snapshotUpdatedAt
+ * @property {Uint8Array[]} updates
+ * @property {Array<Date | number>} updateTimes
+ * @property {Date} timestamp
+ */
+
+/**
  * Formats the canonical 0.27.5 IndexedDB database name.
  *
  * @param {IdbSpaceOptions} opts
@@ -362,9 +374,29 @@ function requestToPromise(request) {
   });
 }
 
+/** Delay between attempts of a `writeDocOpsNow` write that failed twice in a row. */
+const WRITE_RETRY_MS = 250;
+
 /**
- * Resolves when a W3C `IDBTransaction` fires `oncomplete`, or rejects on
- * `onerror` / `onabort`.
+ * Newest time (ms) of each document that the storage objects of this page
+ * read or wrote, by database name. Connections of one page see each write at
+ * once, before a `BroadcastChannel` message could arrive.
+ * @type {Map<string, Map<string, number>>}
+ */
+const knownClocksByDb = new Map();
+
+/**
+ * Key range of every `updates` key `[docId, createdAt]` of `docId`. Key order
+ * is number < Date < string < Array, so `[docId, []]` is above all of them.
+ *
+ * @param {string} docId
+ */
+function docKeys(docId) {
+  return globalThis.IDBKeyRange.bound([docId], [docId, []]);
+}
+
+/**
+ * Resolves when an IndexedDB transaction commits, or rejects when it aborts.
  *
  * @param {IDBTransaction} tx
  * @returns {Promise<void>}
@@ -372,8 +404,6 @@ function requestToPromise(request) {
 function transactionDone(tx) {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error || new Error('IndexedDB transaction failed'));
     tx.onabort = () =>
       reject(tx.error || new Error('IndexedDB transaction aborted'));
   });
@@ -497,10 +527,39 @@ export function createIdbWorkspaceStorage(options) {
   let channel = null;
   /** @type {Error | null} */
   let versionError = null;
+  let closed = false;
   /** @type {Set<(update: any, origin?: string) => void>} */
   const updateListeners = new Set();
   /** @type {Set<(docId: string) => void>} */
   const deleteListeners = new Set();
+  /**
+   * Newest time (ms) that a connection of this page read or wrote for each
+   * document of the database, shared by every storage object of `dbName`.
+   */
+  let knownClockMs = knownClocksByDb.get(dbName);
+  if (!knownClockMs) {
+    knownClockMs = new Map();
+    knownClocksByDb.set(dbName, knownClockMs);
+  }
+  /** @param {string} docId @param {number} ms */
+  const noteClock = (docId, ms) =>
+    knownClockMs.set(docId, Math.max(knownClockMs.get(docId) ?? 0, ms));
+  const setTimer = options.setTimeout ?? globalThis.setTimeout;
+  const clearTimer = options.clearTimeout ?? globalThis.clearTimeout;
+  /** @typedef {{ docId: string, bin: Uint8Array } | { docId: string, delete: true }} DocOp */
+  /**
+   * `writeDocOpsNow` transactions from the oldest one that has not committed,
+   * in issue order.
+   * @typedef {{ resolve: () => void, reject: (error: Error) => void }} WriteResult
+   * @typedef {{ ops: DocOp[], state: 'pending' | 'committed' | 'failed', results: WriteResult[] }} DocWrite
+   * @type {DocWrite[]}
+   */
+  const docWrites = [];
+  /** Timer of the next attempt of the failed writes, or `null`. */
+  let retryTimer = null;
+  /** @type {'idle' | 'waiting' | 'due' | 'reading' | 'ready'} */
+  let retryState = 'idle';
+  let delayRetry = false;
 
   /** @param {MessageEvent} event */
   function handleChannelMessage(event) {
@@ -516,6 +575,12 @@ export function createIdbWorkspaceStorage(options) {
       for (const listener of deleteListeners) {
         listener(data.docId);
       }
+    } else if (data.type === 'clocks' && Array.isArray(data.clocks)) {
+      for (const [docId, ms] of data.clocks) {
+        if (typeof docId === 'string' && Number.isFinite(ms)) {
+          noteClock(docId, ms);
+        }
+      }
     }
   }
 
@@ -525,9 +590,7 @@ export function createIdbWorkspaceStorage(options) {
       versionError = new Error(
         `Database version mismatch, expected ${IDB_SCHEMA_VERSION} but got ${event.newVersion}`
       );
-      openPromise = null;
-      db?.close();
-      db = null;
+      close();
     }
   }
 
@@ -535,6 +598,7 @@ export function createIdbWorkspaceStorage(options) {
     if (versionError) {
       throw versionError;
     }
+    closed = false;
     if (!db) {
       if (!openPromise) {
         const gen = openGen;
@@ -620,7 +684,18 @@ export function createIdbWorkspaceStorage(options) {
   }
 
   function close() {
+    closed = true;
     openGen += 1;
+    if (retryTimer !== null) {
+      clearTimer(retryTimer);
+      retryTimer = null;
+    }
+    retryState = 'idle';
+    delayRetry = false;
+    const error = versionError || new Error('IndexedDB storage was closed');
+    for (const write of docWrites.splice(0)) {
+      for (const { reject } of write.results) reject(error);
+    }
     openPromise = null;
     if (channel) {
       channel.removeEventListener('message', handleChannelMessage);
@@ -715,6 +790,9 @@ export function createIdbWorkspaceStorage(options) {
 
         committed.push({ update: item, timestamp });
       }
+      for (const { update, timestamp } of committed) {
+        noteClock(update.docId, timestamp.getTime());
+      }
       if (typeof tx.commit === 'function') {
         tx.commit();
       }
@@ -761,6 +839,240 @@ export function createIdbWorkspaceStorage(options) {
       docId: update.docId,
       timestamp,
     }));
+  }
+
+  /**
+   * Applies `ops` in order in one `readwrite` transaction over `updates`,
+   * `snapshots`, and `clocks` that issues every request and commits within
+   * this call, so the write completes even when the page unloads right after
+   * it. A request issued from a request callback does not run once the page
+   * unloads, and a transaction that waits for one holds back every later
+   * transaction of the database, so the transaction reads nothing. The
+   * connection must be open (`open()` resolved).
+   *
+   * Each update gets the time after the newest time that this object knows
+   * for its document: the times it read (`getDocRaw`, `getDocTimestamps`, the
+   * reads before a write again), the times it wrote, and the times that
+   * other connections post to the `BroadcastChannel` after their writes
+   * commit. The clock of the document moves to that time, and the object
+   * posts it. A delete removes the stored updates, snapshot, and clock of its
+   * document.
+   *
+   * When the transaction fails (for example, another connection wrote the
+   * same time for a document first), the object waits until its later
+   * `writeDocOpsNow` transactions settle, reads the newest stored time of
+   * each document again, and writes the ops again. A document that the
+   * failed ops change and any of these transactions deletes also gets the
+   * later committed ops again, so all ops apply in call order. After a second
+   * failure in a row it waits `WRITE_RETRY_MS` before each new attempt. It
+   * stops after `close()` or a version change.
+   *
+   * @param {DocOp[]} ops
+   * @returns {Promise<void>} Resolves when the ops commit. Rejects if the
+   * connection closes before it can confirm the write.
+   */
+  function writeDocOpsNow(ops) {
+    if (readonlyMode) {
+      throw new Error('Cannot write to readonly IDB storage');
+    }
+    if (!db || closed) {
+      throw new Error('IndexedDB storage is not open');
+    }
+    return new Promise((resolve, reject) => {
+      issueDocWrite(ops, [{ resolve, reject }]);
+    });
+  }
+
+  /** @param {DocOp[]} ops @param {WriteResult[]} results */
+  function issueDocWrite(ops, results) {
+    const gen = openGen;
+    /** @type {DocWrite} */
+    const write = { ops, state: 'pending', results };
+    docWrites.push(write);
+    /** @type {Map<string, number>} */
+    const written = new Map();
+    /** @type {Promise<void>} */
+    let committed;
+    try {
+      committed = transactionDone(beginDocWrite(ops, written));
+    } catch (error) {
+      committed = Promise.reject(error);
+    }
+    committed.then(
+      () => {
+        if (gen !== openGen) return;
+        write.state = 'committed';
+        if (written.size) {
+          try {
+            channel?.postMessage({ type: 'clocks', clocks: [...written] });
+          } catch {
+            // Broadcast errors must not cause committed writes to be retried.
+          }
+        }
+        for (const { resolve } of results) resolve();
+        settleDocWrites();
+      },
+      error => {
+        if (gen !== openGen) return;
+        write.state = 'failed';
+        console.error('IndexedDB write failed and is written again', error);
+        settleDocWrites();
+      }
+    );
+  }
+
+  /**
+   * @param {DocOp[]} ops
+   * @param {Map<string, number>} written The time of each written document.
+   * @returns {IDBTransaction}
+   */
+  function beginDocWrite(ops, written) {
+    if (!db) {
+      throw new Error('IndexedDB storage is not open');
+    }
+    const tx = db.transaction(['updates', 'snapshots', 'clocks'], 'readwrite');
+    const updatesStore = tx.objectStore('updates');
+    const snapshotsStore = tx.objectStore('snapshots');
+    const clocksStore = tx.objectStore('clocks');
+    for (const op of ops) {
+      if ('delete' in op) {
+        updatesStore.delete(docKeys(op.docId));
+        snapshotsStore.delete(op.docId);
+        clocksStore.delete(op.docId);
+        written.delete(op.docId);
+        continue;
+      }
+      const timestamp = new Date(
+        Math.max(now(), (knownClockMs.get(op.docId) ?? 0) + 1)
+      );
+      noteClock(op.docId, timestamp.getTime());
+      written.set(op.docId, timestamp.getTime());
+      updatesStore.add({ docId: op.docId, bin: op.bin, createdAt: timestamp });
+      clocksStore.put({ docId: op.docId, timestamp });
+    }
+    if (typeof tx.commit === 'function') {
+      tx.commit();
+    }
+    return tx;
+  }
+
+  /**
+   * Notes the newest stored time of each of `docIds`: its clock, its snapshot
+   * time, and its newest update key. The read transaction commits within this
+   * call, so it never waits for the page.
+   *
+   * @param {Iterable<string>} docIds
+   * @returns {Promise<void>}
+   */
+  async function readStoredTimes(docIds) {
+    if (!db) {
+      throw new Error('IndexedDB storage is not open');
+    }
+    const tx = db.transaction(['updates', 'snapshots', 'clocks'], 'readonly');
+    const done = transactionDone(tx);
+    /** @param {string} docId @param {unknown} value */
+    const note = (docId, value) => {
+      if (value !== undefined && value !== null) {
+        const ms = toDate(/** @type {Date | number} */ (value)).getTime();
+        if (Number.isFinite(ms)) noteClock(docId, ms);
+      }
+    };
+    for (const docId of docIds) {
+      const clock = tx.objectStore('clocks').get(docId);
+      clock.onsuccess = () => note(docId, clock.result?.timestamp);
+      const snapshot = tx.objectStore('snapshots').get(docId);
+      snapshot.onsuccess = () => note(docId, snapshot.result?.updatedAt);
+      const newest = tx
+        .objectStore('updates')
+        .openKeyCursor(docKeys(docId), 'prev');
+      newest.onsuccess = () => {
+        const key = newest.result?.primaryKey;
+        note(docId, Array.isArray(key) ? key[1] : undefined);
+      };
+    }
+    if (typeof tx.commit === 'function') {
+      tx.commit();
+    }
+    return done;
+  }
+
+  function settleDocWrites() {
+    if (closed || versionError) {
+      return;
+    }
+    while (docWrites[0]?.state === 'committed') {
+      docWrites.shift();
+      if (retryState === 'idle') delayRetry = false;
+    }
+    if (
+      !docWrites.length ||
+      retryState === 'waiting' ||
+      retryState === 'reading' ||
+      docWrites.some(write => write.state === 'pending')
+    ) {
+      return;
+    }
+    if (retryState === 'ready') {
+      retryState = 'idle';
+      delayRetry = true;
+      rewrite();
+      return;
+    }
+    const gen = openGen;
+    if (retryState === 'idle' && delayRetry) {
+      retryState = 'waiting';
+      retryTimer = setTimer(() => {
+        if (gen !== openGen) return;
+        retryTimer = null;
+        retryState = 'due';
+        settleDocWrites();
+      }, WRITE_RETRY_MS);
+      return;
+    }
+    retryState = 'reading';
+    const count = docWrites.length;
+    const docIds = new Set(
+      docWrites.flatMap(write => write.ops.map(op => op.docId))
+    );
+    void readStoredTimes(docIds).then(
+      () => {
+        if (gen !== openGen) return;
+        // A write that arrived during the read can fail with a stale clock.
+        retryState = docWrites.length === count ? 'ready' : 'due';
+        settleDocWrites();
+      },
+      () => {
+        if (gen !== openGen) return;
+        retryState = 'idle';
+        delayRetry = true;
+        settleDocWrites();
+      }
+    );
+  }
+
+  /** Writes the failed ops again, with the later deletions of their documents. */
+  function rewrite() {
+    const failed = docWrites.filter(write => write.state === 'failed');
+    const failedDocs = new Set(
+      failed.flatMap(write => write.ops.map(op => op.docId))
+    );
+    const ordered = new Set(
+      docWrites
+        .flatMap(write => write.ops)
+        .filter(op => 'delete' in op && failedDocs.has(op.docId))
+        .map(op => op.docId)
+    );
+    const ops = docWrites
+      .splice(0)
+      .flatMap(write =>
+        write.state === 'failed'
+          ? write.ops
+          : write.ops.filter(op => ordered.has(op.docId))
+      );
+    issueDocWrite(
+      ops,
+      failed.flatMap(write => write.results)
+    );
   }
 
   /**
@@ -909,8 +1221,12 @@ export function createIdbWorkspaceStorage(options) {
    * native CRDT engine (for example Rust `y-octo`) can apply them in order
    * without requiring a JS `mergeUpdates` callback.
    *
+   * `snapshotUpdatedAt` and `updateTimes` (the `createdAt` of each update,
+   * in the order of `updates`) identify the frames for
+   * `compactDocWithMerged`.
+   *
    * @param {string} docId
-   * @returns {Promise<{ docId: string, snapshot: Uint8Array | null, updates: Uint8Array[], timestamp: Date } | null>}
+   * @returns {Promise<RawDoc | null>}
    */
   async function getDocRaw(docId) {
     const conn = await openIfExists();
@@ -942,10 +1258,13 @@ export function createIdbWorkspaceStorage(options) {
           : 0
       )
     );
+    noteClock(docId, timestamp.getTime());
     return {
       docId,
       snapshot: snapshot ? snapshot.bin : null,
+      snapshotUpdatedAt: snapshot ? toDate(snapshot.updatedAt) : null,
       updates: updates.map(entry => entry.bin),
+      updateTimes: updates.map(entry => entry.createdAt),
       timestamp,
     };
   }
@@ -1056,99 +1375,77 @@ export function createIdbWorkspaceStorage(options) {
   }
 
   /**
-   * Compacts a document using an externally merged CRDT snapshot (for example
-   * produced by Rust/Wasm `y-octo`) inside a `readwrite` transaction with
-   * compare-and-swap verification on `expectedUpdatedAt` so concurrent writes
-   * are never overwritten.
+   * Replaces the frames that `source` (a `getDocRaw` result) read with
+   * `mergedBin`, a CRDT snapshot merged outside IndexedDB. One transaction
+   * checks the snapshot and every source update before it writes the merged
+   * snapshot, advances the clock, and deletes those exact update keys.
    *
-   * @param {{
-   *   docId: string,
-   *   mergedBin: Uint8Array,
-   *   expectedUpdatedAt: Date | number | null,
-   *   coveredUpTo: Date | number,
-   * }} params
+   * @param {{ docId: string, mergedBin: Uint8Array, source: RawDoc | null }} params
    * @returns {Promise<{ compacted: boolean }>}
    */
-  async function compactDocWithMerged(params) {
+  async function compactDocWithMerged({ docId, mergedBin, source }) {
     if (readonlyMode) {
       throw new Error('Cannot compact readonly IDB storage');
     }
-    const { docId, mergedBin, expectedUpdatedAt, coveredUpTo } = params;
-    if (coveredUpTo === undefined || coveredUpTo === null) {
-      throw new TypeError(
-        'compactDocWithMerged requires an explicit finite coveredUpTo timestamp'
-      );
+    if (!source || (source.snapshot == null && !source.updates?.length)) {
+      return { compacted: false };
     }
-    const cutoffMs = toDate(coveredUpTo).getTime();
-    if (!Number.isFinite(cutoffMs)) {
-      throw new TypeError(
-        'compactDocWithMerged requires an explicit finite coveredUpTo timestamp'
-      );
-    }
-    const expectedMs =
-      expectedUpdatedAt === null || expectedUpdatedAt === undefined
-        ? null
-        : toDate(expectedUpdatedAt).getTime();
     const conn = await open();
-    const tx = conn.transaction(['snapshots', 'updates'], 'readwrite');
+    const tx = conn.transaction(
+      ['snapshots', 'updates', 'clocks'],
+      'readwrite'
+    );
     const done = transactionDone(tx);
     const snapshotsStore = tx.objectStore('snapshots');
     const updatesStore = tx.objectStore('updates');
+    const clocksStore = tx.objectStore('clocks');
     let compacted = false;
     try {
-      const currentSnapshot = await requestToPromise(snapshotsStore.get(docId));
-      const currentSnapMs = currentSnapshot
+      const [currentSnapshot, currentUpdates, clock] = await Promise.all([
+        requestToPromise(snapshotsStore.get(docId)),
+        Promise.all(
+          source.updateTimes.map(createdAt =>
+            requestToPromise(updatesStore.get([docId, createdAt]))
+          )
+        ),
+        requestToPromise(clocksStore.get(docId)),
+      ]);
+      const snapshotMs = currentSnapshot
         ? toDate(currentSnapshot.updatedAt).getTime()
         : null;
-      if (currentSnapMs === expectedMs) {
-        let maxCoveredMs = currentSnapMs ?? 0;
-        /** @type {Array<[string, Date | number]>} */
-        const coveredKeys = [];
-        // Under W3C IndexedDB key ordering (number < Date < string < Array),
-        // `-Infinity` as lower bound covers both numeric and Date timestamps for
-        // `docId`, while `new Date(cutoffMs)` stops scanning before later Dates.
-        const range = globalThis.IDBKeyRange.bound(
-          [docId, -Infinity],
-          [docId, new Date(cutoffMs)],
-          false,
-          false
+      const updatesUnchanged =
+        currentUpdates.length === source.updates.length &&
+        currentUpdates.every(
+          (entry, i) => entry && bytesEqual(entry.bin, source.updates[i])
         );
-        await new Promise((resolve, reject) => {
-          const req = updatesStore.openKeyCursor(range);
-          req.onsuccess = () => {
-            const cursor = req.result;
-            if (!cursor) {
-              resolve(undefined);
-              return;
-            }
-            const key = cursor.primaryKey ?? cursor.key;
-            if (Array.isArray(key) && key.length >= 2 && key[0] === docId) {
-              const ts = toDate(key[1]).getTime();
-              if (ts <= cutoffMs) {
-                if (ts > maxCoveredMs) {
-                  maxCoveredMs = ts;
-                }
-                coveredKeys.push([docId, key[1]]);
-              }
-            }
-            cursor.continue();
-          };
-          req.onerror = () =>
-            reject(req.error || new Error('openKeyCursor failed'));
-        });
-        const nextTs = new Date(maxCoveredMs);
+      if (
+        snapshotMs === (source.snapshotUpdatedAt?.getTime() ?? null) &&
+        bytesEqual(currentSnapshot?.bin, source.snapshot ?? undefined) &&
+        updatesUnchanged
+      ) {
+        const updatedAt = new Date(
+          source.updateTimes.reduce(
+            (ms, createdAt) => Math.max(ms, toDate(createdAt).getTime()),
+            snapshotMs ?? 0
+          )
+        );
         await requestToPromise(
           snapshotsStore.put({
             docId,
             bin: mergedBin,
             createdAt: currentSnapshot
               ? toDate(currentSnapshot.createdAt)
-              : nextTs,
-            updatedAt: nextTs,
+              : updatedAt,
+            updatedAt,
           })
         );
-        for (const key of coveredKeys) {
-          await requestToPromise(updatesStore.delete(key));
+        if (!clock || toDate(clock.timestamp) < updatedAt) {
+          await requestToPromise(
+            clocksStore.put({ ...clock, docId, timestamp: updatedAt })
+          );
+        }
+        for (const createdAt of source.updateTimes) {
+          await requestToPromise(updatesStore.delete([docId, createdAt]));
         }
         compacted = true;
       }
@@ -1219,6 +1516,11 @@ export function createIdbWorkspaceStorage(options) {
   }
 
   /**
+   * The time of each stored document that is later than `after`: the newest
+   * of its clock, its snapshot time, and its update keys. A clock that a
+   * concurrent write of another page put lower than a stored update does not
+   * hide that update.
+   *
    * @param {Date} [after]
    * @returns {Promise<Record<string, Date>>}
    */
@@ -1227,16 +1529,34 @@ export function createIdbWorkspaceStorage(options) {
     if (!conn) {
       return {};
     }
-    const tx = conn.transaction('clocks', 'readonly');
+    const tx = conn.transaction(['clocks', 'snapshots', 'updates'], 'readonly');
     const done = transactionDone(tx);
-    const records = await requestToPromise(tx.objectStore('clocks').getAll());
+    const [clocks, snapshots, updateKeys] = await Promise.all([
+      requestToPromise(tx.objectStore('clocks').getAll()),
+      requestToPromise(tx.objectStore('snapshots').getAll()),
+      requestToPromise(tx.objectStore('updates').getAllKeys()),
+    ]);
     await done;
+    /** @type {Map<string, number>} */
+    const newest = new Map();
+    /** @param {unknown} docId @param {unknown} value */
+    const note = (docId, value) => {
+      const ms = toDate(/** @type {Date | number} */ (value)).getTime();
+      if (typeof docId === 'string' && Number.isFinite(ms)) {
+        newest.set(docId, Math.max(newest.get(docId) ?? -Infinity, ms));
+      }
+    };
+    for (const cur of clocks) note(cur.docId, cur.timestamp);
+    for (const cur of snapshots) note(cur.docId, cur.updatedAt);
+    for (const key of updateKeys) {
+      if (Array.isArray(key)) note(key[0], key[1]);
+    }
     /** @type {Record<string, Date>} */
     const out = {};
-    for (const cur of records) {
-      const ts = toDate(cur.timestamp);
-      if (ts > after) {
-        out[cur.docId] = ts;
+    for (const [docId, ms] of newest) {
+      noteClock(docId, ms);
+      if (ms > after.getTime()) {
+        out[docId] = new Date(ms);
       }
     }
     return out;
@@ -1496,6 +1816,7 @@ export function createIdbWorkspaceStorage(options) {
     createDocIfMissing,
     pushDocUpdate,
     pushDocUpdatesBatch,
+    writeDocOpsNow,
     getDoc,
     getDocRaw,
     compactDocWithMerged,

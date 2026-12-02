@@ -32,19 +32,20 @@
   <body>
     <div id="embed-layer"></div>
     <script type="module">
-      import { startDesktop } from '/desktop/start.js';
+      import { flushDesktopOnHide, startDesktop } from '/desktop/start.js';
       import { installPlaygroundPreviewBridge } from '/preview-workers.js';
 
       try {
         const wasm = await import('/pkg/affine_desktop.js');
         installPlaygroundPreviewBridge(wasm, location.origin + '/');
-        await startDesktop(
+        const store = await startDesktop(
           wasm,
           window.__AFFINE_FONT_ASSETS__,
           location.search,
           matchMedia('(prefers-color-scheme: dark)').matches,
           window.__playgroundPreview
         );
+        flushDesktopOnHide(wasm, store, window);
       } catch (error) {
         console.error(error);
         const notice = document.createElement('p');

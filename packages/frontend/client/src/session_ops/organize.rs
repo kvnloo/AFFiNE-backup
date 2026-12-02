@@ -1,5 +1,5 @@
-//! Journal binding, favorites, and folder placement in the `db$docProperties` and `db$folders`
-//! workspace tables.
+//! Page tags in `meta.pages`, and journal binding, favorites, and folder placement in the
+//! `db$docProperties` and `db$folders` workspace tables.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +33,33 @@ impl WorkspaceSession {
             self.drain_directory_updates_stamped(wm);
         }
         Ok(())
+    }
+
+    /// Set the tag set of `doc_id` in `meta.pages` and queue the root update for
+    /// `SpaceSyncEngine` and SQLite WAL. Returns `false` when the tags are unchanged.
+    pub fn set_document_tags(
+        &mut self,
+        doc_id: &str,
+        tags: &[String],
+        now_ms: i64,
+    ) -> ClientResult<bool> {
+        let root_update = {
+            let mut dir = self.directory.lock_directory();
+            dir.db_mut()
+                .set_page_tags(doc_id, tags)
+                .map_err(|e| ClientError::Store(e.to_string()))?
+        };
+        let Some(bytes) = root_update else {
+            return Ok(false);
+        };
+        let push = self.push_local_doc_update(
+            self.space_id.clone(),
+            bytes,
+            PushDocIntent::Update,
+            now_ms,
+        )?;
+        self.drain_directory_updates_stamped(push);
+        Ok(true)
     }
 
     /// Bind `doc_id` to a journal `date` in `db$docProperties` while preserving any existing

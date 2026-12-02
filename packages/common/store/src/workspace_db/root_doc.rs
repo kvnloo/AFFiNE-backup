@@ -365,6 +365,72 @@ impl WorkspaceRootDoc {
         Ok(commit.map(|c| c.update))
     }
 
+    /// Set the `tags` of `page_id` in `meta.pages` to the set `tags`. Edits the existing
+    /// `Y.Array` in place: it removes the tags that are not in `tags` and appends the missing
+    /// ones, so a concurrent edit of another tag merges. Only a page without a `tags` array
+    /// gets a new one. Returns `Ok(None)` when the set is unchanged.
+    pub fn set_page_tags(
+        &mut self,
+        page_id: &str,
+        tags: &[String],
+    ) -> StoreResult<Option<Vec<u8>>> {
+        let Some(target) = self.find_page_map_target(page_id)? else {
+            return Err(StoreError::DocNotFound(page_id.to_string()));
+        };
+        let wanted: BTreeSet<&str> = tags.iter().map(String::as_str).collect();
+        let current = self
+            .root
+            .get_map_value(&target, "tags")
+            .map_err(|err| StoreError::YOcto(err.to_string()))?;
+        let Some(SessionReadValue::Array(array_id)) = current else {
+            let mut seen = BTreeSet::new();
+            let tags = tags
+                .iter()
+                .filter(|tag| seen.insert(tag.as_str()))
+                .map(|tag| SessionValue::Any(Any::String(tag.clone())))
+                .collect();
+            return self.with_tx(|root| {
+                root.map_set(&target, "tags".to_string(), SessionValue::Array(tags))
+                    .map(drop)
+                    .map_err(|err| StoreError::YOcto(err.to_string()))
+            });
+        };
+        let array = TypeTarget::Identity(array_id);
+        let items = self
+            .root
+            .read_array(&array)
+            .map_err(|err| StoreError::YOcto(err.to_string()))?;
+        let mut kept = BTreeSet::new();
+        let mut removed = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            match item {
+                SessionReadValue::Any(Any::String(tag))
+                    if wanted.contains(tag.as_str()) && kept.insert(tag.as_str()) => {}
+                _ => removed.push(index as u64),
+            }
+        }
+        let mut seen = kept.clone();
+        let added: Vec<SessionValue> = tags
+            .iter()
+            .filter(|tag| seen.insert(tag.as_str()))
+            .map(|tag| SessionValue::Any(Any::String(tag.clone())))
+            .collect();
+        if removed.is_empty() && added.is_empty() {
+            return Ok(None);
+        }
+        self.with_tx(|root| {
+            for index in removed.into_iter().rev() {
+                root.array_remove(&array, index, 1)
+                    .map_err(|err| StoreError::YOcto(err.to_string()))?;
+            }
+            if !added.is_empty() {
+                root.array_push(&array, added)
+                    .map_err(|err| StoreError::YOcto(err.to_string()))?;
+            }
+            Ok(())
+        })
+    }
+
     /// Soft-delete (move to trash) `page_id` in `meta.pages`.
     pub fn trash_page(
         &mut self,
@@ -494,6 +560,11 @@ impl WorkspaceRootDoc {
     }
 
     /// List all page metadata entries in `meta.pages` without mutating the document.
+    ///
+    /// Replicas that add the same page or the same tag at the same time merge to two entries of
+    /// it. A page is a set of tags, and `meta.pages` is a set of pages by `id`: the first entry of
+    /// each page and of each tag counts, the others are skipped, as [`Self::set_page_tags`] and
+    /// the other edits of a page use the first entry of its `id`.
     pub fn list_pages(&self) -> StoreResult<Vec<PageMetaEntry>> {
         let pages_target = TypeTarget::Path(TypePath::root("meta").key("pages"));
         let Ok(items) = self.root.read_array(&pages_target) else {
@@ -501,6 +572,7 @@ impl WorkspaceRootDoc {
         };
 
         let mut result = Vec::new();
+        let mut listed = BTreeSet::new();
         for item in items {
             let SessionReadValue::Map(map_id) = item else {
                 continue;
@@ -550,7 +622,9 @@ impl WorkspaceRootDoc {
                                 .read_array(&TypeTarget::Identity(arr_id))
                                 .map_err(|err| StoreError::YOcto(err.to_string()))?
                             {
-                                if let SessionReadValue::Any(Any::String(s)) = tag {
+                                if let SessionReadValue::Any(Any::String(s)) = tag
+                                    && !tags.contains(&s)
+                                {
                                     tags.push(s);
                                 }
                             }
@@ -560,7 +634,7 @@ impl WorkspaceRootDoc {
                 }
             }
 
-            if !id.is_empty() {
+            if !id.is_empty() && listed.insert(id.clone()) {
                 result.push(PageMetaEntry {
                     id,
                     title,
@@ -800,6 +874,141 @@ mod tests {
             .apply_remote_update(new_page.update.as_deref().unwrap())
             .unwrap();
         assert_eq!(applied.newly_discovered_subdocs, vec![new_page.page_id]);
+    }
+
+    #[test]
+    fn set_page_tags_edits_the_tag_set_skips_unchanged_writes_and_survives_reload() {
+        let mut root = WorkspaceRootDoc::new("ws-tags", 1);
+        root.initialize_meta().unwrap();
+        root.create_page(PageIdSource::Explicit("doc-a"), "A", 1_000)
+            .unwrap();
+        let tags = |list: &[&str]| list.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        for (next, stored, writes) in [
+            (
+                tags(&["rust", "architecture"]),
+                tags(&["rust", "architecture"]),
+                true,
+            ),
+            (
+                tags(&["architecture", "rust"]),
+                tags(&["rust", "architecture"]),
+                false,
+            ),
+            (tags(&["design", "rust"]), tags(&["rust", "design"]), true),
+            (tags(&["a", "a"]), tags(&["a"]), true),
+            (tags(&[]), tags(&[]), true),
+            (tags(&["rust"]), tags(&["rust"]), true),
+        ] {
+            let update = root.set_page_tags("doc-a", &next).unwrap();
+            assert_eq!(update.is_some(), writes, "{next:?}");
+            assert_eq!(root.get_page("doc-a").unwrap().unwrap().tags, stored);
+        }
+        let reloaded =
+            WorkspaceRootDoc::from_update_v1("ws-tags", 2, &root.encode_update_v1().unwrap())
+                .unwrap();
+        assert_eq!(
+            reloaded.get_page("doc-a").unwrap().unwrap().tags,
+            tags(&["rust"])
+        );
+        assert!(matches!(
+            root.set_page_tags("missing", &tags(&["rust"])),
+            Err(StoreError::DocNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn set_page_tags_on_two_replicas_merges_concurrent_tag_edits() {
+        let tags = |list: &[&str]| list.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        let mut base = WorkspaceRootDoc::new("ws-merge", 1);
+        base.initialize_meta().unwrap();
+        base.create_page(PageIdSource::Explicit("doc-a"), "A", 1_000)
+            .unwrap();
+        base.set_page_tags("doc-a", &tags(&["shared", "old"]))
+            .unwrap();
+        let seed = base.encode_update_v1().unwrap();
+        for (left, right, merged) in [
+            (
+                tags(&["shared", "old", "a"]),
+                tags(&["shared", "old", "b"]),
+                tags(&["a", "b", "old", "shared"]),
+            ),
+            (
+                tags(&["shared", "a"]),
+                tags(&["old", "b"]),
+                tags(&["a", "b"]),
+            ),
+            (
+                tags(&["shared", "old", "a"]),
+                tags(&["shared"]),
+                tags(&["a", "shared"]),
+            ),
+        ] {
+            let mut replica_a = WorkspaceRootDoc::from_update_v1("ws-merge", 2, &seed).unwrap();
+            let mut replica_b = WorkspaceRootDoc::from_update_v1("ws-merge", 3, &seed).unwrap();
+            let update_a = replica_a.set_page_tags("doc-a", &left).unwrap().unwrap();
+            let update_b = replica_b.set_page_tags("doc-a", &right).unwrap().unwrap();
+            replica_a.apply_remote_update(&update_b).unwrap();
+            replica_b.apply_remote_update(&update_a).unwrap();
+            for replica in [&replica_a, &replica_b] {
+                let mut stored = replica.get_page("doc-a").unwrap().unwrap().tags;
+                stored.sort();
+                assert_eq!(stored, merged, "{left:?} + {right:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn list_pages_reads_pages_and_tags_that_replicas_add_at_the_same_time_once() {
+        let tags = |list: &[&str]| list.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        let mut base = WorkspaceRootDoc::new("ws-sets", 1);
+        base.initialize_meta().unwrap();
+        base.create_page(PageIdSource::Explicit("doc-a"), "A", 1_000)
+            .unwrap();
+        let seed = base.encode_update_v1().unwrap();
+        let mut updates = Vec::new();
+        for client_id in [2, 3] {
+            let mut replica =
+                WorkspaceRootDoc::from_update_v1("ws-sets", client_id, &seed).unwrap();
+            replica
+                .set_page_tags("doc-a", &tags(&["rust", "architecture"]))
+                .unwrap();
+            replica
+                .create_page(PageIdSource::Explicit("doc-b"), "B", 2_000)
+                .unwrap();
+            replica.set_page_tags("doc-b", &tags(&["design"])).unwrap();
+            updates.push(replica.encode_update_v1().unwrap());
+        }
+        let mut merged = WorkspaceRootDoc::from_update_v1("ws-sets", 9, &seed).unwrap();
+        for update in &updates {
+            merged.apply_remote_update(update).unwrap();
+        }
+        let pages = merged.list_pages().unwrap();
+        let listed: Vec<_> = pages
+            .iter()
+            .map(|page| (page.id.as_str(), page.tags.clone()))
+            .collect();
+        assert_eq!(
+            listed.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            ["doc-a", "doc-b"]
+        );
+        for (id, expected) in [
+            ("doc-a", tags(&["rust", "architecture"])),
+            ("doc-b", tags(&["design"])),
+        ] {
+            let (_, stored) = listed.iter().find(|(page, _)| *page == id).unwrap();
+            assert_eq!(stored, &expected, "{id}");
+            assert_eq!(merged.get_page(id).unwrap().unwrap().tags, expected, "{id}");
+        }
+        assert!(
+            merged
+                .set_page_tags("doc-a", &tags(&["rust"]))
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            merged.get_page("doc-a").unwrap().unwrap().tags,
+            tags(&["rust"])
+        );
     }
 
     #[test]

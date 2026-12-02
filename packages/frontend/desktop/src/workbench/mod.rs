@@ -3,7 +3,10 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod connected_workspace;
+mod local_workspace;
 mod topbar;
+
+pub use local_workspace::{LocalDocStore, LocalWorkspaces, StoredDocs, StoredWorkspaces};
 
 use ui::{
     Context, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
@@ -30,6 +33,7 @@ pub struct DesktopShellView {
     focus_handle: FocusHandle,
     #[cfg(not(target_family = "wasm"))]
     connection: Option<connected_workspace::ConnectedWorkspace>,
+    local: Option<local_workspace::LocalBinding>,
 }
 
 impl DesktopShellView {
@@ -41,6 +45,7 @@ impl DesktopShellView {
             sidebar_rows: SidebarRowIndex::default(),
             #[cfg(not(target_family = "wasm"))]
             connection: None,
+            local: None,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -221,6 +226,7 @@ impl Render for DesktopShellView {
         // Sync all mounted editors BEFORE pruning closed panes so closing a split pane
         // never discards uncommitted Yjs V1 edits.
         self.editor_host.sync_all(&mut self.state.store, cx);
+        self.save_local_workspaces_if_changed();
         let active_pane_ids: Vec<_> = self.state.split.panes.iter().map(|p| p.id).collect();
         self.editor_host.retain_panes(&active_pane_ids, cx);
         self.editor_host.begin_html_embed_frame();

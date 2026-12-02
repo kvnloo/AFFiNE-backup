@@ -19,67 +19,20 @@ use affine_store::{
 };
 use std::collections::BTreeMap;
 
+/// ID of the first showcase workspace.
+pub const SHOWCASE_WORKSPACE_ID: &str = "ws-affine-desktop";
+
+/// IDs of the showcase workspaces, in workspace switcher order.
+pub const SHOWCASE_WORKSPACE_IDS: [&str; 2] = [SHOWCASE_WORKSPACE_ID, "ws-local-scratch"];
+
 impl DesktopDocStore {
     /// Seed a realistic multi-document AFFiNE desktop workspace with rich Page + Edgeless content.
     pub fn seed_showcase(today_date: &str) -> Self {
         let client_id = client_id_from_seed(0x4146_4649_4E45);
-        let mut db = WorkspaceDb::new("ws-affine-desktop", "u-demo", client_id);
+        let mut db = WorkspaceDb::new(SHOWCASE_WORKSPACE_ID, "u-demo", client_id);
         let _ = db.initialize_meta();
         let _ = db.drain_pending_updates();
-        let directory = WorkspaceDirectory::new(db);
-
-        let workspaces = vec![
-            DesktopWorkspace {
-                id: "ws-affine-desktop".into(),
-                name: "AFFiNE Engineering".into(),
-                kind: WorkspaceKind::Cloud,
-                synced: true,
-            },
-            DesktopWorkspace {
-                id: "ws-local-scratch".into(),
-                name: "Local Research Vault".into(),
-                kind: WorkspaceKind::Local,
-                synced: true,
-            },
-        ];
-
-        let mut store = Self {
-            workspaces,
-            active_workspace_idx: 0,
-            directory,
-            docs: BTreeMap::new(),
-            folder_rows: Vec::new(),
-            folder_cache: Default::default(),
-            collections: vec![
-                DesktopCollection {
-                    id: "col-rust-core".into(),
-                    name: "Rust Native Core".into(),
-                    rules: vec![CollectionRule::HasTag("rust".into())],
-                },
-                DesktopCollection {
-                    id: "col-whiteboards".into(),
-                    name: "Design Whiteboards".into(),
-                    rules: vec![CollectionRule::ModeIs("edgeless".into())],
-                },
-            ],
-            tag_colors: BTreeMap::from([
-                ("rust".into(), 0x1E96EB),
-                ("architecture".into(), 0x7C5CFA),
-                ("release".into(), 0x16A34A),
-                ("design".into(), 0xE11D48),
-                ("journal".into(), 0xD97706),
-            ]),
-            link_graph: LinkGraph::default(),
-            search_engine: WeightedSearchEngine::default(),
-            next_seq: 100,
-            env_rev: 1,
-            workspace_buckets: BTreeMap::new(),
-            derived: crate::doc_store::DerivedCache::default(),
-            writer: None,
-            #[cfg(not(target_family = "wasm"))]
-            sqlite_backing: None,
-        };
-
+        let mut store = Self::showcase_shell(WorkspaceDirectory::new(db));
         for seeded in [
             store.seed_doc_architecture(),
             store.seed_doc_sync_protocol(),
@@ -138,6 +91,62 @@ impl DesktopDocStore {
         ];
         store.reindex_all();
         store
+    }
+
+    /// The showcase workspaces, collections, and tag colors around `directory`, with no
+    /// documents.
+    pub(crate) fn showcase_shell(directory: WorkspaceDirectory) -> Self {
+        let workspaces = vec![
+            DesktopWorkspace {
+                id: SHOWCASE_WORKSPACE_IDS[0].into(),
+                name: "AFFiNE Engineering".into(),
+                kind: WorkspaceKind::Cloud,
+                synced: true,
+            },
+            DesktopWorkspace {
+                id: SHOWCASE_WORKSPACE_IDS[1].into(),
+                name: "Local Research Vault".into(),
+                kind: WorkspaceKind::Local,
+                synced: true,
+            },
+        ];
+
+        Self {
+            workspaces,
+            active_workspace_idx: 0,
+            directory,
+            docs: BTreeMap::new(),
+            folder_rows: Vec::new(),
+            folder_cache: Default::default(),
+            collections: vec![
+                DesktopCollection {
+                    id: "col-rust-core".into(),
+                    name: "Rust Native Core".into(),
+                    rules: vec![CollectionRule::HasTag("rust".into())],
+                },
+                DesktopCollection {
+                    id: "col-whiteboards".into(),
+                    name: "Design Whiteboards".into(),
+                    rules: vec![CollectionRule::ModeIs("edgeless".into())],
+                },
+            ],
+            tag_colors: BTreeMap::from([
+                ("rust".into(), 0x1E96EB),
+                ("architecture".into(), 0x7C5CFA),
+                ("release".into(), 0x16A34A),
+                ("design".into(), 0xE11D48),
+                ("journal".into(), 0xD97706),
+            ]),
+            link_graph: LinkGraph::default(),
+            search_engine: WeightedSearchEngine::default(),
+            next_seq: 100,
+            env_rev: 1,
+            workspace_buckets: BTreeMap::new(),
+            derived: crate::doc_store::DerivedCache::default(),
+            writer: None,
+            #[cfg(not(target_family = "wasm"))]
+            sqlite_backing: None,
+        }
     }
 
     pub(crate) fn seed_doc_architecture(&mut self) -> DocResult<()> {

@@ -55,8 +55,14 @@ pub use split_view::{DesktopRoute, DocViewMode, PaneId, PaneState, SplitLayout, 
 pub use state::ThemePreference;
 pub use wasm_entry::WebDesktopMountOptions;
 #[cfg(target_arch = "wasm32")]
-pub use wasm_entry::{register_web_desktop_font, wasm_desktop_main};
-pub use workbench::{DesktopAppState, DesktopModal, DesktopShellView, DocInspectorTab};
+pub use wasm_entry::{
+    WebDesktopStore, flush_web_desktop, register_web_desktop_font, wasm_desktop_main,
+    web_desktop_workspace_ids,
+};
+pub use workbench::{
+    DesktopAppState, DesktopModal, DesktopShellView, DocInspectorTab, LocalDocStore,
+    LocalWorkspaces, StoredDocs, StoredWorkspaces,
+};
 
 pub(crate) const SIDEBAR_TOGGLE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="3.5" width="15" height="13" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 3.5V16.5" stroke="currentColor" stroke-width="1.5"/></svg>"#;
 pub(crate) const SEARCH_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none"><circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.6"/><path d="M13.2 13.2L17 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>"#;

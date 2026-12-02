@@ -80,9 +80,15 @@ impl DesktopAppState {
     pub fn seed_showcase(theme: ThemeMode, today_date: &str) -> Self {
         let store = DesktopDocStore::seed_showcase(today_date);
         let mut state = Self::from_doc_store_in_memory(store, theme, today_date);
-        let ws_id = state.store.active_workspace().id.clone();
-        let target_doc = state.store.visible_docs().first().map(|d| d.id.clone());
-        let _ = state.draft_store.upsert_draft(
+        state.add_showcase_draft();
+        state
+    }
+
+    /// Add the showcase welcome draft with one attachment to the active workspace.
+    pub(crate) fn add_showcase_draft(&mut self) {
+        let ws_id = self.store.active_workspace().id.clone();
+        let target_doc = self.store.visible_docs().first().map(|d| d.id.clone());
+        let _ = self.draft_store.upsert_draft(
             "draft-welcome",
             ws_id,
             target_doc,
@@ -90,14 +96,13 @@ impl DesktopAppState {
             "Physically isolated from <spaceId>.db until explicitly published.",
             1_764_300_950,
         );
-        let _ = state.draft_store.attach_bytes(
+        let _ = self.draft_store.attach_bytes(
             "draft-welcome",
             "diagram.png",
             "image/png",
             b"affine-desktop-draft-blob-v1",
             1_764_300_951,
         );
-        state
     }
 
     /// Construct a desktop shell state from any [`DesktopDocStore`].

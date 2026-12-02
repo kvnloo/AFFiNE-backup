@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { openDesktopStore } from '../desktop/start.js';
 import { bootWebHost, flushBeforeNavigation } from '../src/host.js';
 import {
   addLocalWorkspaceId,
@@ -19,532 +20,22 @@ import {
   setWebPreference,
   V1_CONST_TIMESTAMP,
 } from '../src/idb-storage.js';
+import {
+  createBroadcastBus,
+  createMemoryIdbFactory,
+  createMemoryStorage,
+} from './memory-idb.mjs';
 
-if (!globalThis.IDBKeyRange) {
-  globalThis.IDBKeyRange = {
-    bound: (lower, upper, lowerOpen = false, upperOpen = false) => ({
-      lower,
-      upper,
-      lowerOpen,
-      upperOpen,
-    }),
-  };
+function createIdbTestFactory() {
+  return globalThis.indexedDB ?? createMemoryIdbFactory();
 }
 
-/**
- * Deterministic key serialization matching IndexedDB scalar, Date, and compound
- * array keys for our W3C-semantics in-memory IDBFactory test harness.
- */
-function serializeKey(key) {
-  if (key instanceof Date) {
-    return `D:${key.getTime()}`;
-  }
-  if (Array.isArray(key)) {
-    return `A:[${key.map(serializeKey).join(',')}]`;
-  }
-  if (key instanceof ArrayBuffer) {
-    return `B:${Buffer.from(key).toString('hex')}`;
-  }
-  return `${typeof key}:${String(key)}`;
-}
-
-function extractKey(value, keyPath) {
-  if (Array.isArray(keyPath)) {
-    return keyPath.map(part => value[part]);
-  }
-  return value[keyPath];
-}
-
-function createMemoryStorage(initial = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    getItem: key => (map.has(key) ? map.get(key) : null),
-    setItem: (key, value) => {
-      map.set(key, String(value));
-    },
-    removeItem: key => {
-      map.delete(key);
-    },
-  };
-}
-
-function createBroadcastBus() {
-  /** @type {Map<string, Set<{ listeners: Set<Function>, closed: boolean }>>} */
-  const channels = new Map();
-
-  class MemoryBroadcastChannel {
-    constructor(name) {
-      this.name = name;
-      this.listeners = new Set();
-      this.closed = false;
-      if (!channels.has(name)) {
-        channels.set(name, new Set());
-      }
-      channels.get(name).add(this);
-    }
-
-    addEventListener(type, fn) {
-      if (type === 'message') {
-        this.listeners.add(fn);
-      }
-    }
-
-    removeEventListener(type, fn) {
-      if (type === 'message') {
-        this.listeners.delete(fn);
-      }
-    }
-
-    postMessage(data) {
-      if (this.closed) {
-        return;
-      }
-      const peers = channels.get(this.name);
-      if (!peers) {
-        return;
-      }
-      for (const peer of peers) {
-        if (peer === this || peer.closed) {
-          continue;
-        }
-        const event = { data };
-        for (const fn of peer.listeners) {
-          fn(event);
-        }
-      }
-    }
-
-    close() {
-      this.closed = true;
-      channels.get(this.name)?.delete(this);
-    }
-  }
-
-  return MemoryBroadcastChannel;
-}
-
-/**
- * In-memory W3C IDBFactory supporting versioned upgrades, compound keyPaths,
- * indexes, `oncomplete`/`onerror`/`onabort` transaction lifecycle, rollback on
- * abort, and deterministic fault injection.
- */
-function createMemoryIdbFactory() {
-  /** @type {Map<string, { name: string, version: number, stores: Map<string, { name: string, keyPath: any, autoIncrement: boolean, nextId: number, records: Map<string, { key: any, value: any }>, indexes: Map<string, { name: string, keyPath: any, unique: boolean }> }> }>} */
-  const dbs = new Map();
-  let databasesCalls = 0;
-  let nextTxFailure = null;
-
-  function cloneRecordMap(map) {
-    return new Map(
-      [...map.entries()].map(([k, v]) => [k, { key: v.key, value: v.value }])
-    );
-  }
-
-  function makeRequest(executor, onSettled, gate = null) {
-    const req = {
-      result: undefined,
-      error: null,
-      onsuccess: null,
-      onerror: null,
-    };
-    const run = () => {
-      try {
-        req.result = executor();
-        req.onsuccess?.({ target: req });
-        onSettled?.(null);
-      } catch (err) {
-        req.error = err;
-        req.onerror?.({ target: req });
-        onSettled?.(err);
-      }
-    };
-    if (gate) {
-      gate.then(() => queueMicrotask(run));
-    } else {
-      queueMicrotask(run);
-    }
-    return req;
-  }
-
-  function wrapDb(meta) {
-    const listeners = new Map();
-
-    const dbApi = {
-      get name() {
-        return meta.name;
-      },
-      get version() {
-        return meta.version;
-      },
-      get objectStoreNames() {
-        const names = [...meta.stores.keys()];
-        return {
-          length: names.length,
-          contains: name => meta.stores.has(name),
-          [Symbol.iterator]: () => names[Symbol.iterator](),
-        };
-      },
-      createObjectStore(name, opts = {}) {
-        const storeMeta = {
-          name,
-          keyPath: opts.keyPath ?? null,
-          autoIncrement: Boolean(opts.autoIncrement),
-          nextId: 1,
-          records: new Map(),
-          indexes: new Map(),
-        };
-        meta.stores.set(name, storeMeta);
-        return {
-          createIndex(indexName, keyPath, indexOpts = {}) {
-            storeMeta.indexes.set(indexName, {
-              name: indexName,
-              keyPath,
-              unique: Boolean(indexOpts.unique),
-            });
-            return { name: indexName, keyPath };
-          },
-        };
-      },
-      transaction(storeNames, mode = 'readonly') {
-        const names = Array.isArray(storeNames) ? storeNames : [storeNames];
-        for (const name of names) {
-          if (!meta.stores.has(name)) {
-            throw new Error(`Missing objectStore ${name}`);
-          }
-        }
-        const snapshots = new Map();
-        let snapshotsCaptured = false;
-        let finished = false;
-        let pendingOps = 0;
-        let commitRequested = false;
-        let releaseRw = null;
-        let rwGate = null;
-        if (mode === 'readwrite') {
-          const prevRw = meta.rwQueue || Promise.resolve();
-          meta.rwQueue = new Promise(resolve => {
-            releaseRw = resolve;
-          });
-          rwGate = prevRw.then(() => {
-            if (!snapshotsCaptured && !finished) {
-              snapshotsCaptured = true;
-              for (const name of names) {
-                snapshots.set(
-                  name,
-                  cloneRecordMap(meta.stores.get(name).records)
-                );
-              }
-            }
-          });
-        }
-
-        const tx = {
-          mode,
-          error: null,
-          oncomplete: null,
-          onerror: null,
-          onabort: null,
-          abort(err) {
-            if (finished) {
-              return;
-            }
-            finished = true;
-            if (mode === 'readwrite' && snapshotsCaptured) {
-              for (const [name, snap] of snapshots.entries()) {
-                meta.stores.get(name).records = snap;
-              }
-            }
-            tx.error = err || new Error('Transaction aborted');
-            queueMicrotask(() => {
-              releaseRw?.();
-              tx.onabort?.({ target: tx });
-            });
-          },
-          commit() {
-            commitRequested = true;
-            maybeComplete();
-          },
-          objectStore(storeName) {
-            if (!names.includes(storeName)) {
-              throw new Error(`Store ${storeName} not in transaction scope`);
-            }
-            const storeMeta = meta.stores.get(storeName);
-
-            const track = executor => {
-              pendingOps += 1;
-              return makeRequest(
-                () => {
-                  if (finished) {
-                    throw new Error('Transaction already finished');
-                  }
-                  if (mode === 'readwrite' && nextTxFailure) {
-                    const err = nextTxFailure;
-                    nextTxFailure = null;
-                    tx.abort(err);
-                    throw err;
-                  }
-                  return executor();
-                },
-                err => {
-                  pendingOps -= 1;
-                  if (err) {
-                    if (!finished) {
-                      tx.abort(err);
-                    }
-                  } else {
-                    maybeComplete();
-                  }
-                },
-                rwGate
-              );
-            };
-
-            return {
-              get: key =>
-                track(() => storeMeta.records.get(serializeKey(key))?.value),
-              getAll: () =>
-                track(() => [...storeMeta.records.values()].map(r => r.value)),
-              getAllKeys: () =>
-                track(() => [...storeMeta.records.values()].map(r => r.key)),
-              add: (value, explicitKey) =>
-                track(() => {
-                  if (mode !== 'readwrite') {
-                    throw new Error('ReadOnlyError');
-                  }
-                  const key =
-                    explicitKey !== undefined
-                      ? explicitKey
-                      : storeMeta.keyPath
-                        ? extractKey(value, storeMeta.keyPath)
-                        : storeMeta.nextId++;
-                  const sk = serializeKey(key);
-                  if (storeMeta.records.has(sk)) {
-                    throw new Error(`ConstraintError: duplicate key ${sk}`);
-                  }
-                  storeMeta.records.set(sk, { key, value });
-                  return key;
-                }),
-              put: (value, explicitKey) =>
-                track(() => {
-                  if (mode !== 'readwrite') {
-                    throw new Error('ReadOnlyError');
-                  }
-                  const key =
-                    explicitKey !== undefined
-                      ? explicitKey
-                      : storeMeta.keyPath
-                        ? extractKey(value, storeMeta.keyPath)
-                        : storeMeta.nextId++;
-                  const sk = serializeKey(key);
-                  storeMeta.records.set(sk, { key, value });
-                  return key;
-                }),
-              delete: key =>
-                track(() => {
-                  if (mode !== 'readwrite') {
-                    throw new Error('ReadOnlyError');
-                  }
-                  storeMeta.records.delete(serializeKey(key));
-                }),
-              openKeyCursor: range => {
-                const req = {
-                  result: null,
-                  error: null,
-                  onsuccess: null,
-                  onerror: null,
-                };
-                // W3C IndexedDB key type order: number (0) < Date (1) < string (2) < Array (3).
-                const keyTypeRank = v => {
-                  if (typeof v === 'number') return 0;
-                  if (v instanceof Date) return 1;
-                  if (typeof v === 'string') return 2;
-                  if (Array.isArray(v)) return 3;
-                  return 4;
-                };
-                const cmpVal = (a, b) => {
-                  const ra = keyTypeRank(a);
-                  const rb = keyTypeRank(b);
-                  if (ra !== rb) return ra - rb;
-                  if (ra === 0) return a < b ? -1 : a > b ? 1 : 0;
-                  if (ra === 1) {
-                    const ta = a.getTime();
-                    const tb = b.getTime();
-                    return ta < tb ? -1 : ta > tb ? 1 : 0;
-                  }
-                  if (ra === 2) return a < b ? -1 : a > b ? 1 : 0;
-                  if (ra === 3) {
-                    const len = Math.min(a.length, b.length);
-                    for (let i = 0; i < len; i += 1) {
-                      const d = cmpVal(a[i], b[i]);
-                      if (d !== 0) return d;
-                    }
-                    return a.length - b.length;
-                  }
-                  return 0;
-                };
-                const matchesRange = key => {
-                  if (!range) return true;
-                  if (range.lower !== undefined) {
-                    const c = cmpVal(key, range.lower);
-                    if (range.lowerOpen ? c <= 0 : c < 0) return false;
-                  }
-                  if (range.upper !== undefined) {
-                    const c = cmpVal(key, range.upper);
-                    if (range.upperOpen ? c >= 0 : c > 0) return false;
-                  }
-                  return true;
-                };
-                pendingOps += 1;
-                const keys = [...storeMeta.records.values()]
-                  .map(r => r.key)
-                  .filter(matchesRange)
-                  .sort(cmpVal);
-                let idx = 0;
-                const step = () => {
-                  if (finished) {
-                    pendingOps -= 1;
-                    return;
-                  }
-                  if (idx < keys.length) {
-                    const k = keys[idx];
-                    idx += 1;
-                    req.result = {
-                      key: k,
-                      primaryKey: k,
-                      continue: () => queueMicrotask(step),
-                    };
-                    req.onsuccess?.({ target: req });
-                  } else {
-                    req.result = null;
-                    req.onsuccess?.({ target: req });
-                    pendingOps -= 1;
-                    maybeComplete();
-                  }
-                };
-                const start = () => queueMicrotask(step);
-                if (rwGate) {
-                  rwGate.then(start);
-                } else {
-                  start();
-                }
-                return req;
-              },
-              index(indexName) {
-                const idx = storeMeta.indexes.get(indexName);
-                if (!idx) {
-                  throw new Error(`Missing index ${indexName} on ${storeName}`);
-                }
-                return {
-                  getAll: queryKey =>
-                    track(() => {
-                      const target = serializeKey(queryKey);
-                      const out = [];
-                      for (const { value } of storeMeta.records.values()) {
-                        const actual = extractKey(value, idx.keyPath);
-                        if (serializeKey(actual) === target) {
-                          out.push(value);
-                        }
-                      }
-                      return out;
-                    }),
-                };
-              },
-            };
-          },
-        };
-
-        function maybeComplete() {
-          if (finished || pendingOps > 0) {
-            return;
-          }
-          if (commitRequested || mode === 'readonly') {
-            finished = true;
-            queueMicrotask(() => {
-              releaseRw?.();
-              tx.oncomplete?.({ target: tx });
-            });
-          }
-        }
-
-        // Readonly transactions auto-complete once all microtask ops drain.
-        if (mode === 'readonly') {
-          queueMicrotask(() => maybeComplete());
-        }
-
-        return tx;
-      },
-      addEventListener(type, fn) {
-        listeners.set(type, fn);
-      },
-      removeEventListener(type) {
-        listeners.delete(type);
-      },
-      close() {},
-    };
-
-    return dbApi;
-  }
-
-  return {
-    open(name, version = 1) {
-      const req = {
-        result: null,
-        error: null,
-        transaction: null,
-        onupgradeneeded: null,
-        onsuccess: null,
-        onerror: null,
-        onblocked: null,
-      };
-      queueMicrotask(() => {
-        let meta = dbs.get(name);
-        const existed = Boolean(meta);
-        const oldVersion = meta ? meta.version : 0;
-        if (!meta) {
-          meta = { name, version, stores: new Map() };
-          dbs.set(name, meta);
-        } else if (version > meta.version) {
-          meta.version = version;
-        }
-        const db = wrapDb(meta);
-        req.result = db;
-        let upgradeAborted = false;
-        req.transaction = {
-          abort() {
-            upgradeAborted = true;
-            if (!existed) {
-              dbs.delete(name);
-            } else {
-              meta.version = oldVersion;
-            }
-          },
-        };
-        if (oldVersion < version) {
-          req.onupgradeneeded?.({
-            target: req,
-            oldVersion,
-            newVersion: version,
-          });
-        }
-        req.transaction = null;
-        if (upgradeAborted) {
-          req.error = new Error('Upgrade transaction aborted');
-          req.onerror?.({ target: req });
-          return;
-        }
-        req.onsuccess?.({ target: req });
-      });
-      return req;
-    },
-    async databases() {
-      databasesCalls += 1;
-      return [...dbs.values()].map(d => ({ name: d.name, version: d.version }));
-    },
-    getMeta: name => dbs.get(name),
-    getDatabasesCallCount: () => databasesCalls,
-    failNextWriteTransaction(err) {
-      nextTxFailure = err;
-    },
-  };
+function mockBroadcastChannel(t) {
+  const original = globalThis.BroadcastChannel;
+  globalThis.BroadcastChannel = createBroadcastBus();
+  t.after(() => {
+    globalThis.BroadcastChannel = original;
+  });
 }
 
 void test('IDB v3 schema freezes at version 3 with all 12 0.27.5 objectStores and indexes', async () => {
@@ -1146,22 +637,12 @@ void test('single-flight overlapping flush, compactDocWithMerged CAS, built-in Y
   assert.equal((await storage.getDocRaw('d-b')).updates.length, 1);
   assert.equal((await storage.getDocRaw('d-c')).updates.length, 1);
 
-  // 2. compactDocWithMerged requires explicit finite coveredUpTo, compacts on CAS match, and skips on mismatch.
-  await assert.rejects(
-    () =>
-      storage.compactDocWithMerged({
-        docId: 'd-a',
-        mergedBin: encoder.encode('no-cutoff'),
-        expectedUpdatedAt: null,
-      }),
-    TypeError
-  );
+  // 2. compactDocWithMerged compacts when the snapshot it read is still stored, and skips otherwise.
   const beforeCompact = await storage.getDocRaw('d-a');
   const compacted = await storage.compactDocWithMerged({
     docId: 'd-a',
     mergedBin: encoder.encode('a-merged'),
-    expectedUpdatedAt: null,
-    coveredUpTo: beforeCompact.timestamp,
+    source: beforeCompact,
   });
   assert.equal(compacted.compacted, true);
   const afterCompact = await storage.getDocRaw('d-a');
@@ -1170,8 +651,7 @@ void test('single-flight overlapping flush, compactDocWithMerged CAS, built-in Y
   const staleCompact = await storage.compactDocWithMerged({
     docId: 'd-a',
     mergedBin: encoder.encode('stale'),
-    expectedUpdatedAt: new Date(1),
-    coveredUpTo: beforeCompact.timestamp,
+    source: beforeCompact,
   });
   assert.equal(staleCompact.compacted, false);
 
@@ -1756,67 +1236,641 @@ void test('idb-storage v3 schema stays 1:1 locked to packages/common/nbstore/src
   assert.ok(raceSessions.every(s => s.freed === 1));
 });
 
-void test('compactDocWithMerged uses openKeyCursor with W3C key order across numeric and Date keys', async () => {
+for (const replaced of [false, true]) {
+  void test(`compactDocWithMerged ${replaced ? 'keeps all updates when a source key has new bytes' : 'deletes only the numeric and Date keys that it read'}`, async t => {
+    const idb = createIdbTestFactory();
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    const storage = createIdbWorkspaceStorage({
+      flavour: 'local',
+      type: 'workspace',
+      id: `ws-keycursor-${replaced}`,
+      indexedDB: idb,
+      BroadcastChannelImpl: createBroadcastBus(),
+    });
+    t.after(() => storage.close());
+
+    // Put numeric and Date createdAt keys directly into the `updates` store.
+    await storage.pushDocUpdate({ docId: 'd-other', bin: enc.encode('other') });
+    const rawDb = await storage.open();
+    const putUpdates = rows =>
+      new Promise((resolve, reject) => {
+        const tx = rawDb.transaction(['updates'], 'readwrite');
+        for (const [createdAt, text] of rows) {
+          tx.objectStore('updates').put({
+            docId: 'd-k',
+            createdAt,
+            bin: enc.encode(text),
+          });
+        }
+        tx.oncomplete = () => resolve(undefined);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+        tx.commit();
+      });
+    await putUpdates([
+      [999, 'num-read'],
+      [new Date(1000), 'date-read'],
+    ]);
+    const source = await storage.getDocRaw('d-k');
+    await putUpdates([
+      [1001, 'num-late'],
+      [new Date(998), 'date-late-below'],
+    ]);
+    if (replaced) await putUpdates([[999, 'num-replaced']]);
+
+    const res = await storage.compactDocWithMerged({
+      docId: 'd-k',
+      mergedBin: enc.encode('merged-read'),
+      source,
+    });
+    assert.deepEqual(res, { compacted: !replaced });
+
+    const after = await storage.getDocRaw('d-k');
+    const remaining = after.updates.map(u => dec.decode(u)).sort();
+    if (replaced) {
+      assert.equal(after.snapshot, null);
+      assert.equal(await storage.getDocTimestamp('d-k'), null);
+      assert.deepEqual(remaining, [
+        'date-late-below',
+        'date-read',
+        'num-late',
+        'num-replaced',
+      ]);
+    } else {
+      assert.equal(dec.decode(after.snapshot), 'merged-read');
+      assert.equal(after.snapshotUpdatedAt.getTime(), 1000);
+      assert.equal(
+        (await storage.getDocTimestamp('d-k')).timestamp.getTime(),
+        1000
+      );
+      assert.deepEqual(remaining, ['date-late-below', 'num-late']);
+    }
+
+    const other = await storage.getDocRaw('d-other');
+    assert.equal(other.updates.length, 1);
+    assert.equal(dec.decode(other.updates[0]), 'other');
+  });
+}
+
+for (const recreated of [false, true]) {
+  void test(`compaction rejects the source ${recreated ? 'after deletion and recreation' : 'after deletion'}`, async t => {
+    const idb = createIdbTestFactory();
+    const workspaceId = `ws-compact-deleted-${recreated}`;
+    const connect = () =>
+      createIdbWorkspaceStorage({
+        flavour: 'local',
+        type: 'workspace',
+        id: workspaceId,
+        indexedDB: idb,
+        BroadcastChannelImpl: createBroadcastBus(),
+        now: () => 1_000,
+      });
+    const a = connect();
+    const b = connect();
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+    const docId = 'doc';
+    const frame = value => ({ docId, bin: Uint8Array.of(value) });
+    await a.pushDocUpdate(frame(9));
+    const source = await a.getDocRaw(docId);
+    assert.equal(source.snapshot, null);
+    assert.deepEqual(source.updates, [Uint8Array.of(9)]);
+
+    await b.deleteDoc(docId);
+    assert.equal(await b.getDocRaw(docId), null);
+    if (recreated) await b.pushDocUpdate(frame(10));
+    const before = await b.getDocRaw(docId);
+    const timestamps = await b.getDocTimestamps();
+    assert.deepEqual(
+      await a.compactDocWithMerged({
+        docId,
+        mergedBin: Uint8Array.of(9),
+        source,
+      }),
+      { compacted: false }
+    );
+    assert.deepEqual(await b.getDocRaw(docId), before);
+    assert.deepEqual(await b.getDocTimestamps(), timestamps);
+    if (recreated) {
+      assert.equal(before.snapshot, null);
+      assert.deepEqual(before.updates, [Uint8Array.of(10)]);
+    } else {
+      assert.equal(before, null);
+      assert.deepEqual(Object.keys(timestamps), []);
+      assert.equal(await b.getDocTimestamp(docId), null);
+      mockBroadcastChannel(t);
+      const desktop = await openDesktopStore([workspaceId], {
+        indexedDB: idb,
+      });
+      assert.deepEqual(desktop.docIds(workspaceId), []);
+    }
+  });
+}
+
+void test('an update that another connection writes between two compactions survives, and the clock only goes up', async () => {
   const idb = createMemoryIdbFactory();
-  const enc = new TextEncoder();
-  const dec = new TextDecoder();
+  const BroadcastChannelImpl = createBroadcastBus();
+  const connect = async () => {
+    const storage = createIdbWorkspaceStorage({
+      flavour: 'local',
+      type: 'workspace',
+      id: 'ws-compact-race',
+      indexedDB: idb,
+      BroadcastChannelImpl,
+      now: () => 1_000,
+    });
+    await storage.open();
+    return storage;
+  };
+  // `b` opens before `a` writes and reads nothing of `d`.
+  const [a, b] = [await connect(), await connect()];
+  const frame = byte => ({ docId: 'd', bin: Uint8Array.of(byte) });
+  const clocks = [];
+  const noteClock = async () =>
+    clocks.push(
+      (await (await connect()).getDocTimestamp('d')).timestamp.getTime()
+    );
+
+  await a.writeDocOpsNow([frame(1), frame(2)]);
+  await noteClock();
+  await a.compactDocWithMerged({
+    docId: 'd',
+    mergedBin: Uint8Array.of(1, 2),
+    source: await a.getDocRaw('d'),
+  });
+  const compacted = await a.getDocRaw('d');
+  await b.writeDocOpsNow([frame(3)]);
+  await noteClock();
+  const second = await a.compactDocWithMerged({
+    docId: 'd',
+    mergedBin: Uint8Array.of(1, 2),
+    source: compacted,
+  });
+  assert.equal(second.compacted, true);
+  await b.writeDocOpsNow([frame(4)]);
+  await noteClock();
+
+  const raw = await (await connect()).getDocRaw('d');
+  assert.deepEqual([...raw.snapshot], [1, 2]);
+  assert.deepEqual(
+    raw.updates.map(bin => [...bin]),
+    [[3], [4]]
+  );
+  assert.deepEqual(clocks, [1_001, 1_002, 1_003]);
+  assert.deepEqual(
+    raw.updateTimes.map(t => t.getTime()),
+    [1_002, 1_003]
+  );
+});
+
+void test('a connection that writes right after another connection of the page compacted, with no task in between, writes after it', async () => {
+  const idb = createMemoryIdbFactory();
+  // A channel that never delivers: only the page-wide times can tell `b`.
+  const silent = class {
+    postMessage() {}
+    addEventListener() {}
+    removeEventListener() {}
+    close() {}
+  };
+  const connect = async () => {
+    const storage = createIdbWorkspaceStorage({
+      flavour: 'local',
+      type: 'workspace',
+      id: 'ws-same-page',
+      indexedDB: idb,
+      BroadcastChannelImpl: silent,
+      now: () => 1_000,
+    });
+    await storage.open();
+    return storage;
+  };
+  const [a, b] = [await connect(), await connect()];
+  const frame = byte => ({ docId: 'd', bin: Uint8Array.of(byte) });
+  await a.writeDocOpsNow([frame(1), frame(2)]);
+  await a.compactDocWithMerged({
+    docId: 'd',
+    mergedBin: Uint8Array.of(1, 2),
+    source: await a.getDocRaw('d'),
+  });
+  await b.writeDocOpsNow([frame(3)]);
+  const raw = await b.getDocRaw('d');
+  assert.deepEqual(
+    raw.updateTimes.map(t => t.getTime()),
+    [1_002]
+  );
+  assert.deepEqual(
+    Object.entries(await a.getDocTimestamps(new Date(1_001))).map(
+      ([docId, ts]) => [docId, ts.getTime()]
+    ),
+    [['d', 1_002]]
+  );
+});
+
+void test('getDocTimestamps gives each document the newest of its clock, snapshot time, and update keys', async () => {
+  const idb = createMemoryIdbFactory();
   const storage = createIdbWorkspaceStorage({
     flavour: 'local',
     type: 'workspace',
-    id: 'ws-keycursor',
+    id: 'ws-newest',
     indexedDB: idb,
     BroadcastChannelImpl: createBroadcastBus(),
   });
-
-  // Seed both numeric and Date createdAt keys directly into the `updates` store
-  // to verify W3C IndexedDB key ordering (`number < Date < string < Array`).
-  const dbName = formatIdbName({
-    flavour: 'local',
-    type: 'workspace',
-    id: 'ws-keycursor',
-  });
-  await storage.pushDocUpdate({ docId: 'd-other', bin: enc.encode('other') });
+  await storage.open();
   const rawDb = await new Promise((resolve, reject) => {
-    const req = idb.open(dbName, IDB_SCHEMA_VERSION);
+    const req = idb.open(
+      formatIdbName({ flavour: 'local', type: 'workspace', id: 'ws-newest' }),
+      IDB_SCHEMA_VERSION
+    );
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
   await new Promise((resolve, reject) => {
-    const tx = rawDb.transaction(['updates'], 'readwrite');
-    const store = tx.objectStore('updates');
-    store.put({ docId: 'd-k', createdAt: 999, bin: enc.encode('num-covered') });
-    store.put({
-      docId: 'd-k',
-      createdAt: new Date(1000),
-      bin: enc.encode('date-covered'),
+    const tx = rawDb.transaction(
+      ['clocks', 'snapshots', 'updates'],
+      'readwrite'
+    );
+    const bin = Uint8Array.of(1);
+    tx.objectStore('clocks').put({ docId: 'clock', timestamp: new Date(30) });
+    tx.objectStore('updates').put({
+      docId: 'clock',
+      createdAt: new Date(10),
+      bin,
     });
-    store.put({ docId: 'd-k', createdAt: 1001, bin: enc.encode('num-late') });
-    store.put({
-      docId: 'd-k',
-      createdAt: new Date(1002),
-      bin: enc.encode('date-late'),
+    tx.objectStore('clocks').put({ docId: 'update', timestamp: new Date(10) });
+    tx.objectStore('updates').put({
+      docId: 'update',
+      createdAt: new Date(40),
+      bin,
+    });
+    tx.objectStore('snapshots').put({
+      docId: 'snapshot',
+      bin,
+      createdAt: new Date(5),
+      updatedAt: new Date(50),
+    });
+    tx.objectStore('updates').put({
+      docId: 'old',
+      createdAt: new Date(20),
+      bin,
     });
     tx.oncomplete = () => resolve(undefined);
     tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
     tx.commit();
   });
+  const times = await storage.getDocTimestamps(new Date(20));
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(times).map(([docId, ts]) => [docId, ts.getTime()])
+    ),
+    { clock: 30, update: 40, snapshot: 50 }
+  );
+});
 
-  const res = await storage.compactDocWithMerged({
-    docId: 'd-k',
-    mergedBin: enc.encode('merged-up-to-1000'),
-    expectedUpdatedAt: null,
-    coveredUpTo: 1000,
+void test('writeDocOpsNow writes each update after the stored times of its document and the times the storage read or wrote', async () => {
+  const idb = createMemoryIdbFactory();
+  const BroadcastChannelImpl = createBroadcastBus();
+  const space = { flavour: 'local', type: 'workspace', id: 'ws-now' };
+  const clock = 1_000;
+  const storage = createIdbWorkspaceStorage({
+    ...space,
+    indexedDB: idb,
+    BroadcastChannelImpl,
+    now: () => clock,
   });
-  assert.equal(res.compacted, true);
+  await storage.open();
+  await storage.pushDocUpdatesBatch([
+    { docId: 'doc-a', bin: Uint8Array.of(1) },
+  ]);
+  await storage.writeDocOpsNow([
+    { docId: 'doc-a', bin: Uint8Array.of(2) },
+    { docId: 'doc-a', bin: Uint8Array.of(3) },
+    { docId: 'doc-b', bin: Uint8Array.of(4) },
+  ]);
 
-  const after = await storage.getDocRaw('d-k');
-  assert.equal(dec.decode(after.snapshot), 'merged-up-to-1000');
-  const remaining = after.updates.map(u => dec.decode(u)).sort();
-  assert.deepEqual(remaining, ['date-late', 'num-late']);
+  const reopened = createIdbWorkspaceStorage({
+    ...space,
+    indexedDB: idb,
+    BroadcastChannelImpl,
+    now: () => clock,
+  });
+  await reopened.open();
+  const clocks = await reopened.getDocTimestamps();
+  await reopened.writeDocOpsNow([{ docId: 'doc-a', bin: Uint8Array.of(5) }]);
 
-  const other = await storage.getDocRaw('d-other');
-  assert.equal(other.updates.length, 1);
-  assert.equal(dec.decode(other.updates[0]), 'other');
+  for (const [docId, frames, last] of [
+    ['doc-a', [[1], [2], [3], [5]], 1_003],
+    ['doc-b', [[4]], 1_000],
+  ]) {
+    const raw = await reopened.getDocRaw(docId);
+    assert.deepEqual(
+      raw.updates.map(bin => [...bin]),
+      frames,
+      docId
+    );
+    assert.equal(raw.timestamp.getTime(), last, docId);
+  }
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(clocks).map(([id, ts]) => [id, ts.getTime()])
+    ),
+    { 'doc-a': 1_002, 'doc-b': 1_000 }
+  );
+});
+
+void test('writeDocOpsNow writes again, after a read of the stored times, a write that another page made first in the same millisecond', async t => {
+  const errors = [];
+  t.mock.method(console, 'error', (...args) => errors.push(args[0]));
+  const idb = createMemoryIdbFactory();
+  // A second import is the storage module of another page.
+  const otherPage = await import('../src/idb-storage.js?other-page');
+  const open = async (create = createIdbWorkspaceStorage) => {
+    const storage = create({
+      flavour: 'local',
+      type: 'workspace',
+      id: 'ws-race',
+      indexedDB: idb,
+      BroadcastChannelImpl: createBroadcastBus(),
+      now: () => 1_000,
+    });
+    await storage.open();
+    return storage;
+  };
+  // Two pages with a channel of their own each: neither hears of the writes
+  // of the other.
+  const [first, second] = [
+    await open(),
+    await open(otherPage.createIdbWorkspaceStorage),
+  ];
+  const frame = byte => ({ docId: 'doc', bin: Uint8Array.of(byte) });
+
+  await Promise.all([
+    first.writeDocOpsNow([frame(1)]),
+    second.writeDocOpsNow([frame(2), frame(3)]),
+  ]);
+  await Promise.all([
+    first.pushDocUpdate(frame(4)),
+    first.writeDocOpsNow([frame(5)]),
+    second.writeDocOpsNow([frame(6)]),
+  ]);
+
+  const raw = await (await open()).getDocRaw('doc');
+  assert.deepEqual(raw.updates.map(bin => [...bin]).sort(), [
+    [1],
+    [2],
+    [3],
+    [4],
+    [5],
+    [6],
+  ]);
+  const times = raw.updateTimes.map(t => t.getTime());
+  assert.deepEqual(
+    times,
+    [...new Set(times)].sort((x, y) => x - y)
+  );
+  assert.equal(errors.length, 1);
+});
+
+function failUpdateTransaction(tx) {
+  const objectStore = tx.objectStore.bind(tx);
+  const updates = objectStore('updates');
+  const add = updates.add.bind(updates);
+  updates.add = record => {
+    add(record);
+    return add(record);
+  };
+  tx.objectStore = name => (name === 'updates' ? updates : objectStore(name));
+}
+
+void test('closing the storage cancels a failed write and clears its retry before reopening', async t => {
+  const idb = createIdbTestFactory();
+  t.mock.method(console, 'error', () => {});
+  const scheduled = Promise.withResolvers();
+  let timer = null;
+  const storage = createIdbWorkspaceStorage({
+    flavour: 'local',
+    type: 'workspace',
+    id: 'ws-closed',
+    indexedDB: idb,
+    BroadcastChannelImpl: createBroadcastBus(),
+    now: () => 1_000,
+    setTimeout: fn => {
+      timer = fn;
+      scheduled.resolve(fn);
+      return 1;
+    },
+    clearTimeout: id => {
+      assert.equal(id, 1);
+      timer = null;
+    },
+  });
+  t.after(() => storage.close());
+  const db = await storage.open();
+  const transaction = db.transaction.bind(db);
+  let attempts = 0;
+  t.mock.method(db, 'transaction', (stores, mode) => {
+    const tx = transaction(stores, mode);
+    if (mode === 'readwrite' && ++attempts <= 2) failUpdateTransaction(tx);
+    return tx;
+  });
+
+  const frame = (docId, byte) => ({ docId, bin: Uint8Array.of(byte) });
+  const written = storage.writeDocOpsNow([frame('old', 1)]);
+  const staleRetry = await scheduled.promise;
+  assert.equal(attempts, 2);
+  const rejected = assert.rejects(written, /IndexedDB storage was closed/);
   storage.close();
+  assert.equal(timer, null);
+  await rejected;
+
+  await storage.open();
+  staleRetry();
+  await storage.writeDocOpsNow([frame('new', 2)]);
+  assert.equal(await storage.getDocRaw('old'), null);
+  assert.deepEqual((await storage.getDocRaw('new')).updates, [
+    Uint8Array.of(2),
+  ]);
+});
+
+for (const phase of ['clock read', 'retry wait']) {
+  void test(`failed writes retry with fresh clocks when another write arrives during the ${phase}`, async t => {
+    const idb = createIdbTestFactory();
+    mockBroadcastChannel(t);
+    t.mock.method(Date, 'now', () => 1_000);
+    const failures = [];
+    t.mock.method(console, 'error', (message, error) => {
+      if (message === 'IndexedDB write failed and is written again') {
+        failures.push(error);
+      }
+    });
+    const scheduled = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const setTimeout = globalThis.setTimeout;
+    t.mock.method(globalThis, 'setTimeout', (fn, delay, ...args) => {
+      if (delay !== 250) return setTimeout(fn, delay, ...args);
+      scheduled.resolve(fn);
+      return 1;
+    });
+    const opts = {
+      flavour: 'local',
+      type: 'workspace',
+      id: `ws-overlap-${phase}`,
+      indexedDB: idb,
+      BroadcastChannelImpl: createBroadcastBus(),
+      now: () => 1_000,
+    };
+    let db;
+    const writer = await openDesktopStore([opts.id], {
+      indexedDB: {
+        open: (...args) =>
+          new Proxy(idb.open(...args), {
+            set(request, name, callback) {
+              request[name] =
+                name === 'onsuccess'
+                  ? () => {
+                      db = request.result;
+                      callback();
+                    }
+                  : callback;
+              return true;
+            },
+          }),
+      },
+    });
+    const otherPage = await import('../src/idb-storage.js?other-page');
+    const peer = otherPage.createIdbWorkspaceStorage({
+      ...opts,
+      BroadcastChannelImpl: createBroadcastBus(),
+    });
+    t.after(() => {
+      db.close();
+      peer.close();
+    });
+    const frame = (docId, byte) => ({ docId, bin: Uint8Array.of(byte) });
+    await peer.pushDocUpdatesBatch([
+      frame('alpha', 1),
+      frame('beta', 3),
+      frame('beta', 4),
+    ]);
+
+    const transaction = db.transaction.bind(db);
+    const write = (docId, byte) => {
+      writer.pushUpdate(opts.id, docId, Uint8Array.of(byte));
+      return writer.flush();
+    };
+    const writeBeta = () => second.resolve(write('beta', 5));
+    let reads = 0;
+    let writes = 0;
+    t.mock.method(db, 'transaction', (stores, mode) => {
+      const tx = transaction(stores, mode);
+      if (mode === 'readonly' && ++reads === 1 && phase === 'clock read') {
+        queueMicrotask(writeBeta);
+      }
+      if (mode === 'readwrite' && ++writes === 2 && phase === 'retry wait') {
+        failUpdateTransaction(tx);
+      }
+      return tx;
+    });
+
+    const first = write('alpha', 2);
+    if (phase === 'retry wait') {
+      const retry = await scheduled.promise;
+      writeBeta();
+      retry();
+      assert.equal(reads, 1, 'the retry waits while beta is in flight');
+    }
+    await Promise.all([first, second.promise, writer.flush()]);
+    assert.equal(reads, 2);
+    assert.equal(failures.length, phase === 'clock read' ? 2 : 3);
+    assert.deepEqual((await peer.getDocRaw('alpha')).updates, [
+      Uint8Array.of(1),
+      Uint8Array.of(2),
+    ]);
+    assert.deepEqual((await peer.getDocRaw('beta')).updates, [
+      Uint8Array.of(3),
+      Uint8Array.of(4),
+      Uint8Array.of(5),
+    ]);
+  });
+}
+
+void test('the desktop store releases startup when a write throws before it starts', async t => {
+  t.mock.method(console, 'error', () => {});
+  mockBroadcastChannel(t);
+  const store = await openDesktopStore(['ws-startup-error'], {
+    indexedDB: createIdbTestFactory(),
+  });
+  store.pushUpdate('missing-workspace', 'doc', Uint8Array.of(1));
+  await store.flush();
+  await store.seeded;
+});
+
+void test('writeDocOpsNow writes again a failed transaction and the later deletions of its documents, in call order', async t => {
+  t.mock.method(console, 'error', () => {});
+  const idb = createMemoryIdbFactory();
+  const storage = createIdbWorkspaceStorage({
+    flavour: 'local',
+    type: 'workspace',
+    id: 'ws-retry',
+    indexedDB: idb,
+    BroadcastChannelImpl: createBroadcastBus(),
+    now: () => 1_000,
+  });
+  await storage.open();
+  idb.failNextWriteTransaction(new Error('disk full'));
+  await Promise.all([
+    storage.writeDocOpsNow([
+      { docId: 'gone', bin: Uint8Array.of(1) },
+      { docId: 'kept', bin: Uint8Array.of(2) },
+    ]),
+    storage.writeDocOpsNow([
+      { docId: 'gone', delete: true },
+      { docId: 'other', bin: Uint8Array.of(3) },
+    ]),
+  ]);
+  for (const [docId, frames] of [
+    ['gone', null],
+    ['kept', [[2]]],
+    ['other', [[3]]],
+  ]) {
+    const raw = await storage.getDocRaw(docId);
+    assert.deepEqual(raw && raw.updates.map(bin => [...bin]), frames, docId);
+  }
+});
+
+void test('writeDocOpsNow applies deletions and updates in order', async () => {
+  const idb = createMemoryIdbFactory();
+  const storage = createIdbWorkspaceStorage({
+    flavour: 'local',
+    type: 'workspace',
+    id: 'ws-delete',
+    indexedDB: idb,
+    BroadcastChannelImpl: createBroadcastBus(),
+    now: () => 1_000,
+  });
+  await storage.open();
+  await storage.writeDocOpsNow([
+    { docId: 'kept', bin: Uint8Array.of(1) },
+    { docId: 'gone', bin: Uint8Array.of(2) },
+    { docId: 'again', bin: Uint8Array.of(3) },
+  ]);
+  await storage.writeDocOpsNow([
+    { docId: 'gone', delete: true },
+    { docId: 'again', delete: true },
+    { docId: 'again', bin: Uint8Array.of(4) },
+  ]);
+  for (const [docId, frames] of [
+    ['kept', [[1]]],
+    ['gone', null],
+    ['again', [[4]]],
+  ]) {
+    const raw = await storage.getDocRaw(docId);
+    assert.deepEqual(raw && raw.updates.map(bin => [...bin]), frames, docId);
+  }
+  assert.deepEqual(Object.keys(await storage.getDocTimestamps()).sort(), [
+    'again',
+    'kept',
+  ]);
 });

@@ -16,6 +16,7 @@ use affine_store::{
 use blocksuite_playground_doc::{
     read::PageSnapshot, session::PageDocSession, try_random_client_id,
 };
+pub(crate) use load::{LoadedWorkspace, load_workspace};
 pub(crate) use skeleton::{build_basic_doc_session, populate_note_and_surface_ids};
 pub use views::DerivedWork;
 pub(crate) use views::{DerivedCache, DocViews, SidebarFolderTree};
@@ -409,6 +410,7 @@ impl DesktopDocStore {
 }
 
 mod hydration;
+mod load;
 mod mutations;
 mod skeleton;
 mod views;

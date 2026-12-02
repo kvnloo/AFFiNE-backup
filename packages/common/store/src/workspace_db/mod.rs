@@ -169,6 +169,19 @@ impl WorkspaceDb {
         Ok(update)
     }
 
+    /// Set the tag set of a page in the root doc and record any emitted update.
+    pub fn set_page_tags(
+        &mut self,
+        page_id: &str,
+        tags: &[String],
+    ) -> StoreResult<Option<Vec<u8>>> {
+        let update = self.root.set_page_tags(page_id, tags)?;
+        if let Some(ref bytes) = update {
+            self.record_update(self.space_id.clone(), bytes.clone());
+        }
+        Ok(update)
+    }
+
     /// Soft-delete a page in the root doc and record any emitted update.
     pub fn trash_page(
         &mut self,

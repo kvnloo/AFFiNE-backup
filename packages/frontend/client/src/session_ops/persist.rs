@@ -125,7 +125,6 @@ impl WorkspaceSession {
             + self.pending_persist_updates.len()
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn drain_stamped_persist_updates(&mut self) -> Vec<(PendingDocUpdate, RowStamp)> {
         let mut out: Vec<(PendingDocUpdate, RowStamp)> = self
             .directory
@@ -137,6 +136,15 @@ impl WorkspaceSession {
             .collect();
         out.append(&mut self.pending_persist_updates);
         out
+    }
+
+    /// Drain every queued document update for a host store that keeps no SQLite row stamps,
+    /// such as the IndexedDB store of Web Desktop.
+    pub fn drain_persist_updates(&mut self) -> Vec<PendingDocUpdate> {
+        self.drain_stamped_persist_updates()
+            .into_iter()
+            .map(|(update, _)| update)
+            .collect()
     }
 
     /// Enqueue externally returned `PendingDocUpdate`s so the next

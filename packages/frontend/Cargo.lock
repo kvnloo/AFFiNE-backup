@@ -76,6 +76,7 @@ dependencies = [
  "blocksuite-playground-doc",
  "blocksuite-preview",
  "image",
+ "js-sys",
  "playground",
  "serde",
  "serde_json",
