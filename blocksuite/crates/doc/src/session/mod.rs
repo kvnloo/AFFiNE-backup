@@ -277,7 +277,7 @@ impl PageDocSession {
     pub(super) fn record_commit(&mut self, commit: PageCommit) -> PageCommit {
         if commit.is_some() {
             self.last_text_deletion = None;
-            self.bump_revision();
+            self.record_revision(commit.as_slice());
         }
         commit
     }
@@ -397,9 +397,7 @@ impl PageDocSession {
     /// commits so the caller can broadcast them back to the room.
     pub fn apply_remote_update_v1(&mut self, bytes: &[u8]) -> DocResult<RemoteApplyResult> {
         let commits = self.session.apply_update_v1(bytes)?;
-        if !commits.is_empty() {
-            self.bump_revision();
-        }
+        self.record_revision(&commits);
         self.refresh_all_surface_orders();
         let outbound_updates = commits
             .iter()

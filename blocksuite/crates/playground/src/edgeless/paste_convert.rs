@@ -75,6 +75,17 @@ pub(super) fn remap_surface_element_with_offset(
                     .unwrap_or_default();
                 entries.push(("xywh".to_string(), SessionValue::Any(Any::String(shifted))));
             }
+            "text" if matches!(elem_type, "shape" | "connector" | "text") => {
+                let text = match v.as_str() {
+                    Some("") => SessionValue::Text(Vec::new()),
+                    Some(text) => SessionValue::Text(vec![TextDeltaOp::Insert {
+                        insert: TextInsert::Text(text.into()),
+                        format: None,
+                    }]),
+                    None => surface_json_to_session_value(v),
+                };
+                entries.push((k.clone(), text));
+            }
             "children" if elem_type == "mindmap" => {
                 entries.push(("children".to_string(), remap_mindmap_children(v, id_map)));
             }
@@ -347,5 +358,91 @@ pub(crate) fn json_to_any(v: &Value) -> Any {
                 .map(|(k, val)| (k.clone(), json_to_any(val)))
                 .collect(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use blocksuite_playground_doc::{DocResult, schema::BlockSpec};
+    use serde_json::json;
+    use y_octo::{TextAttributes, TypePath, TypeTarget};
+
+    use super::*;
+
+    #[test]
+    fn pasted_shape_and_connector_labels_merge_format_and_append() -> DocResult {
+        let mut source = PageDocSession::new("pasted-labels", 1)?;
+        source.add_block(
+            "page",
+            BlockSpec::Page {
+                title: "Page".into(),
+            },
+            None,
+            None,
+            1,
+        )?;
+        let elements = ["shape", "connector"].map(|kind| {
+            let json = json!({"type": kind, "text": "BASE", "xywh": "[0,0,160,80]"});
+            let entries =
+                remap_surface_element(json.as_object().unwrap(), kind, "a0", &HashMap::new());
+            (kind.into(), entries)
+        });
+        source.paste_edgeless_batch(elements.into(), Some("surface".into()), Vec::new(), 2)?;
+        let snapshot = source.encode_update_v1()?;
+
+        for (format_id, append_id) in [(11, 22), (22, 11)] {
+            for element in ["shape", "connector"] {
+                let mut format = PageDocSession::new(source.guid(), format_id)?;
+                let mut append = PageDocSession::new(source.guid(), append_id)?;
+                format.apply_remote_update_v1(&snapshot)?;
+                append.apply_remote_update_v1(&snapshot)?;
+
+                let mut bold = TextAttributes::new();
+                bold.insert("bold".into(), Any::True);
+                let formatted = format
+                    .format_surface_label("surface", element, 0..4, bold.clone(), 3)?
+                    .unwrap();
+                let appended = append
+                    .splice_surface_element_text("surface", element, "text", 4, 0, "PEER", 3)?
+                    .unwrap();
+                format.apply_remote_update_v1(&appended.update)?;
+                append.apply_remote_update_v1(&formatted.update)?;
+
+                let target = TypeTarget::Path(
+                    TypePath::root("blocks")
+                        .key("surface")
+                        .key("prop:elements")
+                        .key("value")
+                        .key(element)
+                        .key("text"),
+                );
+                // Yjs orders a concurrent tail insert and the closing format marker by client ID.
+                let expected = if format_id < append_id {
+                    vec![
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text("BASE".into()),
+                            format: Some(bold),
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text("PEER".into()),
+                            format: None,
+                        },
+                    ]
+                } else {
+                    vec![TextDeltaOp::Insert {
+                        insert: TextInsert::Text("BASEPEER".into()),
+                        format: Some(bold),
+                    }]
+                };
+                for peer in [&format, &append] {
+                    assert_eq!(
+                        peer.inner().read_text_delta(&target)?,
+                        expected,
+                        "{element}: {format_id} formats, {append_id} appends"
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }

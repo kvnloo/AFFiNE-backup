@@ -8,15 +8,23 @@ use y_octo::{Any, TextDeltaOp};
 use crate::{
     block_flow::FlowRect,
     overlays::{
-        FormatAction, Placement, TOOLBAR_CHROME_BTN, TOOLBAR_CHROME_BTN_RADIUS,
+        FormatAction, MarkState, Placement, TOOLBAR_CHROME_BTN, TOOLBAR_CHROME_BTN_RADIUS,
         TOOLBAR_CHROME_HEIGHT, TOOLBAR_CHROME_ICON, TOOLBAR_CHROME_OFFSET, TOOLBAR_CHROME_PX,
-        marks_in_range, place_popover, toolbar_chrome_container,
+        place_popover, toolbar_chrome_container,
     },
     rich_text::{CaretPosition, RichParagraph, RichParagraphStyle, WrapAffinity},
     theme::{FONT_SANS, IconPaint, Palette, PlaygroundTheme},
 };
 
 use super::{EDGELESS_VIEWPORT_ID, EdgelessCamera, EdgelessLabelEditor};
+
+struct LabelSnapshotText<'a>(&'a EdgelessLabelEditor);
+
+impl From<LabelSnapshotText<'_>> for ui::SharedString {
+    fn from(text: LabelSnapshotText<'_>) -> Self {
+        text.0.display_text().into()
+    }
+}
 
 /// Build the screen-space inline label editor overlay element when a label editor is active.
 #[allow(clippy::too_many_arguments)]
@@ -47,7 +55,6 @@ pub(super) fn build_inline_label_editor_overlay(
         return None;
     }
 
-    let display = editor.display_text();
     let (sel, reversed) = editor.shown_selection();
     let selection_color = palette.brand.opacity(0.22);
     let caret_color = palette.brand;
@@ -93,7 +100,7 @@ pub(super) fn build_inline_label_editor_overlay(
             },
         )
         .snapshot("edgeless.inline_edit", Some(EDGELESS_VIEWPORT_ID))
-        .snapshot_text(display)
+        .snapshot_text(LabelSnapshotText(editor))
         .child(
             canvas(
                 |_, _, _| (),
@@ -250,14 +257,7 @@ fn format_toolbar(
 ) -> AnyElement {
     const ID: &str = "edgeless.label_format";
     const GAP: f32 = 4.0;
-    let marks = marks_in_range(
-        &blocksuite_playground_doc::read::RichText {
-            plain: editor.input.text.clone(),
-            delta: editor.delta.clone(),
-        },
-        sel.start,
-        sel.end,
-    );
+    let marks = MarkState::from_delta_range(&editor.delta, sel.start, sel.end);
     let actions = [
         (FormatAction::Bold, "BoldIcon", marks.bold),
         (FormatAction::Italic, "ItalicIcon", marks.italic),
@@ -293,7 +293,8 @@ fn format_toolbar(
         8.0,
     )
     .rect;
-    let mut row = toolbar_chrome_container(ID, rect, 1.0, true, ID, palette).gap(px(GAP));
+    let mut row = toolbar_chrome_container("edgeless-label-format", rect, 1.0, true, ID, palette)
+        .gap(px(GAP));
     if let Some(field) = editor.link_field() {
         return row.child(field.clone()).into_any_element();
     }
@@ -457,4 +458,92 @@ pub fn layout_label_editor_paragraph(
     };
     let para = RichParagraph::from_delta(delta).ok()?;
     Some(para.layout(window.text_system(), &style, wrap_w))
+}
+
+#[cfg(test)]
+mod tests {
+    use y_octo::{TextAttributes, TextInsert};
+
+    use super::*;
+
+    #[test]
+    fn label_marks_intersect_across_utf16_runs() {
+        let mut full = TextAttributes::new();
+        for key in ["bold", "italic", "underline", "strike", "code"] {
+            full.insert(key.into(), Any::True);
+        }
+        for (key, value) in [
+            ("link", "https://example.com"),
+            ("color", "red"),
+            ("background", "blue"),
+        ] {
+            full.insert(key.into(), Any::String(value.into()));
+        }
+        let mut mixed = full.clone();
+        mixed.insert("italic".into(), Any::False);
+        mixed.insert("code".into(), Any::Null);
+        mixed.insert("link".into(), Any::String(String::new()));
+        mixed.insert("color".into(), Any::String("green".into()));
+        let delta = [
+            TextDeltaOp::Insert {
+                insert: TextInsert::Text("A😀".into()),
+                format: Some(full.clone()),
+            },
+            TextDeltaOp::Insert {
+                insert: TextInsert::Text(String::new()),
+                format: None,
+            },
+            TextDeltaOp::Insert {
+                insert: TextInsert::Embed(vec![]),
+                format: Some(full),
+            },
+            TextDeltaOp::Insert {
+                insert: TextInsert::Text("B".into()),
+                format: Some(mixed),
+            },
+            TextDeltaOp::Insert {
+                insert: TextInsert::Text(" C".into()),
+                format: None,
+            },
+        ];
+        let all = MarkState {
+            bold: true,
+            italic: true,
+            underline: true,
+            strike: true,
+            code: true,
+            link: Some("https://example.com".into()),
+            color: Some("red".into()),
+            background: Some("blue".into()),
+        };
+        let common = MarkState {
+            bold: true,
+            underline: true,
+            strike: true,
+            background: Some("blue".into()),
+            ..MarkState::default()
+        };
+        let mixed = MarkState {
+            color: Some("green".into()),
+            ..common.clone()
+        };
+        let clear = MarkState::default();
+        for (range, expected) in [
+            (0..0, &clear),
+            (1..3, &all),
+            (3..4, &all),
+            (0..4, &all),
+            (4..5, &mixed),
+            (2..5, &common),
+            (0..7, &clear),
+            (5..7, &clear),
+            (7..8, &clear),
+        ] {
+            assert_eq!(
+                MarkState::from_delta_range(&delta, range.start, range.end),
+                *expected,
+                "{range:?}"
+            );
+        }
+    }
 }

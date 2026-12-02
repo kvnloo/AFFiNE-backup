@@ -207,60 +207,71 @@ impl MarkState {
 /// Marks that hold across the whole UTF-16 range `start..end` of `text`: a mark counts only
 /// when every unit of the range carries it. An empty range carries none.
 pub fn marks_in_range(text: &RichText, start: usize, end: usize) -> MarkState {
-    let mut state = MarkState::default();
-    let mut covered = false;
-    let mut link: Option<Option<String>> = None;
-    let mut color: Option<Option<String>> = None;
-    let mut background: Option<Option<String>> = None;
-    let mut offset = 0_usize;
-    let mut all = [true; 5];
-    const KEYS: [&str; 5] = ["bold", "italic", "underline", "strike", "code"];
-    let merge_opt = |acc: Option<Option<String>>, cur: Option<String>| match acc {
-        None => Some(cur),
-        Some(shared) if shared == cur => Some(shared),
-        Some(_) => Some(None),
-    };
-    for op in &text.delta {
-        let TextDeltaOp::Insert { insert, format } = op else {
-            continue;
-        };
-        let len = match insert {
-            TextInsert::Text(text) => text.encode_utf16().count(),
-            TextInsert::Embed(_) => 1,
-        };
-        let (op_start, op_end) = (offset, offset + len);
-        offset = op_end;
-        if op_end <= start || op_start >= end || len == 0 {
-            continue;
+    MarkState::from_delta_range(&text.delta, start, end)
+}
+
+impl MarkState {
+    pub(crate) fn from_delta_range(delta: &[TextDeltaOp], start: usize, end: usize) -> Self {
+        let mut state = MarkState::default();
+        let mut covered = false;
+        let mut link: Option<Option<&str>> = None;
+        let mut color: Option<Option<&str>> = None;
+        let mut background: Option<Option<&str>> = None;
+        let mut offset = 0_usize;
+        let mut all = [true; 5];
+        const KEYS: [&str; 5] = ["bold", "italic", "underline", "strike", "code"];
+        fn merge_opt<'a>(
+            acc: Option<Option<&'a str>>,
+            cur: Option<&'a str>,
+        ) -> Option<Option<&'a str>> {
+            match acc {
+                None => Some(cur),
+                Some(shared) if shared == cur => Some(shared),
+                Some(_) => Some(None),
+            }
         }
-        covered = true;
-        for (index, key) in KEYS.iter().enumerate() {
-            let on = format
-                .as_ref()
-                .is_some_and(|attrs| attrs.get(*key) == Some(&Any::True));
-            all[index] &= on;
+        for op in delta {
+            let TextDeltaOp::Insert { insert, format } = op else {
+                continue;
+            };
+            let len = match insert {
+                TextInsert::Text(text) => text.encode_utf16().count(),
+                TextInsert::Embed(_) => 1,
+            };
+            let (op_start, op_end) = (offset, offset + len);
+            offset = op_end;
+            if op_end <= start || op_start >= end || len == 0 {
+                continue;
+            }
+            covered = true;
+            for (index, key) in KEYS.iter().enumerate() {
+                let on = format
+                    .as_ref()
+                    .is_some_and(|attrs| attrs.get(*key) == Some(&Any::True));
+                all[index] &= on;
+            }
+            let str_attr = |key: &str| {
+                format.as_ref().and_then(|attrs| match attrs.get(key) {
+                    Some(Any::String(v)) if !v.is_empty() => Some(v.as_str()),
+                    _ => None,
+                })
+            };
+            link = merge_opt(link, str_attr("link"));
+            color = merge_opt(color, str_attr("color"));
+            background = merge_opt(background, str_attr("background"));
         }
-        let str_attr = |key: &str| {
-            format.as_ref().and_then(|attrs| match attrs.get(key) {
-                Some(Any::String(v)) if !v.is_empty() => Some(v.clone()),
-                _ => None,
-            })
-        };
-        link = merge_opt(link, str_attr("link"));
-        color = merge_opt(color, str_attr("color"));
-        background = merge_opt(background, str_attr("background"));
+        if covered {
+            state.bold = all[0];
+            state.italic = all[1];
+            state.underline = all[2];
+            state.strike = all[3];
+            state.code = all[4];
+            state.link = link.flatten().map(str::to_owned);
+            state.color = color.flatten().map(str::to_owned);
+            state.background = background.flatten().map(str::to_owned);
+        }
+        state
     }
-    if covered {
-        state.bold = all[0];
-        state.italic = all[1];
-        state.underline = all[2];
-        state.strike = all[3];
-        state.code = all[4];
-        state.link = link.flatten();
-        state.color = color.flatten();
-        state.background = background.flatten();
-    }
-    state
 }
 
 /// A text range inside one block, as hosts and tests hand it to

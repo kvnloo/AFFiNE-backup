@@ -35,8 +35,13 @@ pub(super) fn chrome_motion_for_view<V: 'static>(
     let state = cx.new(|_| EdgelessChromeMotionState::default());
     cx.observe(&state, |_, _, cx| cx.notify()).detach();
     cx.on_release(move |_, app| {
-        if app.has_global::<ChromeMotionRegistry>() {
-            app.global_mut::<ChromeMotionRegistry>().0.remove(&view_id);
+        if app.has_global::<ChromeMotionRegistry>()
+            && let Some(state) = app.global_mut::<ChromeMotionRegistry>().0.remove(&view_id)
+        {
+            state.update(app, |state, _| {
+                state.timer_task = None;
+                state.motion_timer_deadline_ms = None;
+            });
         }
     })
     .detach();
@@ -304,16 +309,14 @@ impl EdgelessChromeMotionState {
         let now_ms = self.now_ms(cx.background_executor().now());
         let reduce_motion = cx.reduce_motion();
         self.motion_timer_deadline_ms = None;
-        let hover_changed = self.hover.tick(now_ms);
-        let presence_changed = self.sync_tooltip_presence(now_ms, reduce_motion);
-        let brush_gone = self.brush_presence.is_some_and(|p| p.gone(now_ms));
-        if brush_gone {
+        self.hover.tick(now_ms);
+        self.sync_tooltip_presence(now_ms, reduce_motion);
+        if self.brush_presence.is_some_and(|p| p.gone(now_ms)) {
             self.brush_presence = None;
         }
         self.reschedule_timer(now_ms, cx);
-        if hover_changed || presence_changed || brush_gone || self.any_in_flight(now_ms) {
-            cx.notify();
-        }
+        // Paint the final frame even when no animation frame arrives.
+        cx.notify();
     }
 
     fn sync_tooltip_presence(&mut self, now_ms: f64, reduce_motion: bool) -> bool {
@@ -363,27 +366,13 @@ impl EdgelessChromeMotionState {
     }
 
     fn next_motion_deadline_ms(&self, now_ms: f64) -> Option<f64> {
-        let mut earliest = self.hover.next_deadline_ms();
-        let mut consider = |candidate: f64| {
-            earliest = Some(match earliest {
-                Some(cur) => cur.min(candidate),
-                None => candidate,
-            });
-        };
-        if let Some((_, p)) = self.tooltip_presence
-            && p.in_flight(now_ms)
-        {
-            consider(now_ms + 16.0);
+        let hover = self.hover.next_deadline_ms();
+        if self.any_in_flight(now_ms) {
+            let frame = now_ms + 16.0;
+            Some(hover.map_or(frame, |deadline| deadline.min(frame)))
+        } else {
+            hover
         }
-        if let Some(p) = self.brush_presence
-            && p.in_flight(now_ms)
-        {
-            consider(now_ms + 16.0);
-        }
-        if !self.highlighter_blend.is_finished(now_ms) {
-            consider(now_ms + 16.0);
-        }
-        earliest
     }
 
     fn reschedule_timer(&mut self, now_ms: f64, cx: &mut Context<Self>) {
@@ -392,9 +381,10 @@ impl EdgelessChromeMotionState {
             self.motion_timer_deadline_ms = None;
             return;
         };
-        if self.motion_timer_deadline_ms.is_some_and(|existing| {
-            (existing - deadline_ms).abs() <= 1.0 && self.timer_task.is_some()
-        }) {
+        if self
+            .motion_timer_deadline_ms
+            .is_some_and(|existing| existing <= deadline_ms)
+        {
             return;
         }
         self.motion_timer_deadline_ms = Some(deadline_ms);
@@ -610,46 +600,39 @@ impl Element for ChromeTooltipElement {
                 ui::hsla(0.0, 0.0, 1.0, 0.08)
             };
 
-            let label_owned: SharedString = SharedString::from(label.as_ref().to_string());
-            let mut label_font = ui::font(FONT_SANS);
-            label_font.weight = FontWeight::MEDIUM;
-            label_font.fallbacks = Some(crate::default_font_fallbacks());
-            let label_line = window.text_system().shape_line(
-                label_owned.clone(),
-                px(12.0),
-                &[TextRun {
-                    len: label_owned.len(),
-                    font: label_font.clone(),
-                    color: fg,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }],
-                None,
-            );
-            let label_w = f32::from(label_line.width()).ceil();
-
-            let key_box_w = shortcut.map_or(0.0, |k| {
-                let k_str = SharedString::from(k);
-                let k_line = window.text_system().shape_line(
-                    k_str.clone(),
-                    px(11.0),
-                    &[TextRun {
-                        len: k_str.len(),
-                        font: label_font,
-                        color: fg,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    }],
-                    None,
-                );
-                (f32::from(k_line.width()).ceil() + 10.0).max(18.0)
+            let label: SharedString = match label {
+                Cow::Borrowed(value) => SharedString::new_static(value),
+                Cow::Owned(value) => value.into(),
+            };
+            let mut font = ui::font(FONT_SANS);
+            font.weight = FontWeight::MEDIUM;
+            font.fallbacks = Some(crate::default_font_fallbacks());
+            let text_system = window.text_system();
+            let measure = |text: &SharedString, font_size| {
+                text_system
+                    .layout_line(
+                        text,
+                        font_size,
+                        &[TextRun {
+                            len: text.len(),
+                            font: font.clone(),
+                            color: fg,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    )
+                    .width
+                    .ceil()
+            };
+            let label_w = measure(&label, px(12.0));
+            let key_box_w = shortcut.map_or(px(0.0), |key| {
+                (measure(&SharedString::new_static(key), px(11.0)) + px(10.0)).max(px(18.0))
             });
-
+            let gap = if shortcut.is_some() { px(6.0) } else { px(0.0) };
             let tip_h = 24.0_f32;
-            let gap = if shortcut.is_some() { 6.0 } else { 0.0 };
-            let tip_w = (16.0 + label_w + gap + key_box_w + 4.0).ceil();
+            let tip_w = f32::from(px(20.0) + label_w + gap + key_box_w);
 
             let vp_size = window.viewport_size();
             let vp_rect = viewport_bounds.map_or_else(
@@ -680,22 +663,22 @@ impl Element for ChromeTooltipElement {
                 TOOLTIP_OFFSET,
                 8.0,
             );
-            let snap_id = match self.owner {
-                TooltipOwner::Toolbar => "chrome.edgeless_toolbar.tooltip",
-                TooltipOwner::Zoom => "chrome.edgeless_zoom.tooltip",
-            };
-            let snap_parent = match self.owner {
-                TooltipOwner::Toolbar => "chrome.edgeless_toolbar",
-                TooltipOwner::Zoom => "chrome.edgeless_zoom",
-            };
-            let snap_text = match shortcut {
-                Some(k) => format!("{label} {k}"),
-                None => label.into_owned(),
+            let (id, snap_id, snap_parent) = match self.owner {
+                TooltipOwner::Toolbar => (
+                    "chrome-tooltip-toolbar",
+                    "chrome.edgeless_toolbar.tooltip",
+                    "chrome.edgeless_toolbar",
+                ),
+                TooltipOwner::Zoom => (
+                    "chrome-tooltip-zoom",
+                    "chrome.edgeless_zoom.tooltip",
+                    "chrome.edgeless_zoom",
+                ),
             };
             let shadows = self.theme.shadows("--affine-popover-shadow");
 
             let mut tip = div()
-                .id(SharedString::from(format!("chrome-tooltip-{snap_parent}")))
+                .id(id)
                 .absolute()
                 .left(px(placed.rect.x.round()))
                 .top(px(placed.rect.y.round()))
@@ -716,11 +699,10 @@ impl Element for ChromeTooltipElement {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(fg)
                 .snapshot(snap_id, Some(snap_parent))
-                .snapshot_text(snap_text)
-                .child(label_owned);
+                .child(label.clone());
 
-            if let Some(k) = shortcut {
-                tip = tip.child(
+            if let Some(key) = shortcut {
+                tip = tip.snapshot_text(format_args!("{label} {key}")).child(
                     div()
                         .px(px(4.0))
                         .h(px(16.0))
@@ -732,8 +714,10 @@ impl Element for ChromeTooltipElement {
                         .text_size(px(11.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(fg)
-                        .child(k),
+                        .child(key),
                 );
+            } else {
+                tip = tip.snapshot_text(label);
             }
             if !shadows.is_empty() {
                 tip = tip.shadow(shadows.into());
@@ -873,6 +857,107 @@ mod tests {
         let mid_blend = blend.value_at(OVERLAY_MOTION_MS * 0.5);
         assert!(mid_blend > 0.5 && mid_blend < 1.0);
         assert_eq!(blend.value_at(OVERLAY_MOTION_MS), 1.0);
+    }
+
+    #[test]
+    fn brush_motion_reuses_pending_wakes_and_notifies_the_final_frame() {
+        use std::{cell::Cell, rc::Rc};
+
+        let platform = HeadlessPlatform::new(64, 64, 1.0);
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let notifications = Rc::new(Cell::new(0));
+        let motion = app.update(|cx| {
+            let motion = cx.new(|_| EdgelessChromeMotionState::default());
+            let count = notifications.clone();
+            cx.observe(&motion, move |_, _| count.set(count.get() + 1))
+                .detach();
+            motion.update(cx, |state, cx| {
+                state.sync_toolbar_state(EdgelessTool::Brush, false, cx);
+                state.sync_toolbar_state(EdgelessTool::Highlighter, false, cx);
+                assert_eq!(state.motion_timer_deadline_ms, Some(16.0));
+            });
+            motion
+        });
+        platform.run_until_parked();
+
+        let mut scheduled = 1;
+        let mut spawns_on_render = 0;
+        let mut wakes = 0;
+        let mut final_frame_notified = false;
+        for ms in (8..=240).step_by(8) {
+            let old_deadline = app.update(|cx| motion.read(cx).motion_timer_deadline_ms);
+            let old_notifications = notifications.get();
+            platform.advance_clock(Duration::from_millis(8));
+            platform.run_until_parked();
+            let notified = notifications.get() - old_notifications;
+            wakes += notified;
+            app.update(|cx| {
+                motion.update(cx, |state, cx| {
+                    let before_render = state.motion_timer_deadline_ms;
+                    if notified > 0 {
+                        assert_eq!(old_deadline, Some(ms as f64));
+                        scheduled += usize::from(before_render.is_some());
+                        final_frame_notified = before_render.is_none();
+                    }
+                    // Stop frames before the transition ends. The pending timer must finish it.
+                    if (ms as f64) < OVERLAY_MOTION_MS {
+                        state.sync_toolbar_state(EdgelessTool::Highlighter, false, cx);
+                        if state.motion_timer_deadline_ms != before_render
+                            && state.motion_timer_deadline_ms.is_some()
+                        {
+                            scheduled += 1;
+                            spawns_on_render += 1;
+                        }
+                    }
+                })
+            });
+            platform.run_until_parked();
+        }
+        let expected_wakes = (OVERLAY_MOTION_MS / 16.0).ceil() as usize;
+        println!("{scheduled} timers, {wakes} wakes, {spawns_on_render} replacements on render");
+        assert_eq!(scheduled, expected_wakes);
+        assert_eq!(wakes, expected_wakes);
+        assert_eq!(spawns_on_render, 0);
+        assert!(final_frame_notified);
+        app.update(|cx| {
+            let state = motion.read(cx);
+            assert!(state.timer_task.is_none());
+            assert!(!state.any_in_flight(240.0));
+            let panel = state.brush_panel_motion(240.0, false).unwrap();
+            assert_eq!(panel.progress, 1.0);
+            assert_eq!(panel.highlighter_blend, 1.0);
+        });
+    }
+
+    #[test]
+    fn chrome_motion_registry_releases_the_view_entry_and_pending_wake() {
+        let platform = HeadlessPlatform::new(64, 64, 1.0);
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let (view, motion) = app.update(|cx| {
+            let view = cx.new(|_| ());
+            let motion = view.update(cx, |_, cx| chrome_motion_for_view(cx));
+            assert!(
+                cx.global::<ChromeMotionRegistry>()
+                    .0
+                    .contains_key(&view.entity_id())
+            );
+            motion.update(cx, |state, cx| {
+                state.sync_toolbar_state(EdgelessTool::Brush, false, cx);
+                assert!(state.timer_task.is_some());
+            });
+            (view, motion)
+        });
+        let view_id = view.entity_id();
+        app.update(|cx| {
+            drop(view);
+            motion.update(cx, |_, _| {});
+        });
+        app.update(|cx| {
+            assert!(!cx.global::<ChromeMotionRegistry>().0.contains_key(&view_id));
+            let state = motion.read(cx);
+            assert!(state.timer_task.is_none());
+            assert!(state.motion_timer_deadline_ms.is_none());
+        });
     }
 
     #[test]
