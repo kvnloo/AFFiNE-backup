@@ -11,7 +11,7 @@ workspace = true
 
 [features]
 default = []
-harness = ["ui/harness", "ui-kit/harness"]
+harness = ["playground/harness", "ui/harness", "ui-kit/harness"]
 
 [[bin]]
 name = "desktop-harness"
@@ -44,4 +44,5 @@ tokio.workspace = true
 wasm-bindgen.workspace = true
 
 [dev-dependencies]
+playground = { path = "../../../blocksuite/crates/playground", features = ["harness"] }
 ui = { path = "../../ui/ui", features = ["harness"] }

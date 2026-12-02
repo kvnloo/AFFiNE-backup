@@ -274,6 +274,8 @@ pub struct FrameSnapshot {
   pub viewport: SnapshotRect,
   pub scale_factor: f32,
   pub elements: BTreeMap<String, DebugElementSnapshot>,
+  #[serde(skip)]
+  repeated_ids: BTreeMap<String, usize>,
   /// Points the renderer hit-tested, with the element that received each.
   #[serde(default)]
   pub hit_probes: Vec<HitProbe>,
@@ -285,6 +287,7 @@ impl FrameSnapshot {
       viewport: SnapshotRect::new(0.0, 0.0, width, height),
       scale_factor,
       elements: BTreeMap::new(),
+      repeated_ids: BTreeMap::new(),
       hit_probes: Vec::new(),
     }
   }
@@ -297,11 +300,23 @@ impl FrameSnapshot {
 
   pub fn clear(&mut self) {
     self.elements.clear();
+    self.repeated_ids.clear();
     self.hit_probes.clear();
   }
 
   pub fn record(&mut self, snapshot: DebugElementSnapshot) {
-    self.elements.insert(snapshot.id.clone(), snapshot);
+    if let Some(previous) = self.elements.insert(snapshot.id.clone(), snapshot) {
+      *self.repeated_ids.entry(previous.id).or_insert(1) += 1;
+    }
+  }
+
+  /// Number of times the live frame recorded an ID before the map replaced duplicates.
+  pub fn record_count(&self, id: &str) -> usize {
+    self
+      .repeated_ids
+      .get(id)
+      .copied()
+      .unwrap_or_else(|| usize::from(self.elements.contains_key(id)))
   }
 
   pub fn record_hit_probe(&mut self, x: f32, y: f32, receiver: Option<String>) {

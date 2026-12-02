@@ -5,7 +5,11 @@
 //! keeps multiple panes viewing the same `doc_id` bidirectionally synchronized via incremental
 //! Yjs V1 state-vector diffs (`encode_diff_v1`).
 
-use std::collections::HashMap;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use blocksuite_playground_doc::{
     session::{PageDocSession, WorkspaceSession},
@@ -29,6 +33,7 @@ struct MountedEditor {
     last_synced_store_sv: Vec<u8>,
     last_seen_view_rev: u64,
     last_seen_view_sv: Vec<u8>,
+    last_synced_mode: Rc<Cell<PlaygroundMode>>,
     entity: Entity<PlaygroundView>,
     _subscription: ui::Subscription,
 }
@@ -243,6 +248,7 @@ impl DesktopEditorHost {
     /// Mount a new interactive editor for `doc_id`.
     #[allow(clippy::too_many_arguments)]
     fn mount_editor(
+        pane_id: Option<PaneId>,
         origin: Option<&str>,
         doc_id: &str,
         pg_mode: PlaygroundMode,
@@ -255,6 +261,8 @@ impl DesktopEditorHost {
         let readonly = store.is_readonly_sqlite();
         let entry = store.get_doc(doc_id)?;
         let shell = cx.weak_entity();
+        let last_synced_mode = Rc::new(Cell::new(pg_mode));
+        let pending_open_doc: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let entity = cx.new(|cx| {
             PlaygroundView::with_options(
                 PlaygroundOptions {
@@ -269,9 +277,13 @@ impl DesktopEditorHost {
                 cx,
             )
         });
+        let pending_open_cb = pending_open_doc.clone();
         let (view_rev, view_sv) = entity.update(cx, |view, cx| {
             view.set_block_link_origin(origin);
             view.set_embedded_bounds(width, height);
+            view.set_on_active_doc_changed(Box::new(move |target_doc| {
+                *pending_open_cb.borrow_mut() = Some(target_doc.to_string());
+            }));
             view.set_block_link_handler(move |target, url, app| {
                 let shell = shell.clone();
                 let url = url.to_owned();
@@ -293,7 +305,40 @@ impl DesktopEditorHost {
                 cx,
             )
         });
-        let subscription = cx.observe(&entity, |this: &mut DesktopShellView, _view, cx| {
+        let last_mode_obs = last_synced_mode.clone();
+        let subscription = cx.observe(&entity, move |this: &mut DesktopShellView, view, cx| {
+            if let Some(target_doc) = pending_open_doc.borrow_mut().take() {
+                if this.state.store.ensure_doc_hydrated(&target_doc) == Ok(true) {
+                    if let Some(pid) = pane_id
+                        && let Some(idx) = this.state.split.panes.iter().position(|p| p.id == pid)
+                    {
+                        this.state.split.focus_pane(idx);
+                    }
+                    this.state.peek_view.close();
+                    this.state.open_doc_in_active_pane(&target_doc);
+                    cx.notify();
+                } else {
+                    view.update(cx, |v, cx| {
+                        v.open_linked_doc(&target_doc, None, cx);
+                    });
+                }
+            }
+            let view_mode = view.read(cx).mode();
+            if view_mode != last_mode_obs.get() {
+                last_mode_obs.set(view_mode);
+                if let Some(pid) = pane_id
+                    && let Some(pane) = this.state.split.panes.iter_mut().find(|p| p.id == pid)
+                {
+                    let next_mode = match view_mode {
+                        PlaygroundMode::Page => DocViewMode::Page,
+                        PlaygroundMode::Edgeless => DocViewMode::Edgeless,
+                    };
+                    if pane.active_mode() != next_mode {
+                        pane.set_mode(next_mode);
+                        cx.notify();
+                    }
+                }
+            }
             this.sync_editors_from_observer(cx);
         });
         Some(MountedEditor {
@@ -303,6 +348,7 @@ impl DesktopEditorHost {
             last_synced_store_sv: entry.session.encode_state_vector_v1().unwrap_or_default(),
             last_seen_view_rev: view_rev,
             last_seen_view_sv: view_sv,
+            last_synced_mode,
             entity,
             _subscription: subscription,
         })
@@ -333,6 +379,7 @@ impl DesktopEditorHost {
         let pg_theme = playground_theme_for(theme);
         let entity = mounted.entity.clone();
         let base_sv = &mounted.last_synced_store_sv;
+        mounted.last_synced_mode.set(pg_mode);
         let synced = entity.update(cx, |view, cx| {
             view.set_block_link_origin(origin);
             view.set_theme(pg_theme, cx);
@@ -419,6 +466,7 @@ impl DesktopEditorHost {
             return entity;
         }
         let mounted = Self::mount_editor(
+            Some(pane_id),
             origin,
             doc_id,
             pg_mode,
@@ -472,6 +520,7 @@ impl DesktopEditorHost {
             return entity;
         }
         let mounted = Self::mount_editor(
+            None,
             origin,
             doc_id,
             PlaygroundMode::Page,
@@ -1882,6 +1931,166 @@ mod tests {
                 assert!(m0[0].1);
             })
             .unwrap();
+        });
+    }
+
+    #[test]
+    fn desktop_shell_embed_synced_open_and_note_open_in_page_survive_redraw() {
+        use crate::{DocViewMode, split_view::DesktopRoute};
+        use affine_store::directory::DocMode;
+        use playground::PlaygroundMode;
+
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-01");
+        let doc_101 = state.create_new_doc(DocMode::Page);
+        let doc_102 = state.create_new_doc(DocMode::Edgeless);
+        let note_id = {
+            let entry = state.store.docs.get_mut(&doc_102).unwrap();
+            let note_1 = entry.note_id.clone();
+            let surf_id = entry
+                .snapshot
+                .root
+                .as_ref()
+                .unwrap()
+                .children
+                .iter()
+                .find(|n| {
+                    matches!(
+                        n.content,
+                        blocksuite_playground_doc::read::BlockContent::Surface { .. }
+                    )
+                })
+                .unwrap()
+                .id
+                .clone();
+            let commit = entry
+                .session
+                .structural_edit(1_764_400_000, |page| {
+                    page.add_block(
+                        "note-jump-p1",
+                        BlockSpec::Paragraph {
+                            paragraph_type: ParagraphType::H3,
+                            text: "Jump Target Heading".into(),
+                        },
+                        Some(&note_1),
+                        Some(0),
+                        1_764_400_101,
+                    )?;
+                    page.add_block(
+                        "embed-101",
+                        BlockSpec::EmbedSyncedDoc {
+                            page_id: doc_101.clone(),
+                            caption: String::new(),
+                        },
+                        Some(&surf_id),
+                        None,
+                        1_764_400_102,
+                    )?;
+                    page.set_block_xywh("embed-101", [580.0, 90.0, 420.0, 220.0], 1_764_400_103)?;
+                    Ok(())
+                })
+                .unwrap()
+                .unwrap();
+            entry.revision = entry.session.revision();
+            entry.snapshot = entry.session.read_page_snapshot().unwrap();
+            let _ = commit;
+            note_1
+        };
+        state.open_doc_in_active_pane(&doc_102);
+
+        let (platform, app, wh, hw) = open_test_shell(state, 1280, 800);
+        let pump = || {
+            for _ in 0..3 {
+                hw.request_frame();
+                platform.run_until_parked();
+            }
+        };
+        pump();
+
+        // 1. Click EmbedSyncedDoc header Open -> switches DesktopShellView active pane to doc_101.
+        let embed_open_pt = app.update(|cx| {
+            wh.update(cx, |shell, window, cx| {
+                let pane_id = shell.state().split.active().id;
+                let pg = shell.editor_host().pane_entity(pane_id).unwrap();
+                pg.update(cx, |v, cx| v.set_edgeless_camera(-20.0, 0.0, 1.0, cx));
+                let _ = window;
+                point(px(0.0), px(0.0))
+            })
+            .unwrap()
+        });
+        let _ = embed_open_pt;
+        pump();
+        let open_pt = app.update(|cx| {
+            wh.update(cx, |_, window, _| {
+                let b =
+                    window.frame_snapshot().elements["edgeless.block.embed-101.header.open"].bounds;
+                point(px(b.x + b.width * 0.5), px(b.y + b.height * 0.5))
+            })
+            .unwrap()
+        });
+        hw.simulate_click(open_pt);
+        pump();
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                assert_eq!(
+                    shell.state().split.active().active_route(),
+                    &DesktopRoute::Doc(doc_101.clone()),
+                    "EmbedSyncedDoc Open must route active pane to doc-101"
+                );
+                let pane_id = shell.state().split.active().id;
+                let pg = shell.editor_host().pane_entity(pane_id).unwrap();
+                assert_eq!(pg.read(cx).active_doc_id(), Some(doc_101.as_str()));
+                // Switch back to doc_102 in Edgeless mode for Open in Page check.
+                shell.state_mut().open_doc_in_active_pane(&doc_102);
+                cx.notify();
+            })
+            .unwrap()
+        });
+        pump();
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                let pane_id = shell.state().split.active().id;
+                let pg = shell.editor_host().pane_entity(pane_id).unwrap();
+                pg.update(cx, |v, cx| v.set_edgeless_camera(-20.0, 0.0, 1.0, cx));
+            })
+            .unwrap()
+        });
+        pump();
+
+        // 2. Click EdgelessNoteHeader `Open in Page` -> switches pane to Page and stays Page after redraws.
+        let view_in_page_pt = app.update(|cx| {
+            wh.update(cx, |_, window, _| {
+                let header = format!("edgeless.note.{note_id}.header.view_in_page");
+                let b = window.frame_snapshot().elements[&header].bounds;
+                point(px(b.x + b.width * 0.5), px(b.y + b.height * 0.5))
+            })
+            .unwrap()
+        });
+        hw.simulate_click(view_in_page_pt);
+        pump();
+        app.update(|cx| {
+            wh.update(cx, |shell, window, cx| {
+                assert_eq!(
+                    shell.state().split.active().active_mode(),
+                    DocViewMode::Page,
+                    "DesktopShellView pane mode must sync to Page"
+                );
+                let pane_id = shell.state().split.active().id;
+                let pg = shell.editor_host().pane_entity(pane_id).unwrap();
+                let view = pg.read(cx);
+                assert_eq!(
+                    view.mode(),
+                    PlaygroundMode::Page,
+                    "PlaygroundView must remain in Page mode across DesktopShellView redraws"
+                );
+                assert!(
+                    window
+                        .frame_snapshot()
+                        .elements
+                        .contains_key("page.block.note-jump-p1"),
+                    "Open in Page must show the first block of the Page Note"
+                );
+            })
+            .unwrap()
         });
     }
 }

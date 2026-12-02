@@ -14,6 +14,42 @@ use super::{
 };
 
 #[test]
+fn note_auto_height_ignores_stale_title_height_on_an_expanded_note() {
+    let (_, app, win, _) = start_edgeless_toolbar_view();
+    app.update(|cx| {
+        win.update(cx, |view, _, cx| {
+            let commit = view
+                .page_mut()
+                .unwrap()
+                .structural_edit(180, |page| {
+                    page.set_note_edgeless_prop(
+                        "note-main",
+                        &["collapsedHeight"],
+                        y_octo::SessionValue::Any(y_octo::Any::from(48.0)),
+                        180,
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            view.did_edgeless_doc_commit(commit, cx);
+            view.edgeless_set_selection(["note-main".into()], cx);
+            let snapshot = view.page_snapshot().unwrap();
+            let before = snapshot.block("note-main").unwrap();
+            let xywh = before.props["prop:xywh"].clone();
+            assert!(!super::note_collapse(before));
+
+            view.apply_edgeless_element_action(EdgelessElementAction::ToggleNoteAutoHeight, cx);
+
+            let after = view.page_snapshot().unwrap().block("note-main").unwrap();
+            assert!(!super::note_collapse(after));
+            assert_eq!(after.props["prop:xywh"], xywh);
+            assert_eq!(super::note_collapsed_height(after), Some(48.0));
+        })
+    })
+    .unwrap();
+}
+
+#[test]
 fn note_display_in_page_round_trip_toggle_and_undo() {
     let (_platform, app, win, hw) = start_edgeless_toolbar_view();
     app.update(|cx| {

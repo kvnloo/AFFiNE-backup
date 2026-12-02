@@ -1,3 +1,4 @@
+mod note_header;
 mod topbar;
 
 use ui::{AnyElement, FontWeight, MouseButton, Window, canvas, div, point, prelude::*, px, size};
@@ -354,6 +355,10 @@ impl PlaygroundView {
             window,
             cx,
         );
+        let note_headers =
+            self.render_edgeless_note_headers(palette, viewport_width, viewport_height, cx);
+        let caption_elements =
+            self.edgeless_caption_elements(window, palette, self.caret_blink_alpha(now_ms));
         let doc_dir: &dyn crate::directory::WorkspaceDocDirectory = self
             .custom_doc_directory
             .as_deref()
@@ -385,8 +390,11 @@ impl PlaygroundView {
             prepared,
             &input,
             window,
-            zoom_controls,
-            toolbar,
+            note_headers,
+            caption_elements
+                .into_iter()
+                .chain([zoom_controls])
+                .chain(toolbar),
         );
         let needs_text_input = !self.has_non_text_modal_open()
             && (self.edgeless.authoring.inline_edit.is_some()
@@ -404,14 +412,12 @@ impl PlaygroundView {
             .absolute()
             .size_full()
         });
-        let caption_elements =
-            self.edgeless_caption_elements(window, palette, self.caret_blink_alpha(now_ms));
-
         div()
             .relative()
             .flex_1()
             .w_full()
             .min_h_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .when_some(self.edgeless.authoring.hover_cursor, |el, c| el.cursor(c))
@@ -451,7 +457,6 @@ impl PlaygroundView {
                 cx.listener(Self::on_edgeless_pan_start),
             )
             .child(layer)
-            .children(caption_elements)
             .children(input_overlay)
             .into_any_element()
     }

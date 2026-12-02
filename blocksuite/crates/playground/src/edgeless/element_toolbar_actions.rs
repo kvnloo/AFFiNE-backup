@@ -460,7 +460,7 @@ impl PlaygroundView {
                         if note_collapse(node) {
                             Some((item.id.clone(), false, None))
                         } else {
-                            let ch = note_collapsed_height(node)?;
+                            let ch = note_collapsed_height(node).filter(|ch| *ch > 52.0)?;
                             let sc = note_scale(node) as f64;
                             let new_h = (ch * sc).max(40.0);
                             Some((

@@ -364,10 +364,10 @@ impl EdgelessCanvasState {
                 } if !hidden && *display_mode != NoteDisplayMode::DocOnly => {
                     let mut rect =
                         parse_xywh(xywh).unwrap_or(WorldRect::new(0.0, 0.0, 800.0, 95.0));
+                    let scale = note_scale(child);
                     if !note_collapse(child)
                         && let Some(cached) = self.note_flows.get(&child.id)
                     {
-                        let scale = note_scale(child);
                         rect.h = rect
                             .h
                             .max((cached.layout.height + 2.0 * NOTE_CARD_PADDING) * scale);
@@ -679,6 +679,42 @@ pub struct EdgelessRenderInput<'a> {
 mod tests {
     use super::*;
     use blocksuite_playground_doc::read::{BlockNode, PageSnapshot};
+
+    #[test]
+    fn scene_world_bounds_uses_stored_note_rect_when_collapsed() {
+        let note = BlockNode {
+            id: "note".into(),
+            flavour: "affine:note".into(),
+            version: Some(1),
+            props: BTreeMap::from([(
+                "prop:edgeless".into(),
+                serde_json::json!({"collapse": true, "collapsedHeight": 48.0, "scale": 1.5}),
+            )]),
+            content: BlockContent::Note {
+                display_mode: NoteDisplayMode::Both,
+                xywh: "[60,90,460,600]".into(),
+                background: JsonValue::Null,
+                hidden: false,
+            },
+            children: Vec::new(),
+        };
+        let snapshot = PageSnapshot {
+            doc_id: "doc:board".into(),
+            root: Some(BlockNode {
+                id: "root".into(),
+                flavour: "affine:page".into(),
+                version: Some(2),
+                props: BTreeMap::new(),
+                content: BlockContent::Page {
+                    title: blocksuite_playground_doc::read::RichText::default(),
+                },
+                children: vec![note],
+            }),
+            detached: Vec::new(),
+        };
+        let bounds = EdgelessCanvasState::new().scene_world_bounds(&snapshot);
+        assert_eq!(bounds, WorldRect::new(60.0, 90.0, 460.0, 600.0));
+    }
 
     #[test]
     fn surface_child_embed_and_image_blocks_are_spatial_and_bounded() {

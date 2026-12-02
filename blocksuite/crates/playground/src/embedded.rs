@@ -80,6 +80,27 @@ impl PlaygroundView {
         self.page_id.as_deref()
     }
 
+    /// Open a linked/synced document from a canvas card header: when embedded inside a host shell
+    /// whose single-doc workspace does not hold `page_id`, forward to `on_active_doc_changed`;
+    /// otherwise fall back to standalone `open_linked_doc`.
+    pub(crate) fn open_embed_header_doc(
+        &mut self,
+        page_id: &str,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.state.workspace.page(page_id).is_none()
+            && self.hide_chrome
+            && let Some(cb) = self.on_active_doc_changed.as_mut()
+        {
+            self.last_opened_embed_doc = Some(page_id.to_string());
+            cb(page_id);
+            cx.notify();
+            return true;
+        }
+        self.open_linked_doc(page_id, window, cx)
+    }
+
     /// Shared mode-switch cleanup contract used by both `set_mode` and `set_mode_immediate`.
     pub(crate) fn apply_mode_switch_cleanup(
         &mut self,

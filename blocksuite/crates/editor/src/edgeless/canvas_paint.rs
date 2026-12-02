@@ -23,7 +23,14 @@ pub fn build_edgeless_layer(
     toolbar: Option<AnyElement>,
 ) -> AnyElement {
     let prepared = prepare_edgeless_scene(state, input, window);
-    build_edgeless_layer_prepared(state, prepared, input, window, zoom_controls, toolbar)
+    build_edgeless_layer_prepared(
+        state,
+        prepared,
+        input,
+        window,
+        Vec::new(),
+        toolbar.into_iter().chain([zoom_controls]),
+    )
 }
 
 /// Build the Edgeless spatial canvas layer from a `PreparedEdgelessScene` already prepared for
@@ -33,8 +40,8 @@ pub fn build_edgeless_layer_prepared(
     prepared: PreparedEdgelessScene,
     input: &EdgelessRenderInput<'_>,
     window: &Window,
-    zoom_controls: AnyElement,
-    toolbar: Option<AnyElement>,
+    note_headers: Vec<AnyElement>,
+    controls: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
     let PreparedEdgelessScene {
         frames,
@@ -592,8 +599,8 @@ pub fn build_edgeless_layer_prepared(
         .child(paint_canvas)
         .children(snapshot_markers)
         .children(remote_presence_overlays)
+        .children(note_headers)
         .children(authoring_overlays)
-        .children(toolbar)
-        .child(zoom_controls)
+        .children(controls)
         .into_any_element()
 }

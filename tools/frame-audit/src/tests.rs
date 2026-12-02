@@ -145,6 +145,22 @@ fn cases() -> Vec<Case> {
       ],
     ),
     (
+      "canvas note buttons use model units for the minimum target",
+      frame(
+        vec![
+          el("edgeless.note.1.header", 0.0, 0.0, 180.0, 24.0).with_interactive(true),
+          el("edgeless.note.1.header.toggle", 4.0, 4.0, 16.0, 16.0).with_interactive(true),
+          el("edgeless.note.1.header.info", 140.0, 5.0, 8.0, 8.0).with_interactive(true),
+          el("chrome.canvas_button", 10.0, 30.0, 16.0, 16.0).with_interactive(true),
+        ],
+        &[],
+      ),
+      vec![
+        (rules::MIN_HIT_TARGET, "chrome.canvas_button"),
+        (rules::MIN_HIT_TARGET, "edgeless.note.1.header.info"),
+      ],
+    ),
+    (
       "icon centered on the whole multi-line block",
       frame(vec![g(text("row.title", 40.0, 100.0, 20.0, 3)), icon(130.0)], &[]),
       vec![(rules::FIRST_LINE_BASELINE, "row.icon")],

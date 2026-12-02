@@ -398,6 +398,9 @@ impl PlaygroundView {
         match info.kind {
             SpatialItemKind::Note | SpatialItemKind::EdgelessText => {
                 let is_note = info.kind == SpatialItemKind::Note;
+                if is_note {
+                    self.expand_page_note_for_edit(item_id, &snapshot, cx);
+                }
                 let clicked_pt = world_pos.and_then(|(wx, wy)| {
                     let (cx_w, cy_w) = info.rect.center();
                     let (lx, ly) = rotate_point_around(wx, wy, cx_w, cy_w, -info.rotate_deg);

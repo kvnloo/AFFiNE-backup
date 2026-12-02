@@ -85,6 +85,23 @@ fn push(out: &mut Vec<AuditViolation>, rule: &str, el: &DebugElementSnapshot, me
   });
 }
 
+fn minimum_hit_target(snapshot: &FrameSnapshot, el: &DebugElementSnapshot) -> f32 {
+  if el.id.starts_with("edgeless.note.")
+    && let Some((_, part)) = el.id.rsplit_once(".header")
+  {
+    let header = match part {
+      "" => Some(el),
+      ".toggle" | ".info" | ".view_in_page" => snapshot.elements.get(&el.id[..el.id.len() - part.len()]),
+      _ => None,
+    };
+    if let Some(header) = header.filter(|h| h.bounds.height > 0.0) {
+      // The Edgeless Page Note header is 48 units high in model space.
+      return MIN_HIT_TARGET * header.bounds.height / 48.0;
+    }
+  }
+  MIN_HIT_TARGET
+}
+
 fn element_rules(snapshot: &FrameSnapshot, el: &DebugElementSnapshot, out: &mut Vec<AuditViolation>) {
   let b = el.bounds;
   let m = el.content_mask;
@@ -111,13 +128,14 @@ fn element_rules(snapshot: &FrameSnapshot, el: &DebugElementSnapshot, out: &mut 
     );
   }
 
-  if el.interactive && (b.width < MIN_HIT_TARGET || b.height < MIN_HIT_TARGET) {
+  let min_hit_target = minimum_hit_target(snapshot, el);
+  if el.interactive && (b.width < min_hit_target || b.height < min_hit_target) {
     push(
       out,
       rules::MIN_HIT_TARGET,
       el,
       format!(
-        "interactive hit target {}x{} is smaller than {MIN_HIT_TARGET}x{MIN_HIT_TARGET}",
+        "interactive hit target {}x{} is smaller than {min_hit_target}x{min_hit_target}",
         b.width, b.height
       ),
     );
