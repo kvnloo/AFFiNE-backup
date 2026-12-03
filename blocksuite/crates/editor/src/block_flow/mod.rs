@@ -31,7 +31,13 @@ mod preview;
 mod rich_blocks;
 mod surface_ref;
 mod table_block;
+mod typography;
 mod viewport;
+
+pub use typography::{
+    EDITOR_FONT_SIZE_DEFAULT, EDITOR_FONT_SIZE_MAX, EDITOR_FONT_SIZE_MIN, EditorFontStyle,
+    EditorTypography,
+};
 
 pub use attachment_block::format_attachment_byte_size;
 pub use body::{
@@ -718,6 +724,7 @@ mod tests {
         let titles = BTreeMap::new();
         let images = HashMap::new();
         let ltr_input = FlowInput {
+            typography: Default::default(),
             snapshot: &snapshot,
             width: page_width,
             theme: crate::theme::PlaygroundTheme::Light,
@@ -733,6 +740,7 @@ mod tests {
             utc_offset_at: None,
         };
         let rtl_input = FlowInput {
+            typography: Default::default(),
             direction: Direction::Rtl,
             ..ltr_input
         };

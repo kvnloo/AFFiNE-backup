@@ -616,6 +616,7 @@ mod tests {
             for window_width in [1280.0_f32, 320.0] {
                 let geometry = page_geometry(window_width);
                 let input = FlowInput {
+                    typography: Default::default(),
                     snapshot: &snapshot,
                     width: geometry.column_width,
                     theme: crate::theme::PlaygroundTheme::Light,

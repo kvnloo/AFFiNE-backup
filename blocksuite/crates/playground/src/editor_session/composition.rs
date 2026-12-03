@@ -472,7 +472,7 @@ impl PlaygroundView {
                 text.layout.line_height(),
             );
             if rect.bottom() >= v.scroll_y && rect.y <= v.scroll_y + v.height {
-                let spec = block_flow::paragraph_spec(kind);
+                let spec = self.editor_typography.paragraph_spec(kind);
                 let mut hint_el = div()
                     .absolute()
                     .left(px(v.column_x + rect.x))
@@ -481,6 +481,7 @@ impl PlaygroundView {
                     .h(px(rect.h))
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .font_family(self.editor_font_style().family())
                     .text_size(px(spec.font_size))
                     .line_height(px(rect.h))
                     .font_weight(ui::FontWeight(spec.font_weight))

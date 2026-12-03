@@ -23,7 +23,7 @@ use ui::{
 use crate::{
     block_flow::{
         FlowKind, FlowRect, PAGE_SURFACE_ID, PagePaint, heading_marker_rect_for_direction,
-        paint_chevron, paragraph_spec,
+        paint_chevron,
     },
     rich_text::DecorationKind,
     theme::Palette,
@@ -107,13 +107,11 @@ impl Overlays {
                     .get(&block.block_id)
                     .and_then(|state| state.chevron);
                 if own_marker.is_some() || hovered || turning.is_some() {
-                    let line_height = match block.body.kind {
-                        FlowKind::Paragraph(paragraph) => paragraph_spec(paragraph).line_height,
-                        _ => {
-                            paragraph_spec(blocksuite_playground_doc::schema::ParagraphType::Text)
-                                .line_height
-                        }
-                    };
+                    let line_height = block
+                        .body
+                        .text
+                        .as_ref()
+                        .map_or(0.0, |text| text.layout.line_height());
                     let marker = heading_marker_rect_for_direction(line_height, rect.w, direction);
                     let target = FlowRect::new(
                         rect.x + marker.x + (marker.w - CONTROL_HIT_SIZE) / 2.0,

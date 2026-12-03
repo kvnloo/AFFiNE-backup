@@ -36,13 +36,18 @@ const ROOT = path.resolve(SCRIPT_DIR, '..');
 const REPO_ROOT = path.resolve(ROOT, '../..');
 const WEB_DIR = path.join(REPO_ROOT, 'blocksuite/crates/playground/web');
 const ORACLE_DIR = path.join(REPO_ROOT, 'blocksuite/crates/oracle');
-// `web/index.html` fetches the tracked `ui-tokens` fonts from `assets/fonts/<file>`.
-const FONTS_DIR = path.join(REPO_ROOT, 'packages/ui/tokens/fonts');
+// `web/index.html` fetches the tracked `ui-tokens` and Source Serif 4 fonts from `assets/fonts/<file>`.
+const FONT_DIRS = [
+  path.join(REPO_ROOT, 'packages/ui/tokens/fonts'),
+  path.join(REPO_ROOT, 'packages/frontend/component/src/fonts/source-serif-4'),
+];
 const FONT_FILES = new Map(
-  fs
-    .readdirSync(FONTS_DIR, { recursive: true })
-    .filter(rel => rel.endsWith('.ttf'))
-    .map(rel => [path.basename(rel), path.join(FONTS_DIR, rel)])
+  FONT_DIRS.flatMap(dir =>
+    fs
+      .readdirSync(dir, { recursive: true })
+      .filter(rel => rel.endsWith('.ttf'))
+      .map(rel => [path.basename(rel), path.join(dir, rel)])
+  )
 );
 
 function parseArgs(argv) {

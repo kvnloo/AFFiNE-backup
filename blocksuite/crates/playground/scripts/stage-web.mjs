@@ -4,7 +4,7 @@
 // Stages standalone `playground/web` (`pkg/playground.{js,_bg.wasm}`),
 // shared Web Worker preview scripts (`wasm-scalar-rpc.js`,
 // `workers/preview-worker-core.js`, `workers/*-worker.js`), built preview
-// Wasm binaries (`workers/*-worker.wasm`), and tracked `ui-tokens` fonts
+// Wasm binaries (`workers/*-worker.wasm`), and `ui-tokens` and Source Serif 4 fonts
 // (`assets/fonts/*.ttf`), injects `window.__AFFINE_WORKER_ASSETS__` with all
 // four worker script + Wasm mappings into staged `index.html` when staging to
 // an external `--out` directory, and verifies all relative ESM imports resolve.
@@ -25,6 +25,11 @@ const PLAYGROUND_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const REPO_ROOT = resolve(PLAYGROUND_ROOT, '../../..');
 const HOST_WEB_SRC = join(REPO_ROOT, 'packages/frontend/hosts/web/src');
 const FONTS_SRC = join(REPO_ROOT, 'packages/ui/tokens/fonts');
+const SERIF_SRC = join(REPO_ROOT, 'packages/frontend/component/src/fonts/source-serif-4');
+const SERIF_FILES = [
+  'SourceSerif4-VariableFont_opsz,wght.ttf',
+  'SourceSerif4-Italic-VariableFont_opsz,wght.ttf',
+];
 const DEFAULT_WEB_DIR = join(PLAYGROUND_ROOT, 'web');
 
 export const WORKER_KINDS = /** @type {const} */ (['math', 'pdf', 'mermaid', 'typst']);
@@ -138,17 +143,17 @@ export function stagePlaygroundWeb(options = {}) {
     copyFileSync(join(FONTS_SRC, rel), join(fontsDst, basename(rel)));
   }
 
+  for (const name of SERIF_FILES) {
+    copyFileSync(join(SERIF_SRC, name), join(fontsDst, name));
+  }
+
   if (WEB_DIR !== DEFAULT_WEB_DIR) {
     copyFileSync(
       join(DEFAULT_WEB_DIR, 'preview-workers.js'),
       join(WEB_DIR, 'preview-workers.js')
     );
     const srcHtml = readFileSync(join(DEFAULT_WEB_DIR, 'index.html'), 'utf8');
-    writeFileSync(
-      join(WEB_DIR, 'index.html'),
-      injectWorkerAssetsHtml(srcHtml),
-      'utf8'
-    );
+    writeFileSync(join(WEB_DIR, 'index.html'), injectWorkerAssetsHtml(srcHtml), 'utf8');
   }
 
   const stagedJsFiles = [
@@ -172,7 +177,7 @@ export function stagePlaygroundWeb(options = {}) {
   return {
     webDir: WEB_DIR,
     stagedWasmCount,
-    fontCount: fontFiles.length,
+    fontCount: fontFiles.length + SERIF_FILES.length,
   };
 }
 

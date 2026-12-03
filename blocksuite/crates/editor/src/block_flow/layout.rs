@@ -10,7 +10,7 @@ use ui::{FontWeight, Hsla, TextAlign, Window};
 
 use crate::{
     rich_text::{RichParagraph, RichParagraphStyle},
-    theme::{FONT_SANS, Palette},
+    theme::Palette,
 };
 
 use super::*;
@@ -344,6 +344,10 @@ impl<'a> FlowPass<'a> {
         self.input.width.to_bits().hash(&mut hasher);
         self.input.theme.hash(&mut hasher);
         self.input.env_rev.hash(&mut hasher);
+        self.input
+            .typography
+            .map(|typography| (typography.style(), typography.size_px().to_bits()))
+            .hash(&mut hasher);
         self.direction.is_rtl().hash(&mut hasher);
         self.input.form_factor.hash(&mut hasher);
         if let Some(c) = self.text_color_override {
@@ -676,6 +680,7 @@ impl<'a> FlowPass<'a> {
         align: BlockAlign,
     ) -> FlowTextLayout {
         let width = width.max(1.0);
+        let family = self.input.typography.unwrap_or_default().style().family();
         let has_workspace_index =
             !self.input.page_titles.is_empty() || self.input.doc_directory.is_some();
         let paragraph =
@@ -704,6 +709,7 @@ impl<'a> FlowPass<'a> {
                 style.code_font_size = code_font_size;
                 style.code_baseline *= code_scale;
                 style.code_descent *= code_scale;
+                style.font_family = family.into();
                 style.font_size = spec.font_size;
                 style.base_weight = FontWeight(spec.font_weight);
                 style.line_height = spec.line_height;
@@ -724,7 +730,7 @@ impl<'a> FlowPass<'a> {
             }
             Err(_) => FlowTextLayout::Plain(Rc::new(layout_inline(
                 &text.plain,
-                &InlineStyle::new(FONT_SANS, spec.font_size, spec.font_weight, ink),
+                &InlineStyle::new(family, spec.font_size, spec.font_weight, ink),
                 width,
                 spec.line_height,
                 InlineBaseline::At(spec.baseline),
@@ -746,7 +752,7 @@ impl<'a> FlowPass<'a> {
             (title, self.palette.text_primary)
         };
         let style = InlineStyle::new(
-            FONT_SANS,
+            self.input.typography.unwrap_or_default().style().family(),
             TITLE_SPEC.font_size,
             TITLE_SPEC.font_weight,
             color,

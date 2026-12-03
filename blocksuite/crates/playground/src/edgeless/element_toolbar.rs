@@ -302,7 +302,7 @@ impl PlaygroundView {
             }
             EdgelessElementAction::DrawConnector => {
                 self.dismiss_edgeless_element_popovers();
-                self.edgeless.authoring.tool = super::EdgelessTool::Connector;
+                self.set_edgeless_authoring_tool(super::EdgelessTool::Connector);
                 cx.notify();
                 return;
             }

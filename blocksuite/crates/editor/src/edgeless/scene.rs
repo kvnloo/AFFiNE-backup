@@ -120,6 +120,7 @@ pub fn prepare_edgeless_scene(
                         Some(cached) if cached.key == key => cached.layout.clone(),
                         _ => {
                             let flow_input = FlowInput {
+                                typography: Default::default(),
                                 snapshot: input.snapshot,
                                 width: inner_width,
                                 theme: input.theme,
@@ -240,6 +241,7 @@ pub fn prepare_edgeless_scene(
                             _ => {
                                 let make_flow_input =
                                     |width: f32, direction: ui::Direction| FlowInput {
+                                        typography: Default::default(),
                                         snapshot: input.snapshot,
                                         width,
                                         theme: input.theme,

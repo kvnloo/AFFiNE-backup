@@ -9,12 +9,16 @@ pub use blocksuite_editor::{
     directory, rich_text, surface, theme,
 };
 mod block_link;
+pub use block_flow::{
+    EDITOR_FONT_SIZE_DEFAULT, EDITOR_FONT_SIZE_MAX, EDITOR_FONT_SIZE_MIN, EditorFontStyle,
+};
 pub use block_link::{BlockLink, default_block_link_origin};
 mod chrome;
 mod database_authoring;
 mod doc_panel;
 pub mod edgeless;
 pub mod editor_session;
+mod editor_typography;
 #[cfg(test)]
 mod embed_preview_tests;
 mod embedded;
@@ -206,6 +210,7 @@ pub struct PlaygroundView {
     pub(crate) doc_epoch: u64,
     pub(crate) env_rev: u64,
     pub(crate) flow: BlockFlow,
+    editor_typography: block_flow::EditorTypography,
     pub(crate) layout: Option<(layout_cache::LayoutKey, Rc<FlowLayout>)>,
     pub(crate) scroll_y: f32,
     pub(crate) max_scroll: f32,
@@ -393,6 +398,7 @@ impl PlaygroundView {
             doc_epoch: 0,
             env_rev: 0,
             flow,
+            editor_typography: Default::default(),
             layout: None,
             scroll_y: 0.0,
             max_scroll: 0.0,
@@ -700,19 +706,9 @@ impl PlaygroundView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.edgeless_readonly == readonly {
-            return;
+        if self.apply_edgeless_readonly(readonly, Some(window), cx) {
+            cx.notify();
         }
-        if readonly {
-            self.edgeless_commit_inline_edit(window, cx);
-            self.edgeless.authoring.selection.clear();
-            self.edgeless.authoring.gesture = None;
-            self.edgeless.authoring.tool = edgeless::EdgelessTool::Hand;
-        } else if self.edgeless.authoring.tool == edgeless::EdgelessTool::Hand {
-            self.edgeless.authoring.tool = edgeless::EdgelessTool::Select;
-        }
-        self.edgeless_readonly = readonly;
-        cx.notify();
     }
 
     pub(crate) fn on_edgeless_pan_start(

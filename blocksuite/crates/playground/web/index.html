@@ -47,6 +47,10 @@
         './assets/fonts/NotoSansArabic-Regular.ttf',
         './assets/fonts/NotoSansHebrew-Regular.ttf',
       ];
+      const DEFAULT_EDITOR_FONT_URLS = [
+        './assets/fonts/SourceSerif4-VariableFont_opsz,wght.ttf',
+        './assets/fonts/SourceSerif4-Italic-VariableFont_opsz,wght.ttf',
+      ];
       async function fetchFont(url) {
         const response = await fetch(new URL(url, window.location.href));
         if (!response.ok) {
@@ -71,7 +75,10 @@
       window.__playgroundReady = false;
       window.__playgroundError = null;
       installPlaygroundPreviewBridge(playgroundWasm, window.location.href);
-      const fontUrls = window.__AFFINE_FONT_ASSETS__ || DEFAULT_FONT_URLS;
+      const fontUrls = [
+        ...(window.__AFFINE_FONT_ASSETS__ || DEFAULT_FONT_URLS),
+        ...(window.__AFFINE_EDITOR_FONT_ASSETS__ ?? DEFAULT_EDITOR_FONT_URLS),
+      ];
       Promise.all([init(), Promise.all(fontUrls.map(fetchFont))])
         .then(([, fonts]) => {
           fonts.forEach((bytes, index) => {

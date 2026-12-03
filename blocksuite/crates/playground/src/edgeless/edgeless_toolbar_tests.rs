@@ -28,7 +28,7 @@ use super::{
     QuickConnectDirection, ShapePreset, find_surface_element,
 };
 
-fn build_edgeless_toolbar_test_doc() -> DocState {
+pub(super) fn build_edgeless_toolbar_test_doc() -> DocState {
     let mut state = DocState::new("w", 201).unwrap();
     state
         .workspace
@@ -287,7 +287,11 @@ pub(super) fn start_edgeless_toolbar_view() -> (
     (platform, app, win, hw)
 }
 
-fn maybe_save_png(app: &ui::ApplicationHandle, win: ui::WindowHandle<PlaygroundView>, name: &str) {
+pub(super) fn maybe_save_png(
+    app: &ui::ApplicationHandle,
+    win: ui::WindowHandle<PlaygroundView>,
+    name: &str,
+) {
     let Ok(dir) = std::env::var("EDGELESS_EVIDENCE_DIR") else {
         return;
     };

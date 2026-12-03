@@ -41,6 +41,14 @@ impl PlaygroundView {
         }
 
         let dense = viewport_width < 554.0;
+        let compact = viewport_width < 300.0;
+        let gap = if !dense {
+            8.0
+        } else if (300.0..309.0).contains(&viewport_width) {
+            1.0
+        } else {
+            2.0
+        };
         let title = (!dense).then(|| {
             state
                 .current()
@@ -66,7 +74,8 @@ impl PlaygroundView {
         })
         .child(
             div()
-                .flex_shrink(0.0)
+                .min_w(px(0.0))
+                .truncate()
                 .text_color(palette.text_secondary)
                 .child(count),
         );
@@ -76,6 +85,14 @@ impl PlaygroundView {
             NavigatorMode::Fill => "Fill",
         };
         let icon_color = palette.icon;
+        let (fullscreen_label, fullscreen_icon) = if self.is_presentation_fullscreen() {
+            ("Exit Full Screen", EXIT_FULLSCREEN_ICON)
+        } else {
+            (
+                "Enter Full Screen",
+                crate::theme::icons::EXPAND_FULL.svg.as_bytes(),
+            )
+        };
         let warning = self
             .theme
             .css_var("--affine-warning-color")
@@ -88,7 +105,7 @@ impl PlaygroundView {
             )
             .flex()
             .items_center()
-            .gap(px(if dense { 2.0 } else { 8.0 }))
+            .gap(px(gap))
             .p(px(4.0))
             .rounded(px(8.0))
             .bg(palette.panel)
@@ -108,23 +125,23 @@ impl PlaygroundView {
                 })
                 .child(icon(NEXT_ICON, palette.icon)),
             )
-            .child(divider(palette))
-            .child(
-                action("size", "Toggle Fit or Fill", palette, cx, |this, cx| {
-                    let state = &mut this.edgeless_presentation;
-                    state.mode = state.mode.toggled();
-                    this.center_presentation_frame(this.canvas_rect_cached().1);
-                    cx.notify();
-                })
-                .w(px(36.0))
-                .child(size_label),
-            )
-            .child(
-                action("order", "Frame Order", palette, cx, |this, cx| {
-                    this.toggle_presentation_menu(Menu::Frames, cx);
-                })
-                .child(icon(ORDER_ICON, palette.icon)),
-            )
+            .when(!compact, |strip| {
+                strip
+                    .child(divider(palette))
+                    .child(
+                        action("size", "Toggle Fit or Fill", palette, cx, |this, cx| {
+                            this.toggle_presentation_size(cx);
+                        })
+                        .w(px(36.0))
+                        .child(size_label),
+                    )
+                    .child(
+                        action("order", "Frame Order", palette, cx, |this, cx| {
+                            this.toggle_presentation_menu(Menu::Frames, cx);
+                        })
+                        .child(icon(ORDER_ICON, palette.icon)),
+                    )
+            })
             .child(
                 action("settings", "Playback Settings", palette, cx, |this, cx| {
                     this.toggle_presentation_menu(Menu::Settings, cx);
@@ -139,7 +156,7 @@ impl PlaygroundView {
                     .size(px(24.0)),
                 ),
             )
-            .child(divider(palette))
+            .when(!compact, |strip| strip.child(divider(palette)))
             .child(
                 action(
                     "stop",
@@ -151,10 +168,20 @@ impl PlaygroundView {
                     cx,
                     |this, cx| this.stop_presentation(cx),
                 )
-                .size(px(32.0))
+                .h(px(32.0))
+                .w(px(if compact { 32.0 } else { 56.0 }))
                 .rounded(px(8.0))
                 .bg(warning)
-                .child(icon(STOP_ICON, ui::white())),
+                .child(icon(STOP_ICON, ui::white()))
+                .when(!compact, |button| {
+                    button.text_color(ui::white()).child("Stop")
+                }),
+            )
+            .child(
+                action("fullscreen", fullscreen_label, palette, cx, |this, cx| {
+                    this.set_presentation_fullscreen(!this.is_presentation_fullscreen(), cx);
+                })
+                .child(icon(fullscreen_icon, palette.icon)),
             );
 
         let menu = state.menu.map(|kind| {
@@ -208,6 +235,25 @@ impl PlaygroundView {
                             cx.notify();
                         },
                     ))
+                    .when(compact, |content| {
+                        content
+                            .child(setting(
+                                "size",
+                                "Fill screen",
+                                state.mode == NavigatorMode::Fill,
+                                palette,
+                                cx,
+                                |this, cx| this.toggle_presentation_size(cx),
+                            ))
+                            .child(
+                                action("order", "Frame Order", palette, cx, |this, cx| {
+                                    this.toggle_presentation_menu(Menu::Frames, cx);
+                                })
+                                .w_full()
+                                .h(px(32.0))
+                                .child("Frame Order"),
+                            )
+                    })
                     .child(setting(
                         "hide",
                         "Hide toolbar",
@@ -314,6 +360,13 @@ impl PlaygroundView {
             )
     }
 
+    fn toggle_presentation_size(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.edgeless_presentation;
+        state.mode = state.mode.toggled();
+        self.center_presentation_frame(self.canvas_rect_cached().1);
+        cx.notify();
+    }
+
     fn toggle_presentation_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
         let state = &mut self.edgeless_presentation;
         state.menu = (state.menu != Some(menu)).then_some(menu);
@@ -418,3 +471,5 @@ const PREVIOUS_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox
 const NEXT_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"> <path fill="currentColor" fill-rule="evenodd" d="M16.47 7.47a.75.75 0 0 1 1.06 0l4 4a.75.75 0 0 1 0 1.06l-4 4a.75.75 0 1 1-1.06-1.06l2.72-2.72H3a.75.75 0 0 1 0-1.5h16.19l-2.72-2.72a.75.75 0 0 1 0-1.06" clip-rule="evenodd"/> </svg>"#;
 const ORDER_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"> <path fill="currentColor" fill-rule="evenodd" d="M11.754 3.802a.75.75 0 0 1 .631-.01l7.92 3.523a.75.75 0 0 1 .021 1.36l-8.08 3.904a.75.75 0 0 1-.632.01L3.696 9.067a.75.75 0 0 1-.021-1.36zm.34 1.502-6.312 3.05 6.124 2.723 6.312-3.049zm8.581 6.56a.75.75 0 0 1-.349 1.002l-8.08 3.904a.75.75 0 0 1-.632.01l-7.919-3.523a.75.75 0 0 1 .61-1.37l7.601 3.38 7.768-3.752a.75.75 0 0 1 1.001.35m0 4.31a.75.75 0 0 1-.349 1.001l-8.08 3.904a.75.75 0 0 1-.632.01l-7.919-3.522a.75.75 0 0 1 .61-1.371l7.601 3.381 7.768-3.752a.75.75 0 0 1 1.001.349" clip-rule="evenodd"/> </svg>"#;
 const STOP_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path fill="currentColor" fill-rule="evenodd" d="M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0m1.5 0c0 5.523-4.477 10-10 10S2 17.523 2 12 6.477 2 12 2s10 4.477 10 10M10 8a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2z" clip-rule="evenodd"/></svg>"#;
+
+const EXIT_FULLSCREEN_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M20 4l-6 6m0-5v5h5M4 20l6-6m-5 0h5v5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;

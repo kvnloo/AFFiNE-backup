@@ -45,15 +45,19 @@ impl FlowPass<'_> {
         let row_count = data.rows.len().max(1);
         let axis = crate::database::InlineAxis::new(self.direction, width);
         let ordered_cols = axis.order_indices(data.columns.len());
-        let spec = TextSpec {
-            font_size: TYPOGRAPHY.font_sm_px,
-            font_weight: 400.0,
-            line_height: CELL_LINE_H,
-            baseline: 15.0,
-            letter_spacing: 0.0,
-            margin_top: 0.0,
-            margin_bottom: 0.0,
-        };
+        let spec = self
+            .input
+            .typography
+            .unwrap_or_default()
+            .scale_spec(TextSpec {
+                font_size: TYPOGRAPHY.font_sm_px,
+                font_weight: 400.0,
+                line_height: CELL_LINE_H,
+                baseline: 15.0,
+                letter_spacing: 0.0,
+                margin_top: 0.0,
+                margin_bottom: 0.0,
+            });
         let empty_rich = RichText::default();
         let block_align = match self.direction {
             ui::Direction::Ltr => BlockAlign::Left,
@@ -104,7 +108,7 @@ impl FlowPass<'_> {
         for row in &data.rows {
             let row_bg = resolve_table_bg(row.background_color.as_deref(), self.input.theme);
             let mut row_layouts = Vec::with_capacity(ordered_cols.len());
-            let mut row_h = CELL_LINE_H + 2.0 * CELL_PAD_Y;
+            let mut row_h = spec.line_height + 2.0 * CELL_PAD_Y;
             let mut row_texts = Vec::with_capacity(ordered_cols.len());
 
             for (visual_col, &c_idx) in ordered_cols.iter().enumerate() {

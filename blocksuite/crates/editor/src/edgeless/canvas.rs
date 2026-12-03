@@ -644,6 +644,7 @@ pub(super) fn prepare_surface_block(
         Some(cached) if cached.key == key => cached.layout.clone(),
         _ => {
             let flow_input = crate::block_flow::FlowInput {
+                typography: Default::default(),
                 snapshot: input.snapshot,
                 width: inner_width,
                 theme: input.theme,

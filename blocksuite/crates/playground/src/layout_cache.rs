@@ -58,6 +58,7 @@ pub(crate) struct LayoutKey {
 struct LayoutEnvironment {
     width_bits: u32,
     theme: PlaygroundTheme,
+    typography: crate::block_flow::EditorTypography,
     env_rev: u64,
     preview_rev: u64,
     is_rtl: bool,
@@ -534,6 +535,7 @@ impl PlaygroundView {
             environment: LayoutEnvironment {
                 width_bits: width.to_bits(),
                 theme: self.theme,
+                typography: self.editor_typography,
                 env_rev: self.env_rev,
                 preview_rev,
                 is_rtl,
@@ -583,6 +585,7 @@ impl PlaygroundView {
         self.active_note_flow.invalidate();
         let layout = Rc::new(self.flow.layout_changed(
             &FlowInput {
+                typography: Some(self.editor_typography),
                 snapshot: &snapshot,
                 width,
                 theme: self.theme,

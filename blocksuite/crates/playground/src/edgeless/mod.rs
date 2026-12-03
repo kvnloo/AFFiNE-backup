@@ -242,7 +242,7 @@ impl crate::PlaygroundView {
             self.did_edgeless_doc_commit(commit, cx);
             self.edgeless.authoring.selection.clear();
             self.edgeless.authoring.selection.insert(text_id.clone());
-            self.edgeless.authoring.tool = EdgelessTool::Select;
+            self.set_edgeless_authoring_tool(EdgelessTool::Select);
             self.edgeless.authoring.inline_edit = Some(EdgelessInlineEdit::SpatialBlock {
                 block_id: text_id,
                 is_note: false,

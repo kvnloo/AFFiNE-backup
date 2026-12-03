@@ -1,6 +1,6 @@
 //! Layout and paint builders for `affine:callout` and Page-mode `block_body` dispatch.
 
-use crate::theme::{FONT_SANS, IconPaint, TYPOGRAPHY};
+use crate::theme::{IconPaint, TYPOGRAPHY};
 
 use super::{
     BlockBody, FlowKind, FlowPass, FlowRect, InlineAlign, InlineStyle, Prim, mirror_x_in_width,
@@ -144,9 +144,17 @@ impl FlowPass<'_> {
             prims.push(ip);
         }
         let content_h = if !title_trimmed.is_empty() {
+            let typography = self.input.typography.unwrap_or_default();
+            let spec = self.input.typography.map_or_else(
+                || super::paragraph_spec(blocksuite_playground_doc::schema::ParagraphType::Text),
+                |typography| {
+                    typography
+                        .paragraph_spec(blocksuite_playground_doc::schema::ParagraphType::Text)
+                },
+            );
             let title_style = InlineStyle::new(
-                FONT_SANS,
-                TYPOGRAPHY.font_base_px,
+                typography.style().family(),
+                spec.font_size,
                 400.0,
                 self.palette.text_primary,
             );
@@ -154,13 +162,8 @@ impl FlowPass<'_> {
                 ui::Direction::Ltr => InlineAlign::Left,
                 ui::Direction::Rtl => InlineAlign::Right,
             };
-            let title_layout = self.plain_inline(
-                title_trimmed,
-                title_style,
-                text_w,
-                TYPOGRAPHY.line_height_base_px,
-                align,
-            );
+            let title_layout =
+                self.plain_inline(title_trimmed, title_style, text_w, spec.line_height, align);
             let h = title_layout.height().max(CALLOUT_ICON_SLOT);
             prims.push(Prim::Text {
                 x: title_x,

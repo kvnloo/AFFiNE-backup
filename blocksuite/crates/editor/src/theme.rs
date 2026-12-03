@@ -37,7 +37,7 @@ pub fn register_bundled_fonts(cx: &App) -> anyhow::Result<()> {
 pub const REQUIRED_FONT_FAMILIES: [&str; 4] =
     [FONT_SANS, FONT_CODE, "Noto Sans Arabic", "Noto Sans Hebrew"];
 
-/// Number of fonts the Web page supplies, one per `ui-tokens` font file.
+/// Number of required fonts the Web page supplies, one per `ui-tokens` font file.
 pub const WEB_FONT_COUNT: usize = bundled_font_bytes().len() + bundled_script_font_bytes().len();
 
 /// Loads a TrueType or OpenType font (or collection) with the same `fontdb`
@@ -71,10 +71,14 @@ pub fn validate_font_bytes(bytes: &[u8]) -> anyhow::Result<Vec<String>> {
 /// cover [`REQUIRED_FONT_FAMILIES`]. `font_families` holds the families of
 /// each font, as [`validate_font_bytes`] returns them.
 pub fn check_web_font_set(font_families: &[Vec<String>]) -> anyhow::Result<()> {
+    let serif_family = crate::block_flow::EditorFontStyle::Serif.family();
+    let required_count = font_families
+        .iter()
+        .filter(|families| !families.iter().any(|family| family == serif_family))
+        .count();
     anyhow::ensure!(
-        font_families.len() == WEB_FONT_COUNT,
-        "expected {WEB_FONT_COUNT} web fonts, got {}",
-        font_families.len()
+        required_count == WEB_FONT_COUNT,
+        "expected {WEB_FONT_COUNT} required web fonts, got {required_count}"
     );
     let available: Vec<&String> = font_families.iter().flatten().collect();
     let missing: Vec<&str> = REQUIRED_FONT_FAMILIES
@@ -572,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn check_web_font_set_requires_every_font_and_family() {
+    fn web_font_set_requires_base_faces_and_accepts_optional_editor_serif() {
         let bundled: Vec<Vec<String>> = bundled_font_bytes()
             .into_iter()
             .chain(bundled_script_font_bytes())
@@ -586,6 +590,12 @@ mod tests {
         hebrew_replaced[WEB_FONT_COUNT - 1] = bundled[0].clone();
         let err = check_web_font_set(&hebrew_replaced).unwrap_err();
         assert!(err.to_string().contains("Noto Sans Hebrew"), "{err}");
+        let serif = vec![crate::block_flow::EditorFontStyle::Serif.family().into()];
+        let mut with_serif = bundled;
+        with_serif.extend([serif.clone(), serif]);
+        check_web_font_set(&with_serif).unwrap();
+        with_serif.remove(WEB_FONT_COUNT - 1);
+        assert!(check_web_font_set(&with_serif).is_err());
     }
 
     #[test]

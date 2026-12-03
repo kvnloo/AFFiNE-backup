@@ -9,6 +9,8 @@ use crate::{PlaygroundMode, PlaygroundView, theme::Palette};
 pub(crate) struct Presentation {
     pub(super) frames: Vec<PresentationFrame>,
     pub(super) index: usize,
+    fullscreen: bool,
+    on_fullscreen_change: Option<Box<dyn FnMut(bool)>>,
     revision: Option<u64>,
     viewport: Option<Size<Pixels>>,
     pub(super) mode: NavigatorMode,
@@ -25,6 +27,17 @@ pub(super) enum Menu {
 }
 
 impl Presentation {
+    fn update_fullscreen(&mut self, fullscreen: bool) -> bool {
+        if self.fullscreen == fullscreen {
+            return false;
+        }
+        self.fullscreen = fullscreen;
+        if let Some(callback) = &mut self.on_fullscreen_change {
+            callback(fullscreen);
+        }
+        true
+    }
+
     pub(super) fn current(&self) -> Option<&PresentationFrame> {
         self.frames.get(self.index)
     }
@@ -86,6 +99,29 @@ impl PlaygroundView {
         cx.notify();
     }
 
+    pub fn is_presentation_fullscreen(&self) -> bool {
+        self.edgeless_presentation.fullscreen
+    }
+
+    pub fn set_on_presentation_fullscreen_change(&mut self, callback: impl FnMut(bool) + 'static) {
+        self.edgeless_presentation.on_fullscreen_change = Some(Box::new(callback));
+    }
+
+    pub fn set_presentation_fullscreen(&mut self, fullscreen: bool, cx: &mut Context<Self>) {
+        if (!fullscreen || self.edgeless.authoring.tool == EdgelessTool::Present)
+            && self.edgeless_presentation.update_fullscreen(fullscreen)
+        {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_edgeless_authoring_tool(&mut self, tool: EdgelessTool) {
+        if self.edgeless.authoring.tool == EdgelessTool::Present {
+            self.reset_presentation();
+        }
+        self.edgeless.authoring.tool = tool;
+    }
+
     pub(crate) fn reset_presentation(&mut self) {
         if self.edgeless.authoring.tool == EdgelessTool::Present {
             self.edgeless.authoring.tool = if self.edgeless_readonly {
@@ -96,6 +132,7 @@ impl PlaygroundView {
         }
         let state = &mut self.edgeless_presentation;
         state.frames.clear();
+        state.update_fullscreen(false);
         state.index = 0;
         state.revision = None;
         state.viewport = None;
@@ -114,10 +151,10 @@ impl PlaygroundView {
         if self.edgeless.authoring.tool != EdgelessTool::Present {
             return false;
         }
-        if self.edgeless_presentation.menu.take().is_some() {
-            cx.notify();
-        } else {
+        if self.is_presentation_fullscreen() || self.edgeless_presentation.menu.is_none() {
             self.stop_presentation(cx);
+        } else {
+            self.close_presentation_menu(cx);
         }
         true
     }
@@ -270,6 +307,74 @@ mod tests {
     use crate::HOME_PAGE_ID;
     use blocksuite_playground_doc::schema::BlockSpec;
     use ui::{KeyDownEvent, Keystroke};
+
+    #[test]
+    fn presentation_exits_fullscreen_when_readonly_tool_or_view_changes() {
+        use std::{cell::RefCell, rc::Rc};
+
+        type Exit = fn(&mut PlaygroundView, &mut Window, &mut Context<PlaygroundView>);
+        let cases: [(_, _, Exit); 7] = [
+            ("host read-only", EdgelessTool::Hand, |view, _, cx| {
+                view.set_readonly_immediate(true, cx);
+            }),
+            (
+                "Edgeless read-only",
+                EdgelessTool::Hand,
+                |view, window, cx| {
+                    view.set_edgeless_readonly(true, window, cx);
+                },
+            ),
+            (
+                "Tablet form factor",
+                EdgelessTool::Hand,
+                |view, window, cx| {
+                    view.set_form_factor(crate::FormFactor::Tablet, window, cx);
+                },
+            ),
+            ("Select tool", EdgelessTool::Select, |view, window, cx| {
+                view.edgeless_select_tool(EdgelessTool::Select, window, cx);
+            }),
+            ("Draw Connector", EdgelessTool::Connector, |view, _, cx| {
+                view.apply_edgeless_element_action(
+                    super::super::EdgelessElementAction::DrawConnector,
+                    cx,
+                );
+            }),
+            ("Page switch", EdgelessTool::Select, |view, window, cx| {
+                view.switch_active_page(HOME_PAGE_ID, Some(window), false, cx);
+            }),
+            ("Page mode", EdgelessTool::Select, |view, _, cx| {
+                view.set_mode_immediate(PlaygroundMode::Page, cx);
+                assert_eq!(view.mode, PlaygroundMode::Page);
+            }),
+        ];
+        let (_, app, handle, _) =
+            super::super::edgeless_toolbar_tests::start_edgeless_toolbar_view();
+        assert!(
+            app.update(|cx| {
+                handle.update(cx, |view, window, cx| {
+                    let events = Rc::new(RefCell::new(Vec::new()));
+                    let captured = Rc::clone(&events);
+                    view.set_on_presentation_fullscreen_change(move |fullscreen| {
+                        captured.borrow_mut().push(fullscreen);
+                    });
+                    for (name, tool, exit) in cases {
+                        view.set_readonly_immediate(false, cx);
+                        view.set_form_factor(crate::FormFactor::Desktop, window, cx);
+                        view.toggle_presentation(window, cx);
+                        view.set_presentation_fullscreen(true, cx);
+                        assert!(view.is_presentation_fullscreen(), "{name}");
+                        exit(view, window, cx);
+                        assert_eq!(view.edgeless.authoring.tool, tool, "{name}");
+                        assert!(!view.is_presentation_fullscreen(), "{name}");
+                        assert_eq!(*events.borrow(), [true, false], "{name}");
+                        events.borrow_mut().clear();
+                    }
+                })
+            })
+            .is_ok()
+        );
+    }
 
     #[test]
     fn presentation_uses_selected_frame_and_navigates_in_order_without_writes() {
@@ -471,5 +576,151 @@ mod tests {
                 assert_eq!(view.edgeless.authoring.tool, EdgelessTool::Hand);
             }).unwrap();
         });
+    }
+
+    #[test]
+    fn presentation_toolbar_bounds_buttons_and_fullscreen_lifecycle() {
+        use std::{cell::RefCell, rc::Rc};
+        use ui::{PlatformInput, point};
+
+        use super::super::edgeless_toolbar_tests::{
+            build_edgeless_toolbar_test_doc, maybe_save_png,
+        };
+        use crate::PlaygroundOptions;
+        use ui::AppContext;
+
+        const STRIP: &str = "chrome.edgeless_toolbar.presentation";
+        for width in [226, 260, 300, 1280] {
+            let platform = ui::HeadlessPlatform::new(width, 800, 1.0);
+            let app = ui::Application::with_platform(platform.clone()).run_embedded(|cx| {
+                crate::register_bundled_fonts(cx).unwrap();
+            });
+            let win = app
+                .update(|cx| {
+                    cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                        cx.new(|cx| {
+                            let mut view = PlaygroundView::with_options(
+                                PlaygroundOptions {
+                                    mode: PlaygroundMode::Edgeless,
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
+                            view.set_document(build_edgeless_toolbar_test_doc(), cx);
+                            view.set_edgeless_camera(-20.0, -40.0, 1.0, cx);
+                            view
+                        })
+                    })
+                })
+                .unwrap();
+            let hw = platform.windows().into_iter().next().unwrap();
+            hw.request_frame();
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let callback = events.clone();
+            app.update(|cx| {
+                win.update(cx, |view, window, cx| {
+                    view.set_on_presentation_fullscreen_change(move |value| {
+                        callback.borrow_mut().push(value);
+                    });
+                    view.toggle_presentation(window, cx);
+                })
+            })
+            .unwrap();
+            hw.request_frame();
+            let snapshot = || {
+                app.update(|cx| win.update(cx, |_, window, _| window.frame_snapshot().clone()))
+                    .unwrap()
+            };
+            let frame = snapshot();
+            let toolbar = frame.elements[STRIP].bounds;
+            assert!(toolbar.x >= 8.0 && toolbar.x + toolbar.width <= width as f32 - 8.0);
+            assert!(toolbar.y >= 0.0 && toolbar.y + toolbar.height <= 800.0);
+            let bounds = |name: &str| frame.elements[&format!("{STRIP}.{name}")].bounds;
+            let names = [
+                "previous",
+                "current",
+                "next",
+                "settings",
+                "stop",
+                "fullscreen",
+            ];
+            for (i, first) in names.iter().enumerate() {
+                let a = bounds(first);
+                assert!(a.x >= toolbar.x && a.x + a.width <= toolbar.x + toolbar.width);
+                for second in &names[i + 1..] {
+                    let b = bounds(second);
+                    assert!(
+                        a.x + a.width <= b.x || b.x + b.width <= a.x,
+                        "{first}, {second}"
+                    );
+                }
+            }
+
+            let click = |name| {
+                let rect = bounds(name);
+                let position = point(
+                    px(rect.x + rect.width / 2.0),
+                    px(rect.y + rect.height / 2.0),
+                );
+                hw.simulate_click(position);
+                platform.run_until_parked();
+                hw.request_frame();
+            };
+            let state = || {
+                app.update(|cx| {
+                    win.update(cx, |view, _, _| {
+                        let state = &view.edgeless_presentation;
+                        (
+                            state.index,
+                            state.menu,
+                            view.is_presentation_fullscreen(),
+                            view.edgeless.authoring.tool,
+                        )
+                    })
+                })
+                .unwrap()
+            };
+            click("next");
+            assert_eq!(state().0, 1);
+            click("previous");
+            assert_eq!(state().0, 0);
+            click("fullscreen");
+            assert!(state().2);
+            if width == 1280 {
+                maybe_save_png(&app, win, "present-toolbar-full-1280-light.png");
+            }
+            if width == 226 {
+                maybe_save_png(&app, win, "present-toolbar-narrow-226-light.png");
+            }
+            click("fullscreen");
+            assert_eq!(state().3, EdgelessTool::Present);
+            assert_eq!(*events.borrow(), [true, false]);
+            events.borrow_mut().clear();
+            click("fullscreen");
+            assert!(state().2);
+            click("stop");
+            assert!(!state().2);
+            assert_eq!(state().3, EdgelessTool::Select);
+            assert_eq!(*events.borrow(), [true, false]);
+            events.borrow_mut().clear();
+
+            app.update(|cx| {
+                win.update(cx, |view, window, cx| view.toggle_presentation(window, cx))
+            })
+            .unwrap();
+            hw.request_frame();
+            click("fullscreen");
+            click("settings");
+            assert!(state().1 == Some(Menu::Settings));
+            hw.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke::parse("escape").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            }));
+            platform.run_until_parked();
+            assert!(!state().2);
+            assert_eq!(state().3, EdgelessTool::Select);
+            assert_eq!(*events.borrow(), [true, false]);
+        }
     }
 }

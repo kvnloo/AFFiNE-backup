@@ -288,6 +288,7 @@ impl FlowPass<'_> {
                 let nested_w = width.max(60.0);
                 let mut nested_flow = super::BlockFlow::new();
                 let nested_input = super::FlowInput {
+                    typography: self.input.typography,
                     snapshot: &target_snap,
                     width: nested_w,
                     theme: self.input.theme,
@@ -763,6 +764,7 @@ mod tests {
                 let titles = std::collections::BTreeMap::new();
                 let images = std::collections::HashMap::new();
                 let input = super::super::FlowInput {
+                    typography: Default::default(),
                     snapshot: &snap,
                     width: 600.0,
                     theme: crate::theme::PlaygroundTheme::Light,

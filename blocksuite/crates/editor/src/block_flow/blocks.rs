@@ -18,7 +18,10 @@ impl FlowPass<'_> {
         width: f32,
         align: BlockAlign,
     ) -> BlockBody {
-        let spec = paragraph_spec(kind);
+        let spec = self.input.typography.map_or_else(
+            || paragraph_spec(kind),
+            |typography| typography.paragraph_spec(kind),
+        );
         let (pad_start, pad_top, pad_bottom) = match kind {
             ParagraphType::Quote => QUOTE_PADDING,
             _ => (0.0, 0.0, 0.0),
@@ -91,7 +94,12 @@ impl FlowPass<'_> {
         width: f32,
         align: BlockAlign,
     ) -> BlockBody {
-        let spec = paragraph_spec(ParagraphType::Text);
+        let typography = self.input.typography;
+        let spec = typography.map_or_else(
+            || paragraph_spec(ParagraphType::Text),
+            |typography| typography.paragraph_spec(ParagraphType::Text),
+        );
+        let typography = typography.unwrap_or_default();
         let ink = if kind == ListType::Todo && checked {
             self.palette.text_secondary
         } else {
@@ -106,7 +114,7 @@ impl FlowPass<'_> {
         // Every prefix is placed against the first line of text, never the whole block.
         let prefix_height = match kind {
             ListType::Toggle => line_height,
-            _ => LIST_PREFIX_WIDTH,
+            _ => LIST_PREFIX_WIDTH * typography.scale(),
         };
         let center_y = (prefix_height / 2.0).floor();
 
@@ -132,7 +140,12 @@ impl FlowPass<'_> {
             ListType::Numbered => {
                 // The smaller number shares the baseline of the item's first line.
                 let label = number_prefix(numbered_index, list_depth);
-                let style = InlineStyle::new(FONT_SANS, TYPOGRAPHY.font_sm_px, 400.0, marker);
+                let style = InlineStyle::new(
+                    typography.style().family(),
+                    TYPOGRAPHY.font_sm_px * typography.scale(),
+                    400.0,
+                    marker,
+                );
                 let layout = Rc::new(layout_inline(
                     &label,
                     &style,
@@ -287,19 +300,12 @@ impl FlowPass<'_> {
         const CODE_COLLAPSED_LINES: usize = 8;
         const COLLAPSED_SCROLLBAR_PADDING: f32 = 8.0;
         let (pad_y, pad_x) = super::code_padding_for_form_factor(self.input.form_factor);
-        let line_height = TYPOGRAPHY.font_xs_px + 8.0;
-        let code_style = InlineStyle::new(
-            FONT_CODE,
-            TYPOGRAPHY.font_xs_px,
-            400.0,
-            self.palette.text_primary,
-        );
-        let number_style = InlineStyle::new(
-            FONT_SANS,
-            TYPOGRAPHY.font_xs_px,
-            400.0,
-            self.palette.text_secondary,
-        );
+        let font_size =
+            TYPOGRAPHY.font_base_px * self.input.typography.unwrap_or_default().scale() - 3.0;
+        let line_height = font_size + 8.0;
+        let code_style = InlineStyle::new(FONT_CODE, font_size, 400.0, self.palette.text_primary);
+        let number_style =
+            InlineStyle::new(FONT_SANS, font_size, 400.0, self.palette.text_secondary);
         let show_line_numbers =
             explicit_line_number.unwrap_or(super::code_line_number_default(self.input.form_factor));
         let code_x = if show_line_numbers {
@@ -782,6 +788,7 @@ mod tests {
                         };
                         let mut flow = BlockFlow::new();
                         let input = FlowInput {
+                            typography: Default::default(),
                             snapshot: &snap,
                             width: 480.0,
                             theme: PlaygroundTheme::Light,

@@ -140,7 +140,7 @@ impl PlaygroundView {
             }
         }
         self.edgeless_commit_inline_edit(window, cx);
-        self.edgeless.authoring.tool = tool;
+        self.set_edgeless_authoring_tool(tool);
         self.edgeless.authoring.gesture = None;
         cx.notify();
     }
@@ -238,7 +238,7 @@ impl PlaygroundView {
         if self.edgeless.authoring.shape_picker_open {
             let now_ms = self.now_ms(cx);
             self.edgeless.authoring.shape_picker_open = false;
-            self.edgeless.authoring.tool = EdgelessTool::Select;
+            self.set_edgeless_authoring_tool(EdgelessTool::Select);
             if let Some(presence) = self.edgeless_shape_picker_presence.as_mut() {
                 presence.close(now_ms);
             }

@@ -3,7 +3,10 @@
 
 use ui::{AnyElement, Context, Pixels, Point, Size, Window, canvas, point, prelude::*, px, size};
 
-use crate::{PlaygroundMode, PlaygroundView, TOPBAR_HEIGHT, overlays::InlineTargetEnd};
+use crate::{
+    PlaygroundMode, PlaygroundView, TOPBAR_HEIGHT, edgeless::EdgelessTool,
+    overlays::InlineTargetEnd,
+};
 
 impl PlaygroundView {
     /// Provide the host container's expected viewport size when embedded inside a host shell.
@@ -57,18 +60,7 @@ impl PlaygroundView {
             }
             changed = true;
         }
-        if self.edgeless_readonly != readonly {
-            if readonly {
-                self.edgeless_commit_inline_edit_inner(None, cx);
-                self.edgeless.authoring.selection.clear();
-                self.edgeless.authoring.gesture = None;
-                self.edgeless.authoring.tool = crate::edgeless::EdgelessTool::Hand;
-            } else if self.edgeless.authoring.tool == crate::edgeless::EdgelessTool::Hand {
-                self.edgeless.authoring.tool = crate::edgeless::EdgelessTool::Select;
-            }
-            self.edgeless_readonly = readonly;
-            changed = true;
-        }
+        changed |= self.apply_edgeless_readonly(readonly, None, cx);
         if self.database_readonly != readonly {
             self.database_readonly = readonly;
             self.flow.database_state.mobile_readonly = readonly;
@@ -77,6 +69,30 @@ impl PlaygroundView {
         if changed {
             cx.notify();
         }
+    }
+
+    pub(crate) fn apply_edgeless_readonly(
+        &mut self,
+        readonly: bool,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.edgeless_readonly == readonly {
+            return false;
+        }
+        if readonly {
+            self.edgeless_commit_inline_edit_inner(window, cx);
+            self.edgeless.authoring.selection.clear();
+            self.edgeless.authoring.gesture = None;
+            self.edgeless_readonly = true;
+            self.set_edgeless_authoring_tool(EdgelessTool::Hand);
+        } else {
+            self.edgeless_readonly = false;
+            if self.edgeless.authoring.tool == EdgelessTool::Hand {
+                self.set_edgeless_authoring_tool(EdgelessTool::Select);
+            }
+        }
+        true
     }
 
     /// Return the currently active workspace page id, if any.
@@ -218,6 +234,7 @@ impl PlaygroundView {
         self.flow.database_state.mobile_readonly = self.database_readonly;
         self.flow.database_state.clock_ms = self.local_calendar_now(cx).0;
         self.layout = None;
+        self.reset_presentation();
         self.edgeless = crate::edgeless::EdgelessCanvasState::new();
         self.active_touch_owner = crate::TouchStrokeOwner::None;
         self.modal_touch_target = crate::touch_interaction::ModalTouchTarget::None;

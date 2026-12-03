@@ -639,6 +639,8 @@ pub use crate::capabilities::FormFactor;
 
 /// Everything the layout pass reads besides the window's text system.
 pub struct FlowInput<'a> {
+    /// Page text settings. Canvas flows retain their fixed world-space metrics.
+    pub typography: Option<super::EditorTypography>,
     pub snapshot: &'a PageSnapshot,
     /// Width of the page column, the world-space width of the flow.
     pub width: f32,

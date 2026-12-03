@@ -480,7 +480,7 @@ impl PlaygroundView {
                         self.did_edgeless_doc_commit(commit, cx);
                         self.edgeless.authoring.selection.clear();
                         self.edgeless.authoring.selection.insert(elem_id);
-                        self.edgeless.authoring.tool = EdgelessTool::Select;
+                        self.set_edgeless_authoring_tool(EdgelessTool::Select);
                         self.edgeless.authoring.shape_picker_open = false;
                         let close_ms = self.now_ms(cx);
                         if let Some(p) = self.edgeless_shape_picker_presence.as_mut() {
@@ -557,7 +557,7 @@ impl PlaygroundView {
                         self.did_edgeless_doc_commit(commit, cx);
                         self.edgeless.authoring.selection.clear();
                         self.edgeless.authoring.selection.insert(frame_id);
-                        self.edgeless.authoring.tool = EdgelessTool::Select;
+                        self.set_edgeless_authoring_tool(EdgelessTool::Select);
                     }
                 }
             }
@@ -612,7 +612,7 @@ impl PlaygroundView {
                         self.did_edgeless_doc_commit(commit, cx);
                         self.edgeless.authoring.selection.clear();
                         self.edgeless.authoring.selection.insert(note_id.clone());
-                        self.edgeless.authoring.tool = EdgelessTool::Select;
+                        self.set_edgeless_authoring_tool(EdgelessTool::Select);
                         self.edgeless.authoring.inline_edit =
                             Some(EdgelessInlineEdit::SpatialBlock {
                                 block_id: note_id,
