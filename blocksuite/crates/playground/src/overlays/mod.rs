@@ -1043,7 +1043,7 @@ mod tests {
         assert_eq!(ids("heading 1")[0], "h1");
         assert_eq!(ids("HEADING"), ["h1", "h2", "h3", "h4", "h5", "h6"]);
         assert_eq!(ids("heading 3"), ["h3"]);
-        assert_eq!(ids("list"), ["todo", "toggle", "bulleted", "numbered"]);
+        assert_eq!(ids("list"), ["todo", "bulleted", "numbered"]);
         assert!(ids("zzz").is_empty());
         // Every generated icon exists.
         for item in &SLASH_ITEMS {
@@ -1099,7 +1099,6 @@ mod tests {
                 "bulleted",
                 "numbered",
                 "todo",
-                "toggle",
                 // Align
                 "align_left",
                 "align_center",

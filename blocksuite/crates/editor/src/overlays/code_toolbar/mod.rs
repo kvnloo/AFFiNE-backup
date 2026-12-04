@@ -118,7 +118,6 @@ impl Overlays {
             return;
         }
         self.close_code_lang_picker(now_ms);
-        self.close_block_menu(now_ms);
         self.close_context_menu(now_ms);
         if self.code_toolbar_rect.is_some_and(|rect| {
             rect.contains(

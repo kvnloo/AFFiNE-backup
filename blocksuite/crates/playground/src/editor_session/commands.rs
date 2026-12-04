@@ -1,5 +1,6 @@
 use blocksuite_playground_doc::{
     DocError, DocResult,
+    read::TextAlign,
     schema::{BlockSpec, ParagraphType},
     session::split_delta,
 };
@@ -595,7 +596,42 @@ impl PlaygroundView {
         if self.route_editor_key_before_document(e, w, cx) {
             return;
         }
-        // Active whole-block selection intercepts navigation/edit/clipboard keys first.
+        let m = e.keystroke.modifiers;
+        let cmd = m.secondary(cx);
+        let key = e.keystroke.key.as_str();
+        let page_ro = self.mode == crate::PlaygroundMode::Page && self.page_readonly;
+        let shortcut = match (key, cmd, m.number_of_modifiers(), m.alt, m.shift) {
+            ("backspace", true, 1, _, _) => self.dedent_selection_to_note(w, cx),
+            ("up" | "down", true, 2, true, false) | ("up" | "down", true, 2, false, true) => {
+                if page_ro {
+                    Ok(false)
+                } else {
+                    self.move_block_by_shortcut(key == "up", w, cx)
+                        .map(|_| true)
+                }
+            }
+            ("l" | "L" | "e" | "E" | "r" | "R", true, 2, false, true) if !page_ro => {
+                let align = match key {
+                    "l" | "L" => TextAlign::Left,
+                    "r" | "R" => TextAlign::Right,
+                    _ => TextAlign::Center,
+                };
+                self.align_editor_selection(align, w, cx)
+            }
+            _ => Ok(false),
+        };
+        match shortcut {
+            Ok(false) => {}
+            result => {
+                if let Err(err) = result {
+                    eprintln!("document shortcut {key}: {err}");
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+        }
+        // Active whole-block selection intercepts navigation, editing, and clipboard keys.
         match self.handle_block_selection_key(e, w, cx) {
             Ok(true) => {
                 w.prevent_default();
@@ -610,10 +646,6 @@ impl PlaygroundView {
                 return;
             }
         }
-        let m = e.keystroke.modifiers;
-        let cmd = m.secondary(cx);
-        let key = e.keystroke.key.as_str();
-        let page_ro = self.mode == crate::PlaygroundMode::Page && self.page_readonly;
         if cmd
             && !page_ro
             && let Some(command) = block_selection::conversion_shortcut(key, m.alt, m.shift)
@@ -643,12 +675,6 @@ impl PlaygroundView {
                     self.set_block_selection(vec![block_id], false, w, cx);
                 }
                 Ok(())
-            }
-            "up" | "down"
-                if (cmd && m.alt && !m.shift)
-                    || (m.control && m.shift && !m.alt && !m.platform) =>
-            {
-                self.move_block_by_shortcut(key == "up", w, cx).map(|_| ())
             }
             "left" | "right" | "up" | "down" | "home" | "end" => {
                 let word = (m.alt || (m.control && !m.platform)) && matches!(key, "left" | "right");

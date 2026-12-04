@@ -1,6 +1,6 @@
 //! Integration tests for E2 deliverables:
 //! - C-E3-1: Multi-level `TreeDropTarget` (+24px stepped indent), shared `Tab` nesting predicate,
-//!   collapsed parent auto-expand on drop, and drag-handle click block menu.
+//!   collapsed parent auto-expand on drop, and drag-handle click and format toolbar.
 //! - C-E3-2: Pure local-view-state `Paragraph`/`Quote` collapse (zero CRDT `prop:collapsed` writes,
 //!   cleared on document switch, 24px gutter slot released when childless).
 //! - C-E4-2 & C-E1-1: Logical bottom-left Edgeless zoom bar `[FitIcon] [−] [100%] [+]` and
@@ -20,7 +20,7 @@ use ui::{AppContext, HeadlessPlatform, point, px};
 use crate::{
     DocState, HOME_PAGE_ID, PlaygroundMode, PlaygroundOptions, PlaygroundTheme, PlaygroundView,
     edgeless::{CAMERA_TRANSITION_MS, EdgelessElementAction, ElementColorSlot},
-    overlays::{BlockMenuAction, OverlayEvent, find_parent},
+    overlays::{BlockMenuAction, FormatMoreAction, OverlayEvent, find_parent},
 };
 
 fn build_e2_page_state() -> DocState {
@@ -264,10 +264,10 @@ fn e2_tree_drop_target_indents_outdents_and_expands_collapsed_toggle_on_drop() {
 }
 
 #[test]
-fn e2_drag_handle_click_opens_block_menu_and_executes_undoable_actions() {
+fn e2_drag_handle_selects_block_for_undoable_format_toolbar_actions() {
     let (_platform, app, win, hw) = open_view(build_e2_page_state(), PlaygroundMode::Page);
 
-    // Click without displacement opens `overlay.block_menu`.
+    // A click selects the block without moving it.
     app.update(|cx| {
         win.update(cx, |v, w, cx| {
             v.dispatch_overlay(
@@ -279,10 +279,7 @@ fn e2_drag_handle_click_opens_block_menu_and_executes_undoable_actions() {
                 cx,
             );
             v.dispatch_overlay(OverlayEvent::PointerUp, w, cx);
-            assert_eq!(
-                v.overlays().block_menu().map(|m| m.block_id.as_str()),
-                Some("p_leaf")
-            );
+            assert_eq!(v.editor.block_selection, ["p_leaf"]);
         })
     })
     .unwrap();
@@ -298,14 +295,7 @@ fn e2_drag_handle_click_opens_block_menu_and_executes_undoable_actions() {
                 .unwrap()
                 .children
                 .len();
-            v.dispatch_overlay(
-                OverlayEvent::BlockMenuAction {
-                    block_id: "p_leaf".into(),
-                    action: BlockMenuAction::Duplicate,
-                },
-                w,
-                cx,
-            );
+            v.dispatch_overlay(OverlayEvent::FormatMore(FormatMoreAction::Duplicate), w, cx);
             let after_count = v
                 .page_snapshot()
                 .unwrap()
@@ -327,14 +317,7 @@ fn e2_drag_handle_click_opens_block_menu_and_executes_undoable_actions() {
             );
 
             // Delete removes `p_leaf`, undone in 1 step.
-            v.dispatch_overlay(
-                OverlayEvent::BlockMenuAction {
-                    block_id: "p_leaf".into(),
-                    action: BlockMenuAction::Delete,
-                },
-                w,
-                cx,
-            );
+            v.dispatch_overlay(OverlayEvent::FormatMore(FormatMoreAction::Delete), w, cx);
             assert!(v.page_snapshot().unwrap().block("p_leaf").is_none());
             let _ = v.page_mut().unwrap().undo();
             v.refresh_document();
@@ -771,7 +754,7 @@ fn heading_collapse_split_and_numbered_list_renumber() {
 }
 
 #[cfg(test)]
-mod block_menu_and_edgeless_toolbar_tests {
+mod block_actions_and_edgeless_toolbar_tests {
     use blocksuite_playground_doc::{
         read::{BlockContent, ColorValue, SurfaceElementKind},
         schema::{BlockSpec, ConnectorEndpointSpec, ListType, ParagraphType, SurfaceElementSpec},
@@ -844,20 +827,23 @@ mod block_menu_and_edgeless_toolbar_tests {
         let hx = handle_b.x + handle_b.width * 0.5;
         let hy = handle_b.y + handle_b.height * 0.5;
 
-        // 1st click on drag handle opens `overlay.block_menu`.
         real_click(&platform, &hw, hx, hy);
-        assert!(
-            app.update(|cx| win.read_with(cx, |v, _| v.overlays().block_menu().is_some()))
-                .unwrap(),
-            "first click on drag handle must open block_menu"
-        );
+        app.update(|cx| {
+            win.update(cx, |v, w, _| {
+                assert_eq!(v.editor.block_selection, ["p_leaf"]);
+                assert!(
+                    w.frame_snapshot()
+                        .elements
+                        .contains_key("overlay.format_toolbar")
+                );
+            })
+        })
+        .unwrap();
 
-        // 2nd click on the SAME drag handle closes `overlay.block_menu` (toggle).
         real_click(&platform, &hw, hx, hy);
         assert!(
-            app.update(|cx| win.read_with(cx, |v, _| v.overlays().block_menu().is_none()))
-                .unwrap(),
-            "second click on same drag handle must close block_menu instead of reopening"
+            app.update(|cx| win.read_with(cx, |v, _| v.editor.block_selection.is_empty()))
+                .unwrap()
         );
 
         // Re-open menu, click `Turn into`, then click `Heading 1` across frames (`MouseDown` -> frame -> `MouseUp`).
@@ -865,13 +851,13 @@ mod block_menu_and_edgeless_toolbar_tests {
         let snap_menu = app
             .update(|cx| win.update(cx, |_, w, _| w.frame_snapshot().clone()))
             .unwrap();
-        let ti_b = snap_menu.elements["overlay.block_menu.turn_into"].bounds;
+        let ti_b = snap_menu.elements["overlay.format_toolbar.turn_into"].bounds;
         real_click(&platform, &hw, ti_b.x + 24.0, ti_b.y + ti_b.height * 0.5);
 
         let snap_sub = app
             .update(|cx| win.update(cx, |_, w, _| w.frame_snapshot().clone()))
             .unwrap();
-        let h1_b = snap_sub.elements["overlay.block_menu.turn_into.h1"].bounds;
+        let h1_b = snap_sub.elements["overlay.format_toolbar.turn_into.h1"].bounds;
         real_click(&platform, &hw, h1_b.x + 24.0, h1_b.y + h1_b.height * 0.5);
 
         app.update(|cx| {
@@ -890,6 +876,7 @@ mod block_menu_and_edgeless_toolbar_tests {
                 );
 
                 // Read-only mode suppresses drag handle and ignores DragHandlePress.
+                let selection_before = v.editor.block_selection.clone();
                 v.set_page_readonly(true, cx);
                 v.dispatch_overlay(
                     OverlayEvent::DragHandlePress {
@@ -900,7 +887,7 @@ mod block_menu_and_edgeless_toolbar_tests {
                     cx,
                 );
                 v.dispatch_overlay(OverlayEvent::PointerUp, w, cx);
-                assert!(v.overlays().block_menu().is_none());
+                assert_eq!(v.editor.block_selection, selection_before);
             })
         })
         .unwrap();
@@ -987,12 +974,9 @@ mod block_menu_and_edgeless_toolbar_tests {
             win2.update(cx, |v, w, cx| {
                 v.set_block_selection(vec!["sec_h1".into()], false, w, cx);
                 v.dispatch_overlay(
-                    OverlayEvent::BlockMenuAction {
-                        block_id: "sec_h1".into(),
-                        action: BlockMenuAction::TurnInto(
-                            crate::overlays::SlashCommand::Paragraph(ParagraphType::H2),
-                        ),
-                    },
+                    OverlayEvent::FormatTurnInto(crate::overlays::SlashCommand::Paragraph(
+                        ParagraphType::H2,
+                    )),
                     w,
                     cx,
                 );
@@ -1025,7 +1009,7 @@ mod block_menu_and_edgeless_toolbar_tests {
 
         app.update(|cx| {
             win.update(cx, |v, w, cx| {
-                // 1. Duplicate `showcase-database` via block menu: duplicate must preserve child rows
+                // 1. Duplicate `showcase-database` via the block action handler: duplicate must preserve child rows
                 //    AND remap `prop:cells` keys to the duplicated row IDs.
                 let orig_snap = v.page_snapshot().unwrap();
                 let orig_db = orig_snap.block("showcase-database").expect("showcase db");
@@ -1033,14 +1017,8 @@ mod block_menu_and_edgeless_toolbar_tests {
                     orig_db.children.iter().map(|r| r.id.clone()).collect();
                 assert!(!orig_row_ids.is_empty());
 
-                v.dispatch_overlay(
-                    OverlayEvent::BlockMenuAction {
-                        block_id: "showcase-database".into(),
-                        action: BlockMenuAction::Duplicate,
-                    },
-                    w,
-                    cx,
-                );
+                v.execute_block_menu_action("showcase-database", BlockMenuAction::Duplicate, w, cx)
+                    .unwrap();
 
                 let after_snap = v.page_snapshot().unwrap();
                 let note = after_snap.block("showcase-note").unwrap();
@@ -1175,14 +1153,8 @@ mod block_menu_and_edgeless_toolbar_tests {
         hwv.request_frame();
         appv.update(|cx| {
             winv.update(cx, |v, w, cx| {
-                v.dispatch_overlay(
-                    OverlayEvent::BlockMenuAction {
-                        block_id: "db-val".into(),
-                        action: BlockMenuAction::Duplicate,
-                    },
-                    w,
-                    cx,
-                );
+                v.execute_block_menu_action("db-val", BlockMenuAction::Duplicate, w, cx)
+                    .unwrap();
                 let snap = v.page_snapshot().unwrap();
                 let dup_db = &snap.block("n1").unwrap().children[1];
                 assert_eq!(dup_db.children.len(), 2);
@@ -1262,14 +1234,8 @@ mod block_menu_and_edgeless_toolbar_tests {
         hw2.request_frame();
         app2.update(|cx| {
             win2.update(cx, |v, w, cx| {
-                v.dispatch_overlay(
-                    OverlayEvent::BlockMenuAction {
-                        block_id: "l2".into(),
-                        action: BlockMenuAction::Duplicate,
-                    },
-                    w,
-                    cx,
-                );
+                v.execute_block_menu_action("l2", BlockMenuAction::Duplicate, w, cx)
+                    .unwrap();
                 let orders_1: Vec<Option<i64>> = v
                     .page_snapshot()
                     .unwrap()
@@ -1294,14 +1260,8 @@ mod block_menu_and_edgeless_toolbar_tests {
                     .unwrap()
                     .id
                     .clone();
-                v.dispatch_overlay(
-                    OverlayEvent::BlockMenuAction {
-                        block_id: last_id,
-                        action: BlockMenuAction::Duplicate,
-                    },
-                    w,
-                    cx,
-                );
+                v.execute_block_menu_action(&last_id, BlockMenuAction::Duplicate, w, cx)
+                    .unwrap();
                 let orders_2: Vec<Option<i64>> = v
                     .page_snapshot()
                     .unwrap()
@@ -1316,19 +1276,13 @@ mod block_menu_and_edgeless_toolbar_tests {
                     .collect();
                 assert_eq!(orders_2, vec![Some(1), Some(2), Some(3), Some(4), Some(5)]);
 
-                // Multi-block selection `["l1", "l2"]`: opening the handle menu on `"l1"` preserves
+                // Multi-block selection `["l1", "l2"]`: clicking the drag handle on `"l1"` preserves
                 // the multi-block selection and `Duplicate` inserts after `"l2"` (`One, Two, One, Two, ...`).
                 v.set_block_selection(vec!["l1".into(), "l2".into()], false, w, cx);
-                v.select_block_for_menu("l1".into(), w, cx);
+                v.select_from_drag_handle("l1".into(), w, cx);
                 assert_eq!(v.editor.block_selection, vec!["l1", "l2"]);
-                v.dispatch_overlay(
-                    OverlayEvent::BlockMenuAction {
-                        block_id: "l1".into(),
-                        action: BlockMenuAction::Duplicate,
-                    },
-                    w,
-                    cx,
-                );
+                v.execute_block_menu_action("l1", BlockMenuAction::Duplicate, w, cx)
+                    .unwrap();
                 let texts: Vec<String> = v
                     .page_snapshot()
                     .unwrap()

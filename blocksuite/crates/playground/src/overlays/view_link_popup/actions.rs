@@ -12,9 +12,10 @@ use crate::{
 };
 
 use super::{
-    LinkPopupAction, LinkPopupTarget, OverlayEvent, ReferenceOpenMode, bounding_rect,
-    card_embed_kind_for_url, embed_view_kind_for_url, find_parent, matching_link_subranges,
-    open_doc_request_from_reference, reference_at, reference_object_at, sanitize_external_url,
+    LinkPopupAction, LinkPopupTarget, OverlayEvent, ReferenceOpenMode, SelectionFormatKind,
+    bounding_rect, card_embed_kind_for_url, embed_view_kind_for_url, find_parent,
+    matching_link_subranges, open_doc_request_from_reference, reference_at, reference_object_at,
+    sanitize_external_url,
 };
 
 fn slice_utf16_range(text: &str, start: usize, end: usize) -> String {
@@ -225,6 +226,7 @@ impl PlaygroundView {
                     } else if let Some(anchor_world) = bounding_rect(&self.selection_rects(&layout))
                     {
                         let fmt = super::SelectionFormat {
+                            kind: SelectionFormatKind::Text,
                             anchor_world,
                             marks: super::MarkState {
                                 link: Some(url),

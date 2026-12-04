@@ -432,12 +432,14 @@ pub(super) fn render_edgeless_evidence(out_dir: &Path) -> Result<()> {
             anchor: menu_anchor,
         })?;
         session.overlay(playground::overlays::OverlayEvent::PointerUp)?;
-        session.overlay(playground::overlays::OverlayEvent::BlockMenuToggleTurnInto)?;
+        session.overlay(playground::overlays::OverlayEvent::Format(
+            playground::overlays::FormatAction::TurnInto,
+        ))?;
         session.settle(200);
         save_session_png(
             &session,
-            &out_dir.join("15-page-block-menu-turn-into-1280x800.png"),
-            "15-page-block-menu-turn-into-1280x800",
+            &out_dir.join("15-page-format-toolbar-turn-into-1280x800.png"),
+            "15-page-format-toolbar-turn-into-1280x800",
         )?;
     }
 

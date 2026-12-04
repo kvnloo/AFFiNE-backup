@@ -3464,7 +3464,8 @@ pub(crate) mod tests {
                     }));
                 ui.frame();
                 ui.click_element("overlay.drag_handle");
-                ui.click_element("overlay.block_menu.copy_link");
+                ui.click_element("overlay.format_toolbar.more");
+                ui.click_element("overlay.format_toolbar.more.copy_link");
             }
             let url = ui
                 .app

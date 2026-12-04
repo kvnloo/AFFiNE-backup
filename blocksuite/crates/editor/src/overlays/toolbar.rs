@@ -309,9 +309,10 @@ impl ActiveSelection {
     }
 }
 
-/// What the formatting toolbar reads from the editor's text selection for one frame.
+/// What the formatting toolbar reads from the editor's selection for one frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectionFormat {
+    pub kind: SelectionFormatKind,
     /// World-space box around the selected text.
     pub anchor_world: FlowRect,
     /// Marks every selected unit carries.

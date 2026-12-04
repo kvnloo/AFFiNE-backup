@@ -190,7 +190,6 @@ pub(super) struct BlockDrag {
     pub(super) start_screen: Option<(f32, f32)>,
     pub(super) pointer_screen: Option<(f32, f32)>,
     pub(super) moved: bool,
-    pub(super) menu_was_open_for_self: bool,
     pub(super) slot: Option<TreeDropTarget>,
     pub(super) press_rect_anim: super::EaseOut,
 }

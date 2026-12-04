@@ -231,20 +231,6 @@ impl PlaygroundView {
         cx.notify();
     }
 
-    /// Ensure `block_id` is in `block_selection` when opening its drag-handle block menu,
-    /// preserving an existing multi-block selection when `block_id` is already part of it.
-    pub(super) fn select_block_for_menu(
-        &mut self,
-        block_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.editor.block_selection.contains(&block_id) {
-            self.set_block_selection(vec![block_id], false, window, cx);
-        }
-    }
-
-    /// Run one drag-handle menu command. Each document edit takes one undo step.
     pub(super) fn execute_block_menu_action(
         &mut self,
         block_id: &str,
@@ -254,29 +240,12 @@ impl PlaygroundView {
     ) -> DocResult {
         if self.mode == crate::PlaygroundMode::Page
             && self.page_readonly
-            && !matches!(
-                action,
-                BlockMenuAction::Copy | BlockMenuAction::CopyMarkdown | BlockMenuAction::CopyLink
-            )
+            && action != BlockMenuAction::Copy
         {
             return Ok(());
         }
         let ids = self.resolve_multi_drag_ids(block_id);
         match action {
-            BlockMenuAction::MoveUp | BlockMenuAction::MoveDown => {
-                let clear_single = self.editor.block_selection.len() == 1;
-                let preserve_caret = self.editor.block_selection.is_empty();
-                let _ = self.move_blocks_by_ids(
-                    &ids,
-                    preserve_caret,
-                    action == BlockMenuAction::MoveUp,
-                    window,
-                    cx,
-                )?;
-                if clear_single {
-                    self.set_block_selection(Vec::new(), false, window, cx);
-                }
-            }
             BlockMenuAction::Delete => {
                 self.delete_blocks_by_ids(&ids, window, cx)?;
             }
@@ -285,9 +254,6 @@ impl PlaygroundView {
                     crate::clipboard::write_slice(&slice, cx);
                 }
                 cx.notify();
-            }
-            BlockMenuAction::CopyMarkdown | BlockMenuAction::CopyLink => {
-                self.copy_grabber_selection(block_id, action, cx);
             }
             BlockMenuAction::Duplicate => {
                 let Some(snapshot) = self.snapshot.clone() else {
@@ -304,22 +270,6 @@ impl PlaygroundView {
                     blocksuite_playground_doc::read::slot_after_collapsed_heading(parent, slot);
                 if let Some(slice) = self.slice_for_block_ids(&ids) {
                     self.duplicate_slice_after_block(&parent.id, insert_slot, &slice, window, cx)?;
-                }
-            }
-            BlockMenuAction::TurnInto(command) => {
-                // Convert only the explicitly selected blocks (or the clicked block alone), never
-                // hidden body blocks under a collapsed heading expanded by `resolve_multi_drag_ids`.
-                let turn_into_ids = if self.editor.block_selection.len() > 1
-                    && self.editor.block_selection.iter().any(|id| id == block_id)
-                {
-                    self.editor.block_selection.clone()
-                } else {
-                    vec![block_id.to_string()]
-                };
-                if matches!(command, SlashCommand::Equation | SlashCommand::Callout) {
-                    self.run_equation_or_callout_conversion(&turn_into_ids, command, window, cx)?;
-                } else {
-                    self.convert_blocks_by_ids(&turn_into_ids, command, false, window, cx)?;
                 }
             }
         }

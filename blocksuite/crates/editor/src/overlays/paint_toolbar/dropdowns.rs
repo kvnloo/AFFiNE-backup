@@ -21,8 +21,11 @@ pub(super) fn render_turn_into_dropdown<V: OverlayHost>(
     cx: &mut Context<V>,
 ) -> Option<(FlowRect, AnyElement)> {
     let viewport = scene.popover_viewport();
-    let items: Vec<_> =
-        super::block_menu::turn_into_items(!scene.selection_inside_callout).collect();
+    let items: Vec<_> = FORMAT_TURN_INTO_IDS
+        .into_iter()
+        .filter(|id| !scene.selection_inside_callout || *id != "callout")
+        .map(slash_item_const)
+        .collect();
     let width = TOOLBAR_MENU_MIN_W.min((viewport.w - 2.0 * POPOVER_EDGE_MARGIN).max(140.0));
     let height = (2.0 * (TOOLBAR_MENU_PADDING + TOOLBAR_CHROME_BORDER)
         + items.len() as f32 * TOOLBAR_MENU_ROW_H)
@@ -266,17 +269,38 @@ pub(super) fn render_more_dropdown<V: OverlayHost>(
     anchor: FlowRect,
     viewport: FlowRect,
     can_copy_block_link: bool,
+    compact_selection: Option<&SelectionFormat>,
+    scroll: &mut f32,
     progress: f32,
     interactive: bool,
     palette: &Palette,
     cx: &mut Context<V>,
 ) -> Option<(FlowRect, AnyElement)> {
     let width = FORMAT_MORE_MENU_WIDTH.min((viewport.w - 2.0 * POPOVER_EDGE_MARGIN).max(140.0));
-    let row_count = if can_copy_block_link { 5.0 } else { 4.0 };
-    let height = (2.0 * (TOOLBAR_MENU_PADDING + TOOLBAR_CHROME_BORDER)
-        + row_count * TOOLBAR_MENU_ROW_H
+    let creation_actions = [
+        compact_selection
+            .filter(|selection| selection.can_create_table)
+            .map(|_| FormatAction::CreateTable),
+        compact_selection.map(|_| FormatAction::CreateLinkedDoc),
+    ];
+    let row_count =
+        4 + usize::from(can_copy_block_link) + creation_actions.iter().flatten().count();
+    let raw_height = (2.0 * (TOOLBAR_MENU_PADDING + TOOLBAR_CHROME_BORDER)
+        + row_count as f32 * TOOLBAR_MENU_ROW_H
         + 9.0)
         .round();
+    let height = if compact_selection.is_some() {
+        let edge = POPOVER_EDGE_MARGIN + 4.0;
+        let above = anchor.y - viewport.y - edge;
+        let below = viewport.bottom() - anchor.bottom() - edge;
+        let viewport_height = (viewport.h - 2.0 * POPOVER_EDGE_MARGIN).max(1.0);
+        raw_height
+            .min(above.max(below).max(2.0 * TOOLBAR_MENU_ROW_H))
+            .min(viewport_height)
+            .floor()
+    } else {
+        raw_height
+    };
     let placed = place_popover(
         anchor,
         (width, height),
@@ -294,6 +318,35 @@ pub(super) fn render_more_dropdown<V: OverlayHost>(
         "overlay.format_toolbar",
         palette,
     );
+    let max_scroll = (raw_height - placed.rect.h).max(0.0);
+    *scroll = scroll.clamp(0.0, max_scroll);
+    if interactive && max_scroll > 0.0 {
+        let visible_height = placed.rect.h;
+        panel = panel.on_scroll(emit(cx, move |event: &ScrollEvent| {
+            OverlayEvent::FormatMoreMenuScroll(crate::scroll::wheel_delta(event, visible_height).1)
+        }));
+    }
+    let mut content = div().flex_none().flex().flex_col().mt(px(-*scroll));
+    for action in creation_actions.into_iter().flatten() {
+        let glyph = if action == FormatAction::CreateTable {
+            chrome_icon(ChromeIcon::DatabaseTable, TOOLBAR_MENU_ICON, palette.icon)
+        } else {
+            icon("LinkedPageIcon", TOOLBAR_MENU_ICON, palette.icon).into_any_element()
+        };
+        content = content.child(toolbar_menu_row(
+            format!("fmt-more-{}", action.id()),
+            ui::snap_id!("overlay.format_toolbar.more.{}", action.id()),
+            "overlay.format_toolbar.more_menu",
+            action.label(),
+            glyph,
+            false,
+            MenuActionVariant::Normal,
+            interactive,
+            OverlayEvent::Format(action),
+            palette,
+            cx,
+        ));
+    }
     for (id, label, icon_name, action) in [
         ("copy", "Copy", "CopyIcon", FormatMoreAction::Copy),
         (
@@ -318,7 +371,7 @@ pub(super) fn render_more_dropdown<V: OverlayHost>(
         if action == FormatMoreAction::CopyLink && !can_copy_block_link {
             continue;
         }
-        panel = panel.child(toolbar_menu_row(
+        content = content.child(toolbar_menu_row(
             format!("fmt-more-{id}"),
             ui::snap_id!("overlay.format_toolbar.more.{id}"),
             "overlay.format_toolbar.more_menu",
@@ -332,8 +385,8 @@ pub(super) fn render_more_dropdown<V: OverlayHost>(
             cx,
         ));
     }
-    panel = panel.child(menu_horizontal_separator(palette));
-    panel = panel.child(toolbar_menu_row(
+    content = content.child(menu_horizontal_separator(palette));
+    content = content.child(toolbar_menu_row(
         "fmt-more-delete",
         ui::snap_id!("overlay.format_toolbar.more.delete"),
         "overlay.format_toolbar.more_menu",
@@ -346,5 +399,5 @@ pub(super) fn render_more_dropdown<V: OverlayHost>(
         palette,
         cx,
     ));
-    Some((placed.rect, panel.into_any_element()))
+    Some((placed.rect, panel.child(content).into_any_element()))
 }

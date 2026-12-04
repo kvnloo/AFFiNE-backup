@@ -56,6 +56,25 @@ fn top_level_block_ids(snapshot: &PageSnapshot, ids: &[String]) -> Vec<String> {
     out
 }
 
+fn can_dedent_to_note<'a>(snapshot: &'a PageSnapshot, mut parent: &'a BlockNode) -> bool {
+    if matches!(parent.content, BlockContent::Note { .. }) {
+        return false;
+    }
+    while matches!(
+        parent.content,
+        BlockContent::Paragraph { .. } | BlockContent::List { .. }
+    ) {
+        let Some((ancestor, _)) = parent_of(snapshot, &parent.id) else {
+            return false;
+        };
+        if matches!(ancestor.content, BlockContent::Note { .. }) {
+            return true;
+        }
+        parent = ancestor;
+    }
+    false
+}
+
 impl PlaygroundView {
     /// Remove deleted/missing block IDs from `flow.local_collapsed` after a structural refresh.
     pub(super) fn prune_local_collapsed(&mut self) {
@@ -226,6 +245,95 @@ impl PlaygroundView {
         }
         if let Some(sel) = preserve_text_sel {
             self.editor.selection = Some(sel);
+        }
+        self.editor.last_typing = None;
+        self.did_edit(commit, None, w, cx);
+        Ok(true)
+    }
+
+    /// Lift selected blocks to the top level of their note in one undo step.
+    pub(super) fn dedent_selection_to_note(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DocResult<bool> {
+        let Some(snapshot) = self.snapshot.clone() else {
+            return Ok(false);
+        };
+        let text_selection = self.editor.selection.clone();
+        let ids = if !self.editor.block_selection.is_empty() {
+            self.editor.block_selection.clone()
+        } else if let Some(selection) = &text_selection
+            && let Some(layout) = self.flow_layout()
+            && let Some((start, end, ..)) = selection.ordered(&layout)
+            && start.offset() == 0
+        {
+            vec![start.block_id.clone(), end.block_id.clone()]
+        } else {
+            return Ok(false);
+        };
+
+        let targets: Vec<_> = snapshot
+            .root
+            .iter()
+            .flat_map(BlockNode::walk)
+            .filter(|block| ids.contains(&block.id))
+            .filter_map(|block| {
+                let (parent, _) = parent_of(&snapshot, &block.id)?;
+                can_dedent_to_note(&snapshot, parent).then(|| block.id.clone())
+            })
+            .collect();
+        if targets.is_empty() || (self.mode == PlaygroundMode::Page && self.page_readonly) {
+            return Ok(true);
+        }
+
+        let before = self.selection_snapshot();
+        let now = self.now_ms(cx) as u64;
+        let page = self.page_mut()?;
+        let commit = page.structural_edit(now, |page| {
+            for id in targets.iter().rev() {
+                loop {
+                    let live = page.read_page_snapshot()?;
+                    let Some((parent, slot)) = parent_of(&live, id) else {
+                        break;
+                    };
+                    if matches!(parent.content, BlockContent::Note { .. }) {
+                        break;
+                    }
+                    let Some((grandparent, parent_slot)) = parent_of(&live, &parent.id) else {
+                        break;
+                    };
+                    let block = &parent.children[slot];
+                    if block.heading_level().is_some()
+                        && matches!(
+                            block.content,
+                            BlockContent::Paragraph {
+                                collapsed: true,
+                                ..
+                            }
+                        )
+                    {
+                        let end = slot_after_collapsed_heading(parent, slot);
+                        for (offset, block) in parent.children[slot..end].iter().enumerate() {
+                            page.reparent_block(
+                                &block.id,
+                                &parent.id,
+                                &grandparent.id,
+                                (parent_slot + 1 + offset) as u64,
+                                now,
+                            )?;
+                        }
+                    } else {
+                        page.dedent_block(id, now)?;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        if commit.is_some()
+            && let Some(before) = before
+        {
+            page.set_undo_selection_snapshot(before)?;
         }
         self.editor.last_typing = None;
         self.did_edit(commit, None, w, cx);
@@ -682,6 +790,243 @@ mod tests {
             win.update(cx, check).unwrap();
         });
         hw.request_frame();
+    }
+
+    #[test]
+    fn mod_backspace_dedents_block_selection_and_block_start_caret() {
+        with_seeded_view(
+            |page, note| {
+                for (id, parent) in [("outer", note), ("inner", "outer"), ("leaf", "inner")] {
+                    page.add_block(
+                        id,
+                        BlockSpec::Paragraph {
+                            paragraph_type: ParagraphType::Text,
+                            text: "two words".into(),
+                        },
+                        Some(parent),
+                        None,
+                        2000,
+                    )
+                    .unwrap();
+                }
+            },
+            |view, w, cx| {
+                let command = cx.platform_info().os == ui::OperatingSystem::Mac;
+                let modifier = Modifiers {
+                    platform: command,
+                    control: !command,
+                    ..Default::default()
+                };
+                let press = key_event("backspace", modifier);
+                let parent = |view: &PlaygroundView| {
+                    parent_of(view.page_snapshot().unwrap(), "leaf")
+                        .unwrap()
+                        .0
+                        .id
+                        .clone()
+                };
+                let note = parent_of(view.page_snapshot().unwrap(), "outer")
+                    .unwrap()
+                    .0
+                    .id
+                    .clone();
+                for whole_block in [true, false] {
+                    if whole_block {
+                        view.set_block_selection(vec!["leaf".into()], false, w, cx);
+                    } else {
+                        view.change_selection(
+                            DocumentSelection::caret(DocPoint::new("leaf", 0)),
+                            w,
+                            cx,
+                        );
+                    }
+                    view.editor_key_down(&press, w, cx);
+                    assert_eq!(parent(view), note);
+                    assert_eq!(view.block_text("leaf"), Some("two words"));
+                    let rev = view.doc_rev;
+                    view.editor_key_down(&press, w, cx);
+                    assert_eq!(view.doc_rev, rev);
+                    view.editor_key_down(&key_event("z", modifier), w, cx);
+                    assert_eq!(parent(view), "inner");
+                }
+
+                view.change_selection(DocumentSelection::caret(DocPoint::new("leaf", 9)), w, cx);
+                view.editor_key_down(&press, w, cx);
+                assert_eq!(parent(view), "inner");
+                assert_eq!(
+                    view.block_text("leaf"),
+                    Some(if command { "" } else { "two " })
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn mod_keys_align_and_reorder_numbered_blocks_with_single_step_undo() {
+        use blocksuite_playground_doc::read::TextAlign;
+
+        with_seeded_view(
+            |page, note| {
+                for (id, order) in [("one", 1), ("two", 2)] {
+                    page.add_block(
+                        id,
+                        list(ListType::Numbered, false, Some(order)),
+                        Some(note),
+                        None,
+                        2000,
+                    )
+                    .unwrap();
+                }
+                page.add_block("child", paragraph(), Some("two"), None, 2001)
+                    .unwrap();
+            },
+            |view, w, cx| {
+                let command = cx.platform_info().os == ui::OperatingSystem::Mac;
+                let modifier = Modifiers {
+                    platform: command,
+                    control: !command,
+                    ..Default::default()
+                };
+                let shift = Modifiers {
+                    shift: true,
+                    ..modifier
+                };
+                let alt = Modifiers {
+                    alt: true,
+                    ..modifier
+                };
+                let snapshot = |view: &PlaygroundView| {
+                    let page = view.page_snapshot().unwrap();
+                    let (parent, _) = parent_of(page, "two").unwrap();
+                    parent
+                        .children
+                        .iter()
+                        .map(|node| {
+                            let BlockContent::List {
+                                order, text_align, ..
+                            } = node.content
+                            else {
+                                panic!("expected a numbered item")
+                            };
+                            (node.id.clone(), order, text_align, node.children.len())
+                        })
+                        .collect::<Vec<_>>()
+                };
+
+                for whole_block in [false, true] {
+                    if whole_block {
+                        view.set_block_selection(vec!["two".into()], false, w, cx);
+                    } else {
+                        view.change_selection(
+                            DocumentSelection::caret(DocPoint::new("two", 0)),
+                            w,
+                            cx,
+                        );
+                    }
+                    for (key, align) in [
+                        ("l", TextAlign::Left),
+                        ("e", TextAlign::Center),
+                        ("r", TextAlign::Right),
+                    ] {
+                        view.editor_key_down(&key_event(key, shift), w, cx);
+                        assert_eq!(snapshot(view)[1].2, Some(align));
+                        view.history(false, w, cx).unwrap();
+                        assert_eq!(snapshot(view)[1].2, None);
+                    }
+                    let before = snapshot(view);
+                    view.editor_key_down(&key_event("up", shift), w, cx);
+                    assert_eq!(snapshot(view)[0], ("two".into(), Some(1), None, 1));
+                    assert_eq!(snapshot(view)[1], ("one".into(), Some(2), None, 0));
+                    if whole_block {
+                        assert_eq!(view.editor.block_selection, ["two"]);
+                    } else {
+                        assert_eq!(
+                            view.editor.selection.as_ref().unwrap().focus.block_id,
+                            "two"
+                        );
+                    }
+                    let revision = view.doc_rev;
+                    view.editor_key_down(&key_event("up", alt), w, cx);
+                    assert_eq!(view.doc_rev, revision);
+                    view.editor_key_down(&key_event("down", alt), w, cx);
+                    assert_eq!(snapshot(view), before);
+                    view.history(false, w, cx).unwrap();
+                    assert_eq!(snapshot(view)[0].0, "two");
+                    view.history(false, w, cx).unwrap();
+                    assert_eq!(snapshot(view), before);
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn move_shortcuts_use_the_document_start_of_a_cross_block_text_selection() {
+        with_seeded_view(
+            |page, note| {
+                for id in ["a", "b", "c", "d"] {
+                    page.add_block(
+                        id,
+                        BlockSpec::Paragraph {
+                            paragraph_type: ParagraphType::Text,
+                            text: format!("{id} paragraph"),
+                        },
+                        Some(note),
+                        None,
+                        2000,
+                    )
+                    .unwrap();
+                }
+            },
+            |view, w, cx| {
+                let command = cx.platform_info().os == ui::OperatingSystem::Mac;
+                let modifier = Modifiers {
+                    platform: command,
+                    control: !command,
+                    ..Default::default()
+                };
+                let block_order = |view: &PlaygroundView| {
+                    parent_of(view.page_snapshot().unwrap(), "b")
+                        .unwrap()
+                        .0
+                        .children
+                        .iter()
+                        .map(|child| child.id.clone())
+                        .collect::<Vec<_>>()
+                };
+                let original = ["a", "b", "c", "d"];
+                for backward in [false, true] {
+                    let mut selection = DocumentSelection {
+                        anchor: DocPoint::new("b", 2),
+                        focus: DocPoint::new("c", 3),
+                    };
+                    if backward {
+                        std::mem::swap(&mut selection.anchor, &mut selection.focus);
+                    }
+                    for modifiers in [
+                        Modifiers {
+                            alt: true,
+                            ..modifier
+                        },
+                        Modifiers {
+                            shift: true,
+                            ..modifier
+                        },
+                    ] {
+                        for (key, expected) in
+                            [("up", ["b", "a", "c", "d"]), ("down", ["a", "c", "b", "d"])]
+                        {
+                            view.change_selection(selection.clone(), w, cx);
+                            view.editor_key_down(&key_event(key, modifiers), w, cx);
+                            assert_eq!(block_order(view), expected);
+                            assert_eq!(view.editor.selection.as_ref(), Some(&selection));
+                            view.editor_key_down(&key_event("z", modifier), w, cx);
+                            assert_eq!(block_order(view), original);
+                            assert_eq!(view.editor.selection.as_ref(), Some(&selection));
+                        }
+                    }
+                }
+            },
+        );
     }
 
     #[test]

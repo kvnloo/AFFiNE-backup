@@ -5,7 +5,6 @@
 //! Popovers mount at `>= 0.01` opacity while opening and drop listeners while fading out.
 
 mod attachment_toolbar;
-mod block_menu;
 mod block_toggles;
 mod bookmark_prompt;
 mod bookmark_toolbar;
@@ -46,7 +45,6 @@ mod toolbar_chrome;
 mod transform;
 
 pub use attachment_toolbar::AttachmentToolbarAction;
-pub use block_menu::{BLOCK_MENU_WIDTH, BlockMenuAction, BlockMenuState};
 pub use bookmark_prompt::{BookmarkPrompt, BookmarkPromptKind};
 pub use bookmark_toolbar::{BookmarkCardStyle, BookmarkToolbarAction};
 pub use callout_bar::{CALLOUT_BG_COLORS, CALLOUT_ICON_PRESETS, CalloutAction};
@@ -265,7 +263,7 @@ pub(super) const COPY_BUTTON_SIZE: f32 = 28.0;
 /// A pointer this close to a block's row still counts as hovering it.
 pub(super) const HOVER_SLACK: f32 = 9.0;
 
-pub use events::{DocEdit, OverlayEffects, OverlayEvent};
+pub use events::{BlockMenuAction, DocEdit, OverlayEffects, OverlayEvent, SelectionFormatKind};
 
 /// The outermost Callout that contains `block_id` under `node`: `None` when `node` does not
 /// contain the block, `Some(None)` when no Callout contains it. One pass from the top that only
@@ -460,6 +458,7 @@ pub struct Overlays {
     pub(super) chevrons: HashMap<String, EaseOut>,
     /// Scroll offset of the `Highlight` dropdown when it is taller than the viewport allows.
     pub(super) highlight_menu_scroll: f32,
+    pub(super) format_more_menu_scroll: f32,
     /// Active to-do checkbox 2-phase radial burst animations by block id (linear `0.0 -> 1.0`).
     pub(super) todo_pulses: HashMap<String, Motion>,
     /// Sideways scroll of unwrapped code blocks by block id.
@@ -500,7 +499,6 @@ pub struct Overlays {
     pub(super) touch_bar_block_id: Option<String>,
     pub(super) keyboard_toolbar: KeyboardToolbarState,
     pub(super) context_menu: Option<ContextMenuState>,
-    pub(super) block_menu: Option<BlockMenuState>,
     pub(super) context_toast: Option<ContextToast>,
     pub(super) context_toast_generation: u64,
     pub(super) database_readonly: bool,
@@ -552,8 +550,6 @@ impl Overlays {
             self.equation_editor().and_then(|editor| editor.rect),
             self.bookmark_prompt().and_then(|prompt| prompt.rect),
             self.context_menu().and_then(|menu| menu.rect),
-            self.block_menu().and_then(|menu| menu.rect),
-            self.block_menu().and_then(|menu| menu.submenu_rect),
         ]
         .into_iter()
         .flatten()
@@ -623,7 +619,6 @@ mod pane_dismissal_tests {
     #[derive(Clone, Copy, Debug)]
     enum Surface {
         Toolbar,
-        BlockMenu,
         LinkPopup,
         Slash,
     }
@@ -664,7 +659,6 @@ mod pane_dismissal_tests {
             if matches!(
                 event,
                 OverlayEvent::CloseBlockSubmenu
-                    | OverlayEvent::CloseBlockMenu
                     | OverlayEvent::CloseLinkPopup
                     | OverlayEvent::CloseSlashMenu
             ) {
@@ -733,21 +727,6 @@ mod pane_dismissal_tests {
                     self.exempt = vec![anchor, panel_rect];
                     vec![dismiss_submenu_outside(panel, anchor, cx).into_any_element()]
                 }
-                Surface::BlockMenu => {
-                    overlays.open_block_menu("block".into(), (80.0, 200.0), true, true, 0.0);
-                    let menu = overlays.block_menu.as_mut().unwrap();
-                    menu.handle_screen_rect = Some(anchor);
-                    menu.turn_into_open = true;
-                    let children = block_menu::render_block_menu(
-                        menu,
-                        scene.popover_viewport(),
-                        &palette,
-                        200.0,
-                        cx,
-                    );
-                    self.exempt = vec![anchor, menu.submenu_rect.unwrap()];
-                    children
-                }
                 Surface::LinkPopup => {
                     overlays.open_link_popup(
                         LinkPopupTarget::Link {
@@ -788,12 +767,7 @@ mod pane_dismissal_tests {
     #[test]
     fn overlay_dismissal_respects_pane_origin_for_triggers_and_submenus() {
         for origin in [point(px(0.0), px(0.0)), point(px(850.0), px(84.0))] {
-            for surface in [
-                Surface::Toolbar,
-                Surface::BlockMenu,
-                Surface::LinkPopup,
-                Surface::Slash,
-            ] {
+            for surface in [Surface::Toolbar, Surface::LinkPopup, Surface::Slash] {
                 let platform = HeadlessPlatform::new(1440, 900, 1.0);
                 let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
                 let window = app.update(|cx| {

@@ -43,7 +43,6 @@ impl Overlays {
         self.close_linked_doc(now_ms);
         self.close_link_popup(now_ms);
         self.close_context_menu(now_ms);
-        self.close_block_menu(now_ms);
         let presence = match self.image_lightbox.take() {
             Some(prev) => prev.presence.reopened(now_ms),
             None => Presence::opening(now_ms),

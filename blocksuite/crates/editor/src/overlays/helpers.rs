@@ -213,13 +213,13 @@ impl Overlays {
         }
     }
 
-    /// Begin dragging one or more blocks from a gutter drag handle (or clicking to open the block menu).
+    /// Begin dragging one or more blocks from a gutter drag handle.
     pub fn start_drag(&mut self, block_id: String, dragged_ids: Vec<String>, now_ms: f64) {
         self.start_drag_with_anchor(block_id, dragged_ids, None, now_ms);
     }
 
     /// Begin a drag-handle press at optional screen-space `anchor`. When `anchor` is `Some`,
-    /// releasing before moving [`super::DRAG_START_THRESHOLD_PX`] opens the block action menu.
+    /// a release before the drag threshold selects the block.
     pub fn start_drag_with_anchor(
         &mut self,
         block_id: String,
@@ -227,10 +227,8 @@ impl Overlays {
         anchor: Option<(f32, f32)>,
         now_ms: f64,
     ) {
-        let menu_was_open_for_self = self.block_menu().is_some_and(|m| m.block_id == block_id);
         self.close_slash(now_ms);
         self.close_link_field();
-        self.close_block_menu(now_ms);
         let ids = if dragged_ids.is_empty() {
             vec![block_id.clone()]
         } else {
@@ -242,7 +240,6 @@ impl Overlays {
             start_screen: anchor,
             pointer_screen: anchor,
             moved: anchor.is_none(),
-            menu_was_open_for_self,
             slot: None,
             press_rect_anim: super::EaseOut::with_duration(
                 0.0,
@@ -266,7 +263,6 @@ impl Overlays {
         self.close_linked_doc(now_ms);
         self.close_link_popup(now_ms);
         self.close_context_menu(now_ms);
-        self.close_block_menu(now_ms);
         self.drag = None;
         self.drop_indicator_motion = None;
         let world = scene.screen_to_world(x, y);
@@ -538,7 +534,6 @@ impl Overlays {
         self.callout_icon_picker_block = None;
         self.callout_icon_picker_rect = None;
         self.context_menu = None;
-        self.block_menu = None;
         self.context_toast = None;
         self.keyboard_toolbar.visible = false;
         self.keyboard_toolbar.close_transient();
@@ -584,10 +579,6 @@ impl Overlays {
                 .is_some_and(|prompt| prompt.presence.in_flight(now_ms) || prompt.presence.closing)
             || self
                 .context_menu
-                .as_ref()
-                .is_some_and(|menu| menu.presence.in_flight(now_ms) || menu.presence.closing)
-            || self
-                .block_menu
                 .as_ref()
                 .is_some_and(|menu| menu.presence.in_flight(now_ms) || menu.presence.closing)
             || self
@@ -713,8 +704,7 @@ impl Overlays {
         }) {
             self.link_popup = None;
         }
-        let toolbar_sel = scene.selection.filter(|_| self.block_menu().is_none());
-        self.sync_toolbar(toolbar_sel, now_ms);
+        self.sync_toolbar(scene.selection, now_ms);
         if self
             .toolbar
             .as_ref()
@@ -738,11 +728,6 @@ impl Overlays {
             .is_some_and(|menu| menu.presence.gone(now_ms))
         {
             self.context_menu = None;
-        }
-        if self.block_menu.as_ref().is_some_and(|menu| {
-            menu.presence.gone(now_ms) || layout.block(&menu.block_id).is_none()
-        }) {
-            self.block_menu = None;
         }
         if self
             .code_lang_picker

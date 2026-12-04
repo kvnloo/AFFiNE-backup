@@ -61,8 +61,6 @@ export const ZERO_IN_PRODUCTION = Object.freeze([
   'chrome.presence.',
   'overlay.context_menu.',
   'overlay.context_menu',
-  'overlay.block_menu.',
-  'overlay.block_menu',
   'overlay.image_lightbox.',
   'overlay.image_lightbox',
   'overlay.doc_panel.',

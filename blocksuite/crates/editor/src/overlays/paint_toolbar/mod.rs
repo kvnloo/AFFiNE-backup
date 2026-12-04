@@ -72,24 +72,37 @@ impl Overlays {
         let current_turn_into_id = toolbar.selection.current_turn_into_id;
         let can_create_table = toolbar.selection.can_create_table;
         let active_submenu = if link_only { None } else { toolbar.submenu };
-        let show_more = !scene.suppress_floating_format_buttons;
         let wide = viewport.w >= 460.0;
+        let text_actions = toolbar.selection.kind != SelectionFormatKind::Blocks;
+        let whole_blocks = toolbar.selection.kind != SelectionFormatKind::Text;
+        let show_more = !scene.suppress_floating_format_buttons && (wide || whole_blocks);
+        let show_convert = wide || !text_actions;
+        let compact_blocks = !wide && whole_blocks && text_actions;
 
         // Compute exact content width for grouped ToolbarChrome layout.
         let btn = TOOLBAR_CHROME_BTN;
-        let menu_btn_w = if wide { btn + 12.0 } else { btn + 8.0 }; // icon + chevron
-        let inner_gap = if wide { 4.0_f32 } else { 2.0_f32 };
-        let group_gap = if wide { TOOLBAR_CHROME_GAP } else { 4.0_f32 };
+        let menu_btn_w = match (wide, compact_blocks) {
+            (true, _) => btn + 12.0,
+            (_, true) => btn + 6.0,
+            _ => btn + 8.0,
+        };
+        let inner_gap = if wide {
+            4.0
+        } else if compact_blocks {
+            1.0
+        } else {
+            2.0
+        };
+        let group_gap = if wide {
+            TOOLBAR_CHROME_GAP
+        } else if compact_blocks {
+            1.0
+        } else {
+            4.0
+        };
         let chrome_px = if wide { TOOLBAR_CHROME_PX } else { 4.0_f32 };
         let sep_w = TOOLBAR_SEP_SLOT;
 
-        // Groups:
-        // 1. Turn into (menu_btn_w)
-        // 2. Align (menu_btn_w)
-        // 3. Inline marks: wide => 7 (B I U S Code TeX Link), compact => 6 (B I U S Code Link)
-        // 4. Highlight (menu_btn_w)
-        // 5. Create Table (optional) + Create Linked Doc (wide only)
-        // 6. More (wide && show_more)
         let inline_count = if wide { 7usize } else { 6usize };
         let mut group_count = 0usize;
         let mut items_total = 0.0_f32;
@@ -97,16 +110,18 @@ impl Overlays {
             group_count += 1;
             items_total += w;
         };
-        add_group(menu_btn_w);
-        add_group(menu_btn_w);
-        add_group(inline_count as f32 * btn + (inline_count - 1) as f32 * inner_gap);
-        add_group(menu_btn_w);
-        if wide {
+        if text_actions {
+            add_group(menu_btn_w);
+            add_group(menu_btn_w);
+            add_group(inline_count as f32 * btn + (inline_count - 1) as f32 * inner_gap);
+            add_group(menu_btn_w);
+        }
+        if show_convert {
             let conv_count = if can_create_table { 2usize } else { 1usize };
             add_group(conv_count as f32 * btn + (conv_count - 1) as f32 * inner_gap);
-            if show_more {
-                add_group(btn);
-            }
+        }
+        if show_more {
+            add_group(btn);
         }
         let seps = group_count.saturating_sub(1);
         let child_slots = group_count + seps;
@@ -245,7 +260,11 @@ impl Overlays {
                     .snapshot_focused(active)
                     .snapshot_text(action.label())
                     .child(leading)
-                    .child(chrome_icon(ChromeIcon::ChevronDown, 12.0, ink));
+                    .child(chrome_icon(
+                        ChromeIcon::ChevronDown,
+                        if compact_blocks { 8.0 } else { 12.0 },
+                        ink,
+                    ));
                 if interactive {
                     el = el
                         .cursor_pointer()
@@ -259,126 +278,134 @@ impl Overlays {
                 el.into_any_element()
             };
 
-            let turn_active = active_submenu == Some(ToolbarSubmenu::TurnInto);
-            let turn_ink = if turn_active {
-                palette.brand
-            } else {
-                palette.icon
-            };
-            let turn_icon_name = current_turn_into_id
-                .and_then(slash_item_by_id)
-                .map_or("TextIcon", |item| item.icon);
-            let g_turn = vec![make_menu_btn(
-                FormatAction::TurnInto,
-                turn_active,
-                cursor_x,
-                icon(turn_icon_name, TOOLBAR_CHROME_ICON, turn_ink).into_any_element(),
-                cx,
-            )];
-            cursor_x += menu_btn_w + group_gap + sep_w + group_gap;
-
-            let align_active = active_submenu == Some(ToolbarSubmenu::Align);
-            let align_ink = if align_active {
-                palette.brand
-            } else {
-                palette.icon
-            };
-            let g_align = vec![make_menu_btn(
-                FormatAction::Align,
-                align_active,
-                cursor_x,
-                align_glyph(align.unwrap_or(BlockAlign::Left), align_ink).into_any_element(),
-                cx,
-            )];
-            cursor_x += menu_btn_w + group_gap + sep_w + group_gap;
-
-            let inline_actions: &[FormatAction] = if wide {
-                &[
-                    FormatAction::Bold,
-                    FormatAction::Italic,
-                    FormatAction::Underline,
-                    FormatAction::Strike,
-                    FormatAction::Code,
-                    FormatAction::InlineEquation,
-                    FormatAction::Link,
-                ]
-            } else {
-                &[
-                    FormatAction::Bold,
-                    FormatAction::Italic,
-                    FormatAction::Underline,
-                    FormatAction::Strike,
-                    FormatAction::Code,
-                    FormatAction::Link,
-                ]
-            };
-            let mut g_inline = Vec::with_capacity(inline_actions.len());
-            for (i, &action) in inline_actions.iter().enumerate() {
-                let bx = cursor_x + i as f32 * (btn + inner_gap);
-                let active = match action {
-                    FormatAction::Link => marks.link.is_some() || toolbar.link.is_some(),
-                    _ => action.mark_key().is_some_and(|k| marks.has(k)),
+            let mut groups = Vec::new();
+            if text_actions {
+                let turn_active = active_submenu == Some(ToolbarSubmenu::TurnInto);
+                let turn_ink = if turn_active {
+                    palette.brand
+                } else {
+                    palette.icon
                 };
-                let ink = if active { palette.brand } else { palette.icon };
-                let glyph = match action {
-                    FormatAction::InlineEquation => div()
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(ink)
-                        .child("TeX")
-                        .into_any_element(),
-                    _ => icon(
-                        action.icon().unwrap_or("BoldIcon"),
-                        TOOLBAR_CHROME_ICON,
-                        ink,
-                    )
-                    .into_any_element(),
-                };
-                g_inline.push(toolbar_icon_button(
-                    action.id(),
-                    ui::snap_id!("overlay.format_toolbar.{}", action.id()),
-                    "overlay.format_toolbar",
-                    action.label(),
-                    FlowRect::new(bx, btn_y, btn, btn),
-                    active,
-                    interactive,
-                    glyph,
-                    OverlayEvent::Format(action),
-                    palette,
+                let turn_icon_name = current_turn_into_id
+                    .and_then(slash_item_by_id)
+                    .map_or("TextIcon", |item| item.icon);
+                let g_turn = vec![make_menu_btn(
+                    FormatAction::TurnInto,
+                    turn_active,
+                    cursor_x,
+                    icon(turn_icon_name, TOOLBAR_CHROME_ICON, turn_ink).into_any_element(),
                     cx,
-                ));
+                )];
+                cursor_x += menu_btn_w + group_gap + sep_w + group_gap;
+
+                let align_active = active_submenu == Some(ToolbarSubmenu::Align);
+                let align_ink = if align_active {
+                    palette.brand
+                } else {
+                    palette.icon
+                };
+                let g_align = vec![make_menu_btn(
+                    FormatAction::Align,
+                    align_active,
+                    cursor_x,
+                    align_glyph(align.unwrap_or(BlockAlign::Left), align_ink).into_any_element(),
+                    cx,
+                )];
+                cursor_x += menu_btn_w + group_gap + sep_w + group_gap;
+
+                let inline_actions: &[FormatAction] = if wide {
+                    &[
+                        FormatAction::Bold,
+                        FormatAction::Italic,
+                        FormatAction::Underline,
+                        FormatAction::Strike,
+                        FormatAction::Code,
+                        FormatAction::InlineEquation,
+                        FormatAction::Link,
+                    ]
+                } else {
+                    &[
+                        FormatAction::Bold,
+                        FormatAction::Italic,
+                        FormatAction::Underline,
+                        FormatAction::Strike,
+                        FormatAction::Code,
+                        FormatAction::Link,
+                    ]
+                };
+                let mut inline_row = div().flex_none().flex().items_center().gap(px(inner_gap));
+                for (i, &action) in inline_actions.iter().enumerate() {
+                    let bx = cursor_x + i as f32 * (btn + inner_gap);
+                    let active = match action {
+                        FormatAction::Link => marks.link.is_some() || toolbar.link.is_some(),
+                        _ => action.mark_key().is_some_and(|k| marks.has(k)),
+                    };
+                    let ink = if active { palette.brand } else { palette.icon };
+                    let glyph = match action {
+                        FormatAction::InlineEquation => div()
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink)
+                            .child("TeX")
+                            .into_any_element(),
+                        _ => icon(
+                            action.icon().unwrap_or("BoldIcon"),
+                            TOOLBAR_CHROME_ICON,
+                            ink,
+                        )
+                        .into_any_element(),
+                    };
+                    inline_row = inline_row.child(toolbar_icon_button(
+                        action.id(),
+                        ui::snap_id!("overlay.format_toolbar.{}", action.id()),
+                        "overlay.format_toolbar",
+                        action.label(),
+                        FlowRect::new(bx, btn_y, btn, btn),
+                        active,
+                        interactive,
+                        glyph,
+                        OverlayEvent::Format(action),
+                        palette,
+                        cx,
+                    ));
+                }
+                cursor_x += inline_actions.len() as f32 * btn
+                    + inline_actions.len().saturating_sub(1) as f32 * inner_gap
+                    + group_gap
+                    + sep_w
+                    + group_gap;
+
+                let hl_active = active_submenu == Some(ToolbarSubmenu::Highlight)
+                    || marks.color.is_some()
+                    || marks.background.is_some();
+                let hl_ink = if hl_active {
+                    palette.brand
+                } else {
+                    palette.icon
+                };
+                let hl_badge = duotone_text_badge(
+                    active_fg_swatch.unwrap_or(hl_ink),
+                    active_bg_swatch,
+                    chrome_border_color(palette),
+                );
+                let g_highlight = vec![make_menu_btn(
+                    FormatAction::Highlight,
+                    hl_active,
+                    cursor_x,
+                    hl_badge,
+                    cx,
+                )];
+                cursor_x += menu_btn_w + group_gap + sep_w + group_gap;
+
+                groups.extend([
+                    g_turn,
+                    g_align,
+                    vec![inline_row.into_any_element()],
+                    g_highlight,
+                ]);
             }
-            cursor_x += inline_actions.len() as f32 * btn
-                + inline_actions.len().saturating_sub(1) as f32 * inner_gap
-                + group_gap
-                + sep_w
-                + group_gap;
 
-            let hl_active = active_submenu == Some(ToolbarSubmenu::Highlight)
-                || marks.color.is_some()
-                || marks.background.is_some();
-            let hl_ink = if hl_active {
-                palette.brand
-            } else {
-                palette.icon
-            };
-            let hl_badge = duotone_text_badge(
-                active_fg_swatch.unwrap_or(hl_ink),
-                active_bg_swatch,
-                chrome_border_color(palette),
-            );
-            let g_highlight = vec![make_menu_btn(
-                FormatAction::Highlight,
-                hl_active,
-                cursor_x,
-                hl_badge,
-                cx,
-            )];
-            cursor_x += menu_btn_w + group_gap + sep_w + group_gap;
-
-            let mut groups = vec![g_turn, g_align, g_inline, g_highlight];
-
-            if wide {
+            if show_convert {
                 let mut g_conv = Vec::new();
                 if can_create_table {
                     g_conv.push(toolbar_icon_button(
@@ -411,32 +438,32 @@ impl Overlays {
                 ));
                 cursor_x += btn + group_gap + sep_w + group_gap;
                 groups.push(g_conv);
+            }
 
-                if show_more {
-                    let more_active = active_submenu == Some(ToolbarSubmenu::More);
-                    let more_ink = if more_active {
-                        palette.brand
-                    } else {
-                        palette.icon
-                    };
-                    groups.push(vec![self.toolbar_bounds.button(
-                        "more",
+            if show_more {
+                let more_active = active_submenu == Some(ToolbarSubmenu::More);
+                let more_ink = if more_active {
+                    palette.brand
+                } else {
+                    palette.icon
+                };
+                groups.push(vec![self.toolbar_bounds.button(
+                    "more",
+                    more_active,
+                    toolbar_icon_button(
+                        FormatAction::More.id(),
+                        ui::snap_id!("overlay.format_toolbar.more"),
+                        "overlay.format_toolbar",
+                        FormatAction::More.label(),
+                        FlowRect::new(cursor_x, btn_y, btn, btn),
                         more_active,
-                        toolbar_icon_button(
-                            FormatAction::More.id(),
-                            ui::snap_id!("overlay.format_toolbar.more"),
-                            "overlay.format_toolbar",
-                            FormatAction::More.label(),
-                            FlowRect::new(cursor_x, btn_y, btn, btn),
-                            more_active,
-                            interactive,
-                            chrome_icon(ChromeIcon::MoreVertical, TOOLBAR_CHROME_ICON, more_ink),
-                            OverlayEvent::Format(FormatAction::More),
-                            palette,
-                            cx,
-                        ),
-                    )]);
-                }
+                        interactive,
+                        chrome_icon(ChromeIcon::MoreVertical, TOOLBAR_CHROME_ICON, more_ink),
+                        OverlayEvent::Format(FormatAction::More),
+                        palette,
+                        cx,
+                    ),
+                )]);
             }
 
             let row = append_toolbar_groups(
@@ -487,6 +514,9 @@ impl Overlays {
 
         if active_submenu != Some(ToolbarSubmenu::Highlight) {
             self.highlight_menu_scroll = 0.0;
+        }
+        if active_submenu != Some(ToolbarSubmenu::More) {
+            self.format_more_menu_scroll = 0.0;
         }
         if let Some(submenu) = active_submenu {
             let sub_el = match submenu {
@@ -547,6 +577,8 @@ impl Overlays {
                     ),
                     viewport,
                     scene.screen_transform.is_none(),
+                    (!show_convert && whole_blocks).then_some(&toolbar.selection),
+                    &mut self.format_more_menu_scroll,
                     progress,
                     interactive,
                     palette,

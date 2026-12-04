@@ -44,7 +44,6 @@ impl Overlays {
         self.close_linked_doc(now_ms);
         self.close_link_popup(now_ms);
         self.close_context_menu(now_ms);
-        self.close_block_menu(now_ms);
         self.close_link_field();
         self.close_equation_editor_at(now_ms);
         self.close_bookmark_prompt_at(now_ms);
@@ -230,47 +229,8 @@ impl Overlays {
                 }
                 if let Some(drag) = self.drag.take() {
                     self.drop_indicator_motion = None;
-                    if !drag.moved
-                        && let Some(anchor) = drag.start_screen
-                    {
-                        if drag.menu_was_open_for_self
-                            || self
-                                .block_menu()
-                                .is_some_and(|m| m.block_id == drag.block_id)
-                        {
-                            self.close_block_menu(now_ms);
-                        } else {
-                            let (can_up, can_down) = scene
-                                .and_then(|s| s.snapshot.root.as_ref())
-                                .and_then(|root| find_parent(root, &drag.block_id))
-                                .map_or((false, false), |(parent, idx)| {
-                                    let next_unit =
-                                        blocksuite_playground_doc::read::slot_after_collapsed_heading(
-                                            parent, idx,
-                                        );
-                                    (idx > 0, next_unit < parent.children.len())
-                                });
-                            let handle_screen_rect = scene.and_then(|s| {
-                                let block = s.layout.block(&drag.block_id)?;
-                                let world = paint_page::effective_drag_handle_rect(s, block)?;
-                                Some(s.world_to_screen(&world))
-                            });
-                            let allow_callout = scene
-                                .and_then(|s| s.snapshot.root.as_ref())
-                                .is_none_or(|root| {
-                                    !drag.dragged_ids.iter().any(|id| {
-                                        outermost_callout_of(root, id, None).flatten().is_some()
-                                    })
-                                });
-                            effects.select_block = Some(drag.block_id.clone());
-                            self.open_block_menu(drag.block_id, anchor, can_up, can_down, now_ms);
-                            if let Some(menu) = self.block_menu_mut() {
-                                menu.handle_screen_rect = handle_screen_rect;
-                                menu.can_copy_link =
-                                    scene.is_none_or(|s| s.screen_transform.is_none());
-                                menu.allow_callout = allow_callout;
-                            }
-                        }
+                    if !drag.moved && drag.start_screen.is_some() {
+                        effects.select_block = Some(drag.block_id);
                     } else if let Some(slot) = drag.slot {
                         let noop = scene
                             .and_then(|s| s.snapshot.root.as_ref())
@@ -341,6 +301,10 @@ impl Overlays {
             OverlayEvent::HighlightMenuScroll(delta) => {
                 // Clamped to the menu when it is laid out.
                 self.highlight_menu_scroll = (self.highlight_menu_scroll - delta).max(0.0);
+                effects.redraw = true;
+            }
+            OverlayEvent::FormatMoreMenuScroll(delta) => {
+                self.format_more_menu_scroll = (self.format_more_menu_scroll - delta).max(0.0);
                 effects.redraw = true;
             }
             // The selection is the editor's; the view sets it there.
@@ -436,7 +400,6 @@ impl Overlays {
                 effects.redraw = true;
             }
             OverlayEvent::AddBlockBelow(block_id) => {
-                self.close_block_menu(now_ms);
                 effects
                     .edits
                     .push(DocEdit::InsertParagraphBelow { block_id });
@@ -447,37 +410,8 @@ impl Overlays {
                     self.handle_marquee_start(scene, x, y, now_ms, &mut effects);
                 }
             }
-            OverlayEvent::BlockMenuToggleTurnInto => {
-                if let Some(menu) = self.block_menu_mut() {
-                    menu.toggle_turn_into();
-                    effects.redraw = true;
-                }
-            }
-            OverlayEvent::BlockMenuHoverRow(row) => {
-                if let Some(menu) = self.block_menu_mut() {
-                    effects.redraw = menu.hover_row(row);
-                }
-            }
-            OverlayEvent::BlockMenuHoverConversion(row) => {
-                if let Some(menu) = self.block_menu_mut() {
-                    effects.redraw = menu.hover_conversion(row);
-                }
-            }
-            OverlayEvent::BlockMenuScroll { submenu, delta } => {
-                if let Some(menu) = self.block_menu_mut() {
-                    effects.redraw = menu.scroll(submenu, delta);
-                }
-            }
             OverlayEvent::OpenDocMenuScroll { delta } => {
                 effects.redraw = self.scroll_open_doc_menu(delta);
-            }
-            OverlayEvent::CloseBlockMenu => {
-                effects.redraw = self.close_block_menu(now_ms);
-            }
-            OverlayEvent::BlockMenuAction { block_id, action } => {
-                self.close_block_menu(now_ms);
-                effects.block_menu_action = Some((block_id, action));
-                effects.redraw = true;
             }
             OverlayEvent::OpenEquationEditor { target, initial } => {
                 self.open_equation_editor(target, initial, now_ms);
@@ -621,20 +555,6 @@ impl Overlays {
                 effects.redraw = true;
                 return effects;
             }
-        }
-
-        if let Some((close, action)) = self
-            .block_menu
-            .as_mut()
-            .and_then(|menu| menu.handle_key(key))
-        {
-            if close {
-                self.close_block_menu(now_ms);
-            }
-            effects.block_menu_action = action;
-            effects.handled = true;
-            effects.redraw = true;
-            return effects;
         }
 
         if let Some((close, action)) = self

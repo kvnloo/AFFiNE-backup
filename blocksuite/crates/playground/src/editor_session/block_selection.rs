@@ -285,13 +285,6 @@ impl PlaygroundView {
             return Ok(true);
         }
         match key {
-            "up" | "down"
-                if (cmd && m.alt && !m.shift)
-                    || (m.control && m.shift && !m.alt && !m.platform) =>
-            {
-                self.move_block_by_shortcut(key == "up", w, cx)?;
-                Ok(true)
-            }
             "up" | "down" if !cmd && !m.alt => {
                 self.navigate_block_selection(key == "up", m.shift, w, cx);
                 Ok(true)
@@ -308,10 +301,11 @@ impl PlaygroundView {
                 cx.notify();
                 Ok(true)
             }
-            "backspace" | "delete" => {
+            "backspace" | "delete" if m.number_of_modifiers() == 0 => {
                 self.delete_selected_blocks(w, cx)?;
                 Ok(true)
             }
+            "backspace" | "delete" => Ok(true),
             "enter" => {
                 if self.editor.block_selection.len() == 1
                     && let Some(single_id) = self.editor.block_selection.first().cloned()

@@ -327,24 +327,6 @@ impl PlaygroundView {
         }
     }
 
-    pub(in crate::overlays) fn copy_grabber_selection(
-        &mut self,
-        block_id: &str,
-        action: BlockMenuAction,
-        cx: &mut Context<Self>,
-    ) {
-        let ids = if self.editor.block_selection.iter().any(|id| id == block_id) {
-            self.format_selection_block_ids()
-        } else {
-            vec![block_id.to_owned()]
-        };
-        match action {
-            BlockMenuAction::CopyMarkdown => self.copy_markdown(self.slice_for_block_ids(&ids), cx),
-            BlockMenuAction::CopyLink => self.copy_page_block_link(&ids, cx),
-            _ => {}
-        }
-    }
-
     fn copy_markdown(&mut self, slice: Option<crate::clipboard::Slice>, cx: &mut Context<Self>) {
         if let Some(markdown) = slice
             .map(|slice| slice.to_markdown_with(&|r| Some(self.reference_markdown_link(r))))
@@ -508,6 +490,22 @@ impl PlaygroundView {
             );
         }
         Ok(())
+    }
+
+    pub(crate) fn align_editor_selection(
+        &mut self,
+        align: BlockAlign,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DocResult<bool> {
+        if self.editor.selection.is_some() {
+            self.format_selection(Some(align), None, window, cx)?;
+        } else if !self.editor.block_selection.is_empty() {
+            self.align_block_selection(align, window, cx)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     /// Apply alignment to `Paragraph` and `List` blocks in `block_selection` when no text selection is active.

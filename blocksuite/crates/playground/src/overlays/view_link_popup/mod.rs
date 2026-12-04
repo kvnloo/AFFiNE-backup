@@ -22,8 +22,8 @@ use crate::{
 
 use super::{
     CONTEXT_TOAST_MS, LINK_HOVER_DELAY_MS, LinkPopupAction, LinkPopupTarget, MarkState,
-    OverlayEvent, ReferenceOpenMode, SelectionFormat, bounding_rect, card_embed_kind_for_url,
-    embed_view_kind_for_url, find_parent, open_doc_request_from_reference,
+    OverlayEvent, ReferenceOpenMode, SelectionFormat, SelectionFormatKind, bounding_rect,
+    card_embed_kind_for_url, embed_view_kind_for_url, find_parent, open_doc_request_from_reference,
 };
 
 pub(crate) use memo::LinkHoverPending;
@@ -378,6 +378,7 @@ impl PlaygroundView {
             .map(|(text, _)| super::marks_in_range(&text, from, to))
             .unwrap_or_default();
         Some(super::SelectionFormat {
+            kind: SelectionFormatKind::Text,
             anchor_world,
             marks,
             align: None,

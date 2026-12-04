@@ -286,7 +286,7 @@ impl PlaygroundView {
         true
     }
 
-    /// Move the currently focused body block (or selected sibling blocks) up or down by one
+    /// Move the first block in the text range (or selected sibling blocks) up or down by one
     /// visible sibling unit (respecting collapsed heading section boundaries) in one undo step.
     pub(crate) fn move_block_by_shortcut(
         &mut self,
@@ -294,13 +294,27 @@ impl PlaygroundView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> DocResult<bool> {
-        let Some(snapshot) = self.snapshot.clone() else {
+        let Some(snapshot) = self.snapshot.as_ref() else {
             return Ok(false);
         };
         let (moving_ids, preserve_sel) = if !self.editor.block_selection.is_empty() {
-            (self.editor.block_selection.clone(), false)
+            (
+                self.resolve_multi_drag_ids(&self.editor.block_selection[0]),
+                false,
+            )
         } else if let Some(sel) = self.editor.selection.as_ref() {
-            let id = &sel.focus.block_id;
+            let start = if sel.anchor.block_id == sel.focus.block_id {
+                &sel.anchor
+            } else {
+                let Some(layout) = self.flow_layout() else {
+                    return Ok(false);
+                };
+                let Some((start, ..)) = sel.ordered(&layout) else {
+                    return Ok(false);
+                };
+                start
+            };
+            let id = &start.block_id;
             if snapshot.root.as_ref().is_some_and(|r| &r.id == id) {
                 return Ok(false);
             }
@@ -308,18 +322,7 @@ impl PlaygroundView {
         } else {
             return Ok(false);
         };
-        self.move_blocks_by_ids(&moving_ids, preserve_sel, up, w, cx)
-    }
-
-    pub(crate) fn move_blocks_by_ids(
-        &mut self,
-        moving_ids: &[String],
-        preserve_sel: bool,
-        up: bool,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> DocResult<bool> {
-        self.move_blocks_by_ids_with_strip(moving_ids, preserve_sel, up, None, w, cx)
+        self.move_blocks_by_ids_with_strip(&moving_ids, preserve_sel, up, None, w, cx)
     }
 
     pub(crate) fn move_blocks_by_ids_with_strip(
@@ -365,11 +368,10 @@ impl PlaygroundView {
             .filter(|(_, c)| moving_ids.iter().any(|id| id == &c.id))
             .map(|(pos, c)| (pos, c.id.clone()))
             .collect();
-        if indices.is_empty() {
+        let (Some(&(first_pos, _)), Some(&(last_pos, _))) = (indices.first(), indices.last())
+        else {
             return Ok(false);
-        }
-        let first_pos = indices[0].0;
-        let last_pos = indices.last().unwrap().0;
+        };
         let child_count = parent.children.len();
         let saved_sel = self.editor.selection.clone();
 

@@ -358,6 +358,13 @@ impl PlaygroundView {
                 } if command.is_extended() => {
                     self.run_extended_slash_command(&block_id, command, typed, window, cx)
                 }
+                DocEdit::TurnInto(command)
+                    if !self.editor.block_selection.is_empty()
+                        && !matches!(command, SlashCommand::Equation | SlashCommand::Callout) =>
+                {
+                    self.convert_selected_blocks(command, window, cx)
+                        .map(|_| ())
+                }
                 other => self.run_overlay_edit(other, window, cx),
             };
             if let Err(error) = res {
@@ -405,16 +412,10 @@ impl PlaygroundView {
             self.execute_context_menu_action(action, menu_target, window, cx);
         }
         if let Some(block_id) = effects.select_block {
-            self.editor_focus.focus(window, cx);
-            self.select_block_for_menu(block_id, window, cx);
+            self.select_from_drag_handle(block_id, window, cx);
         }
         if let Some(ids) = effects.set_block_selection {
             self.set_block_selection(ids, false, window, cx);
-        }
-        if let Some((block_id, action)) = effects.block_menu_action {
-            if let Err(error) = self.execute_block_menu_action(&block_id, action, window, cx) {
-                eprintln!("block menu action: {error}");
-            }
         }
         if let Some(block_id) = effects.toggle_local_collapse {
             self.toggle_local_collapse_state(block_id.clone(), cx);

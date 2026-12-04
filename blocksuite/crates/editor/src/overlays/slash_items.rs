@@ -63,7 +63,7 @@ pub const OTHER_HEADINGS_SUBMENU_ID: &str = "other_headings";
 /// `Content & Media`, `Edgeless Element`, `Date`, `Database`, `Actions`).
 /// When unfiltered on desktop, `H4–H6` collapse into `Other Headings ▸`; when filtering,
 /// every heading matches flatly.
-pub const SLASH_ITEMS: [SlashItem; 50] = [
+pub const SLASH_ITEMS: [SlashItem; 49] = [
     // 0_Basic
     slash_item(
         "text",
@@ -228,17 +228,6 @@ pub const SLASH_ITEMS: [SlashItem; 50] = [
         "CheckBoxCheckLinearIcon",
         &["todo", "task", "checkbox"],
         SlashCommand::List(ListType::Todo),
-        "affine:list",
-        None,
-    ),
-    slash_item(
-        "toggle",
-        "Toggle List",
-        "Create a collapsible list.",
-        "List",
-        "ToggleRightIcon",
-        &["collapse", "fold"],
-        SlashCommand::List(ListType::Toggle),
         "affine:list",
         None,
     ),

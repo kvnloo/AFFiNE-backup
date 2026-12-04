@@ -238,11 +238,10 @@ pub const TURN_INTO_PANEL_ITEMS: [ToolbarActionSpec; 14] = [
 ];
 
 /// `listToolActionItems` (`config.ts:332-372`), derived directly from `SLASH_ITEMS`.
-pub const LIST_TOOL_ACTION_ITEMS: [ToolbarActionSpec; 4] = [
+pub const LIST_TOOL_ACTION_ITEMS: [ToolbarActionSpec; 3] = [
     from_slash("bulleted", "bullet", Some("Bulleted"), None),
     from_slash("numbered", "numbered", Some("Numbered"), None),
     from_slash("todo", "todo", Some("To-do"), None),
-    from_slash("toggle", "toggle", Some("Toggle"), None),
 ];
 
 const PAGE_TOOL_ITEMS: [ToolbarActionSpec; 2] = [
@@ -541,7 +540,7 @@ pub const TEXT_SUB_TOOLBAR_ITEMS: [ToolbarItemSpec; 9] = [
 ];
 
 /// `defaultKeyboardToolbarConfig.items` (`config.ts:1082-1225`).
-pub const DEFAULT_KEYBOARD_TOOLBAR_ITEMS: [ToolbarItemSpec; 16] = [
+pub const DEFAULT_KEYBOARD_TOOLBAR_ITEMS: [ToolbarItemSpec; 15] = [
     ToolbarItemSpec::ToolPanel {
         id: "more_panel",
         name: "More",
@@ -593,7 +592,6 @@ pub const DEFAULT_KEYBOARD_TOOLBAR_ITEMS: [ToolbarItemSpec; 16] = [
     ToolbarItemSpec::Action(LIST_TOOL_ACTION_ITEMS[0]),
     ToolbarItemSpec::Action(LIST_TOOL_ACTION_ITEMS[1]),
     ToolbarItemSpec::Action(LIST_TOOL_ACTION_ITEMS[2]),
-    ToolbarItemSpec::Action(LIST_TOOL_ACTION_ITEMS[3]),
     ToolbarItemSpec::Action(from_slash("divider", "divider", None, None)),
     ToolbarItemSpec::Action(act(
         "outdent",

@@ -19,8 +19,8 @@ use crate::{
 
 use super::{
     BlockFormatCache, BlockMenuAction, EquationTarget, FormatCache, FormatMoreAction,
-    LayoutCacheKey, LinkedDocSource, MarkState, OverlayEvent, SelectionFormat, marks_in_range,
-    view_link_popup,
+    LayoutCacheKey, LinkedDocSource, MarkState, OverlayEvent, SelectionFormat, SelectionFormatKind,
+    marks_in_range, view_link_popup,
 };
 
 fn slice_utf16(text: &str, start: usize, end: usize) -> String {
@@ -141,6 +141,7 @@ impl PlaygroundView {
             .block(&selection.anchor.block_id)
             .and_then(|b| turn_into_id_for_kind(b.body.kind));
         Some(SelectionFormat {
+            kind: SelectionFormatKind::Text,
             anchor_world: self.text_selection_geometry(layout)?.bounds()?,
             marks,
             align,
@@ -260,13 +261,32 @@ impl PlaygroundView {
                 value: computed,
             });
         }
-        let (anchor_world, marks, align) = self
-            .overlays
-            .block_format_cache
-            .as_ref()?
-            .value
-            .as_ref()?
-            .clone();
+        let Some((anchor_world, marks, align)) =
+            self.overlays.block_format_cache.as_ref()?.value.clone()
+        else {
+            // Blocks without a content-specific toolbar still have block-level actions.
+            let anchor = self.editor.block_selection.iter().find_map(|id| {
+                let block = layout.block(id)?;
+                matches!(
+                    block.body.kind,
+                    FlowKind::Divider
+                        | FlowKind::Latex
+                        | FlowKind::Table
+                        | FlowKind::Database
+                        | FlowKind::Unknown
+                )
+                .then(|| block.rect())
+            })?;
+            return Some(SelectionFormat {
+                kind: SelectionFormatKind::Blocks,
+                anchor_world: anchor,
+                marks: MarkState::default(),
+                align: None,
+                selected_text: None,
+                current_turn_into_id: None,
+                can_create_table: false,
+            });
+        };
         let current_turn_into_id = self
             .editor
             .block_selection
@@ -274,6 +294,7 @@ impl PlaygroundView {
             .and_then(|id| layout.block(id))
             .and_then(|b| turn_into_id_for_kind(b.body.kind));
         Some(SelectionFormat {
+            kind: SelectionFormatKind::TextBlocks,
             anchor_world,
             marks,
             align,

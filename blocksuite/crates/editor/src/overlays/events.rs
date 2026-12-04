@@ -4,12 +4,28 @@ use y_octo::Any;
 use crate::block_flow::FlowRect;
 
 use super::{
-    ActiveSelection, AttachmentToolbarAction, BlockMenuAction, BlockToolbarSubmenu,
-    BookmarkToolbarAction, CalloutAction, CodeMoreActionKind, ContextMenuAction,
-    EmbedToolbarAction, EquationTarget, FormatAction, FormatMoreAction, HighlightColor,
-    ImageResizeSide, ImageToolbarAction, KeyboardToolbarAction, LinkEditField, LinkPopupAction,
-    LinkedDocSource, PdfViewerEvent, SlashCommand, SlashEmbedKind, ToolbarTooltip,
+    ActiveSelection, AttachmentToolbarAction, BlockToolbarSubmenu, BookmarkToolbarAction,
+    CalloutAction, CodeMoreActionKind, ContextMenuAction, EmbedToolbarAction, EquationTarget,
+    FormatAction, FormatMoreAction, HighlightColor, ImageResizeSide, ImageToolbarAction,
+    KeyboardToolbarAction, LinkEditField, LinkPopupAction, LinkedDocSource, PdfViewerEvent,
+    SlashCommand, SlashEmbedKind, ToolbarTooltip,
 };
+
+/// Actions available for the selected content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionFormatKind {
+    Text,
+    TextBlocks,
+    Blocks,
+}
+
+/// Copy, duplicate, or delete a block from a toolbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockMenuAction {
+    Duplicate,
+    Copy,
+    Delete,
+}
 
 /// A document edit an overlay asks the view for. The view carries each out through the
 /// editor's document session as one undo step.
@@ -125,6 +141,8 @@ pub enum OverlayEvent {
     SlashScroll(f32),
     /// Scroll the formatting toolbar `Highlight` dropdown by a wheel delta (logical px).
     HighlightMenuScroll(f32),
+    /// Scroll the formatting toolbar More menu.
+    FormatMoreMenuScroll(f32),
     /// Set or clear the editor's text selection.
     SetSelection(Option<ActiveSelection>),
     Format(FormatAction),
@@ -232,7 +250,7 @@ pub enum OverlayEvent {
         activate: bool,
     },
     DragStart(String),
-    /// Pointer press on the gutter drag handle: drag after threshold, or click to toggle block menu.
+    /// Pointer press on the gutter drag handle: drag after the threshold, or select on click.
     DragHandlePress {
         block_id: String,
         anchor: (f32, f32),
@@ -244,27 +262,9 @@ pub enum OverlayEvent {
         x: f32,
         y: f32,
     },
-    /// Toggle the `Turn into` submenu inside the open drag-handle block action menu.
-    BlockMenuToggleTurnInto,
-    /// Hover a main row of the drag-handle block menu.
-    BlockMenuHoverRow(usize),
-    /// Hover a conversion in the drag-handle submenu.
-    BlockMenuHoverConversion(usize),
-    /// Scroll the drag-handle menu, or its `Turn into` submenu, by a wheel delta.
-    BlockMenuScroll {
-        submenu: bool,
-        delta: f32,
-    },
     /// Scroll the rows of an `Open ▾` menu that a short window clips by a wheel delta.
     OpenDocMenuScroll {
         delta: f32,
-    },
-    /// Dismiss the drag-handle block action menu.
-    CloseBlockMenu,
-    /// Execute a command from the drag-handle block action menu.
-    BlockMenuAction {
-        block_id: String,
-        action: BlockMenuAction,
     },
     /// Open the `@` linked-document picker with an initial query.
     OpenLinkedDocMenu {
@@ -467,9 +467,7 @@ pub struct OverlayEffects {
     pub paste: bool,
     /// Desktop context-menu command triggered via keyboard (`Enter`).
     pub context_menu_action: Option<ContextMenuAction>,
-    /// Drag-handle block menu command triggered via keyboard (`Enter`) or click.
-    pub block_menu_action: Option<(String, BlockMenuAction)>,
-    /// Block id to select into `block_selection` when the drag-handle block menu opens.
+    /// Select the block under a clicked drag handle.
     pub select_block: Option<String>,
     /// Replace `block_selection` live during Page-margin marquee selection (`PageDraggingArea`).
     pub set_block_selection: Option<Vec<String>>,

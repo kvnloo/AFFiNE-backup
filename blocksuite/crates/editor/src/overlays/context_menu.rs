@@ -497,7 +497,7 @@ impl super::Overlays {
             .map(|toast| toast.message.as_str())
     }
 
-    /// Render the desktop right-click context menu, drag-handle block menu, and clipboard toast.
+    /// Render the desktop context menu and clipboard toast.
     pub fn context_overlays<V: OverlayHost>(
         &mut self,
         window_size: (f32, f32),
@@ -514,20 +514,9 @@ impl super::Overlays {
             self.context_menu = None;
         }
         if self
-            .block_menu
-            .as_ref()
-            .is_some_and(|m| m.presence.gone(now_ms))
-        {
-            self.block_menu = None;
-        }
-        if self
             .context_menu
             .as_ref()
             .is_some_and(|m| m.presence.in_flight(now_ms) || m.presence.closing)
-            || self
-                .block_menu
-                .as_ref()
-                .is_some_and(|m| m.presence.in_flight(now_ms) || m.presence.closing)
         {
             window.request_animation_frame();
         }
@@ -540,11 +529,6 @@ impl super::Overlays {
         let mut elements = Vec::new();
         if let Some(menu) = self.context_menu.as_mut() {
             elements.extend(render_context_menu(menu, viewport, palette, now_ms, cx));
-        }
-        if let Some(menu) = self.block_menu.as_mut() {
-            elements.extend(super::block_menu::render_block_menu(
-                menu, viewport, palette, now_ms, cx,
-            ));
         }
         let kb_clearance = self.keyboard_toolbar_reserved_height(window_size.1);
         let bottom_clearance = kb_clearance.max(48.0);

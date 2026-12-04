@@ -751,7 +751,6 @@ mod tests {
                 "bullet",
                 "numbered",
                 "todo",
-                "toggle",
                 "divider",
                 "outdent",
                 "copy",
@@ -878,12 +877,6 @@ mod tests {
                 "todo",
                 KeyboardToolbarAction::Slash(SlashCommand::List(
                     blocksuite_playground_doc::schema::ListType::Todo,
-                )),
-            ),
-            (
-                "toggle",
-                KeyboardToolbarAction::Slash(SlashCommand::List(
-                    blocksuite_playground_doc::schema::ListType::Toggle,
                 )),
             ),
             (

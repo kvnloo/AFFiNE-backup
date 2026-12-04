@@ -24,6 +24,22 @@ use super::{
 };
 
 impl PlaygroundView {
+    /// Select on click. A second click clears a single selection.
+    pub(super) fn select_from_drag_handle(
+        &mut self,
+        block_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor_focus.focus(window, cx);
+        let selection = self.editor.block_selection.as_slice();
+        if selection.len() == 1 && selection.first() == Some(&block_id) {
+            self.set_block_selection(Vec::new(), false, window, cx);
+        } else if !selection.contains(&block_id) {
+            self.set_block_selection(vec![block_id], false, window, cx);
+        }
+    }
+
     /// Insert an empty sibling paragraph below `block_id` in the same parent (`index + 1`,
     /// matching Web `drag-handle.ts`) as one undo step and focus the new caret. For a collapsed
     /// heading, inserts after the entire collapsed heading section and expands all covering

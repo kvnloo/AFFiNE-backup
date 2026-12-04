@@ -207,7 +207,6 @@ mod tests {
             (item("edgeless_mindmap"), Some("Edgeless"), 106.0),
             (frame_ref.clone(), Some("Edgeless"), 106.0),
             (item("database"), Some("Table View"), 106.0),
-            (item("toggle"), None, 0.0),
             (item("align_center"), None, 0.0),
             (item("database_calendar"), None, 0.0),
         ] {
@@ -219,7 +218,7 @@ mod tests {
             .filter_map(|item| tooltip(&SlashEntry::Item(item)))
             .map(|(_, figure)| figure)
             .collect();
-        assert_eq!(figures.len(), SLASH_ITEMS.len() - 5);
+        assert_eq!(figures.len(), SLASH_ITEMS.len() - 4);
         for figure in figures.into_iter().chain([&media::EDGELESS]) {
             for mark in figure.marks {
                 if let Mark::Path { d, .. } = mark {

@@ -63,26 +63,23 @@ impl PlaygroundView {
             CodeMoreActionKind::Duplicate => {
                 let now_ms = self.now_ms(cx);
                 self.overlays.close_code_more_menu(now_ms);
-                self.dispatch_overlay_event(
-                    OverlayEvent::BlockMenuAction {
-                        block_id,
-                        action: BlockMenuAction::Duplicate,
-                    },
+                if let Err(error) = self.execute_block_menu_action(
+                    &block_id,
+                    BlockMenuAction::Duplicate,
                     window,
                     cx,
-                );
+                ) {
+                    eprintln!("code toolbar: {error}");
+                }
             }
             CodeMoreActionKind::Delete => {
                 let now_ms = self.now_ms(cx);
                 self.overlays.close_code_more_menu(now_ms);
-                self.dispatch_overlay_event(
-                    OverlayEvent::BlockMenuAction {
-                        block_id,
-                        action: BlockMenuAction::Delete,
-                    },
-                    window,
-                    cx,
-                );
+                if let Err(error) =
+                    self.execute_block_menu_action(&block_id, BlockMenuAction::Delete, window, cx)
+                {
+                    eprintln!("code toolbar: {error}");
+                }
             }
         }
     }
