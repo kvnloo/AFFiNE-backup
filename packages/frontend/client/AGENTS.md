@@ -12,6 +12,9 @@ This crate belongs to the client Cargo workspace rooted at `packages/frontend/Ca
 - Enforce `F3`: only `HostKind::Native` allows adding cross-origin self-hosted servers; `HostKind::Web` rejects self-hosted server addition.
   `ServerRegistry` takes a `PlatformKind`. A self-hosted endpoint is an HTTP or HTTPS origin without user information.
   On Android, plain `http://` reaches only `localhost`, `127.0.0.0/8`, `[::1]`, and the RFC 1918 ranges.
+- `remote::MIN_SUPPORTED_SERVER_VERSION` (`0.27.5`) is the oldest server that the client adds or signs in to.
+  `ServerRegistry::probe_and_add`, `SignInFlow::for_probe`, and `SignInFlow::for_server_entry` (when the stored config has a `version`) reject an older server before any other request.
+- `official_cloud_base_url` maps each `PlatformKind` and `BuildChannel` to its official cloud server. `ServerRegistry::for_channel` and `ServerRegistry::for_host` seed the registry with it.
 - `DocSyncCoordinator` numbers the pushes of each document on its own, densely from `1`. A reopened session continues after the highest sequence number in storage (`seed_doc_local_seq`, `restore_doc_pushes`), never after the acknowledged prefix alone.
 - `auth/` owns the account lifecycle. `CredentialVault` is the host port for credential records with a generation check.
   `VaultError::TemporarilyUnavailable` never signs an account out.

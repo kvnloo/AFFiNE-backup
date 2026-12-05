@@ -17,12 +17,25 @@ use serde_json::Value;
 
 use crate::{
     ClientError, ClientResult,
-    host::{HostKind, PlatformKind},
-    remote::{ServerProbe, ServerProbePort},
+    host::{BuildChannel, HostKind, PlatformKind},
+    remote::{ServerProbe, ServerProbePort, ensure_supported_server_version},
 };
 
 /// Built-in official AFFiNE Cloud server identifier matching `BUILD_IN_SERVERS`.
 pub const DEFAULT_CLOUD_SERVER_ID: &str = "affine-cloud";
+
+/// The official cloud server of a build. Stable iOS builds use their own domain; every other
+/// platform of a channel shares one server.
+pub const fn official_cloud_base_url(platform: PlatformKind, channel: BuildChannel) -> &'static str {
+    match (platform, channel) {
+        (PlatformKind::Ios, BuildChannel::Stable) => "https://apple.getaffineapp.com",
+        (PlatformKind::Desktop | PlatformKind::Android | PlatformKind::Web, BuildChannel::Stable) => {
+            "https://app.affine.pro"
+        }
+        (_, BuildChannel::Beta | BuildChannel::Internal) => "https://insider.affine.pro",
+        (_, BuildChannel::Canary) => "https://affine.fail",
+    }
+}
 
 pub(crate) fn is_local_server_id(id: &str) -> bool {
     matches!(id, "" | "local")
@@ -63,6 +76,21 @@ impl ServerRegistry {
         }
     }
 
+    /// Create a registry seeded with the official cloud server of `channel` on `platform`.
+    pub fn for_channel(platform: PlatformKind, channel: BuildChannel) -> Self {
+        Self::for_host(platform, channel, None)
+    }
+
+    /// Create a registry for a host. A Web host serves its own cloud server, so its non-empty
+    /// page origin replaces the official server of `channel`.
+    pub fn for_host(platform: PlatformKind, channel: BuildChannel, web_origin: Option<&str>) -> Self {
+        let official = match web_origin.map(str::trim) {
+            Some(origin) if platform == PlatformKind::Web && !origin.is_empty() => origin,
+            _ => official_cloud_base_url(platform, channel),
+        };
+        Self::new(platform, official)
+    }
+
     /// Hydrate self-hosted servers from an imported legacy `localStorage` snapshot.
     ///
     /// On `HostKind::Web`, cross-origin self-hosted entries are ignored in compliance with `F3`.
@@ -98,7 +126,8 @@ impl ServerRegistry {
         validate_server_endpoint(self.platform, raw)
     }
 
-    /// Probe a self-hosted server and add it with the configuration that it reports.
+    /// Probe a self-hosted server and add it with the configuration that it reports. A server
+    /// older than [`crate::remote::MIN_SUPPORTED_SERVER_VERSION`] is not added.
     pub async fn probe_and_add(
         &mut self,
         port: &mut dyn ServerProbePort,
@@ -110,6 +139,7 @@ impl ServerRegistry {
         }
         let origin = self.validate_endpoint(raw)?;
         let probe = port.probe(&origin).await?;
+        ensure_supported_server_version(&probe.version)?;
         let entry = self.add_self_hosted_server(id, origin.as_str(), probe.config.clone())?;
         Ok((probe, entry))
     }
@@ -442,25 +472,86 @@ mod tests {
     }
 
     #[test]
-    fn probe_and_add_records_the_reported_config_only_for_valid_endpoints() {
-        struct Probe(Vec<String>);
+    fn official_cloud_server_follows_the_platform_and_channel() {
+        use BuildChannel::{Beta, Canary, Internal, Stable};
+        use PlatformKind::{Android, Desktop, Ios, Web};
+        const APP: &str = "https://app.affine.pro";
+        const APPLE: &str = "https://apple.getaffineapp.com";
+        const INSIDER: &str = "https://insider.affine.pro";
+        const FAIL: &str = "https://affine.fail";
+        let cases = [
+            (Ios, Stable, APPLE),
+            (Android, Stable, APP),
+            (Desktop, Stable, APP),
+            (Web, Stable, APP),
+            (Ios, Beta, INSIDER),
+            (Android, Beta, INSIDER),
+            (Desktop, Beta, INSIDER),
+            (Web, Beta, INSIDER),
+            (Ios, Internal, INSIDER),
+            (Android, Internal, INSIDER),
+            (Desktop, Internal, INSIDER),
+            (Web, Internal, INSIDER),
+            (Ios, Canary, FAIL),
+            (Android, Canary, FAIL),
+            (Desktop, Canary, FAIL),
+            (Web, Canary, FAIL),
+        ];
+        for (platform, channel, expected) in cases {
+            assert_eq!(official_cloud_base_url(platform, channel), expected);
+            let registry = ServerRegistry::for_channel(platform, channel);
+            assert_eq!(registry.list()[0].base_url, expected, "{platform:?} {channel:?}");
+            assert!(registry.list()[0].built_in);
+        }
+        for (platform, web_origin, expected) in [
+            (Web, Some("https://notes.example.com/"), "https://notes.example.com"),
+            (Web, Some("  "), INSIDER),
+            (Web, None, INSIDER),
+            (Desktop, Some("https://notes.example.com"), INSIDER),
+        ] {
+            let registry = ServerRegistry::for_host(platform, Beta, web_origin);
+            assert_eq!(registry.list()[0].base_url, expected, "{platform:?} {web_origin:?}");
+        }
+        for (raw, expected) in [
+            ("stable", Some(Stable)),
+            (" Beta ", Some(Beta)),
+            ("INTERNAL", Some(Internal)),
+            ("canary", Some(Canary)),
+            ("nightly", None),
+            ("", None),
+        ] {
+            assert_eq!(BuildChannel::parse(raw), expected, "{raw:?}");
+        }
+        assert_eq!(BuildChannel::default(), Stable);
+    }
+
+    #[test]
+    fn probe_and_add_records_the_reported_config_only_for_supported_valid_endpoints() {
+        struct Probe {
+            origins: Vec<String>,
+            version: &'static str,
+        }
         impl ServerProbePort for Probe {
             fn probe<'a>(
                 &'a mut self,
                 origin: &'a CanonicalOrigin,
             ) -> crate::remote::RemoteFuture<'a, ServerProbe> {
-                self.0.push(origin.to_string());
-                Box::pin(async {
+                self.origins.push(origin.to_string());
+                let version = self.version.to_string();
+                Box::pin(async move {
                     Ok(ServerProbe {
                         name: "Team".into(),
-                        version: "0.27.5".into(),
+                        version,
                         captcha_required: false,
                         config: Some(serde_json::json!({ "name": "Team" })),
                     })
                 })
             }
         }
-        let mut probe = Probe(Vec::new());
+        let mut probe = Probe {
+            origins: Vec::new(),
+            version: "0.27.5",
+        };
         let mut native = ServerRegistry::new(PlatformKind::Ios, "https://app.affine.pro");
         let (report, entry) = crate::test_ports::block_on(native.probe_and_add(
             &mut probe,
@@ -489,6 +580,32 @@ mod tests {
             .map(|_| ()),
             Err(ClientError::SelfHostedForbiddenOnWeb)
         );
-        assert_eq!(probe.0, vec!["https://team.example.com".to_string()]);
+        for version in ["0.27.4", "0.27.4-beta.9", "0.26.0", ""] {
+            probe.version = version;
+            assert_eq!(
+                crate::test_ports::block_on(native.probe_and_add(
+                    &mut probe,
+                    "old",
+                    "https://old.example.com"
+                ))
+                .map(|_| ()),
+                Err(ClientError::Remote(
+                    crate::remote::RemoteError::UnsupportedServerVersion
+                )),
+                "{version:?}"
+            );
+        }
+        assert!(native.get("old").is_none());
+        assert_eq!(native.list().len(), 2);
+        assert_eq!(
+            probe.origins,
+            [
+                "https://team.example.com",
+                "https://old.example.com",
+                "https://old.example.com",
+                "https://old.example.com",
+                "https://old.example.com",
+            ]
+        );
     }
 }

@@ -4,11 +4,21 @@
 //! accounts get a 6-digit code or a magic link, which can be sent again after
 //! [`RESEND_COOLDOWN_MS`]. OAuth opens the system browser and returns through a callback whose
 //! `state` must match. A server that requires a captcha gets one before each email it sends.
+//! A flow that starts from a probe or from a stored server entry with a version requires
+//! [`MIN_SUPPORTED_SERVER_VERSION`](crate::remote::MIN_SUPPORTED_SERVER_VERSION), so an older
+//! server never receives a sign-in request.
 
 use affine_store::CanonicalOrigin;
 
 use super::AuthError;
-use crate::remote::{CaptchaProof, LoginExchange, LoginMethod, SessionGrant, SessionPort};
+use crate::{
+    ClientError, ClientResult,
+    remote::{
+        CaptchaProof, LoginExchange, LoginMethod, ServerProbe, SessionGrant, SessionPort,
+        ensure_supported_server_version,
+    },
+    server::ServerEntry,
+};
 
 /// The time before the same email can receive another code or magic link.
 pub const RESEND_COOLDOWN_MS: i64 = 60_000;
@@ -77,6 +87,29 @@ impl SignInFlow {
             step: SignInStep::Idle,
             methods: Vec::new(),
         }
+    }
+
+    /// Start a sign-in on the server at `origin` that reported `probe`. A server older than the
+    /// minimum version returns [`RemoteError::UnsupportedServerVersion`](crate::remote::RemoteError).
+    pub fn for_probe(origin: CanonicalOrigin, probe: &ServerProbe) -> ClientResult<Self> {
+        ensure_supported_server_version(&probe.version)?;
+        Ok(Self::new(origin, probe.captcha_required))
+    }
+
+    /// Start a sign-in on a registered server. A stored config with a `version` must report a
+    /// supported version, and its `Captcha` feature turns on the captcha gate.
+    pub fn for_server_entry(entry: &ServerEntry) -> ClientResult<Self> {
+        let origin = CanonicalOrigin::parse(&entry.base_url)
+            .map_err(|_| ClientError::InvalidServerUrl(entry.base_url.clone()))?;
+        let config = entry.config.as_ref();
+        if let Some(version) = config.and_then(|config| config.get("version")) {
+            ensure_supported_server_version(version.as_str().unwrap_or_default())?;
+        }
+        let captcha_required = config
+            .and_then(|config| config.get("features"))
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|features| features.iter().any(|feature| feature == "Captcha"));
+        Ok(Self::new(origin, captcha_required))
     }
 
     pub fn step(&self) -> &SignInStep {
@@ -354,9 +387,76 @@ mod tests {
     use super::*;
     use crate::test_ports::{ScriptedSessionPort, block_on};
 
+    fn probe(version: &str, captcha_required: bool) -> ServerProbe {
+        ServerProbe {
+            name: "AFFiNE Cloud".into(),
+            version: version.into(),
+            captcha_required,
+            config: None,
+        }
+    }
+
     fn flow(captcha_required: bool) -> SignInFlow {
         let origin = CanonicalOrigin::parse("https://app.affine.pro").unwrap();
         SignInFlow::new(origin, captcha_required)
+    }
+
+    #[test]
+    fn probed_and_stored_servers_start_a_sign_in_only_on_a_supported_version() {
+        let origin = CanonicalOrigin::parse("https://app.affine.pro").unwrap();
+        let entry = |config: Option<serde_json::Value>| ServerEntry {
+            id: "team".into(),
+            base_url: "https://app.affine.pro".into(),
+            is_self_hosted: true,
+            built_in: false,
+            config,
+        };
+        let unsupported =
+            || ClientError::Remote(crate::remote::RemoteError::UnsupportedServerVersion);
+        for (version, supported) in [
+            ("0.27.5", true),
+            ("0.27.5-beta.5", true),
+            ("0.27.5-canary.1", true),
+            ("0.28.0", true),
+            ("canary", true),
+            ("0.27.4", false),
+            ("0.27.4-beta.9", false),
+            ("0.26.0", false),
+            ("", false),
+        ] {
+            let probed = SignInFlow::for_probe(origin.clone(), &probe(version, true))
+                .map(|flow| (flow.captcha_required, flow.step().clone()));
+            let stored = SignInFlow::for_server_entry(&entry(Some(serde_json::json!({
+                "version": version,
+                "features": ["OAuth", "Captcha"],
+            }))))
+            .map(|flow| (flow.captcha_required, flow.step().clone()));
+            let expected = if supported {
+                Ok((true, SignInStep::Idle))
+            } else {
+                Err(unsupported())
+            };
+            assert_eq!(probed, expected, "{version:?}");
+            assert_eq!(stored, expected, "{version:?}");
+        }
+        let captcha = |config| {
+            SignInFlow::for_server_entry(&entry(config)).map(|flow| flow.captcha_required)
+        };
+        assert_eq!(captcha(None), Ok(false));
+        assert_eq!(
+            captcha(Some(serde_json::json!({ "features": ["Captcha"] }))),
+            Ok(true)
+        );
+        assert_eq!(
+            captcha(Some(serde_json::json!({ "version": null }))),
+            Err(unsupported())
+        );
+        let mut invalid = entry(None);
+        invalid.base_url = "notes.example.com".into();
+        assert_eq!(
+            SignInFlow::for_server_entry(&invalid).map(|_| ()),
+            Err(ClientError::InvalidServerUrl("notes.example.com".into()))
+        );
     }
 
     fn port(methods: Vec<LoginMethod>) -> ScriptedSessionPort {
