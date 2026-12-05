@@ -271,6 +271,71 @@ impl DesktopDocStore {
         self.edit_navigation(NavigationEdit::UpdateCollection(collection))
     }
 
+    pub(crate) fn add_doc_to_collection(&mut self, collection_id: &str, doc_id: &str) -> bool {
+        if self.is_readonly_sqlite() {
+            return false;
+        }
+        let edit = NavigationEdit::AddDocToCollection {
+            collection_id: collection_id.to_owned(),
+            doc_id: doc_id.to_owned(),
+        };
+        let included = |root: &WorkspaceRootDoc| {
+            root.collection_allow_list(collection_id)
+                .ok()
+                .flatten()
+                .is_some_and(|ids| ids.iter().any(|id| id == doc_id))
+        };
+        let now = self.writer_now();
+        let accepted = match self.with_session(now, |session| {
+            if session.edit_workspace_navigation(&edit, now)? {
+                return Ok(true);
+            }
+            let directory = session.directory().lock_directory();
+            Ok(included(directory.db().root()))
+        }) {
+            Some(result) => result.unwrap_or(false),
+            None => {
+                let db = self.directory.db_mut();
+                if db.root().has_navigation_collections() {
+                    match db.edit_navigation(&edit, now) {
+                        Ok(update) => update.is_some() || included(db.root()),
+                        Err(_) => false,
+                    }
+                } else {
+                    self.collections.iter().any(|slot| slot.id == collection_id)
+                }
+            }
+        };
+        if accepted {
+            self.touch_collection_member(collection_id, doc_id);
+        }
+        accepted
+    }
+
+    fn touch_collection_member(&mut self, collection_id: &str, doc_id: &str) {
+        let Some(collection) = self
+            .collections
+            .iter_mut()
+            .find(|slot| slot.id == collection_id)
+        else {
+            return;
+        };
+        if let Some(members) = collection.rules.iter_mut().find_map(|rule| match rule {
+            CollectionRule::IncludeDocIds(members) => Some(members),
+            _ => None,
+        }) {
+            if members.iter().any(|id| id == doc_id) {
+                return;
+            }
+            members.push(doc_id.to_owned());
+        } else {
+            collection
+                .rules
+                .push(CollectionRule::IncludeDocIds(vec![doc_id.to_owned()]));
+        }
+        self.touch_meta();
+    }
+
     pub(crate) fn tag_label(&self, id: &str) -> String {
         self.views().tag_label(id).to_owned()
     }
