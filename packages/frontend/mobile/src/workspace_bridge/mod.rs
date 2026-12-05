@@ -585,12 +585,10 @@ impl MobileWorkspaceBridge {
     /// shows changed (sync status, documents, cached bytes, folders, route, or sheet).
     pub fn sync_into_state(&mut self, state: &mut MobileAppState, now_ms: i64) -> bool {
         let before = VisibleStamp::of(state);
-        if self.sync_from_state(state, now_ms).is_err() {
-            state.set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-        } else {
-            let status = self.session.sync_status();
-            state.set_sync_status(status);
-        }
+        let _ = self.sync_from_state(state, now_ms);
+        let status = self.session.sync_status();
+        state.set_sync_status(status);
+        state.apply_bridge_sync_status(status, now_ms as f64);
         self.sync_root_and_folders_into_state(state, now_ms);
 
         let dirty_docs: Vec<(String, u64)> = self

@@ -478,6 +478,18 @@ impl MobileAppState {
                 self.font_scale = f32::from(next_pct) / 100.0;
                 true
             }
+            SettingsGroupId::Account => {
+                let trigger = group.a11y_id();
+                if let Some(info) = self.cloud.active_account_info().cloned()
+                    && self.cloud.effective_access(&info.scope)
+                        != affine_client::AccountAccess::Sealed
+                {
+                    self.open_sheet_from(MobileSheet::Account, Some(&trigger), now_ms);
+                } else {
+                    self.open_sign_in_sheet(None, None, Some(&trigger), now_ms);
+                }
+                true
+            }
             _ => match group.interaction() {
                 SettingRowInteraction::Sheet(sheet) => {
                     self.open_sheet_from(sheet, Some(&group.a11y_id()), now_ms);
@@ -495,10 +507,25 @@ impl MobileAppState {
         let strings = locale.strings();
         let ws = self.active_workspace();
         match group {
-            SettingsGroupId::Account if self.settings.account_email.trim().is_empty() => {
-                strings.sign_in_label.to_string()
+            SettingsGroupId::Account => {
+                if let Some(info) = self.cloud.active_account_info() {
+                    let access = self.cloud.effective_access(&info.scope);
+                    if access == affine_client::AccountAccess::VaultLocked {
+                        return format!("{} ({})", info.email, strings.vault_locked_short);
+                    }
+                    if access == affine_client::AccountAccess::ReauthRequired {
+                        return format!("{} ({})", info.email, strings.reauth_required_short);
+                    }
+                    if access != affine_client::AccountAccess::Sealed {
+                        return info.email.clone();
+                    }
+                }
+                if !self.settings.account_email.trim().is_empty() {
+                    self.settings.account_email.clone()
+                } else {
+                    strings.sign_in_label.to_string()
+                }
             }
-            SettingsGroupId::Account => self.settings.account_email.clone(),
             SettingsGroupId::Workspace => ws.summary.name.clone(),
             SettingsGroupId::Appearance => match self.settings.theme_preference {
                 ThemePreference::Light => strings.theme_light,
@@ -519,10 +546,7 @@ impl MobileAppState {
                     .count();
                 strings.flags_enabled(locale, enabled, ExperimentalFlag::ALL.len())
             }
-            SettingsGroupId::About => format!(
-                "{} v{}",
-                strings.about_version_label, self.settings.app_version
-            ),
+            SettingsGroupId::About => strings.about_version_label.to_string(),
         }
     }
 

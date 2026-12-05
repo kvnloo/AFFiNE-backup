@@ -100,6 +100,39 @@ pub struct WorkspaceData {
 }
 
 impl WorkspaceData {
+    /// Empty local/cloud workspace container ready for navigation and document population.
+    pub fn empty(scope: Scope, summary: WorkspaceSummary, locale: MobileLocale) -> Self {
+        let mut history = NavHistory::new();
+        history.push(
+            scope.clone(),
+            affine_client::NavTarget::Home,
+            affine_client::Origin::Direct(affine_client::DirectKind::Home),
+            None,
+        );
+        let _ = locale;
+        Self {
+            summary,
+            scope,
+            folders_resolved: true,
+            folder_rows: Vec::new(),
+            folder_revision: 1,
+            folder_cache: FolderForestCache::new(),
+            docs: Vec::new(),
+            collections: Vec::new(),
+            tags: Vec::new(),
+            link_graph: LinkGraph::default(),
+            workspace_index_seeded: true,
+            history,
+            next_doc_seq: 1,
+            sync_status: WorkspaceSyncStatus::Offline,
+            collapsed_folders: BTreeSet::new(),
+            doc_crdt_updates: BTreeMap::new(),
+            doc_created_ms: BTreeMap::new(),
+            revisions: Default::default(),
+            derived: Default::default(),
+        }
+    }
+
     /// Count of non-trashed documents in this workspace.
     pub fn active_doc_count(&self) -> usize {
         self.docs.iter().filter(|d| !d.trashed).count()

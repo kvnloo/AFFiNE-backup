@@ -129,8 +129,6 @@ impl MobileShellView {
         if let Some(index) = index {
             self.state.select_workspace(index, now_ms);
         }
-        self.state
-            .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
         false
     }
 }

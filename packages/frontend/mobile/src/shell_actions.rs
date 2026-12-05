@@ -131,11 +131,7 @@ impl MobileShellView {
                 now_ms.max(1.0) as i64,
             ) {
                 Ok(summary) => summary.id.as_str().to_string(),
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    String::new()
-                }
+                Err(_) => String::new(),
             };
         }
         self.state.create_doc(folder_id, now_ms)
@@ -145,14 +141,9 @@ impl MobileShellView {
     pub fn rename_doc_action(&mut self, doc_id: &str, new_title: &str, now_ms: i64) -> bool {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.rename_document(&mut self.state, doc_id, new_title, now_ms) {
-                Ok(changed) => changed,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
-            };
+            return bridge
+                .rename_document(&mut self.state, doc_id, new_title, now_ms)
+                .unwrap_or_default();
         }
         if let Some(doc) = self.state.active_workspace_mut().doc_mut(doc_id) {
             doc.title = new_title.to_string();
@@ -168,18 +159,9 @@ impl MobileShellView {
     pub fn open_or_create_journal_action(&mut self, date: &str, now_ms: f64) -> String {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.open_or_create_journal(
-                &mut self.state,
-                date,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(doc_id) => doc_id,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    String::new()
-                }
-            };
+            return bridge
+                .open_or_create_journal(&mut self.state, date, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state.open_or_create_journal_for_date(date, now_ms)
     }
@@ -188,19 +170,9 @@ impl MobileShellView {
     pub fn toggle_favorite_action(&mut self, ws_id: &str, doc_id: &str, now_ms: f64) -> bool {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.toggle_favorite(
-                &mut self.state,
-                ws_id,
-                doc_id,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(changed) => changed,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
-            };
+            return bridge
+                .toggle_favorite(&mut self.state, ws_id, doc_id, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state.toggle_favorite_scoped(ws_id, doc_id)
     }
@@ -214,19 +186,9 @@ impl MobileShellView {
     ) -> String {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.create_folder(
-                &mut self.state,
-                parent_id,
-                name,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(fid) => fid,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    String::new()
-                }
-            };
+            return bridge
+                .create_folder(&mut self.state, parent_id, name, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state.create_folder(parent_id, name)
     }
@@ -235,19 +197,9 @@ impl MobileShellView {
     pub fn rename_folder_action(&mut self, folder_id: &str, new_name: &str, now_ms: f64) -> bool {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.rename_folder(
-                &mut self.state,
-                folder_id,
-                new_name,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(changed) => changed,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
-            };
+            return bridge
+                .rename_folder(&mut self.state, folder_id, new_name, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state.rename_folder(folder_id, new_name)
     }
@@ -262,11 +214,7 @@ impl MobileShellView {
                 now_ms.max(1.0) as i64,
             ) {
                 Ok(deleted) => !deleted.is_empty(),
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
+                Err(_) => false,
             };
         }
         self.state.delete_folder(folder_id)
@@ -276,19 +224,9 @@ impl MobileShellView {
     pub fn restore_doc_action(&mut self, ws_id: &str, doc_id: &str, now_ms: f64) -> bool {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.restore_document(
-                &mut self.state,
-                ws_id,
-                doc_id,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(restored) => restored,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
-            };
+            return bridge
+                .restore_document(&mut self.state, ws_id, doc_id, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state.restore_doc_scoped(ws_id, doc_id)
     }
@@ -297,19 +235,9 @@ impl MobileShellView {
     pub fn move_doc_to_trash_action(&mut self, ws_id: &str, doc_id: &str, now_ms: f64) -> bool {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.trash_document(
-                &mut self.state,
-                ws_id,
-                doc_id,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(trashed) => trashed,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
-            };
+            return bridge
+                .trash_document(&mut self.state, ws_id, doc_id, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state.move_doc_to_trash_scoped(ws_id, doc_id, now_ms)
     }
@@ -323,19 +251,9 @@ impl MobileShellView {
     ) -> bool {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.delete_document_permanently(
-                &mut self.state,
-                ws_id,
-                doc_id,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(deleted) => deleted,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
-            };
+            return bridge
+                .delete_document_permanently(&mut self.state, ws_id, doc_id, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state
             .delete_doc_permanently_scoped(ws_id, doc_id, now_ms)
@@ -351,20 +269,9 @@ impl MobileShellView {
     ) -> bool {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.set_doc_primary_mode(
-                &mut self.state,
-                ws_id,
-                doc_id,
-                mode,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(changed) => changed,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
-            };
+            return bridge
+                .set_doc_primary_mode(&mut self.state, ws_id, doc_id, mode, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state.set_doc_primary_mode_scoped(ws_id, doc_id, mode)
     }
@@ -383,20 +290,9 @@ impl MobileShellView {
         };
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.set_doc_tags(
-                &mut self.state,
-                ws_id,
-                doc_id,
-                tags,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(changed) => changed,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
-            };
+            return bridge
+                .set_doc_tags(&mut self.state, ws_id, doc_id, tags, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state.set_doc_tags_scoped(ws_id, doc_id, tags)
     }
@@ -405,19 +301,9 @@ impl MobileShellView {
     pub fn remove_journal_date_action(&mut self, ws_id: &str, doc_id: &str, now_ms: f64) -> bool {
         if let Some(shared) = &self.workspace_bridge {
             let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-            return match bridge.remove_journal_date(
-                &mut self.state,
-                ws_id,
-                doc_id,
-                now_ms.max(1.0) as i64,
-            ) {
-                Ok(changed) => changed,
-                Err(_) => {
-                    self.state
-                        .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                    false
-                }
-            };
+            return bridge
+                .remove_journal_date(&mut self.state, ws_id, doc_id, now_ms.max(1.0) as i64)
+                .unwrap_or_default();
         }
         self.state.remove_journal_date_scoped(ws_id, doc_id)
     }

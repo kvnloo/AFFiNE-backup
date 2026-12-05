@@ -512,16 +512,11 @@ impl EmbeddedPageEditor {
                     let now_ms = shell.now_ms(cx).max(1.0) as i64;
                     if let Some(shared) = &shell.workspace_bridge {
                         let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-                        let merge_res = if let Some(diff) = maybe_diff.as_deref() {
+                        let _ = if let Some(diff) = maybe_diff.as_deref() {
                             bridge.merge_local_doc_diff(&active_doc_id, diff, now_ms)
                         } else {
                             bridge.sync_from_state(&shell.state, now_ms).map(|n| n > 0)
                         };
-                        if merge_res.is_err() {
-                            shell
-                                .state
-                                .set_sync_status(affine_client::WorkspaceSyncStatus::Offline);
-                        }
                     }
                     shell.page_editor.synced_crdt_rev = crdt_rev;
                     shell.page_editor.last_doc_rev = rev;
