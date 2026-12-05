@@ -47,6 +47,8 @@ export function parseCaptchaOrigin(value) {
   return url;
 }
 
+const captchaResponseTimeoutMs = 60_000;
+
 /** Mount the challenge frame when the auth coordinator supplies a site key. */
 export function mountTurnstile({
   sitekey,
@@ -63,6 +65,15 @@ export function mountTurnstile({
     throw new TypeError('Use a separate hostname for the CAPTCHA frame');
   }
   const layer = win.document.getElementById('embed-layer');
+  if (!layer) {
+    let canceled = false;
+    queueMicrotask(() => {
+      if (!canceled) onError?.('missing-layer');
+    });
+    return () => {
+      canceled = true;
+    };
+  }
   const wasInert = layer.inert;
   const iframe = win.document.createElement('iframe');
   const nonce = win.crypto.randomUUID();
@@ -90,9 +101,16 @@ export function mountTurnstile({
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    clearTimeout(deadline);
+    iframe.onerror = null;
     layer.inert = wasInert;
     win.removeEventListener('message', receive);
     iframe.remove();
+  };
+  const fail = error => {
+    if (disposed) return;
+    dispose();
+    onError?.(error);
   };
   const receive = event => {
     const data = event.data;
@@ -107,6 +125,8 @@ export function mountTurnstile({
     if (typeof data.token === 'string' && data.token) onToken(data.token);
     else onError?.(data.error);
   };
+  iframe.onerror = () => fail('load-failed');
+  const deadline = setTimeout(() => fail('timeout'), captchaResponseTimeoutMs);
   win.addEventListener('message', receive);
   layer.inert = false;
   layer.append(iframe);

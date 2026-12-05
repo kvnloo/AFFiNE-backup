@@ -336,6 +336,64 @@ void test('mounted CAPTCHA requires the dedicated origin, exact frame and nonce,
   assert.equal(layer.child, null);
 });
 
+void test('CAPTCHA reports missing or failed frames and cancels their error callbacks', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const win = new EventTarget();
+  let child = null;
+  const errors = [];
+  const layer = {
+    inert: true,
+    append(iframe) {
+      child = iframe;
+    },
+  };
+  const frame = {
+    style: {},
+    setAttribute() {},
+    remove() {
+      child = null;
+    },
+  };
+  let mountLayer = null;
+  win.document = {
+    getElementById: () => mountLayer,
+    createElement: () => frame,
+  };
+  win.crypto = { randomUUID: () => 'nonce' };
+  win.location = { origin: 'https://example.com' };
+  const start = () =>
+    mountTurnstile({
+      win,
+      sitekey: 'site-key',
+      frameOrigin: 'https://captcha.example.net',
+      onToken: () => assert.fail('Unexpected CAPTCHA token'),
+      onError: error => errors.push(error),
+    });
+
+  start();
+  start()();
+  await Promise.resolve();
+  assert.deepEqual(errors, ['missing-layer']);
+
+  mountLayer = layer;
+  start();
+  const fail = frame.onerror;
+  fail();
+  fail();
+  assert.equal(child, null);
+  assert.equal(layer.inert, true);
+  assert.deepEqual(errors, ['missing-layer', 'load-failed']);
+
+  start()();
+  t.mock.timers.runAll();
+  assert.equal(errors.length, 2);
+  start();
+  t.mock.timers.runAll();
+  assert.equal(child, null);
+  assert.equal(layer.inert, true);
+  assert.deepEqual(errors, ['missing-layer', 'load-failed', 'timeout']);
+});
+
 void test('the CAPTCHA frame only renders and replies for a canonical HTTP or HTTPS parent origin', () => {
   const html = readFileSync(
     new URL('../auth-captcha-frame.html', import.meta.url),
