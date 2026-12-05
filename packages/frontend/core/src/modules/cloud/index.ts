@@ -156,6 +156,7 @@ export function configureCloudModule(framework: Framework) {
       GlobalDialogService,
       ServerRealtimeService,
       ServerService,
+      ServerConfigStore,
     ])
     .store(AuthStore, [
       FetchService,

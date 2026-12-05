@@ -4,6 +4,7 @@ import { FetchService } from '@affine/core/modules/cloud/services/fetch';
 import { ServerRealtimeService } from '@affine/core/modules/cloud/services/realtime';
 import { ServerService } from '@affine/core/modules/cloud/services/server';
 import { AuthStore } from '@affine/core/modules/cloud/stores/auth';
+import { ServerConfigStore } from '@affine/core/modules/cloud/stores/server-config';
 import { GlobalDialogService } from '@affine/core/modules/dialogs/services/dialog';
 import { UrlService } from '@affine/core/modules/url/services/url';
 import { ServerDeploymentType } from '@affine/graphql';
@@ -48,11 +49,12 @@ describe('AuthService oauthPreflight', () => {
         ['config$']: {
           value: {
             type: ServerDeploymentType.Selfhosted,
-            version: '0.27.0',
+            version: '0.27.5',
           },
         },
       },
     } as any);
+    framework.store(ServerConfigStore, {} as any);
     framework.service(AuthService, [
       FetchService,
       AuthStore,
@@ -60,6 +62,7 @@ describe('AuthService oauthPreflight', () => {
       GlobalDialogService,
       ServerRealtimeService,
       ServerService,
+      ServerConfigStore,
     ]);
 
     const auth = framework.provider().get(AuthService);

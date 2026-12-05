@@ -1,5 +1,5 @@
 import { UserFriendlyError } from '@affine/error';
-import { type OAuthProviderType, ServerDeploymentType } from '@affine/graphql';
+import type { OAuthProviderType } from '@affine/graphql';
 import { track } from '@affine/track';
 import { OnEvent, Service } from '@toeverything/infra';
 import { nanoid } from 'nanoid';
@@ -14,7 +14,10 @@ import { AccountLoggedIn } from '../events/account-logged-in';
 import { AccountLoggedOut } from '../events/account-logged-out';
 import { ServerStarted } from '../events/server-started';
 import type { AuthStore } from '../stores/auth';
-import { assertSupportedServerVersion } from '../stores/server-config';
+import {
+  isSupportedServerVersion,
+  type ServerConfigStore,
+} from '../stores/server-config';
 import type { FetchService } from './fetch';
 import type { ServerRealtimeService } from './realtime';
 import type { ServerService } from './server';
@@ -53,7 +56,8 @@ export class AuthService extends Service {
     private readonly urlService: UrlService,
     private readonly dialogService: GlobalDialogService,
     private readonly serverRealtimeService: ServerRealtimeService,
-    private readonly serverService: ServerService
+    private readonly serverService: ServerService,
+    private readonly serverConfigStore: ServerConfigStore
   ) {
     super();
 
@@ -121,7 +125,7 @@ export class AuthService extends Service {
     challenge?: string,
     redirectUrl?: string // url to redirect to after signed-in
   ) {
-    this.assertSupportedServerVersion();
+    await this.assertSupportedServerVersion();
     track.$.$.auth.signIn({ method: 'magic-link' });
     // Only native clients use `client_nonce` for magic-link/otp sign-in.
     // Web needs to keep cross-device magic-link compatibility.
@@ -162,6 +166,7 @@ export class AuthService extends Service {
 
   async signInMagicLink(email: string, token: string, byLink = true) {
     const method = byLink ? 'magic-link' : 'otp';
+    await this.assertSupportedServerVersion();
     try {
       await this.store.signInMagicLink(email, token);
 
@@ -181,7 +186,7 @@ export class AuthService extends Service {
     client: string,
     /** @deprecated*/ redirectUrl?: string
   ): Promise<Record<string, string>> {
-    this.assertSupportedServerVersion();
+    await this.assertSupportedServerVersion();
     // OAuth callback requires `client_nonce` for all clients (including web).
     const clientNonce = this.setClientNonce();
     try {
@@ -210,6 +215,7 @@ export class AuthService extends Service {
   }
 
   async signInOauth(code: string, state: string, provider: string) {
+    await this.assertSupportedServerVersion();
     try {
       const { redirectUri } = await this.store.signInOauth(
         code,
@@ -248,6 +254,7 @@ export class AuthService extends Service {
   }
 
   async signInOpenAppSignInCode(code: string) {
+    await this.assertSupportedServerVersion();
     await this.store.signInOpenAppSignInCode(code);
 
     await this.session.revalidateOnce();
@@ -259,7 +266,7 @@ export class AuthService extends Service {
     verifyToken?: string;
     challenge?: string;
   }) {
-    this.assertSupportedServerVersion();
+    await this.assertSupportedServerVersion();
     track.$.$.auth.signIn({ method: 'password' });
     try {
       const user = await this.store.signInPassword(credential);
@@ -335,7 +342,8 @@ export class AuthService extends Service {
     return res;
   }
 
-  checkUserByEmail(email: string) {
+  async checkUserByEmail(email: string) {
+    await this.assertSupportedServerVersion();
     return this.store.checkUserByEmail(email);
   }
 
@@ -358,9 +366,11 @@ export class AuthService extends Service {
     return nonce;
   }
 
-  private assertSupportedServerVersion() {
-    const config = this.serverService.server.config$.value;
-    if (config.type !== ServerDeploymentType.Selfhosted) return;
-    assertSupportedServerVersion(config.version);
+  private async assertSupportedServerVersion() {
+    const server = this.serverService.server;
+    if (isSupportedServerVersion(server.config$.value.version)) return;
+    // Built-in servers have no cached version.
+    // A cached version can also predate a server upgrade.
+    await this.serverConfigStore.fetchServerConfig(server.baseUrl);
   }
 }
