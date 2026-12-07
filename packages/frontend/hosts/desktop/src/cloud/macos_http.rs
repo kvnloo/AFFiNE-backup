@@ -302,6 +302,11 @@ mod tests {
     }
 
     #[test]
+    fn url_session_reads_a_body_up_to_32_mib_and_refuses_a_larger_body_before_it_ends() {
+        crate::cloud::plain::tests::check_response_limit(&UrlSessionHttp);
+    }
+
+    #[test]
     fn urls_that_are_not_http_are_refused_before_a_task_starts() {
         for url in ["ftp://127.0.0.1/", "wss://app.affine.pro/", "not a url"] {
             assert!(

@@ -27,6 +27,15 @@ const STREAM_AHEAD: usize = 8;
 
 const NO_TLS: &str = "This build of AFFiNE cannot reach servers over HTTPS yet.";
 
+/// The largest body of a complete response (`ByteHttp::send`). A transport stops a larger
+/// response before it reads the remaining body. Streamed responses have no such limit.
+pub(super) const RESPONSE_LIMIT: usize = 32 * 1024 * 1024;
+
+/// The error of a response body that is larger than [`RESPONSE_LIMIT`].
+pub(super) fn too_large() -> ByteHttpError {
+    ByteHttpError::Unsupported("The server response is larger than 32 MiB.".into())
+}
+
 pub struct PlainHttp {
     client: reqwest::Client,
     runtime: Handle,
@@ -129,12 +138,24 @@ impl ByteHttp for PlainHttp {
     fn send(&self, request: ByteRequest) -> ByteHttpFuture {
         let client = self.client.clone();
         let task = self.runtime.spawn(async move {
-            let ((status, headers), response) = respond(client, request).await?;
-            let body = response.bytes().await.map_err(|_| ByteHttpError::Network)?;
+            let ((status, headers), mut response) = respond(client, request).await?;
+            if response
+                .content_length()
+                .is_some_and(|length| length > RESPONSE_LIMIT as u64)
+            {
+                return Err(too_large());
+            }
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|_| ByteHttpError::Network)? {
+                if body.len() + chunk.len() > RESPONSE_LIMIT {
+                    return Err(too_large());
+                }
+                body.extend_from_slice(&chunk);
+            }
             Ok(RawHttpResponse {
                 status,
                 headers,
-                body: body.to_vec(),
+                body,
             })
         });
         Box::pin(async move { task.await.map_err(|_| ByteHttpError::Network)? })
@@ -212,17 +233,128 @@ impl ByteSocket for PlainSocket {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use std::{
+        io::{BufRead as _, BufReader, Read as _, Write as _},
+        net::TcpListener,
+        sync::mpsc,
+        thread,
+    };
+
+    use futures::executor::block_on;
+
     use super::*;
 
-    #[test]
-    fn plain_http_streams_chunks_cancels_on_drop_and_keeps_error_and_redirect_statuses() {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
             .build()
-            .expect("runtime");
+            .expect("runtime")
+    }
+
+    /// A loopback HTTP/1.1 server for the response limit. `/fits` sends a body of exactly
+    /// [`RESPONSE_LIMIT`] bytes. `/head` answers a `HEAD` request with a larger
+    /// `Content-Length`. `/declared` sends a larger `Content-Length` and only 4 KiB of the body. `/endless`
+    /// sends chunks until the client closes the connection. The last two report `closed` when
+    /// the client closes the connection, so a client that waits for the body never ends.
+    fn serve() -> (String, mpsc::Receiver<&'static str>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        let (report, reports) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let report = report.clone();
+                thread::spawn(move || {
+                    let mut reader = BufReader::new(stream);
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    let mut header = String::new();
+                    while reader.read_line(&mut header).is_ok_and(|read| read > 2) {
+                        header.clear();
+                    }
+                    let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
+                    let head = |length: &str| {
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                             X-Content-Type-Options: nosniff\r\nConnection: close\r\n{length}\r\n"
+                        )
+                    };
+                    let stream = reader.get_mut();
+                    match path.as_str() {
+                        "/fits" => {
+                            let mut response =
+                                head(&format!("Content-Length: {RESPONSE_LIMIT}\r\n")).into_bytes();
+                            response.resize(response.len() + RESPONSE_LIMIT, b'a');
+                            let _ = stream.write_all(&response);
+                        }
+                        "/head" => {
+                            let length = format!("Content-Length: {}\r\n", RESPONSE_LIMIT + 1);
+                            let _ = stream.write_all(head(&length).as_bytes());
+                        }
+                        "/declared" => {
+                            // `NSURLSession` gives the response to its delegate only after
+                            // the first body bytes.
+                            let length = format!("Content-Length: {}\r\n", RESPONSE_LIMIT + 1);
+                            let mut start = head(&length).into_bytes();
+                            start.resize(start.len() + 4096, b'a');
+                            let _ = stream.write_all(&start);
+                            let _ = stream.flush();
+                            let _ = reader.read(&mut [0; 1]);
+                            let _ = report.send("closed");
+                        }
+                        "/endless" => {
+                            let chunk = format!("100000\r\n{}\r\n", "a".repeat(0x10_0000));
+                            let mut sent =
+                                stream.write_all(head("Transfer-Encoding: chunked\r\n").as_bytes());
+                            while sent.is_ok() {
+                                sent = stream.write_all(chunk.as_bytes());
+                            }
+                            let _ = report.send("closed");
+                        }
+                        _ => {}
+                    }
+                });
+            }
+        });
+        (base, reports)
+    }
+
+    /// Check that `http` reads a complete response of [`RESPONSE_LIMIT`] bytes, and that it
+    /// refuses a larger declared or chunked body and closes its connection before the body
+    /// ends.
+    pub(in crate::cloud) fn check_response_limit(http: &dyn ByteHttp) {
+        let (base, reports) = serve();
+        let send = |method, path: &str| {
+            block_on(http.send(ByteRequest {
+                method,
+                url: format!("{base}{path}"),
+                headers: Vec::new(),
+                body: None,
+            }))
+        };
+        let fits = send("GET", "/fits").expect("fits");
+        assert_eq!((fits.status, fits.body.len()), (200, RESPONSE_LIMIT));
+        let head = send("HEAD", "/head").expect("head");
+        assert_eq!((head.status, head.body.len()), (200, 0));
+        for path in ["/declared", "/endless"] {
+            assert_eq!(send("GET", path).map(|_| ()), Err(too_large()), "{path}");
+            assert_eq!(reports.recv().expect("close"), "closed", "{path}");
+        }
+    }
+
+    #[test]
+    fn plain_http_streams_chunks_cancels_on_drop_and_keeps_error_and_redirect_statuses() {
+        let runtime = runtime();
         let http = PlainHttp::new(runtime.handle().clone()).expect("client");
         crate::cloud::stream_tests::check_streaming(&http);
+    }
+
+    #[test]
+    fn plain_http_reads_a_body_up_to_32_mib_and_refuses_a_larger_body_before_it_ends() {
+        let runtime = runtime();
+        let http = PlainHttp::new(runtime.handle().clone()).expect("client");
+        check_response_limit(&http);
     }
 }

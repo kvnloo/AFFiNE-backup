@@ -9,11 +9,19 @@
 //! Only `errSecItemNotFound` means that the key does not exist. Every other Keychain failure
 //! is `VaultError::TemporarilyUnavailable`: the cipher never makes a new key over a key that it
 //! cannot read, so the account stays signed in. `VaultError::Storage` means that the record can
-//! never open: the key is missing or damaged, or the record fails its tag.
+//! never open: the key is missing or damaged, or the record fails its tag. A seal replaces a key
+//! item that the Keychain reads but that has the wrong length, because no record can open
+//! under it.
+//!
+//! The item never syncs to other devices (`kSecAttrSynchronizable` is false). The cipher writes
+//! zeros over the keys in memory when they drop.
 
 use std::{
     ffi::c_void,
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{Ordering, compiler_fence},
+    },
 };
 
 use affine_client::auth::{VaultError, VaultResult};
@@ -38,6 +46,7 @@ unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
     static kCFBooleanTrue: CFTypeRef;
+    static kCFBooleanFalse: CFTypeRef;
     fn CFDictionaryCreate(
         allocator: CFTypeRef,
         keys: *const CFTypeRef,
@@ -59,6 +68,8 @@ unsafe extern "C" {
     fn CFGetTypeID(object: CFTypeRef) -> usize;
     fn CFDataGetTypeID() -> usize;
     fn CFRelease(object: CFTypeRef);
+    #[cfg(test)]
+    fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
 }
 
 #[link(name = "Security", kind = "framework")]
@@ -68,6 +79,7 @@ unsafe extern "C" {
     static kSecAttrService: CFTypeRef;
     static kSecAttrAccount: CFTypeRef;
     static kSecAttrLabel: CFTypeRef;
+    static kSecAttrSynchronizable: CFTypeRef;
     static kSecReturnData: CFTypeRef;
     static kSecMatchLimit: CFTypeRef;
     static kSecMatchLimitOne: CFTypeRef;
@@ -75,6 +87,7 @@ unsafe extern "C" {
     static kSecRandomDefault: CFTypeRef;
     fn SecItemCopyMatching(query: CFTypeRef, result: *mut CFTypeRef) -> OSStatus;
     fn SecItemAdd(attributes: CFTypeRef, result: *mut CFTypeRef) -> OSStatus;
+    fn SecItemDelete(query: CFTypeRef) -> OSStatus;
     fn SecRandomCopyBytes(random: CFTypeRef, count: usize, bytes: *mut u8) -> i32;
 }
 
@@ -110,7 +123,7 @@ const CC_PKCS7_PADDING: u32 = 1;
 const CC_HMAC_SHA256: u32 = 2;
 const CF_UTF8: u32 = 0x0800_0100;
 
-/// The keys of the data directory.
+/// The keys of the data directory. A drop writes zeros over them.
 #[derive(Clone)]
 struct Keys {
     cipher: [u8; KEY_BYTES],
@@ -118,15 +131,93 @@ struct Keys {
 }
 
 impl Keys {
-    fn from_bytes(bytes: &[u8]) -> VaultResult<Self> {
-        if bytes.len() != 2 * KEY_BYTES {
-            return Err(storage("the credential key in the Keychain is damaged"));
-        }
-        let (cipher, mac) = bytes.split_at(KEY_BYTES);
-        Ok(Self {
-            cipher: cipher.try_into().map_err(storage)?,
-            mac: mac.try_into().map_err(storage)?,
-        })
+    /// The keys in `bytes`. This call then writes zeros over `bytes`.
+    fn from_bytes(mut bytes: Vec<u8>) -> VaultResult<Self> {
+        let keys = match bytes.split_at_checked(KEY_BYTES) {
+            Some((cipher, mac)) if mac.len() == KEY_BYTES => Ok(Self {
+                cipher: cipher.try_into().map_err(storage)?,
+                mac: mac.try_into().map_err(storage)?,
+            }),
+            _ => Err(storage("the credential key in the Keychain is damaged")),
+        };
+        wipe(&mut bytes);
+        keys
+    }
+}
+
+impl Keys {
+    fn wipe(&mut self) {
+        wipe(&mut self.cipher);
+        wipe(&mut self.mac);
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
+/// Set `bytes` to zero with writes that the compiler keeps.
+fn wipe(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut() {
+        // SAFETY: `byte` is a valid, aligned, and exclusive reference.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    compiler_fence(Ordering::SeqCst);
+}
+
+/// The Keychain operations on the key item of one account.
+trait KeyItem {
+    fn read(&self) -> VaultResult<Vec<u8>>;
+    fn add(&self, key: &[u8]) -> VaultResult<()>;
+    fn delete(&self) -> VaultResult<()>;
+}
+
+/// The key item of `account` in the Keychain of the user.
+struct Keychain<'a>(&'a str);
+
+impl KeyItem for Keychain<'_> {
+    fn read(&self) -> VaultResult<Vec<u8>> {
+        read_item(self.0)
+    }
+
+    fn add(&self, key: &[u8]) -> VaultResult<()> {
+        add_item(self.0, key)
+    }
+
+    fn delete(&self) -> VaultResult<()> {
+        delete_item(self.0)
+    }
+}
+
+/// The keys in `item`. `create` makes them when the item does not exist, and replaces an item
+/// that has the wrong length.
+fn load_keys(item: &impl KeyItem, create: bool) -> VaultResult<Keys> {
+    match item.read() {
+        Ok(bytes) => match Keys::from_bytes(bytes) {
+            // No record can open under a damaged key, so a new one replaces it.
+            Err(VaultError::Storage(_)) if create => {
+                item.delete()?;
+                add_keys(item)
+            }
+            keys => keys,
+        },
+        Err(VaultError::NotFound) if create => add_keys(item),
+        Err(VaultError::NotFound) => Err(storage("the credential key is not in the Keychain")),
+        Err(error) => Err(error),
+    }
+}
+
+fn add_keys(item: &impl KeyItem) -> VaultResult<Keys> {
+    let fresh = random(2 * KEY_BYTES)?;
+    let added = item.add(&fresh);
+    let keys = Keys::from_bytes(fresh);
+    match added {
+        Ok(()) => keys,
+        // Another process of this data directory added its key first.
+        Err(VaultError::GenerationConflict { .. }) => Keys::from_bytes(item.read()?),
+        Err(error) => Err(error),
     }
 }
 
@@ -143,28 +234,14 @@ impl KeychainCipher {
         }
     }
 
-    /// The keys of the data directory. `create` makes them when the Keychain has no item.
+    /// The keys of the data directory. `create` makes them when the Keychain has no item, or
+    /// replaces a damaged item.
     fn keys(&self, create: bool) -> VaultResult<Keys> {
         let mut cached = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(keys) = cached.as_ref() {
             return Ok(keys.clone());
         }
-        let bytes = match read_item(&self.account) {
-            Ok(bytes) => bytes,
-            Err(VaultError::NotFound) if create => {
-                let fresh = random(2 * KEY_BYTES)?;
-                match add_item(&self.account, &fresh) {
-                    // Another process of this data directory added its key first.
-                    Err(VaultError::GenerationConflict { .. }) => read_item(&self.account)?,
-                    added => added.map(|()| fresh)?,
-                }
-            }
-            Err(VaultError::NotFound) => {
-                return Err(storage("the credential key is not in the Keychain"));
-            }
-            Err(error) => return Err(error),
-        };
-        let keys = Keys::from_bytes(&bytes)?;
+        let keys = load_keys(&Keychain(&self.account), create)?;
         *cached = Some(keys.clone());
         Ok(keys)
     }
@@ -369,39 +446,66 @@ fn read_item(account: &str) -> VaultResult<Vec<u8>> {
             return Err(storage("the credential key in the Keychain is damaged"));
         }
         let (bytes, length) = (CFDataGetBytePtr(result.0), CFDataGetLength(result.0));
-        if bytes.is_null() || length != (2 * KEY_BYTES) as isize {
-            return Err(storage("the credential key in the Keychain is damaged"));
+        match usize::try_from(length) {
+            Ok(length) if !bytes.is_null() => {
+                Ok(std::slice::from_raw_parts(bytes, length).to_vec())
+            }
+            _ => Ok(Vec::new()),
         }
-        Ok(std::slice::from_raw_parts(bytes, 2 * KEY_BYTES).to_vec())
     }
 }
 
-fn add_item(account: &str, key: &[u8]) -> VaultResult<()> {
+/// The attributes of a new key item: the item stays on this device.
+fn item_attributes(account: &str, key: &[u8]) -> Cf {
     let (service, account, data, label) = (
         cf_string(SERVICE),
         cf_string(account),
         cf_data(key),
         cf_string("AFFiNE credential key"),
     );
-    // SAFETY: the constants are live for the process, and the attributes are a dictionary.
-    let status = unsafe {
-        let attributes = dictionary(&[
+    // SAFETY: the constants are live for the process, and the dictionary retains each value.
+    unsafe {
+        dictionary(&[
             (kSecClass, kSecClassGenericPassword),
             (kSecAttrService, service.0),
             (kSecAttrAccount, account.0),
             (kSecAttrLabel, label.0),
             (kSecValueData, data.0),
+            (kSecAttrSynchronizable, kCFBooleanFalse),
+        ])
+    }
+}
+
+fn add_item(account: &str, key: &[u8]) -> VaultResult<()> {
+    let attributes = item_attributes(account, key);
+    // SAFETY: the attributes are a dictionary.
+    match unsafe { SecItemAdd(attributes.0, std::ptr::null_mut()) } {
+        ERR_SEC_SUCCESS => Ok(()),
+        status => Err(status_error(status)),
+    }
+}
+
+fn delete_item(account: &str) -> VaultResult<()> {
+    let (service, account) = (cf_string(SERVICE), cf_string(account));
+    // SAFETY: the constants are live for the process, and the query is a dictionary.
+    let status = unsafe {
+        let query = dictionary(&[
+            (kSecClass, kSecClassGenericPassword),
+            (kSecAttrService, service.0),
+            (kSecAttrAccount, account.0),
         ]);
-        SecItemAdd(attributes.0, std::ptr::null_mut())
+        SecItemDelete(query.0)
     };
     match status {
-        ERR_SEC_SUCCESS => Ok(()),
+        ERR_SEC_SUCCESS | ERR_SEC_ITEM_NOT_FOUND => Ok(()),
         status => Err(status_error(status)),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::*;
 
     fn keys(seed: u8) -> Keys {
@@ -441,6 +545,204 @@ mod tests {
             assert!(
                 matches!(open_with(&keys, id, bytes), Err(VaultError::Storage(_))),
                 "{case}"
+            );
+        }
+    }
+
+    /// A key item in memory, with a log of the Keychain calls. An add stores the key of
+    /// `rival` first when it has one, as another process that adds its key at the same time.
+    struct FakeItem {
+        stored: RefCell<VaultResult<Vec<u8>>>,
+        rival: Option<Vec<u8>>,
+        calls: RefCell<Vec<&'static str>>,
+    }
+
+    impl FakeItem {
+        fn new(stored: VaultResult<Vec<u8>>, rival: Option<Vec<u8>>) -> Self {
+            Self {
+                stored: RefCell::new(stored),
+                rival,
+                calls: RefCell::default(),
+            }
+        }
+    }
+
+    impl KeyItem for FakeItem {
+        fn read(&self) -> VaultResult<Vec<u8>> {
+            self.calls.borrow_mut().push("read");
+            self.stored.borrow().clone()
+        }
+
+        fn add(&self, key: &[u8]) -> VaultResult<()> {
+            self.calls.borrow_mut().push("add");
+            match &self.rival {
+                Some(rival) => {
+                    *self.stored.borrow_mut() = Ok(rival.clone());
+                    Err(VaultError::GenerationConflict { current: None })
+                }
+                None => {
+                    *self.stored.borrow_mut() = Ok(key.to_vec());
+                    Ok(())
+                }
+            }
+        }
+
+        fn delete(&self) -> VaultResult<()> {
+            self.calls.borrow_mut().push("delete");
+            *self.stored.borrow_mut() = Err(VaultError::NotFound);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_seal_replaces_only_a_key_item_of_the_wrong_length_and_a_locked_keychain_stays_unavailable()
+    {
+        let good = vec![9u8; 2 * KEY_BYTES];
+        let rival = Some(vec![7u8; 2 * KEY_BYTES]);
+        let locked = Err(VaultError::TemporarilyUnavailable);
+        let missing = Err(VaultError::NotFound);
+        // The stored item, the key of another process, `create`, the expected keys (`None` for
+        // new keys) or error, and the Keychain calls.
+        for (case, stored, add, create, expected, calls) in [
+            (
+                "good key",
+                Ok(good.clone()),
+                None,
+                true,
+                Ok(Some(9)),
+                &["read"][..],
+            ),
+            (
+                "good key, open",
+                Ok(good.clone()),
+                None,
+                false,
+                Ok(Some(9)),
+                &["read"],
+            ),
+            (
+                "short key, seal",
+                Ok(vec![9; 63]),
+                None,
+                true,
+                Ok(None),
+                &["read", "delete", "add"],
+            ),
+            (
+                "long key, seal",
+                Ok(vec![9; 65]),
+                None,
+                true,
+                Ok(None),
+                &["read", "delete", "add"],
+            ),
+            (
+                "empty key, seal",
+                Ok(Vec::new()),
+                None,
+                true,
+                Ok(None),
+                &["read", "delete", "add"],
+            ),
+            (
+                "short key, open",
+                Ok(vec![9; 63]),
+                None,
+                false,
+                Err("storage"),
+                &["read"],
+            ),
+            (
+                "missing, seal",
+                missing.clone(),
+                None,
+                true,
+                Ok(None),
+                &["read", "add"],
+            ),
+            (
+                "missing, open",
+                missing.clone(),
+                None,
+                false,
+                Err("storage"),
+                &["read"],
+            ),
+            (
+                "added first by another process",
+                missing,
+                rival,
+                true,
+                Ok(Some(7)),
+                &["read", "add", "read"],
+            ),
+            (
+                "locked, seal",
+                locked.clone(),
+                None,
+                true,
+                Err("unavailable"),
+                &["read"],
+            ),
+            (
+                "locked, open",
+                locked,
+                None,
+                false,
+                Err("unavailable"),
+                &["read"],
+            ),
+        ] {
+            let item = FakeItem::new(stored, add);
+            let keys = load_keys(&item, create);
+            match (&keys, expected) {
+                // A new key comes from the random source, and the item keeps it.
+                (Ok(keys), Ok(None)) => {
+                    let stored = item.stored.borrow().clone().expect("stored key");
+                    assert_eq!(stored, [keys.cipher, keys.mac].concat(), "{case}");
+                }
+                (Ok(keys), Ok(Some(seed))) => {
+                    assert_eq!(
+                        (keys.cipher, keys.mac),
+                        ([seed; KEY_BYTES], [seed; KEY_BYTES])
+                    )
+                }
+                (Err(VaultError::Storage(_)), Err("storage"))
+                | (Err(VaultError::TemporarilyUnavailable), Err("unavailable")) => {}
+                (keys, expected) => panic!("{case}: {:?} for {expected:?}", keys.as_ref().err()),
+            }
+            assert_eq!(*item.calls.borrow(), calls, "{case}");
+        }
+    }
+
+    #[test]
+    fn keys_wipe_to_zero_and_their_bytes_have_exactly_64_bytes() {
+        let mut keys = keys(5);
+        keys.wipe();
+        assert_eq!((keys.cipher, keys.mac), ([0; KEY_BYTES], [0; KEY_BYTES]));
+        for (length, valid) in [
+            (0, false),
+            (32, false),
+            (63, false),
+            (64, true),
+            (65, false),
+        ] {
+            assert_eq!(Keys::from_bytes(vec![1; length]).is_ok(), valid, "{length}");
+        }
+    }
+
+    #[test]
+    fn a_new_key_item_stays_on_this_device() {
+        let attributes = item_attributes("v1|test", &[1; 2 * KEY_BYTES]);
+        // SAFETY: the attributes are a live dictionary, and the constants are live.
+        unsafe {
+            assert_eq!(
+                CFDictionaryGetValue(attributes.0, kSecAttrSynchronizable),
+                kCFBooleanFalse
+            );
+            assert_eq!(
+                CFDictionaryGetValue(attributes.0, kSecClass),
+                kSecClassGenericPassword
             );
         }
     }

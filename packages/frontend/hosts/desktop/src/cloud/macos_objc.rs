@@ -23,7 +23,10 @@ use std::{
 use affine_compat_v027::http::RawHttpResponse;
 use futures::channel::{mpsc::UnboundedSender, oneshot};
 
-use super::transport::{ByteHttpError, ChunkQueue, Flow, SocketEvent};
+use super::{
+    plain::{RESPONSE_LIMIT, too_large},
+    transport::{ByteHttpError, ChunkQueue, Flow, SocketEvent},
+};
 
 pub(super) type Id = *mut c_void;
 type Sel = *const c_void;
@@ -408,32 +411,89 @@ unsafe fn call_handler(handler: Id, argument: isize) {
     }
 }
 
-/// Give a streamed task its status and headers, and take the body.
-unsafe extern "C" fn did_receive_response(_: Id, _: Sel, _: Id, task: Id, _: Id, handler: Id) {
+/// Give a streamed task its status and headers, and take the body. A complete response that
+/// declares a body larger than [`RESPONSE_LIMIT`] fails before its body comes.
+unsafe extern "C" fn did_receive_response(
+    _: Id,
+    _: Sel,
+    _: Id,
+    task: Id,
+    response: Id,
+    handler: Id,
+) {
+    // `NSURLSessionResponseAllow`. The handler runs also after a panic, so the task goes on.
+    let mut disposition = 1;
     guarded(|| {
-        // SAFETY: Foundation passes a live task.
-        let id = unsafe { task_id(task) };
-        if let Some(Entry::Stream { head, .. }) = tasks().as_mut().and_then(|all| all.get_mut(&id))
-            && let Some(head) = head.take()
-        {
-            // SAFETY: the task has its response now.
-            let _ = head.send(unsafe { response_head(task) });
+        // SAFETY: Foundation passes a live task and its response.
+        let (id, declared) = unsafe { (task_id(task), declared_body(task, response)) };
+        let mut all = tasks();
+        match all.as_mut().and_then(|all| all.get_mut(&id)) {
+            Some(Entry::Stream { head, .. }) => {
+                if let Some(head) = head.take() {
+                    // SAFETY: the task has its response now.
+                    let _ = head.send(unsafe { response_head(task) });
+                }
+            }
+            Some(Entry::Http { .. }) if declared > RESPONSE_LIMIT => {
+                drop(all);
+                refuse_large(id);
+                // `NSURLSessionResponseCancel` cancels the task.
+                disposition = 0;
+            }
+            _ => {}
         }
     });
-    // `NSURLSessionResponseAllow`. The handler runs also after a panic, so the task goes on.
     // SAFETY: the handler takes an `NSURLSessionResponseDisposition`.
-    unsafe { call_handler(handler, 1) };
+    unsafe { call_handler(handler, disposition) };
+}
+
+/// The body length that `response` declares: 0 for a `HEAD` request or an unknown length.
+///
+/// # Safety
+///
+/// `task` is a live data task, and `response` is its live response.
+unsafe fn declared_body(task: Id, response: Id) -> usize {
+    // SAFETY: the caller passes live objects. `expectedContentLength` is -1 for an unknown
+    // length.
+    unsafe {
+        let request: Id = msg![task, "originalRequest"; Id];
+        if !request.is_null()
+            && rust_string(msg![request, "HTTPMethod"; Id]).as_deref() == Some("HEAD")
+        {
+            return 0;
+        }
+        usize::try_from(msg![response, "expectedContentLength"; i64]).unwrap_or(0)
+    }
+}
+
+/// Fail the complete response of task `id`, because its body is larger than
+/// [`RESPONSE_LIMIT`].
+fn refuse_large(id: u64) {
+    if let Some(Entry::Http { done, .. }) = remove_task(id) {
+        let _ = done.send(Err(too_large()));
+    }
 }
 
 unsafe extern "C" fn did_receive_data(_: Id, _: Sel, _: Id, task: Id, data: Id) {
     guarded(|| {
         // SAFETY: Foundation passes a live task and data.
-        let (id, bytes) = unsafe { (task_id(task), rust_bytes(data)) };
-        match tasks().as_mut().and_then(|all| all.get_mut(&id)) {
-            Some(Entry::Http { body, .. }) => body.extend_from_slice(&bytes),
+        let (id, length) = unsafe { (task_id(task), msg![data, "length"; usize]) };
+        let mut all = tasks();
+        match all.as_mut().and_then(|all| all.get_mut(&id)) {
+            Some(Entry::Http { body, .. })
+                if body.len().saturating_add(length) > RESPONSE_LIMIT =>
+            {
+                drop(all);
+                refuse_large(id);
+                // SAFETY: the task is live; a cancel stops the transfer of the body.
+                unsafe { msg![task, "cancel"; ()] };
+            }
+            // SAFETY: `data` is a live `NSData`.
+            Some(Entry::Http { body, .. }) => body.extend_from_slice(&unsafe { rust_bytes(data) }),
             // The push and the suspend hold the task table lock (`macos_http::StreamBody`).
             Some(Entry::Stream { body, task, .. }) => {
-                if body.push(bytes) == Flow::Pause {
+                // SAFETY: `data` is a live `NSData`.
+                if body.push(unsafe { rust_bytes(data) }) == Flow::Pause {
                     // SAFETY: the task is live; a suspended task reads nothing more from
                     // its connection until it resumes.
                     unsafe { msg![task.id(), "suspend"; ()] };
