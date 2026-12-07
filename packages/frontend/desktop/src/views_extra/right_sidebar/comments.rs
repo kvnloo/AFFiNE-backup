@@ -4,9 +4,9 @@ use affine_client::remote::{
     Comment, CommentDraftTarget, CommentEntry, comment_plain_text, comment_quote, comment_text,
 };
 use ui::{
-    AnyElement, App, AppContext as _, ElementId, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext as _, Entity, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, RenderOnce, StatefulInteractiveElement, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
 
 use super::{button, display_time, vertical_scroll};
@@ -16,6 +16,7 @@ use crate::{
         comments::{CommentAction, Composer, Filter},
         input::CloudTextInput,
     },
+    i18n::{CommentsNotificationsStrings, comments_notifications},
 };
 
 const ROOT: &str = "desktop.comments";
@@ -30,34 +31,32 @@ impl RenderOnce for CommentsPanel {
     fn render(self, window: &mut Window, app: &mut App) -> impl IntoElement {
         let delete_focus = window
             .use_keyed_state(
-                ElementId::Name(SharedString::from(format!(
-                    "desktop.comments.delete_focus.{}",
-                    self.doc
-                ))),
+                ("desktop.comments.delete_focus", ui::hash(&self.doc)),
                 app,
                 |_, cx| cx.focus_handle(),
             )
             .read(app)
             .clone();
         let shell = self.shell.read(app);
+        let t = comments_notifications(&shell.state.display_language);
         let state = &shell.cloud.comments;
         let palette = self.palette;
         let writable = shell.comments_writable(&self.doc);
         let busy = state.busy;
         let mut filter_bar = div().flex().gap(px(6.0)).p(px(12.0)).flex_shrink(0.0);
         for (filter, label, key) in [
-            (Filter::All, "All", "desktop.comments.filter.all"),
-            (Filter::Open, "Open", "desktop.comments.filter.open"),
+            (Filter::All, t.filter_all, "desktop.comments.filter.all"),
+            (Filter::Open, t.filter_open, "desktop.comments.filter.open"),
             (
                 Filter::Resolved,
-                "Resolved",
+                t.filter_resolved,
                 "desktop.comments.filter.resolved",
             ),
         ] {
             let shell = self.shell.clone();
             filter_bar = filter_bar.child(
                 button(key, label, palette, true)
-                    .snapshot(key, Some(ROOT))
+                    .snapshot(ui::snap_id!("{key}"), Some(ROOT))
                     .snapshot_focused(filter == state.filter)
                     .when(filter == state.filter, |button| {
                         button.bg(palette.bg_active)
@@ -95,9 +94,9 @@ impl RenderOnce for CommentsPanel {
                     .text_size(px(13.0))
                     .text_color(palette.text_secondary)
                     .child(if state.waiting_for_first_page() {
-                        "Loading comments…"
+                        t.loading_comments
                     } else {
-                        "No comments"
+                        t.no_comments
                     }),
             );
         }
@@ -124,6 +123,7 @@ impl RenderOnce for CommentsPanel {
                 pending_delete.as_ref(),
                 &delete_focus,
                 &self.shell,
+                t,
                 palette,
             ));
         }
@@ -137,7 +137,7 @@ impl RenderOnce for CommentsPanel {
                         .child(error.clone()),
                 )
                 .child(
-                    button("desktop.comments.retry", "Retry", palette, !busy).on_click(
+                    button("desktop.comments.retry", t.retry, palette, !busy).on_click(
                         move |_, _, app| {
                             shell.update(app, |shell, cx| shell.retry_comment_action(cx))
                         },
@@ -147,7 +147,7 @@ impl RenderOnce for CommentsPanel {
         if state.has_more() {
             let shell = self.shell.clone();
             threads = threads.child(
-                button("desktop.comments.more", "Load more", palette, !busy).on_click(
+                button("desktop.comments.more", t.load_more, palette, !busy).on_click(
                     move |_, _, app| {
                         shell.update(app, |shell, cx| {
                             shell.run_comment_action(CommentAction::List, None, cx);
@@ -157,10 +157,10 @@ impl RenderOnce for CommentsPanel {
             );
         }
         let composer = writable
-            .then(|| self.render_composer(window, app))
+            .then(|| self.render_composer(t, window, app))
             .flatten();
         div()
-            .snapshot(ROOT, Some("desktop.inspector"))
+            .snapshot(ui::snap_id!("{ROOT}"), Some("desktop.inspector"))
             .flex()
             .flex_col()
             .flex_1()
@@ -169,7 +169,10 @@ impl RenderOnce for CommentsPanel {
             .text_color(palette.text_primary)
             .child(filter_bar)
             .child(vertical_scroll(
-                format!("desktop.comments.list.{}.{focus:?}", self.doc),
+                (
+                    "desktop.comments.list",
+                    ui::hash(&(self.doc.as_str(), focus)),
+                ),
                 threads,
             ))
             .children(composer)
@@ -177,7 +180,12 @@ impl RenderOnce for CommentsPanel {
 }
 
 impl CommentsPanel {
-    fn render_composer(&self, window: &mut Window, app: &mut App) -> Option<AnyElement> {
+    fn render_composer(
+        &self,
+        t: &'static CommentsNotificationsStrings,
+        window: &mut Window,
+        app: &mut App,
+    ) -> Option<AnyElement> {
         let state = &self.shell.read(app).cloud.comments;
         let palette = self.palette;
         let mut area = div()
@@ -194,18 +202,16 @@ impl CommentsPanel {
             let shell = self.shell.clone();
             return Some(
                 area.child(
-                    button(
-                        "desktop.comments.new",
-                        "Add a comment",
-                        palette,
-                        !state.busy,
-                    )
-                    .on_click(move |_, _, app| {
-                        shell.update(app, |shell, cx| {
-                            shell
-                                .open_comment_composer(Composer::New(CommentDraftTarget::Root), cx);
-                        })
-                    }),
+                    button("desktop.comments.new", t.add_comment, palette, !state.busy).on_click(
+                        move |_, _, app| {
+                            shell.update(app, |shell, cx| {
+                                shell.open_comment_composer(
+                                    Composer::New(CommentDraftTarget::Root),
+                                    cx,
+                                );
+                            })
+                        },
+                    ),
                 )
                 .into_any_element(),
             );
@@ -220,14 +226,14 @@ impl CommentsPanel {
             None
         };
         let placeholder = match &composer {
-            Composer::New(CommentDraftTarget::Reply(_)) => "Write a reply",
-            Composer::New(CommentDraftTarget::Root) => "Write a comment",
-            Composer::Edit { .. } => "Edit comment",
+            Composer::New(CommentDraftTarget::Reply(_)) => t.write_reply,
+            Composer::New(CommentDraftTarget::Root) => t.write_comment,
+            Composer::Edit { .. } => t.edit_comment,
         };
         let entry = window.use_keyed_state(
-            ElementId::NamedInteger(
-                SharedString::from(format!("desktop.comments.input.{}", self.doc)),
-                revision,
+            (
+                "desktop.comments.input",
+                ui::hash(&(self.doc.as_str(), revision)),
             ),
             app,
             |_, cx| {
@@ -305,7 +311,7 @@ impl CommentsPanel {
                         .gap(px(6.0))
                         .child(div().flex_1())
                         .child(
-                            button("desktop.comments.cancel", "Cancel", palette, !busy).on_click(
+                            button("desktop.comments.cancel", t.cancel, palette, !busy).on_click(
                                 move |_, _, app| {
                                     cancel_shell.update(app, |shell, cx| {
                                         if !shell.cloud.comments.busy {
@@ -316,7 +322,7 @@ impl CommentsPanel {
                             ),
                         )
                         .child(
-                            button("desktop.comments.send", "Send", palette, !busy).on_click(
+                            button("desktop.comments.send", t.send, palette, !busy).on_click(
                                 move |_, _, app| {
                                     let text = submit_input.read(app).text().to_owned();
                                     button_shell.update(app, |shell, cx| {
@@ -339,6 +345,7 @@ impl CommentsPanel {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn thread(
     comment: &Comment,
     user: Option<&str>,
@@ -347,12 +354,17 @@ fn thread(
     pending_delete: Option<&(String, Option<String>)>,
     delete_focus: &FocusHandle,
     shell: &Entity<DesktopShellView>,
+    t: &'static CommentsNotificationsStrings,
     palette: DesktopPalette,
 ) -> impl IntoElement {
     let thread_id = &comment.entry.id;
+    let thread_key = ui::hash(thread_id);
     let focus = Some(thread_id.as_str()) == focused;
     let mut card = div()
-        .snapshot(format!("desktop.comments.thread.{thread_id}"), Some(ROOT))
+        .snapshot(
+            ui::snap_id!("desktop.comments.thread.{thread_id}"),
+            Some(ROOT),
+        )
         .snapshot_focused(focus)
         .flex()
         .flex_col()
@@ -375,10 +387,11 @@ fn thread(
         let action_shell = shell.clone();
         card = card.child(
             div()
-                .id(SharedString::from(format!(
-                    "desktop.comments.anchor.{thread_id}"
-                )))
-                .snapshot(format!("desktop.comments.anchor.{thread_id}"), Some(ROOT))
+                .id(("desktop.comments.anchor", thread_key))
+                .snapshot(
+                    ui::snap_id!("desktop.comments.anchor.{thread_id}"),
+                    Some(ROOT),
+                )
                 .border_l_1()
                 .border_color(palette.accent)
                 .pl(px(8.0))
@@ -399,6 +412,7 @@ fn thread(
         pending_delete,
         delete_focus,
         shell,
+        t,
         palette,
     ));
     for reply in &comment.replies {
@@ -415,6 +429,7 @@ fn thread(
                     pending_delete,
                     delete_focus,
                     shell,
+                    t,
                     palette,
                 )),
         );
@@ -431,8 +446,8 @@ fn thread(
                 .gap(px(4.0))
                 .child(
                     button(
-                        SharedString::from(format!("desktop.comments.reply.{thread_id}")),
-                        "Reply",
+                        ("desktop.comments.reply", thread_key),
+                        t.reply,
                         palette,
                         !resolved,
                     )
@@ -449,13 +464,13 @@ fn thread(
                 )
                 .child(
                     button(
-                        SharedString::from(format!("desktop.comments.resolve.{thread_id}")),
-                        if resolved { "Unresolve" } else { "Resolve" },
+                        ("desktop.comments.resolve", thread_key),
+                        if resolved { t.unresolve } else { t.resolve },
                         palette,
                         true,
                     )
                     .snapshot(
-                        SharedString::from(format!("desktop.comments.resolve.{thread_id}")),
+                        ui::snap_id!("desktop.comments.resolve.{thread_id}"),
                         Some(ROOT),
                     )
                     .on_click(move |_, _, app| {
@@ -473,6 +488,7 @@ fn thread(
     card
 }
 
+#[allow(clippy::too_many_arguments)]
 fn entry(
     entry: &CommentEntry,
     parent: Option<&str>,
@@ -481,15 +497,20 @@ fn entry(
     pending_delete: Option<&(String, Option<String>)>,
     delete_focus: &FocusHandle,
     shell: &Entity<DesktopShellView>,
+    t: &'static CommentsNotificationsStrings,
     palette: DesktopPalette,
 ) -> impl IntoElement {
     let author = entry.author.as_ref();
+    let entry_key = ui::hash(&(&entry.id, parent));
     let mut row = div()
         .flex()
         .flex_col()
         .gap(px(4.0))
         .min_w_0()
-        .snapshot(format!("desktop.comments.entry.{}", entry.id), Some(ROOT))
+        .snapshot(
+            ui::snap_id!("desktop.comments.entry.{}", entry.id),
+            Some(ROOT),
+        )
         .child(
             div()
                 .flex()
@@ -503,7 +524,7 @@ fn entry(
                         .child(
                             author
                                 .map(|user| user.name.as_str())
-                                .unwrap_or("Unknown user")
+                                .unwrap_or(t.unknown_user)
                                 .to_owned(),
                         ),
                 )
@@ -531,15 +552,13 @@ fn entry(
             let confirm_shell = shell.clone();
             let cancel_shell = shell.clone();
             let esc_shell = shell.clone();
-            let bar_id = SharedString::from(format!("desktop.comments.delete.bar.{}", entry.id));
-            let confirm_id =
-                SharedString::from(format!("desktop.comments.delete.confirm.{}", entry.id));
-            let cancel_id =
-                SharedString::from(format!("desktop.comments.delete.cancel.{}", entry.id));
             row = row.child(
                 div()
-                    .id(bar_id.clone())
-                    .snapshot(bar_id, Some(ROOT))
+                    .id(("desktop.comments.delete.bar", entry_key))
+                    .snapshot(
+                        ui::snap_id!("desktop.comments.delete.bar.{}", entry.id),
+                        Some(ROOT),
+                    )
                     .track_focus(delete_focus)
                     .on_key_down(move |event: &KeyDownEvent, window, app| {
                         if event.keystroke.key == "escape" {
@@ -559,28 +578,44 @@ fn entry(
                         div()
                             .text_size(px(12.0))
                             .text_color(palette.text_secondary)
-                            .child("Delete?"),
+                            .child(t.delete_confirm_prompt),
                     )
                     .child(
-                        button(confirm_id.clone(), "Delete", palette, true)
-                            .snapshot(confirm_id, Some(ROOT))
-                            .text_color(palette.danger)
-                            .on_click(move |_, _, app| {
-                                confirm_shell.update(app, |shell, cx| {
-                                    shell.cloud.comments.pending_delete = None;
-                                    shell.run_comment_action(delete.clone(), None, cx);
-                                })
-                            }),
+                        button(
+                            ("desktop.comments.delete.confirm", entry_key),
+                            t.delete,
+                            palette,
+                            true,
+                        )
+                        .snapshot(
+                            ui::snap_id!("desktop.comments.delete.confirm.{}", entry.id),
+                            Some(ROOT),
+                        )
+                        .text_color(palette.danger)
+                        .on_click(move |_, _, app| {
+                            confirm_shell.update(app, |shell, cx| {
+                                shell.cloud.comments.pending_delete = None;
+                                shell.run_comment_action(delete.clone(), None, cx);
+                            })
+                        }),
                     )
                     .child(
-                        button(cancel_id.clone(), "Cancel", palette, true)
-                            .snapshot(cancel_id, Some(ROOT))
-                            .on_click(move |_, _, app| {
-                                cancel_shell.update(app, |shell, cx| {
-                                    shell.cloud.comments.pending_delete = None;
-                                    cx.notify();
-                                })
-                            }),
+                        button(
+                            ("desktop.comments.delete.cancel", entry_key),
+                            t.cancel,
+                            palette,
+                            true,
+                        )
+                        .snapshot(
+                            ui::snap_id!("desktop.comments.delete.cancel.{}", entry.id),
+                            Some(ROOT),
+                        )
+                        .on_click(move |_, _, app| {
+                            cancel_shell.update(app, |shell, cx| {
+                                shell.cloud.comments.pending_delete = None;
+                                cx.notify();
+                            })
+                        }),
                     ),
             );
         } else {
@@ -595,8 +630,6 @@ fn entry(
             let edit_shell = shell.clone();
             let delete_shell = shell.clone();
             let focus = delete_focus.clone();
-            let edit_id = SharedString::from(format!("desktop.comments.edit.{}", entry.id));
-            let delete_id = SharedString::from(format!("desktop.comments.delete.{}", entry.id));
             row = row.child(
                 div()
                     .flex()
@@ -604,8 +637,11 @@ fn entry(
                     // A plain text editor would drop the formatting and blocks of a rich body.
                     .when_some(edit, |actions, edit| {
                         actions.child(
-                            button(edit_id.clone(), "Edit", palette, true)
-                                .snapshot(edit_id, Some(ROOT))
+                            button(("desktop.comments.edit", entry_key), t.edit, palette, true)
+                                .snapshot(
+                                    ui::snap_id!("desktop.comments.edit.{}", entry.id),
+                                    Some(ROOT),
+                                )
                                 .on_click(move |_, _, app| {
                                     edit_shell.update(app, |shell, cx| {
                                         shell.open_comment_composer(edit.clone(), cx);
@@ -614,18 +650,88 @@ fn entry(
                         )
                     })
                     .child(
-                        button(delete_id.clone(), "Delete", palette, true)
-                            .snapshot(delete_id, Some(ROOT))
-                            .on_click(move |_, window, app| {
-                                delete_shell.update(app, |shell, cx| {
-                                    shell.cloud.comments.pending_delete = Some(pending.clone());
-                                    cx.notify();
-                                });
-                                window.focus(&focus, app);
-                            }),
+                        button(
+                            ("desktop.comments.delete", entry_key),
+                            t.delete,
+                            palette,
+                            true,
+                        )
+                        .snapshot(
+                            ui::snap_id!("desktop.comments.delete.{}", entry.id),
+                            Some(ROOT),
+                        )
+                        .on_click(move |_, window, app| {
+                            delete_shell.update(app, |shell, cx| {
+                                shell.cloud.comments.pending_delete = Some(pending.clone());
+                                cx.notify();
+                            });
+                            window.focus(&focus, app);
+                        }),
                     ),
             );
         }
     }
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use ui::ElementId;
+
+    fn assert_non_empty(id: &ElementId) {
+        if let ElementId::Name(name) = id {
+            assert!(!name.is_empty(), "element id must not be empty");
+        }
+    }
+
+    #[test]
+    fn comment_interactive_element_ids_are_static_or_tuple_and_unique() {
+        let mut ids: Vec<ElementId> = vec![
+            ElementId::from("desktop.comments.filter.all"),
+            ElementId::from("desktop.comments.filter.open"),
+            ElementId::from("desktop.comments.filter.resolved"),
+            ElementId::from("desktop.comments.retry"),
+            ElementId::from("desktop.comments.more"),
+            ElementId::from("desktop.comments.new"),
+            ElementId::from("desktop.comments.cancel"),
+            ElementId::from("desktop.comments.send"),
+            ElementId::from(("desktop.comments.delete_focus", ui::hash(&"doc-1"))),
+            ElementId::from(("desktop.comments.list", ui::hash(&("doc-1", Some("t1"))))),
+            ElementId::from(("desktop.comments.input", ui::hash(&("doc-1", 1_u64)))),
+        ];
+
+        for (entry_id, parent) in [
+            ("t1", None),
+            ("t2", None),
+            ("r1", Some("t1")),
+            ("t1", Some("t2")),
+        ] {
+            if parent.is_none() {
+                let thread_key = ui::hash(&entry_id);
+                ids.push(ElementId::from(("desktop.comments.anchor", thread_key)));
+                ids.push(ElementId::from(("desktop.comments.reply", thread_key)));
+                ids.push(ElementId::from(("desktop.comments.resolve", thread_key)));
+            }
+            let entry_key = ui::hash(&(entry_id, parent));
+            ids.push(ElementId::from(("desktop.comments.delete.bar", entry_key)));
+            ids.push(ElementId::from((
+                "desktop.comments.delete.confirm",
+                entry_key,
+            )));
+            ids.push(ElementId::from((
+                "desktop.comments.delete.cancel",
+                entry_key,
+            )));
+            ids.push(ElementId::from(("desktop.comments.edit", entry_key)));
+            ids.push(ElementId::from(("desktop.comments.delete", entry_key)));
+        }
+
+        let unique: HashSet<_> = ids.iter().cloned().collect();
+        assert_eq!(unique.len(), ids.len());
+        for id in &ids {
+            assert_non_empty(id);
+        }
+    }
 }

@@ -1,6 +1,6 @@
 mod state;
 
-use std::{rc::Rc, time::Duration};
+use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use affine_client::{
     AccountAccess,
@@ -28,6 +28,37 @@ use crate::{
 
 const PAGE_SIZE: u32 = 20;
 const SYNC_INTERVAL: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+struct CommentEditorBindings {
+    panes: HashMap<(ui::EntityId, PaneId), BoundCommentEditor>,
+    updates: usize,
+}
+
+impl ui::Global for CommentEditorBindings {}
+
+impl CommentEditorBindings {
+    fn prune_shell(&mut self, shell_id: ui::EntityId, panes: &[crate::split_view::PaneState]) {
+        self.panes
+            .retain(|(sid, pid), _| *sid != shell_id || panes.iter().any(|pane| pane.id == *pid));
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum BoundCommentEditor {
+    Disconnected {
+        editor_id: ui::EntityId,
+    },
+    Connected {
+        editor_id: ui::EntityId,
+        tab_id: u64,
+        workspace_id: String,
+        doc_id: String,
+        writable: bool,
+        focused: Option<String>,
+        epoch: Option<u64>,
+    },
+}
 
 impl DesktopShellView {
     fn comment_key(&self, doc: &str) -> Option<(AccountScope, CommentTarget)> {
@@ -68,9 +99,29 @@ impl DesktopShellView {
             && self.comment_target_current(request, target, self.cloud.comments.account_epoch)
     }
 
+    fn has_comment_key(&self, doc: &str) -> bool {
+        let Some(binding) = self
+            .cloud
+            .active_cloud_binding(&self.state.store.active_workspace().id)
+        else {
+            return false;
+        };
+        self.cloud.access(&binding.scope) == AccountAccess::Active
+            && !self
+                .cloud
+                .workspace_access
+                .iter()
+                .any(|((scope, workspace_id), access)| {
+                    *access == AccountAccess::Sealed
+                        && scope == &binding.scope
+                        && workspace_id == &binding.remote_id
+                })
+            && self.state.store.get_doc(doc).is_some()
+    }
+
     pub(crate) fn comments_available(&self, doc: &str) -> bool {
         (self.collab_runtime.comments.is_some() || self.cloud.comments.session.request().is_some())
-            && self.comment_key(doc).is_some()
+            && self.has_comment_key(doc)
     }
 
     pub(crate) fn comments_writable(&self, doc: &str) -> bool {
@@ -119,7 +170,14 @@ impl DesktopShellView {
     }
 
     pub(crate) fn connect_comment_editor(&mut self, pane_id: PaneId, cx: &mut Context<Self>) {
+        let shell_id = cx.entity_id();
         let Some(editor) = self.editor_host.pane_entity(pane_id) else {
+            if cx.has_global::<CommentEditorBindings>() {
+                let panes = &self.state.split.panes;
+                let bindings = cx.global_mut::<CommentEditorBindings>();
+                bindings.panes.remove(&(shell_id, pane_id));
+                bindings.prune_shell(shell_id, panes);
+            }
             return;
         };
         let Some(pane) = self
@@ -129,29 +187,101 @@ impl DesktopShellView {
             .iter()
             .find(|pane| pane.id == pane_id)
         else {
+            if cx.has_global::<CommentEditorBindings>() {
+                let panes = &self.state.split.panes;
+                let bindings = cx.global_mut::<CommentEditorBindings>();
+                bindings.panes.remove(&(shell_id, pane_id));
+                bindings.prune_shell(shell_id, panes);
+            }
             return;
         };
-        let doc = pane.active_route().doc_id().map(str::to_owned);
-        let Some(doc) = doc.filter(|doc| self.comments_available(doc)) else {
+        let editor_id = editor.entity_id();
+        let tab_id = pane.active_tab().id;
+        let Some(doc_id) = pane
+            .active_route()
+            .doc_id()
+            .filter(|doc| self.comments_available(doc))
+        else {
+            {
+                let panes = &self.state.split.panes;
+                let bindings = cx.default_global::<CommentEditorBindings>();
+                bindings.prune_shell(shell_id, panes);
+                if matches!(
+                    bindings.panes.get(&(shell_id, pane_id)),
+                    Some(BoundCommentEditor::Disconnected { editor_id: prev }) if *prev == editor_id
+                ) {
+                    return;
+                }
+                bindings.panes.insert(
+                    (shell_id, pane_id),
+                    BoundCommentEditor::Disconnected { editor_id },
+                );
+                bindings.updates += 1;
+            }
             editor.update(cx, |view, cx| {
                 view.set_comment_handlers(None, None);
                 view.set_focused_comment(None, cx);
             });
             return;
         };
-        let workspace = self.state.store.active_workspace().id.clone();
+        let workspace_id = self.state.store.active_workspace().id.as_str();
+        let writable = self.comments_writable(doc_id);
+        let focused = self.cloud.comments.focused.as_deref().filter(|_| {
+            self.cloud
+                .comments
+                .session
+                .request()
+                .is_some_and(|(_, target)| target.doc_id == doc_id)
+        });
+        let epoch = self
+            .cloud
+            .active_cloud_binding(workspace_id)
+            .and_then(|binding| self.cloud.auth_generations.get(&binding.scope).copied());
+        {
+            let panes = &self.state.split.panes;
+            let bindings = cx.default_global::<CommentEditorBindings>();
+            bindings.prune_shell(shell_id, panes);
+            if matches!(
+                bindings.panes.get(&(shell_id, pane_id)),
+                Some(BoundCommentEditor::Connected {
+                    editor_id: prev_editor_id,
+                    tab_id: prev_tab_id,
+                    workspace_id: prev_workspace_id,
+                    doc_id: prev_doc_id,
+                    writable: prev_writable,
+                    focused: prev_focused,
+                    epoch: prev_epoch,
+                }) if *prev_editor_id == editor_id
+                    && *prev_tab_id == tab_id
+                    && prev_workspace_id == workspace_id
+                    && prev_doc_id == doc_id
+                    && *prev_writable == writable
+                    && prev_focused.as_deref() == focused
+                    && *prev_epoch == epoch
+            ) {
+                return;
+            }
+            bindings.panes.insert(
+                (shell_id, pane_id),
+                BoundCommentEditor::Connected {
+                    editor_id,
+                    tab_id,
+                    workspace_id: workspace_id.to_owned(),
+                    doc_id: doc_id.to_owned(),
+                    writable,
+                    focused: focused.map(str::to_owned),
+                    epoch,
+                },
+            );
+            bindings.updates += 1;
+        }
+        let doc = doc_id.to_owned();
+        let workspace = workspace_id.to_owned();
         let start_shell = cx.weak_entity();
         let focus_shell = start_shell.clone();
         let focus_doc = doc.clone();
-        let focused = self
-            .cloud
-            .comments
-            .session
-            .request()
-            .filter(|(_, target)| target.doc_id == doc)
-            .and(self.cloud.comments.focused.as_deref());
-        let writable = self.comments_writable(&doc);
         let focus_workspace = workspace.clone();
+        let focused = focused.map(str::to_owned);
         editor.update(cx, |view, cx| {
             view.set_comment_handlers(
                 writable.then(|| {
@@ -190,7 +320,7 @@ impl DesktopShellView {
                     });
                 })),
             );
-            view.set_focused_comment(focused, cx);
+            view.set_focused_comment(focused.as_deref(), cx);
         });
     }
 
@@ -314,11 +444,9 @@ impl DesktopShellView {
                         Some(edited)
                     }
                     _ => {
-                        self.cloud.comments.error = Some(
-                            "This comment changed after you started to edit it. Cancel and edit \
-                             it again."
-                                .into(),
-                        );
+                        let msg = crate::i18n::comments_notifications(&self.state.display_language)
+                            .comment_changed_error;
+                        self.cloud.comments.error = Some(msg.into());
                         cx.notify();
                         return;
                     }
@@ -589,5 +717,389 @@ impl DesktopShellView {
                 }
             });
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![cfg(not(target_family = "wasm"))]
+    use std::sync::{Arc, Mutex};
+
+    use affine_client::{
+        AccountAccess, HostKind, WorkspaceSession,
+        remote::{
+            Comment, CommentChangePage, CommentTarget, CommentsPort, CreateCommentInput,
+            CreateReplyInput, Page, PageQuery, RemoteFuture, Reply,
+        },
+    };
+    use affine_store::AccountScope;
+    use ui::{
+        AppContext as _, Application, Bounds, EntityId, HeadlessPlatform, WindowBounds,
+        WindowOptions, point, px, size,
+    };
+    use ui_tokens::ThemeMode;
+
+    use super::CommentEditorBindings;
+    use crate::{
+        DesktopAppState, DesktopShellView, WorkspaceKind,
+        cloud::{CloudBinding, DesktopCollabPorts},
+        register_desktop_fonts,
+        split_view::DesktopRoute,
+    };
+
+    struct StubCommentsPort;
+
+    impl CommentsPort for StubCommentsPort {
+        fn list_comments<'a>(
+            &'a mut self,
+            _: &'a AccountScope,
+            _: &'a CommentTarget,
+            _: &'a PageQuery,
+        ) -> RemoteFuture<'a, Page<Comment>> {
+            Box::pin(async {
+                Ok(Page {
+                    total_count: 0,
+                    items: Vec::new(),
+                    start_cursor: None,
+                    end_cursor: None,
+                    has_next_page: false,
+                })
+            })
+        }
+
+        fn list_comment_changes<'a>(
+            &'a mut self,
+            _: &'a AccountScope,
+            _: &'a CommentTarget,
+            _: &'a PageQuery,
+        ) -> RemoteFuture<'a, CommentChangePage> {
+            Box::pin(async {
+                Ok(CommentChangePage::Changes(Page {
+                    total_count: 0,
+                    items: Vec::new(),
+                    start_cursor: None,
+                    end_cursor: None,
+                    has_next_page: false,
+                }))
+            })
+        }
+
+        fn create_comment<'a>(
+            &'a mut self,
+            _: &'a AccountScope,
+            _: &'a CreateCommentInput,
+        ) -> RemoteFuture<'a, Comment> {
+            Box::pin(async { Err(super::rejected()) })
+        }
+
+        fn update_comment<'a>(
+            &'a mut self,
+            _: &'a AccountScope,
+            _: &'a str,
+            _: &'a serde_json::Value,
+        ) -> RemoteFuture<'a, bool> {
+            Box::pin(async { Ok(true) })
+        }
+
+        fn delete_comment<'a>(
+            &'a mut self,
+            _: &'a AccountScope,
+            _: &'a str,
+        ) -> RemoteFuture<'a, bool> {
+            Box::pin(async { Ok(true) })
+        }
+
+        fn resolve_comment<'a>(
+            &'a mut self,
+            _: &'a AccountScope,
+            _: &'a str,
+            _: bool,
+        ) -> RemoteFuture<'a, bool> {
+            Box::pin(async { Ok(true) })
+        }
+
+        fn create_reply<'a>(
+            &'a mut self,
+            _: &'a AccountScope,
+            _: &'a CreateReplyInput,
+        ) -> RemoteFuture<'a, Reply> {
+            Box::pin(async { Err(super::rejected()) })
+        }
+
+        fn update_reply<'a>(
+            &'a mut self,
+            _: &'a AccountScope,
+            _: &'a str,
+            _: &'a serde_json::Value,
+        ) -> RemoteFuture<'a, bool> {
+            Box::pin(async { Ok(true) })
+        }
+
+        fn delete_reply<'a>(
+            &'a mut self,
+            _: &'a AccountScope,
+            _: &'a str,
+        ) -> RemoteFuture<'a, bool> {
+            Box::pin(async { Ok(true) })
+        }
+    }
+
+    #[test]
+    fn connect_comment_editor_skips_steady_state_and_rebinds_on_every_key_dimension() {
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-08");
+        let docs: Vec<String> = state
+            .store
+            .docs
+            .iter()
+            .filter(|(_, entry)| !entry.meta.trashed)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let doc_a = docs[0].clone();
+        let doc_b = docs[1].clone();
+        state.open_doc_in_active_pane(&doc_a);
+        let ws_idx = state.store.active_workspace_idx;
+        state.store.workspaces[ws_idx].kind = WorkspaceKind::Cloud;
+
+        let scope = AccountScope {
+            origin: "https://example.com".parse().expect("origin"),
+            user_id: "lin".into(),
+        };
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let scope_init = scope.clone();
+        let doc_init = doc_a.clone();
+        let wh = app.update(|cx| {
+            register_desktop_fonts(cx).expect("fonts");
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.0), px(0.0)),
+                        size(px(1280.0), px(800.0)),
+                    ))),
+                    ..Default::default()
+                },
+                |_, cx| {
+                    cx.new(|cx| {
+                        let mut shell = DesktopShellView::new(state, cx);
+                        let shell_id = shell.state.store.active_workspace().id.clone();
+                        let session = WorkspaceSession::new(
+                            "team-ws",
+                            "lin",
+                            1,
+                            HostKind::Native,
+                            "demo",
+                            "https://example.com",
+                            1_796_385_600_000,
+                        )
+                        .expect("session");
+                        shell.cloud.active_scope = Some(scope_init.clone());
+                        shell
+                            .cloud
+                            .access
+                            .insert(scope_init.clone(), AccountAccess::Active);
+                        shell.cloud.auth_generations.insert(scope_init.clone(), 1);
+                        shell.cloud.binding = Some(CloudBinding {
+                            scope: scope_init,
+                            remote_id: "team-ws".into(),
+                            shell_id,
+                            session: Arc::new(Mutex::new(session)),
+                            editor_updates: Default::default(),
+                            doc_id: Some(doc_init),
+                            collaborators: Vec::new(),
+                            #[cfg(target_arch = "wasm32")]
+                            web_root_revision: None,
+                            #[cfg(target_arch = "wasm32")]
+                            web_doc_revisions: Default::default(),
+                        });
+                        shell.attach_collab_ports(
+                            DesktopCollabPorts {
+                                comments: Some(Box::new(StubCommentsPort)),
+                                ..Default::default()
+                            },
+                            cx,
+                        );
+                        shell
+                    })
+                },
+            )
+            .expect("window")
+        });
+        let hw = platform
+            .windows()
+            .into_iter()
+            .next()
+            .expect("headless window");
+
+        let frame = || {
+            hw.request_frame();
+            platform.run_until_parked();
+            hw.request_frame();
+        };
+        let updates = || app.update(|cx| cx.global::<CommentEditorBindings>().updates);
+        let bound_count = |shell_entity: EntityId| {
+            app.update(|cx| {
+                cx.global::<CommentEditorBindings>()
+                    .panes
+                    .keys()
+                    .filter(|(sid, _)| *sid == shell_entity)
+                    .count()
+            })
+        };
+
+        frame();
+        let shell_entity = app.update(|cx| wh.entity(cx).expect("shell").entity_id());
+        let initial_updates = updates();
+        assert_eq!(initial_updates, 1);
+
+        // Steady state across repeated frames: zero editor.update calls.
+        for _ in 0..4 {
+            frame();
+        }
+        assert_eq!(updates(), initial_updates);
+
+        // 1) Focused comment change triggers rebind.
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                shell.focus_comment(&doc_a, "c-1".into(), cx);
+            })
+            .expect("focus change");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 1);
+        frame();
+        assert_eq!(updates(), initial_updates + 1);
+
+        // 2) Writable toggle (write-fence) triggers rebind on/off.
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                shell
+                    .cloud
+                    .set_workspace_write_fenced(scope.clone(), "team-ws".into(), true);
+                cx.notify();
+            })
+            .expect("fence on");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 2);
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                shell
+                    .cloud
+                    .set_workspace_write_fenced(scope.clone(), "team-ws".into(), false);
+                cx.notify();
+            })
+            .expect("fence off");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 3);
+
+        // 3) Doc switch triggers rebind.
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                shell.state.open_doc_in_active_pane(&doc_b);
+                cx.notify();
+            })
+            .expect("doc switch");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 4);
+        frame();
+        assert_eq!(updates(), initial_updates + 4);
+
+        // 4) Tab open + tab close on the same doc_id triggers rebind via tab_id.
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                let ws_scope = shell.state.current_scope();
+                shell.state.split.panes[0].push_tab(
+                    ws_scope,
+                    DesktopRoute::Doc(doc_b.clone()),
+                    crate::split_view::DocViewMode::Page,
+                );
+                cx.notify();
+            })
+            .expect("new tab");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 5);
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                let active_idx = shell.state.split.panes[0].active_tab;
+                assert!(shell.state.split.panes[0].close_tab(active_idx));
+                cx.notify();
+            })
+            .expect("close tab");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 6);
+
+        // 5) Cloud session epoch / access change triggers rebind & Disconnected steady-state skip.
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                shell.cloud.auth_generations.insert(scope.clone(), 2);
+                cx.notify();
+            })
+            .expect("epoch bump");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 7);
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                shell
+                    .cloud
+                    .access
+                    .insert(scope.clone(), AccountAccess::Sealed);
+                cx.notify();
+            })
+            .expect("seal account");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 8);
+        frame();
+        assert_eq!(updates(), initial_updates + 8);
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                shell
+                    .cloud
+                    .access
+                    .insert(scope.clone(), AccountAccess::Active);
+                cx.notify();
+            })
+            .expect("unseal account");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 9);
+
+        // 6) Replacing the editor entity triggers rebind when editor.entity_id() changes.
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                shell.editor_host.retain_panes(&[], cx);
+                cx.notify();
+            })
+            .expect("drop editor entity");
+        });
+        frame();
+        assert_eq!(updates(), initial_updates + 10);
+
+        // 7) Split pane bind & pane close pruning.
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                let ws_scope = shell.state.current_scope();
+                assert!(shell.state.split.split_active_doc_opposite_mode(ws_scope));
+                cx.notify();
+            })
+            .expect("split pane");
+        });
+        frame();
+        assert_eq!(bound_count(shell_entity), 2);
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                let active = shell.state.split.active_pane;
+                assert!(shell.state.split.close_pane(active));
+                cx.notify();
+            })
+            .expect("close pane");
+        });
+        frame();
+        assert_eq!(bound_count(shell_entity), 1);
     }
 }

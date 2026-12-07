@@ -1,4 +1,4 @@
-use affine_client::remote::{Notification, NotificationKind};
+use affine_client::remote::Notification;
 use ui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
@@ -6,7 +6,9 @@ use ui::{
 
 use super::{button, display_time, vertical_scroll};
 use crate::{
-    DesktopFlexExt as _, DesktopPalette, DesktopShellView, cloud::notifications::InboxAction,
+    DesktopFlexExt as _, DesktopPalette, DesktopShellView,
+    cloud::notifications::InboxAction,
+    i18n::{CommentsNotificationsStrings, comments_notifications},
 };
 
 const ROOT: &str = "desktop.notifications";
@@ -21,15 +23,19 @@ pub(crate) fn trigger(
         return None;
     }
     let unread = inbox.unread();
+    let t = comments_notifications(&shell.state.display_language);
     Some(
         button(
             "desktop.notifications.trigger",
-            "Notifications",
+            t.notifications,
             palette,
             true,
         )
         .gap(px(6.0))
-        .snapshot("desktop.notifications.trigger", Some("desktop.workbench"))
+        .snapshot(
+            ui::snap_id!("desktop.notifications.trigger"),
+            Some("desktop.workbench"),
+        )
         .when(unread > 0 || inbox.may_have_more_unread(), |trigger| {
             trigger.child(
                 div()
@@ -62,12 +68,13 @@ pub(crate) fn popup(
     if !inbox.visible || !inbox.available() {
         return None;
     }
+    let t = comments_notifications(&shell.state.display_language);
     let width = viewport.0.min(420.0);
     let left = sidebar_width.min((viewport.0 - width - 8.0).max(0.0));
     let height = (viewport.1 - top - 12.0).clamp(0.0, 500.0);
     let mut rows = div().w_full().min_w_0().flex().flex_col();
     for entry in &inbox.entries {
-        rows = rows.child(row(entry, palette, inbox.busy, cx));
+        rows = rows.child(row(entry, t, palette, inbox.busy, cx));
     }
     if let Some(error) = &inbox.error {
         rows = rows.child(
@@ -79,9 +86,9 @@ pub(crate) fn popup(
     } else if inbox.entries.is_empty() {
         rows = rows.child(div().p(px(20.0)).text_color(palette.text_secondary).child(
             if inbox.busy {
-                "Loading notifications…"
+                t.loading_notifications
             } else {
-                "You're all caught up"
+                t.no_new_notifications
             },
         ));
     }
@@ -90,9 +97,9 @@ pub(crate) fn popup(
             button(
                 "desktop.notifications.more",
                 if inbox.error.is_some() && inbox.entries.is_empty() {
-                    "Retry"
+                    t.retry
                 } else {
-                    "Load more"
+                    t.load_more
                 },
                 palette,
                 !inbox.busy,
@@ -118,7 +125,7 @@ pub(crate) fn popup(
             .child(
                 div()
                     .id(ROOT)
-                    .snapshot(ROOT, Some("desktop.shell.root"))
+                    .snapshot(ui::snap_id!("{ROOT}"), Some("desktop.shell.root"))
                     .block_mouse_except_scroll()
                     .absolute()
                     .left(px(left))
@@ -147,16 +154,19 @@ pub(crate) fn popup(
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Notifications"),
+                                    .child(t.notifications),
                             )
                             .child(
                                 button(
                                     "desktop.notifications.read_all",
-                                    "Mark all as read",
+                                    t.mark_all_as_read,
                                     palette,
                                     can_mark_all,
                                 )
-                                .snapshot("desktop.notifications.read_all", Some(ROOT))
+                                .snapshot(
+                                    ui::snap_id!("desktop.notifications.read_all"),
+                                    Some(ROOT),
+                                )
                                 .when(can_mark_all, |button| {
                                     button.on_click(cx.listener(|shell, _, _, cx| {
                                         cx.stop_propagation();
@@ -173,25 +183,15 @@ pub(crate) fn popup(
 
 fn row(
     entry: &Notification,
+    t: &'static CommentsNotificationsStrings,
     palette: DesktopPalette,
     busy: bool,
     cx: &mut Context<DesktopShellView>,
 ) -> impl IntoElement {
     let entry_id = entry.id.clone();
     let read_id = entry_id.clone();
-    let id = format!("desktop.notifications.entry.{entry_id}");
-    let title = match entry.kind {
-        NotificationKind::Comment => "New comment",
-        NotificationKind::CommentMention | NotificationKind::Mention => "You were mentioned",
-        NotificationKind::Invitation => "Workspace invitation",
-        NotificationKind::InvitationAccepted => "Invitation accepted",
-        NotificationKind::InvitationBlocked => "Invitation blocked",
-        NotificationKind::InvitationRejected => "Invitation rejected",
-        NotificationKind::InvitationReviewApproved => "Invitation approved",
-        NotificationKind::InvitationReviewDeclined => "Invitation declined",
-        NotificationKind::InvitationReviewRequest => "Invitation needs review",
-        NotificationKind::Other(_) => "Notification",
-    };
+    let entry_key = ui::hash(&entry.id);
+    let title = t.notification_kind_title(&entry.kind);
     let subject = entry
         .target
         .doc_title
@@ -206,8 +206,11 @@ fn row(
         })
         .unwrap_or_default();
     div()
-        .id(ui::SharedString::from(id.clone()))
-        .snapshot(id, Some(ROOT))
+        .id(("desktop.notifications.entry", entry_key))
+        .snapshot(
+            ui::snap_id!("desktop.notifications.entry.{}", entry.id),
+            Some(ROOT),
+        )
         .w_full()
         .flex()
         .items_center()
@@ -239,8 +242,8 @@ fn row(
         .when(!entry.read, |row| {
             row.child(
                 button(
-                    format!("desktop.notifications.read.{read_id}"),
-                    "Mark as read",
+                    ("desktop.notifications.read", entry_key),
+                    t.mark_as_read,
                     palette,
                     !busy,
                 )
@@ -250,4 +253,35 @@ fn row(
                 })),
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use ui::ElementId;
+
+    #[test]
+    fn notification_interactive_element_ids_are_static_or_tuple_and_unique() {
+        let mut ids: Vec<ElementId> = vec![
+            ElementId::from("desktop.notifications.trigger"),
+            ElementId::from("desktop.notifications.more"),
+            ElementId::from("desktop.notifications.dismiss"),
+            ElementId::from("desktop.notifications"),
+            ElementId::from("desktop.notifications.read_all"),
+            ElementId::from("desktop.notifications.scroll"),
+        ];
+        for entry_id in ["n1", "n2", "mention", "comment"] {
+            let key = ui::hash(&entry_id);
+            ids.push(ElementId::from(("desktop.notifications.entry", key)));
+            ids.push(ElementId::from(("desktop.notifications.read", key)));
+        }
+        let unique: HashSet<_> = ids.iter().cloned().collect();
+        assert_eq!(unique.len(), ids.len());
+        for id in &ids {
+            if let ElementId::Name(name) = id {
+                assert!(!name.is_empty(), "element id must not be empty");
+            }
+        }
+    }
 }

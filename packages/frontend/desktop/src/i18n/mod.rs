@@ -1,6 +1,9 @@
 //! Zero-allocation static localization tables and runtime lookup for the main desktop workbench.
 
 mod cjk;
+mod comments_notifications;
+mod comments_notifications_a;
+mod comments_notifications_b;
 mod eu_east;
 mod eu_west;
 mod export_menu;
@@ -23,6 +26,7 @@ mod sign_in;
 mod sign_in_a;
 mod sign_in_b;
 
+pub use comments_notifications::*;
 pub use export_menu::*;
 pub use filters::*;
 pub use header_menu::*;
