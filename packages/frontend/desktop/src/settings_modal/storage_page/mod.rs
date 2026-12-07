@@ -9,22 +9,14 @@ use super::{
     pages::setting_row,
 };
 
+mod blob_list;
+mod blobs;
 #[cfg(not(target_arch = "wasm32"))]
-use {
-    super::{file_save::replace_file, i18n::SettingsStrings},
-    ui::div,
-};
+mod export;
+#[cfg(test)]
+mod tests;
 
 const ENABLE_CLOUD: &str = "desktop.settings.storage.enable_cloud";
-#[cfg(not(target_arch = "wasm32"))]
-const EXPORT: &str = "desktop.settings.storage.export";
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Default)]
-struct ExportFeedback {
-    busy: bool,
-    outcome: Option<Result<String, String>>,
-}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn backup_allowed(kind: crate::WorkspaceKind, owner: Option<bool>) -> bool {
@@ -40,7 +32,6 @@ pub(super) fn can_export_backup(shell: &crate::DesktopShellView) -> bool {
         )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn format_bytes(len: usize) -> String {
     if len >= 1024 * 1024 {
         format!("{:.1} MB", len as f64 / (1024.0 * 1024.0))
@@ -60,8 +51,10 @@ impl SettingsModal {
         app: &mut App,
     ) -> Vec<Div> {
         let palette = self.palette;
-        #[cfg(not(target_arch = "wasm32"))]
-        if !self.shell.read(app).state().web_chrome {
+        let cloud = self.shell.read(app).state().store.active_workspace().kind
+            == crate::WorkspaceKind::Cloud;
+        if cloud || (cfg!(not(target_arch = "wasm32")) && !self.shell.read(app).state().web_chrome)
+        {
             self.load_workspace_role(app);
         }
         let shell = self.shell.read(app);
@@ -131,153 +124,8 @@ impl SettingsModal {
                 ));
             }
         }
+        sections.extend(self.unused_blobs_section(stops, window, app));
         sections
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn backup_section(
-        &self,
-        workspace_id: &str,
-        t: &SettingsStrings,
-        stacked: bool,
-        stops: &mut FocusStops,
-        window: &mut Window,
-        app: &mut App,
-    ) -> Div {
-        use std::io::Write as _;
-
-        let palette = self.palette;
-        let feedback = window.use_keyed_state(
-            ui::SharedString::from(format!("{EXPORT}.{workspace_id}")),
-            app,
-            |_, _| ExportFeedback::default(),
-        );
-        let shell = self.shell.downgrade();
-        let on_export = feedback.clone();
-        let workspace_id = workspace_id.to_owned();
-        let button = action(EXPORT, palette, stops, window, app, move |window, app| {
-            if on_export.read(app).busy {
-                return;
-            }
-            let Ok(Some(name)) = shell.read_with(app, |shell, _| {
-                let ws = shell.state().store.active_workspace();
-                (ws.id == workspace_id && can_export_backup(shell)).then(|| {
-                    let name: String = ws
-                        .name
-                        .trim()
-                        .chars()
-                        .map(|ch| {
-                            if ch.is_alphanumeric() || ch == '-' {
-                                ch
-                            } else {
-                                '_'
-                            }
-                        })
-                        .take(100)
-                        .collect();
-                    let stem = if name.is_empty() { "workspace" } else { &name };
-                    format!("{stem}.affine")
-                })
-            }) else {
-                return;
-            };
-            let directory =
-                std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-            let pick = app.prompt_for_new_path(&directory, Some(&name));
-            let executor = app.background_executor().clone();
-            on_export.update(app, |feedback, cx| {
-                feedback.busy = true;
-                feedback.outcome = None;
-                cx.notify();
-            });
-            let feedback = on_export.clone();
-            let shell = shell.clone();
-            let workspace_id = workspace_id.clone();
-            window
-                .spawn(app, async move |cx| {
-                    let outcome = match pick.await {
-                        Ok(Ok(Some(path))) => {
-                            let produced = cx.update(|_, app| {
-                                shell.update(app, |shell, cx| {
-                                    if shell.state().store.active_workspace().id != workspace_id
-                                        || !can_export_backup(shell)
-                                    {
-                                        return Ok(None);
-                                    }
-                                    shell.export_active_workspace_backup(cx).map(Some)
-                                })
-                            });
-                            match produced {
-                                Ok(Ok(Ok(Some(backup)))) => {
-                                    let saved = executor
-                                        .spawn(async move {
-                                            replace_file(&path, |file| {
-                                                file.write_all(&backup.bytes)
-                                            })
-                                            .map(|()| {
-                                                format!(
-                                                    "Exported {} ({})",
-                                                    path.display(),
-                                                    format_bytes(backup.bytes.len())
-                                                )
-                                            })
-                                            .map_err(
-                                                |err| format!("Could not save the backup. {err}"),
-                                            )
-                                        })
-                                        .await;
-                                    Some(saved)
-                                }
-                                Ok(Ok(Err(err))) => Some(Err(err.to_string())),
-                                _ => None,
-                            }
-                        }
-                        Ok(Err(err)) => Some(Err(err.to_string())),
-                        Ok(Ok(None)) | Err(_) => None,
-                    };
-                    let _ = cx.update(|_, app| {
-                        feedback.update(app, |feedback, cx| {
-                            feedback.busy = false;
-                            feedback.outcome = outcome;
-                            cx.notify();
-                        });
-                    });
-                })
-                .detach();
-        })
-        .h(px(32.0))
-        .px(px(14.0))
-        .flex_shrink(0.0)
-        .bg(palette.accent_soft)
-        .child(if feedback.read(app).busy {
-            "Exporting…"
-        } else {
-            t.export_workspace
-        });
-        let status = feedback.read(app).outcome.as_ref().map(|result| {
-            let (text, color) = match result {
-                Ok(text) => (text, palette.text_secondary),
-                Err(text) => (text, palette.danger),
-            };
-            div()
-                .snapshot("desktop.settings.storage.export_status", Some(MODAL_ID))
-                .snapshot_text(text.clone())
-                .text_size(px(12.0))
-                .text_color(color)
-                .child(text.clone())
-        });
-        section(
-            Some(t.backup_section),
-            std::iter::once(control_row(
-                t.full_backup,
-                t.full_backup_desc,
-                button,
-                stacked,
-                palette,
-            ))
-            .chain(status),
-            palette,
-        )
     }
 }
 
@@ -417,43 +265,5 @@ impl SettingsModal {
             ],
             palette,
         )
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::*;
-    use std::io::Write as _;
-
-    #[test]
-    fn backup_requires_confirmed_ownership_for_cloud_workspaces() {
-        use crate::WorkspaceKind::{Cloud, Local};
-        for (kind, owner, expected) in [
-            (Local, None, true),
-            (Cloud, Some(true), true),
-            (Cloud, Some(false), false),
-            (Cloud, None, false),
-        ] {
-            assert_eq!(backup_allowed(kind, owner), expected);
-        }
-    }
-
-    #[test]
-    fn failed_backup_preserves_the_previous_file_and_removes_the_temp_file() {
-        let nonce = blocksuite_playground_doc::try_random_client_id().unwrap();
-        let dir = std::env::temp_dir().join(format!("affine-backup-test-{nonce:x}"));
-        std::fs::create_dir(&dir).unwrap();
-        let path = dir.join("Demo.affine");
-        std::fs::write(&path, b"old").unwrap();
-        let result = replace_file(&path, |file| {
-            file.write_all(b"partial")?;
-            Err(std::io::Error::other("Injected write failure"))
-        });
-        assert!(result.is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"old");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        replace_file(&path, |file| file.write_all(b"replacement")).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

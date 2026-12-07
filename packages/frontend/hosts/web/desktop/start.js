@@ -512,6 +512,37 @@ export async function openDesktopStore(workspaceIds, env = globalThis, search) {
       changed(slot);
     },
     /**
+     * Deletes one blob for good. A queued write of the blob that has not
+     * started is dropped, and the delete runs after the writes that started
+     * before it, so an earlier write cannot bring the blob back. `flush`
+     * waits for the delete.
+     *
+     * @param {string} workspaceId
+     * @param {string} blobId
+     */
+    deleteBlob(workspaceId, blobId) {
+      initialBlobs.get(workspaceId)?.delete(blobId);
+      const slot = slots.get(workspaceId);
+      if (!slot || !isCurrent(slot)) return;
+      const queued = slot.blobs.get(blobId);
+      if (queued !== undefined) {
+        slot.blobs.delete(blobId);
+        const index = slot.pending.findIndex(change => change.op === queued);
+        if (index >= 0) slot.pending.splice(index, 1);
+      }
+      const earlier = Promise.allSettled([...inFlight, slot.opening]);
+      const deleted = earlier
+        .then(() =>
+          isCurrent(slot) ? slot.storage.deleteBlob(blobId, true) : undefined
+        )
+        .catch(error => {
+          console.error('AFFiNE Desktop could not delete a file', error);
+        })
+        .finally(() => inFlight.delete(deleted));
+      inFlight.add(deleted);
+      for (const writes of flushes) writes.add(deleted);
+    },
+    /**
      * Reads the frames of one document: the stored frames with the changes
      * that have not committed (`applyPending`).
      *

@@ -679,6 +679,30 @@ async function storedFrames(indexedDB, docId) {
   return store.docFrames('ws', docId).map(bin => [...bin]);
 }
 
+void test('the desktop store deletes a blob after its earlier writes and drops a queued write', async () => {
+  const indexedDB = createMemoryIdbFactory();
+  const { store: seed } = await openTestStore(indexedDB);
+  seed.pushUpdate('ws', 'page', Uint8Array.of(1));
+  seed.putBlob('ws', 'stored', Uint8Array.of(1));
+  seed.putBlob('ws', 'kept', Uint8Array.of(2));
+  await seed.flush();
+
+  const { store } = await openTestStore(indexedDB);
+  assert.deepEqual(store.blobIds('ws').sort(), ['kept', 'stored']);
+  store.putBlob('ws', 'queued', Uint8Array.of(3));
+  store.deleteBlob('ws', 'queued');
+  store.deleteBlob('ws', 'stored');
+  store.deleteBlob('missing', 'stored');
+  assert.deepEqual(store.blobIds('ws'), ['kept']);
+  await store.flush();
+  assert.equal(await store.loadBlob('ws', 'stored'), null);
+  assert.equal(await store.loadBlob('ws', 'queued'), null);
+  assert.deepEqual(await store.loadBlob('ws', 'kept'), Uint8Array.of(2));
+
+  const { store: cold } = await openTestStore(indexedDB);
+  assert.deepEqual(cold.blobIds('ws'), ['kept']);
+});
+
 void test('desktop startup releases all initial frames after mount or mount failure and keeps writing', async t => {
   for (const fails of [false, true]) {
     await t.test(fails ? 'mount fails' : 'mount succeeds', async () => {

@@ -654,6 +654,13 @@ impl LocalDocStore for WindowStore {
         .unwrap_or(Ok(()))
     }
 
+    fn delete_blob(&self, workspace_id: &str, blob_id: &str) -> Result<()> {
+        self.live(workspace_id, |pool| {
+            Some(pool.store.delete_blob(workspace_id, blob_id))
+        })
+        .unwrap_or_else(|| Err(anyhow::anyhow!("The workspace is deleted")))
+    }
+
     fn set_tabs(&self, workspace_id: &str, tabs: &str) {
         self.live(workspace_id, |pool| pool.store.set_tabs(workspace_id, tabs));
     }

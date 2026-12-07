@@ -164,9 +164,26 @@ impl DesktopDocStore {
         self.export_workspace_backup_with_blobs(&BTreeMap::new(), now_ms)
     }
 
+    /// Export a full backup: every document and every blob of the workspace.
     pub fn export_workspace_backup_with_blobs(
         &mut self,
         extra_blobs: &BTreeMap<String, Vec<u8>>,
+        now_ms: i64,
+    ) -> anyhow::Result<WorkspaceBackup> {
+        self.export_backup(Some(extra_blobs), now_ms)
+    }
+
+    /// Export a quick backup: every document of the workspace and no blob.
+    pub fn export_quick_workspace_backup(
+        &mut self,
+        now_ms: i64,
+    ) -> anyhow::Result<WorkspaceBackup> {
+        self.export_backup(None, now_ms)
+    }
+
+    fn export_backup(
+        &mut self,
+        extra_blobs: Option<&BTreeMap<String, Vec<u8>>>,
         now_ms: i64,
     ) -> anyhow::Result<WorkspaceBackup> {
         #[cfg(target_family = "wasm")]
@@ -179,16 +196,18 @@ impl DesktopDocStore {
             let (space_id, name, updates) = self.export_workspace_updates()?;
             let stem = sanitize_backup_stem(&name, &space_id);
             let mut blobs: BTreeMap<String, (String, Vec<u8>)> = BTreeMap::new();
-            if let Some(backing) = &self.sqlite_backing {
-                for (key, mime, data) in backing.load_all_blobs()? {
-                    blobs.insert(key, (mime, data));
+            if let Some(extra_blobs) = extra_blobs {
+                if let Some(backing) = &self.sqlite_backing {
+                    for (key, mime, data) in backing.load_all_blobs()? {
+                        blobs.insert(key, (mime, data));
+                    }
                 }
-            }
-            for (key, data) in extra_blobs {
-                let mime = blobs
-                    .get(key)
-                    .map_or_else(|| "application/octet-stream".to_owned(), |(m, _)| m.clone());
-                blobs.insert(key.clone(), (mime, data.clone()));
+                for (key, data) in extra_blobs {
+                    let mime = blobs
+                        .get(key)
+                        .map_or_else(|| "application/octet-stream".to_owned(), |(m, _)| m.clone());
+                    blobs.insert(key.clone(), (mime, data.clone()));
+                }
             }
             let blob_rows: Vec<(String, String, Vec<u8>)> = blobs
                 .into_iter()
@@ -200,6 +219,192 @@ impl DesktopDocStore {
                 bytes,
             })
         }
+    }
+
+    /// Read the stored state of every document of the active workspace: the root, the `db$*`
+    /// and `userdata$*` tables, and each page, trashed pages included.
+    ///
+    /// Fails when the content of a document is not known in full: a cloud workspace that is
+    /// not synced, a document that still loads, or a document without stored state.
+    pub(crate) fn blob_reference_sources(&mut self) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+        let cloud = self.active_workspace().kind == super::WorkspaceKind::Cloud;
+        let space_id = self.active_workspace().id.clone();
+        let mut ids: BTreeSet<String> = self.docs.keys().cloned().collect();
+        let mut sources = BTreeMap::new();
+        let mut unproven = 0usize;
+        let now = self.writer_now();
+        let bound = self.with_session(now, |session| {
+            if cloud && session.sync_status() != affine_client::WorkspaceSyncStatus::Synced {
+                return Ok(false);
+            }
+            {
+                let dir = session.directory().lock_directory();
+                let store = |e: String| affine_client::ClientError::Store(e);
+                let root = dir.db().root().encode_update_v1();
+                let mut tables = vec![(space_id.clone(), root.map_err(|e| store(e.to_string()))?)];
+                collect_table_updates(dir.db(), &mut tables).map_err(|e| store(e.to_string()))?;
+                sources.extend(tables);
+            }
+            ids.extend(session.open_doc_revisions().map(|(id, _)| id.to_owned()));
+            ids.retain(|id| {
+                if session.is_doc_loading(id) {
+                    unproven += 1;
+                    return false;
+                }
+                match session.doc_update_v1(id) {
+                    Some(bytes) => {
+                        sources.insert(id.clone(), bytes);
+                        false
+                    }
+                    None => true,
+                }
+            });
+            Ok(true)
+        });
+        let bound = match bound {
+            Some(Ok(true)) => true,
+            Some(Ok(false)) => anyhow::bail!(NOT_SYNCED),
+            Some(Err(err)) => return Err(anyhow::anyhow!("{err}")),
+            None => {
+                let db = self.directory.db();
+                let mut tables = vec![(space_id.clone(), db.root().encode_update_v1()?)];
+                collect_table_updates(db, &mut tables)?;
+                sources.extend(tables);
+                false
+            }
+        };
+        anyhow::ensure!(!cloud || bound, NOT_SYNCED);
+        for id in ids {
+            let Some(entry) = self.docs.get(&id) else {
+                unproven += 1;
+                continue;
+            };
+            if entry.is_hydrated()
+                || (!bound
+                    && entry.hydration == super::DocHydrationState::Unchecked
+                    && !self.has_readonly_sqlite_backing())
+            {
+                sources.insert(id, entry.session.encode_update_v1()?);
+                continue;
+            }
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(backing) = &self.sqlite_backing
+                && let Some(bytes) = backing.load_doc_update(&id)?
+            {
+                sources.insert(id, bytes);
+                continue;
+            }
+            unproven += 1;
+        }
+        anyhow::ensure!(
+            unproven == 0,
+            "{unproven} documents have not finished loading. Open them or wait for sync, and then try again."
+        );
+        let mut sources: Vec<_> = sources.into_iter().collect();
+        self.append_sqlite_backing_records(&mut sources)?;
+        Ok(sources)
+    }
+}
+
+const NOT_SYNCED: &str = "This workspace is not synced. Wait for sync, and then try again.";
+
+impl DesktopDocStore {
+    /// Return the keys of `candidates` that a document of `sources` refers to.
+    ///
+    /// A key counts as referenced when the workspace avatar (`meta.avatar`) or any string in a
+    /// block of any flavour holds it, which includes `prop:sourceId` of images and attachments.
+    /// A document that does not decode in full fails the whole check.
+    pub(crate) fn referenced_blob_keys(
+        sources: &[(String, Vec<u8>)],
+        candidates: &BTreeSet<String>,
+    ) -> anyhow::Result<BTreeSet<String>> {
+        use y_octo::{DocOptions, Update};
+
+        let mut found = BTreeSet::new();
+        for (doc_id, bytes) in sources {
+            if bytes.is_empty() || bytes.as_slice() == [0, 0] {
+                continue;
+            }
+            let mut doc = DocOptions::from_identity(0, String::new())
+                .auto_gc(false)
+                .build();
+            Update::decode_v1(bytes)
+                .and_then(|update| doc.apply_update(update))
+                .with_context(|| format!("Cannot decode document {doc_id}"))?;
+            anyhow::ensure!(
+                !doc.has_pending_updates(),
+                "Document {doc_id} is not complete"
+            );
+            if let Ok(meta) = doc.get_map("meta")
+                && let Some(avatar) = meta.get("avatar")
+            {
+                collect_candidate_strings(&avatar, candidates, &mut found, 0);
+            }
+            if let Ok(blocks) = doc.get_map("blocks") {
+                for block in blocks.values() {
+                    collect_candidate_strings(&block, candidates, &mut found, 0);
+                }
+            }
+        }
+        Ok(found)
+    }
+}
+
+const MAX_VALUE_DEPTH: usize = 64;
+
+fn collect_candidate_strings(
+    value: &y_octo::Value,
+    candidates: &BTreeSet<String>,
+    found: &mut BTreeSet<String>,
+    depth: usize,
+) {
+    use y_octo::Value;
+
+    if depth > MAX_VALUE_DEPTH {
+        return;
+    }
+    match value {
+        Value::Any(any) => collect_candidate_any(any, candidates, found, depth),
+        Value::Map(map) => {
+            for value in map.values() {
+                collect_candidate_strings(&value, candidates, found, depth + 1);
+            }
+        }
+        Value::Array(array) => {
+            for value in array.iter() {
+                collect_candidate_strings(&value, candidates, found, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_candidate_any(
+    any: &y_octo::Any,
+    candidates: &BTreeSet<String>,
+    found: &mut BTreeSet<String>,
+    depth: usize,
+) {
+    use y_octo::Any;
+
+    if depth > MAX_VALUE_DEPTH {
+        return;
+    }
+    match any {
+        Any::String(text) if candidates.contains(text) => {
+            found.insert(text.clone());
+        }
+        Any::Object(object) => {
+            for value in object.values() {
+                collect_candidate_any(value, candidates, found, depth + 1);
+            }
+        }
+        Any::Array(values) => {
+            for value in values {
+                collect_candidate_any(value, candidates, found, depth + 1);
+            }
+        }
+        _ => {}
     }
 }
 

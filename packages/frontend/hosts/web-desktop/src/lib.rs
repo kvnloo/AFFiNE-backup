@@ -236,6 +236,7 @@ mod mount {
                         ports.history = Some(Box::new(services()));
                         ports.comments = Some(Box::new(services()));
                         ports.notifications = Some(Box::new(services()));
+                        ports.blob_management = Some(Box::new(services()));
                         let stream = (http.clone(), origin.clone(), notices.clone());
                         ports.stream_ports = Some(Rc::new(move || {
                             let (http, origin, notices) = stream.clone();

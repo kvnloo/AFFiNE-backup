@@ -613,6 +613,13 @@ impl LocalDocStore for SqliteLocalStore {
         Ok(())
     }
 
+    fn delete_blob(&self, workspace_id: &str, blob_id: &str) -> Result<()> {
+        ensure!(self.allows(workspace_id), "the workspace is unknown");
+        let store = self.store(workspace_id)?;
+        let deleted = store.storage().delete_blob(blob_id, true, 0);
+        Ok(self.runtime.block_on(deleted)?)
+    }
+
     fn set_tabs(&self, workspace_id: &str, tabs: &str) {
         let result = self.edit_index(|index| {
             match tabs {
@@ -1013,6 +1020,22 @@ mod tests {
             reopened.load().unwrap().keys().collect::<Vec<_>>(),
             ["kept"]
         );
+        reopened.close().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn delete_blob_removes_one_stored_blob_for_good_only_in_allowlisted_workspaces() {
+        let (dir, store) = fresh("delete-blob");
+        store.put_blob("books", "orphan", b"orphan").unwrap();
+        store.put_blob("books", "kept", b"kept").unwrap();
+        store.delete_blob("books", "orphan").unwrap();
+        assert!(store.delete_blob("unknown", "kept").is_err());
+        assert!(!dir.join("workspaces/workspace/local/unknown.db").exists());
+        store.close().unwrap();
+        let reopened = SqliteLocalStore::open(&dir, clock()).unwrap();
+        let blobs = reopened.load_blobs("books");
+        assert_eq!(blobs.keys().collect::<Vec<_>>(), ["kept"]);
         reopened.close().unwrap();
         fs::remove_dir_all(dir).unwrap();
     }

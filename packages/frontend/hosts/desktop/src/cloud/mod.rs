@@ -206,6 +206,7 @@ impl NativeCloud {
                     unix_ms(),
                 )))),
                 local_copy_host: None,
+                blob_management: Some(Box::new(self.ports())),
                 stream_ports: Some(self.stream_ports()),
             },
             cx,

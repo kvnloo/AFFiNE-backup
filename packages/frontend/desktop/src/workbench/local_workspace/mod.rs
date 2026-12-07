@@ -25,6 +25,7 @@ use ui::{Context, Entity};
 use ui_tokens::ThemeMode;
 
 mod append;
+mod blobs;
 mod deferred;
 
 use super::{DesktopAppState, DesktopShellView, registry, topbar::SavedTabs};
@@ -107,6 +108,10 @@ pub trait LocalDocStore {
     }
     /// Remove stored media blobs and workspace-scoped records kept for `workspace_id`.
     fn clear_workspace_blobs(&self, _workspace_id: &str) {}
+    /// Delete the blob `blob_id` of workspace `workspace_id` for good.
+    fn delete_blob(&self, _workspace_id: &str, _blob_id: &str) -> Result<()> {
+        Err(anyhow!("This storage cannot delete files"))
+    }
 }
 
 pub(super) struct LocalSession {

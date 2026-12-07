@@ -65,6 +65,28 @@ impl DesktopEditorHost {
             })
     }
 
+    /// The source and size of each blob that the editors of `workspace_id` hold.
+    pub(crate) fn workspace_blob_sizes(&self, workspace_id: &str) -> Vec<(String, usize)> {
+        self.workspace_blobs
+            .get(workspace_id)
+            .map(|blobs| {
+                blobs
+                    .entries
+                    .values()
+                    .map(|(source, bytes)| (source.clone(), bytes.len()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn remove_workspace_blob(&mut self, workspace_id: &str, source: &str) {
+        if let Some(blobs) = self.workspace_blobs.get_mut(workspace_id)
+            && let Some(revision) = blobs.sources.remove(source)
+        {
+            blobs.entries.remove(&revision);
+        }
+    }
+
     pub(crate) fn clear_workspace_blobs(&mut self, workspace_id: &str) {
         self.workspace_blobs.remove(workspace_id);
     }
