@@ -105,6 +105,125 @@ func assertColor(_ px: (UInt8, UInt8, UInt8, UInt8), r: Bool, g: Bool, b: Bool, 
   requireS3(okR && okG && okB && px.3 == 255, "\(label): unexpected RGBA \(px)")
 }
 
+/// Keeps one neutral WKWebView alive in a hidden non-key window so the WebContent XPC
+/// process stays warm across the legacy storage probe steps without touching capacitor://localhost.
+@MainActor
+private final class WebViewWarmupHelper: NSObject, WKNavigationDelegate {
+  private struct WarmupError: Error, CustomStringConvertible {
+    let description: String
+  }
+
+  private var warmupWindow: UIWindow?
+  private var webView: WKWebView?
+  private var continuation: CheckedContinuation<Void, Error>?
+  private var cancelTimeout: (() -> Void)?
+  private var startedAt: TimeInterval = 0
+
+  init(hostWindow: UIWindow) {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    window.windowScene = hostWindow.windowScene
+    window.rootViewController = UIViewController()
+    window.alpha = 0.01
+    window.isUserInteractionEnabled = false
+    window.isHidden = false
+    self.warmupWindow = window
+    super.init()
+  }
+
+  func warmUp(timeoutSeconds: TimeInterval = 60.0) async throws {
+    guard let warmupWindow else {
+      throw WarmupError(description: "WKWebView warmup failed after 0ms: window is released")
+    }
+    startedAt = ProcessInfo.processInfo.systemUptime
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .default()
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
+    view.alpha = 0.0
+    view.isUserInteractionEnabled = false
+    view.accessibilityElementsHidden = true
+    view.navigationDelegate = self
+    warmupWindow.addSubview(view)
+    self.webView = view
+
+    try await runStep(timeoutSeconds: timeoutSeconds, phase: "navigation") {
+      view.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: nil)
+    }
+    let remaining = max(1.0, timeoutSeconds - (ProcessInfo.processInfo.systemUptime - startedAt))
+    try await runStep(timeoutSeconds: remaining, phase: "evaluateJavaScript") {
+      Task { @MainActor [weak self, weak view] in
+        guard let self, let view else { return }
+        do {
+          let result = try await view.evaluateJavaScript("1")
+          guard (result as? NSNumber)?.intValue == 1 else {
+            self.resolve(.failure(WarmupError(description: "unexpected JS result \(String(describing: result))")))
+            return
+          }
+          self.resolve(.success(()))
+        } catch {
+          self.resolve(.failure(error))
+        }
+      }
+    }
+    smokeLog("iOS smoke [7/12]: WKWebView warmup ready in \(elapsedMs())ms")
+  }
+
+  func tearDown() {
+    resolve(.failure(WarmupError(description: "WKWebView warmup stopped after \(elapsedMs())ms")))
+    webView?.stopLoading()
+    webView?.navigationDelegate = nil
+    webView?.removeFromSuperview()
+    webView = nil
+    warmupWindow?.isHidden = true
+    warmupWindow?.rootViewController = nil
+    warmupWindow = nil
+  }
+
+  private func elapsedMs() -> Int {
+    startedAt > 0 ? Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000).rounded()) : 0
+  }
+
+  private func runStep(timeoutSeconds: TimeInterval, phase: String, start: () -> Void) async throws {
+    do {
+      try await withCheckedThrowingContinuation { continuation in
+        self.continuation = continuation
+        let task = Task { @MainActor [weak self] in
+          try? await Task.sleep(nanoseconds: UInt64(max(0.1, timeoutSeconds) * 1_000_000_000))
+          guard !Task.isCancelled, let self else { return }
+          self.resolve(.failure(WarmupError(description: "timed out during \(phase)")))
+        }
+        cancelTimeout = { task.cancel() }
+        start()
+      }
+    } catch {
+      throw WarmupError(description: "WKWebView warmup failed during \(phase) after \(elapsedMs())ms: \(error)")
+    }
+  }
+
+  private func resolve(_ result: Result<Void, Error>) {
+    guard let pending = continuation else { return }
+    continuation = nil
+    cancelTimeout?()
+    cancelTimeout = nil
+    pending.resume(with: result)
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    resolve(.success(()))
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    resolve(.failure(error))
+  }
+
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    resolve(.failure(error))
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    resolve(.failure(WarmupError(description: "WebContent process terminated")))
+  }
+}
+
 @main
 struct IosHostS3SmokeTest {
   @MainActor
@@ -1767,6 +1886,10 @@ struct IosHostS3SmokeTest {
     probeHostWindow.rootViewController = UIViewController()
     probeHostWindow.makeKeyAndVisible()
     defer { probeHostWindow.isHidden = true }
+
+    let warmup = WebViewWarmupHelper(hostWindow: probeHostWindow)
+    defer { warmup.tearDown() }
+    try await warmup.warmUp()
 
     func reportWebViewStep(_ step: String) {
       smokeLog("iOS smoke [7/8]: \(step)")
