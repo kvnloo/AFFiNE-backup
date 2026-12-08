@@ -21,9 +21,12 @@ use crate::{
 };
 
 mod controls;
+pub(crate) mod icon_picker;
 mod link_picker;
 mod name_input;
 mod new_pages;
+pub(crate) mod popover;
+pub(crate) mod template_menu;
 mod tree_menu;
 mod user_info;
 use controls::{quick_actions, workspace_header};
@@ -149,6 +152,7 @@ impl SidebarState {
     pub(crate) fn popup_takes_escape(&self, cx: &App) -> bool {
         match &self.popup {
             Some(Popup::Tree(tree)) => !tree.composing(cx),
+            Some(Popup::Icon(picker)) => !picker.composing(cx),
             Some(Popup::NewDoc | Popup::UserMenu | Popup::LinkPicker(_)) => true,
             None => self.workspace_menu_open,
         }
@@ -268,7 +272,7 @@ pub(crate) fn render_sidebar(
         store,
         dnd,
         active_route,
-        t,
+        (t, crate::i18n::shell_menu(language).learn_more),
         tree_height,
         palette,
         cx,
@@ -406,8 +410,14 @@ pub(crate) fn render_sidebar(
         .flex_col()
         .child(header)
         .child(body)
-        .children(tree_popup(sidebar, readonly, t, palette, cx))
-        .children(link_picker(sidebar, store, t, palette, cx));
+        .children(tree_popup(
+            sidebar, readonly, store, language, t, palette, cx,
+        ))
+        .children(link_picker(sidebar, store, t, palette, cx))
+        .children(match &sidebar.popup {
+            Some(Popup::Icon(picker)) if !readonly => picker.render(store, cx),
+            _ => None,
+        });
     ViewElement::new(SidebarPanel { width, panel })
 }
 
