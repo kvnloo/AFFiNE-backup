@@ -530,3 +530,103 @@ fn multi_file_picker_ordering_cancel_readonly_and_capability_gating() {
         Err(crate::view_room::PickedFileError::TooLarge)
     );
 }
+
+#[test]
+fn image_lightbox_actual_size_zooms_in_and_shields_embeds() {
+    use crate::{
+        FormFactor,
+        overlays::tests::{element, open_with_options},
+    };
+
+    for (w, h, nw, nh, form_factor, close_inset) in [
+        (1280, 800, 4000, 3000, FormFactor::Desktop, 46.0),
+        (390, 844, 1600, 1200, FormFactor::Phone, 16.0),
+    ] {
+        let session = open_with_options(
+            w,
+            h,
+            PlaygroundOptions {
+                form_factor,
+                ..Default::default()
+            },
+        );
+        let mut state = build_multi_media_doc();
+        state
+            .blobs
+            .insert("large-image".into(), encode_test_png(nw, nh).into());
+        state
+            .workspace
+            .ensure_page(HOME_PAGE_ID)
+            .unwrap()
+            .add_block(
+                "large-image-block",
+                BlockSpec::Image {
+                    source_id: "large-image".into(),
+                    caption: String::new(),
+                    width: 288.0,
+                    height: 216.0,
+                    xywh: None,
+                },
+                Some("note"),
+                Some(0),
+                20,
+            )
+            .unwrap();
+        session.view(|v, cx| v.set_document(state, cx));
+        session.overlay(OverlayEvent::OpenImageLightbox("large-image-block".into()));
+        let fitted = session.settle();
+        let close = element(&fitted, "overlay.image_lightbox.close").bounds;
+        let touch = form_factor == FormFactor::Phone;
+        let close_hit_size = if touch { 44.0 } else { 36.0 };
+        let hit_inset = close_inset - (close_hit_size - 36.0) * 0.5;
+        assert!((close.x - (w as f32 - hit_inset - close_hit_size)).abs() <= 0.5);
+        assert_eq!(
+            (close.y, close.width, close.height),
+            (hit_inset, close_hit_size, close_hit_size)
+        );
+        if touch {
+            let bar = element(&fitted, "overlay.image_lightbox.action_bar").bounds;
+            assert!(bar.x >= 8.0 && bar.x + bar.width <= w as f32 - 8.0);
+            for id in [
+                "fit",
+                "zoom_in",
+                "zoom_out",
+                "zoom_reset",
+                "prev",
+                "next",
+                "copy",
+                "delete",
+            ] {
+                let bounds = element(&fitted, &format!("overlay.image_lightbox.{id}")).bounds;
+                assert!(
+                    bounds.width >= 44.0 && bounds.height >= 44.0,
+                    "{id}: {bounds:?}"
+                );
+            }
+        }
+        assert!(
+            element(&fitted, "overlay.image_lightbox.image")
+                .bounds
+                .width
+                < nw as f32 * 0.25
+        );
+        assert!(session.view(|v, _| v.flow.embeds_shielded));
+        session.overlay(OverlayEvent::ImageLightboxActualSize);
+        let actual = session.frame();
+        let natural_width = element(&actual, "overlay.image_lightbox.image")
+            .bounds
+            .width;
+        assert_eq!(natural_width, nw as f32);
+        session.overlay(OverlayEvent::ImageLightboxZoom(0.25));
+        let zoomed = session.frame();
+        assert!(
+            element(&zoomed, "overlay.image_lightbox.image")
+                .bounds
+                .width
+                > natural_width
+        );
+        session.overlay(OverlayEvent::CloseImageLightbox);
+        session.settle();
+        assert!(!session.view(|v, _| v.flow.embeds_shielded));
+    }
+}
