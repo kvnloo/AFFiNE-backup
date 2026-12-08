@@ -100,7 +100,7 @@ pub(super) fn close_date_format_if_open(menu: &Entity<DateFormatMenuState>, app:
     true
 }
 
-pub(self) fn update_editor_setting(
+pub(super) fn update_editor_setting(
     shell: &ui::WeakEntity<DesktopShellView>,
     app: &mut App,
     mutate: impl FnOnce(&mut DesktopAppState),
@@ -415,6 +415,8 @@ impl SettingsModal {
         let code_block_line_numbers = state.editor_settings.code_block_line_numbers;
         let display_doc_info = state.editor_settings.display_doc_info;
         let display_bi_directional_link = state.editor_settings.display_bi_directional_link;
+        let edgeless_default_theme = state.editor_settings.edgeless_default_theme;
+        let edgeless_scroll_zoom = state.editor_settings.edgeless_scroll_zoom;
         let edgeless_defaults = state.editor_settings.edgeless_defaults.clone();
         let weak_shell = self.shell.downgrade();
 
@@ -674,6 +676,8 @@ impl SettingsModal {
         ];
         sections.push(edgeless::edgeless_section(
             &self.shell,
+            edgeless_default_theme,
+            edgeless_scroll_zoom,
             &edgeless_defaults,
             edgeless_i18n::edgeless_strings_for(&language),
             mode,

@@ -5,6 +5,21 @@ import {
 } from '../src/idb-storage.js';
 import { createDesktopCloud } from './cloud.js';
 import { installDesktopExternalDrop } from './external-drop.js';
+import {
+  bootstrapOpenInApp,
+  buildDesktopAppDeepLink,
+  OPEN_LINK_MODE_KEY,
+  readOpenLinkMode,
+  writeOpenLinkMode,
+} from './open-in-app.js';
+
+export {
+  bootstrapOpenInApp,
+  buildDesktopAppDeepLink,
+  OPEN_LINK_MODE_KEY,
+  readOpenLinkMode,
+  writeOpenLinkMode,
+};
 
 const defaultFonts = [
   'Inter-VariableFont_slnt,wght.ttf',
@@ -1010,6 +1025,11 @@ export async function startDesktop(
       wasm.wasm_desktop_main(...args);
     }
   };
+  if (href && origin) {
+    bootstrapOpenInApp(env, {
+      localWorkspaceIds: wasm.web_desktop_workspace_ids?.() ?? [],
+    });
+  }
   if (href && origin && wasm.is_web_desktop_public_url?.(href, origin)) {
     mountShell(undefined, href);
     return null;
