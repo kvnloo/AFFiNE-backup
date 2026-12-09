@@ -12,7 +12,7 @@ use server_domain::admin::{
 };
 use server_domain::app_config::AppConfigUpdate;
 use server_domain::safe_fetch::{SafeFetchPolicy, SafeFetchRequest, safe_fetch};
-use server_mail::{MailSendResult, MailTemplate, SmtpConfig, SmtpMailer, TestMailProps};
+use server_mail::{MailTemplate, SmtpConfig, SmtpMailer, SmtpProbeFailure, TestMailProps};
 use server_types::{DeploymentMode, DomainError};
 
 use super::calendar::{
@@ -1010,38 +1010,34 @@ pub(crate) async fn mutate_update_app_config(
   Ok(JsonObjectScalar(filtered))
 }
 
+/// `sendTestEmail` keeps the `v0.27.5` input. A test with a username and no
+/// password reuses the stored password only for the stored server, account and
+/// TLS check. Failures return one coarse class and never echo SMTP replies.
 pub(crate) async fn mutate_send_test_email(ctx: &Context<'_>, config: JsonObjectScalar) -> Result<bool> {
   let admin = require_admin_user(ctx).await?;
-  let smtp_cfg: SmtpConfig = serde_json::from_value(config.0)
-    .map_err(|e| domain_error_to_graphql(&DomainError::Validation(format!("invalid SMTP config: {e}"))))?;
-  let mailer = SmtpMailer::new(&smtp_cfg)
-    .map_err(|e| domain_error_to_graphql(&DomainError::Validation(format!("invalid SMTP config: {e}"))))?;
-  match mailer.verify().await {
-    Ok(true) => {}
-    Ok(false) => {
-      return Err(domain_error_to_graphql(&DomainError::Validation(
-        "SMTP verification failed".into(),
-      )));
-    }
-    Err(err) => {
-      return Err(domain_error_to_graphql(&DomainError::Validation(format!(
-        "SMTP verification failed: {err}"
-      ))));
-    }
+  super::enforce_strict_throttle_graphql(ctx).await?;
+  let state = ctx.data_unchecked::<Arc<AppState>>();
+  let failed = |f: SmtpProbeFailure| domain_error_to_graphql(&DomainError::Validation(f.message().to_owned()));
+  let mut smtp_cfg: SmtpConfig =
+    serde_json::from_value(config.0).map_err(|_| failed(SmtpProbeFailure::InvalidConfig))?;
+  if smtp_cfg.password.is_empty() && !smtp_cfg.username.is_empty() {
+    let stored: SmtpConfig = state
+      .app_config
+      .get_internal_mailer_config()
+      .await
+      .map_err(|e| domain_error_to_graphql(&e))?
+      .get("SMTP")
+      .and_then(|v| serde_json::from_value(v.clone()).ok())
+      .unwrap_or_default();
+    smtp_cfg = smtp_cfg.with_stored_password(&stored).map_err(failed)?;
   }
+  let mailer = SmtpMailer::with_timeout(&smtp_cfg, Duration::from_secs(10))
+    .map_err(|_| failed(SmtpProbeFailure::InvalidConfig))?;
   let rendered = MailTemplate::TestMail(TestMailProps {}).render();
-  match mailer.send(&admin.email, &rendered).await {
-    MailSendResult::Accepted { .. } => Ok(true),
-    MailSendResult::Rejected {
-      provider_response,
-      error_code,
-    } => Err(domain_error_to_graphql(&DomainError::Validation(format!(
-      "test email rejected ({error_code}): {}",
-      provider_response.unwrap_or_default()
-    )))),
-    MailSendResult::Failed { error_code, error, .. } => Err(domain_error_to_graphql(&DomainError::Validation(
-      format!("test email failed ({error_code}): {error}"),
-    ))),
+  match tokio::time::timeout(Duration::from_secs(20), mailer.probe(&admin.email, &rendered)).await {
+    Ok(Ok(())) => Ok(true),
+    Ok(Err(failure)) => Err(failed(failure)),
+    Err(_) => Err(failed(SmtpProbeFailure::Timeout)),
   }
 }
 

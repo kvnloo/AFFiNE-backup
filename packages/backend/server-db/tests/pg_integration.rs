@@ -163,6 +163,7 @@ fn fresh_empty_db_initializes_0275_baseline_and_is_idempotent() {
     assert_eq!(
       ledger_pairs,
       vec![
+        ("admin_audit", 1),
         ("embedding", 1),
         ("embedding", 2),
         ("search_projection", 1),

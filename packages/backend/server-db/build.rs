@@ -13,6 +13,7 @@ fn main() {
   let server_db_sql_dir = manifest_dir.join("sql");
   let runtime_sql_path = runtime_sql_dir.join("runtime_migrations.sql");
   let embedding_sql_files = ["embedding.sql", "embedding_v2.sql"];
+  let admin_audit_sql_files = ["admin_audit_v1.sql"];
   let search_sql_files: [(&str, bool); 6] = [
     ("search_projection.sql", false),
     ("search_projection_v2.sql", false),
@@ -26,6 +27,9 @@ fn main() {
   println!("cargo:rerun-if-changed={}", runtime_sql_path.display());
   for name in &embedding_sql_files {
     println!("cargo:rerun-if-changed={}", runtime_sql_dir.join(name).display());
+  }
+  for name in &admin_audit_sql_files {
+    println!("cargo:rerun-if-changed={}", server_db_sql_dir.join(name).display());
   }
   for (name, in_server_db) in &search_sql_files {
     let dir = if *in_server_db {
@@ -115,6 +119,25 @@ fn main() {
     };
     let bytes = fs::read(&full_path).expect("read search_projection sql");
     let checksum = hex_sha256(&bytes);
+    writeln!(
+      generated,
+      "  BundledNativeComponentMigration {{\n    version: {},\n    checksum: {:?},\n    sql: include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {:?})),\n  }},",
+      idx + 1,
+      checksum,
+      rel
+    )
+    .unwrap();
+  }
+  writeln!(generated, "];\n").unwrap();
+  writeln!(
+    generated,
+    "pub(crate) const BUNDLED_ADMIN_AUDIT_MIGRATIONS: &[BundledNativeComponentMigration] = &["
+  )
+  .unwrap();
+  for (idx, file) in admin_audit_sql_files.iter().enumerate() {
+    let bytes = fs::read(server_db_sql_dir.join(file)).expect("read admin_audit sql");
+    let checksum = hex_sha256(&bytes);
+    let rel = format!("/sql/{file}");
     writeln!(
       generated,
       "  BundledNativeComponentMigration {{\n    version: {},\n    checksum: {:?},\n    sql: include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {:?})),\n  }},",

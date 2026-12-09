@@ -61,6 +61,66 @@ impl std::fmt::Debug for SmtpConfig {
   }
 }
 
+impl SmtpConfig {
+  /// Resolves the password of an administrator SMTP test. A test with a
+  /// username and no password reuses the stored password only for the stored
+  /// host, port and username, and only when it keeps the stored TLS
+  /// certificate check. A test without a username sends no credentials.
+  pub fn with_stored_password(mut self, stored: &SmtpConfig) -> Result<Self, SmtpProbeFailure> {
+    if !self.password.is_empty() || self.username.is_empty() {
+      return Ok(self);
+    }
+    let same_server = (self.host.as_str(), self.port, self.username.as_str())
+      == (stored.host.as_str(), stored.port, stored.username.as_str());
+    if same_server && (!self.ignore_tls || stored.ignore_tls) && !stored.password.is_empty() {
+      self.password = stored.password.clone();
+      return Ok(self);
+    }
+    Err(SmtpProbeFailure::PasswordRequired)
+  }
+}
+
+/// Coarse failure class of an SMTP test. It never carries server replies,
+/// addresses or credentials.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SmtpProbeFailure {
+  InvalidConfig,
+  PasswordRequired,
+  Unreachable,
+  Timeout,
+  Tls,
+  Authentication,
+  Rejected,
+}
+
+impl SmtpProbeFailure {
+  pub fn message(self) -> &'static str {
+    match self {
+      Self::InvalidConfig => "The SMTP configuration is not valid.",
+      Self::PasswordRequired => "Enter the SMTP password for this host, port, username and TLS setting.",
+      Self::Unreachable => "The server cannot connect to the SMTP server.",
+      Self::Timeout => "The SMTP server did not reply in time.",
+      Self::Tls => "The TLS connection to the SMTP server failed.",
+      Self::Authentication => "The SMTP server rejected the username or password.",
+      Self::Rejected => "The SMTP server rejected the test email.",
+    }
+  }
+
+  fn classify(err: &lettre::transport::smtp::Error) -> Self {
+    if err.is_timeout() {
+      return Self::Timeout;
+    }
+    if err.is_tls() {
+      return Self::Tls;
+    }
+    match err.status().map(|code| code.to_string()).as_deref() {
+      Some("530" | "534" | "535" | "538") => Self::Authentication,
+      Some(_) => Self::Rejected,
+      None => Self::Unreachable,
+    }
+  }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SmtpError {
   #[error("SMTP host is not configured")]
@@ -298,6 +358,21 @@ impl SmtpMailer {
     }
   }
 
+  /// Connects, greets, authenticates and sends `mail` to `to` over one
+  /// connection, as the administrator SMTP test does. The caller bounds the
+  /// total time, because the transport timeout bounds only the TCP connect.
+  pub async fn probe(&self, to: &str, mail: &RenderedMail) -> Result<(), SmtpProbeFailure> {
+    let message = self
+      .build_message(to, mail)
+      .map_err(|_| SmtpProbeFailure::InvalidConfig)?;
+    self
+      .transport
+      .send(message)
+      .await
+      .map(|_| ())
+      .map_err(|err| SmtpProbeFailure::classify(&err))
+  }
+
   /// Sends one mail and classifies the outcome like `MailSender.send`.
   pub async fn send(&self, to: &str, mail: &RenderedMail) -> MailSendResult {
     self.send_with_attachments(to, mail, &[]).await
@@ -361,6 +436,73 @@ mod tests {
         ..SmtpConfig::default()
       };
       assert!(SmtpMailer::new(&config).is_err(), "{host:?} {sender:?}");
+    }
+  }
+
+  #[test]
+  fn with_stored_password_reuses_it_only_for_the_stored_server_account_and_tls_check() {
+    let stored = SmtpConfig {
+      host: "smtp.affine.test".into(),
+      port: 587,
+      username: "ops".into(),
+      password: "stored-secret".into(),
+      ..SmtpConfig::default()
+    };
+    let input = |host: &str, port: u16, username: &str, password: &str, ignore_tls: bool| SmtpConfig {
+      host: host.into(),
+      port,
+      username: username.into(),
+      password: password.into(),
+      ignore_tls,
+      ..SmtpConfig::default()
+    };
+    let empty = SmtpConfig {
+      password: String::new(),
+      ..stored.clone()
+    };
+    let required = Err(SmtpProbeFailure::PasswordRequired);
+    for (label, stored, candidate, expected) in [
+      (
+        "same server",
+        &stored,
+        input("smtp.affine.test", 587, "ops", "", false),
+        Ok("stored-secret"),
+      ),
+      (
+        "own password",
+        &stored,
+        input("evil.test", 587, "ops", "typed", true),
+        Ok("typed"),
+      ),
+      ("no username", &stored, input("evil.test", 25, "", "", true), Ok("")),
+      ("new host", &stored, input("evil.test", 587, "ops", "", false), required),
+      (
+        "new port",
+        &stored,
+        input("smtp.affine.test", 25, "ops", "", false),
+        required,
+      ),
+      (
+        "new username",
+        &stored,
+        input("smtp.affine.test", 587, "root", "", false),
+        required,
+      ),
+      (
+        "TLS check off",
+        &stored,
+        input("smtp.affine.test", 587, "ops", "", true),
+        required,
+      ),
+      (
+        "stored password empty",
+        &empty,
+        input("smtp.affine.test", 587, "ops", "", false),
+        required,
+      ),
+    ] {
+      let resolved = candidate.with_stored_password(stored).map(|c| c.password);
+      assert_eq!(resolved.as_deref().map_err(|e| *e), expected, "{label}");
     }
   }
 

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 135,
+  "count": 136,
   "entries": [
     {
       "component": "prisma",
@@ -1065,6 +1065,13 @@
       "path": "packages/backend/native/src/runtime/sql/search_projection_v5.sql",
       "frozen0275": true,
       "sha256": "81c92daf70e8b264f31969681f8657ad488821e5af0e3f29945cad24c95c9bbc"
+    },
+    {
+      "component": "admin_audit",
+      "version": 1,
+      "path": "packages/backend/server-db/sql/admin_audit_v1.sql",
+      "frozen0275": false,
+      "sha256": "b2279b83b58ee71bd5778eef33b80af1be95d01a61042889ab0d3da3137eb37b"
     },
     {
       "component": "search_projection",

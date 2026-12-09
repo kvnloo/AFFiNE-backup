@@ -83,6 +83,32 @@ This document lists intentional improvements in the native Rust backend. Each en
 
 - Test: `grant_member_owner_and_divergence_guards_parity` and `workspace_doc_notification_config_and_error_parity` in `packages/backend/server-http/tests/workspace_mail_search_blob_parity.rs`.
 
+## Server Administrator Set Guard
+
+- Area: `packages/backend/server-domain/src/admin_audit.rs`, `packages/backend/server-domain/src/users.rs` (`update_user_features`, `ban_user`, `delete_user`).
+- Node `v0.27.5` behavior: An administrator could revoke their own administrator feature.
+  Any account could remove the last administrator. Two concurrent removals could remove all administrators.
+- Native behavior: `updateUserFeatures` rejects a self revoke with `cannot_revoke_own_admin`.
+
+- `updateUserFeatures`, `banUser`, `deleteUser`, and `deleteAccount` keep the last active administrator.
+- They return `cannot_remove_last_admin` for that removal.
+- Grants, revokes, bans, and deletes by an administrator append one redacted `admin_audit_logs` row.
+- A losing concurrent delete or ban can delete personal workspaces before its final check. `0.28.0` makes the user write atomic.
+
+- Test: `server-domain/tests/admin_set_guard.rs` and `server-http/tests/admin_audit_log.rs`.
+
+## SMTP Test Mail Password Reuse
+
+- Area: `packages/backend/server-http/src/graphql/admin.rs` (`sendTestEmail`), `packages/backend/server-mail/src/smtp.rs`.
+- Node `v0.27.5` behavior: `sendTestEmail` used only the password in its input and returned raw SMTP errors.
+- Native behavior: A test with a username and no password reuses the stored password only for the stored server and account.
+  The test must also keep the stored TLS certificate check.
+
+- `sendTestEmail` uses the strict throttle and limits the SMTP exchange to 20 seconds.
+- It returns one fixed error message for each failure class.
+
+- Test: `server-http/tests/send_test_email.rs`.
+
 ## Granted Users List Disabled User Resilience
 
 - Area: `packages/backend/server-domain/src/doc_sharing.rs` (`paginate_granted_users`).

@@ -6,6 +6,8 @@ use server_db::{ServerDb, WorkloadTier};
 use server_types::DomainError;
 use sqlx::{Postgres, Row, Transaction};
 
+use crate::admin_audit::{self, AdminAuditAction};
+
 pub const ADMIN_FEATURE_NAME: &str = "administrator";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -392,15 +394,18 @@ impl UserService {
     Ok(current)
   }
 
+  /// Deletes `target_user_id`. `actor_id` is the administrator that deletes
+  /// another account, or `None` when users delete their own account.
   pub async fn delete_user(
     &self,
+    actor_id: Option<&str>,
     target_user_id: &str,
     quota_gate: &dyn server_spi::QuotaGate,
     billing_spi: &dyn server_spi::BillingSpi,
   ) -> Result<DeletedUserCleanup, DeleteUserError> {
     let mut cleanup = DeletedUserCleanup::default();
     match self
-      .delete_user_inner(target_user_id, quota_gate, billing_spi, &mut cleanup)
+      .delete_user_inner(actor_id, target_user_id, quota_gate, billing_spi, &mut cleanup)
       .await
     {
       Ok(()) => Ok(cleanup),
@@ -413,6 +418,7 @@ impl UserService {
 
   async fn delete_user_inner(
     &self,
+    actor_id: Option<&str>,
     target_user_id: &str,
     quota_gate: &dyn server_spi::QuotaGate,
     billing_spi: &dyn server_spi::BillingSpi,
@@ -439,6 +445,7 @@ impl UserService {
         return Err(DomainError::NotFound("user not found".to_owned()));
       }
       assert_no_owned_team_workspace_in_tx(tx.tx_mut(), target_user_id, quota_gate, now).await?;
+      admin_audit::guard_admin_removal_in_tx(tx.tx_mut(), target_user_id).await?;
       let _ = tx.rollback().await;
     }
 
@@ -508,6 +515,8 @@ impl UserService {
         .begin_tiered(WorkloadTier::InteractiveWrite)
         .await
         .map_err(|e| DomainError::Internal(format!("begin delete_user: {e}")))?;
+      admin_audit::lock_admin_set_in_tx(tx.tx_mut()).await?;
+      admin_audit::guard_admin_removal_in_tx(tx.tx_mut(), target_user_id).await?;
       let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut **tx.tx_mut())
         .await
@@ -582,6 +591,16 @@ impl UserService {
         .execute(&mut **tx.tx_mut())
         .await
         .map_err(|e| DomainError::Internal(format!("delete user: {e}")))?;
+      if let Some(actor_id) = actor_id {
+        admin_audit::insert_admin_audit_log_in_tx(
+          tx.tx_mut(),
+          actor_id,
+          AdminAuditAction::UserDelete,
+          target_user_id,
+          serde_json::json!({}),
+        )
+        .await?;
+      }
 
       tx.commit()
         .await
@@ -923,16 +942,18 @@ impl UserService {
   /// Bans a user using exact `v0.27.5` `recreateForBan` semantics: removes owned
   /// personal workspaces, then inside a single PostgreSQL transaction deletes the
   /// original user and sessions and inserts a fresh disabled tombstone user with a
-  /// brand new UUID and the same email.
+  /// brand new UUID and the same email. `actor_id` is the administrator that
+  /// bans the user, or `None` for an automatic abuse ban.
   pub async fn ban_user(
     &self,
+    actor_id: Option<&str>,
     target_user_id: &str,
     quota_gate: &dyn server_spi::QuotaGate,
     billing_spi: &dyn server_spi::BillingSpi,
   ) -> Result<BanUserResult, DeleteUserError> {
     let mut cleanup = DeletedUserCleanup::default();
     match self
-      .ban_user_inner(target_user_id, quota_gate, billing_spi, &mut cleanup)
+      .ban_user_inner(actor_id, target_user_id, quota_gate, billing_spi, &mut cleanup)
       .await
     {
       Ok(new_user) => Ok(BanUserResult {
@@ -948,6 +969,7 @@ impl UserService {
   }
   async fn ban_user_inner(
     &self,
+    actor_id: Option<&str>,
     target_user_id: &str,
     quota_gate: &dyn server_spi::QuotaGate,
     billing_spi: &dyn server_spi::BillingSpi,
@@ -970,6 +992,7 @@ impl UserService {
         return Err(DomainError::NotFound("user_not_found".to_owned()));
       }
       assert_no_owned_team_workspace_in_tx(tx.tx_mut(), target_user_id, quota_gate, now).await?;
+      admin_audit::guard_admin_removal_in_tx(tx.tx_mut(), target_user_id).await?;
       let _ = tx.rollback().await;
     }
     billing_spi.on_pre_delete_user(target_user_id).await?;
@@ -1025,6 +1048,8 @@ impl UserService {
         .begin_tiered(WorkloadTier::InteractiveWrite)
         .await
         .map_err(|e| DomainError::Internal(format!("begin ban_user recreate tx: {e}")))?;
+      admin_audit::lock_admin_set_in_tx(tx.tx_mut()).await?;
+      admin_audit::guard_admin_removal_in_tx(tx.tx_mut(), target_user_id).await?;
       let Some(pre_email) = sqlx::query_scalar::<_, String>("SELECT email FROM users WHERE id = $1")
         .bind(target_user_id)
         .fetch_optional(&mut **tx.tx_mut())
@@ -1107,6 +1132,16 @@ impl UserService {
       let new_view = load_current_user_in_tx(tx.tx_mut(), &new_user_id)
         .await?
         .ok_or_else(|| DomainError::Internal("banned tombstone user missing".to_owned()))?;
+      if let Some(actor_id) = actor_id {
+        admin_audit::insert_admin_audit_log_in_tx(
+          tx.tx_mut(),
+          actor_id,
+          AdminAuditAction::UserBan,
+          target_user_id,
+          serde_json::json!({ "replacementUserId": new_user_id }),
+        )
+        .await?;
+      }
       tx.commit()
         .await
         .map_err(|e| DomainError::Internal(format!("commit ban_user: {e}")))?;
@@ -1149,18 +1184,33 @@ impl UserService {
       .map_err(|e| DomainError::Internal(format!("commit enable_user: {e}")))?;
     Ok(view)
   }
-  pub async fn update_user_features(&self, user_id: &str, features: &[String]) -> Result<Vec<String>, DomainError> {
+  /// Grants or revokes the administrator feature for `actor_id`. A revoke
+  /// never removes the actor itself or the last active administrator. A save
+  /// that changes nothing writes no audit row.
+  pub async fn update_user_features(
+    &self,
+    actor_id: &str,
+    user_id: &str,
+    features: &[String],
+  ) -> Result<Vec<String>, DomainError> {
     if let Some(bad) = features.iter().find(|f| f.as_str() != ADMIN_FEATURE_NAME) {
       return Err(DomainError::Validation(format!(
         "User feature {bad} is not configurable"
       )));
     }
     let enable_admin = features.iter().any(|f| f == ADMIN_FEATURE_NAME);
+    if !enable_admin && actor_id == user_id {
+      return Err(DomainError::Forbidden("cannot_revoke_own_admin".to_owned()));
+    }
     let mut tx = self
       .db
       .begin_tiered(WorkloadTier::InteractiveWrite)
       .await
       .map_err(|e| DomainError::Unavailable(format!("begin update_user_features: {e}")))?;
+    if !enable_admin {
+      admin_audit::lock_admin_set_in_tx(tx.tx_mut()).await?;
+      admin_audit::guard_admin_removal_in_tx(tx.tx_mut(), user_id).await?;
+    }
     if sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE id = $1 FOR UPDATE")
       .bind(user_id)
       .fetch_optional(&mut **tx.tx_mut())
@@ -1171,7 +1221,7 @@ impl UserService {
       let _ = tx.rollback().await;
       return Err(DomainError::NotFound("user_not_found".to_owned()));
     }
-    if enable_admin {
+    let changed = if enable_admin {
       let has_active: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM user_features WHERE user_id = $1 AND name = $2 AND activated = true AND (expired_at IS NULL OR expired_at > clock_timestamp()))",
       )
@@ -1190,13 +1240,26 @@ impl UserService {
         .await
         .map_err(|e| DomainError::Internal(format!("insert user feature: {e}")))?;
       }
+      !has_active
     } else {
-      sqlx::query("UPDATE user_features SET activated = false WHERE user_id = $1 AND name = $2 AND activated = true")
-        .bind(user_id)
-        .bind(ADMIN_FEATURE_NAME)
-        .execute(&mut **tx.tx_mut())
-        .await
-        .map_err(|e| DomainError::Internal(format!("deactivate user feature: {e}")))?;
+      sqlx::query(
+        "UPDATE user_features SET activated = false WHERE user_id = $1 AND name = $2 AND activated = true AND (expired_at IS NULL OR expired_at > clock_timestamp())",
+      )
+      .bind(user_id)
+      .bind(ADMIN_FEATURE_NAME)
+      .execute(&mut **tx.tx_mut())
+      .await
+      .map_err(|e| DomainError::Internal(format!("deactivate user feature: {e}")))?
+      .rows_affected()
+        > 0
+    };
+    if changed {
+      let action = if enable_admin {
+        AdminAuditAction::UserAdminGrant
+      } else {
+        AdminAuditAction::UserAdminRevoke
+      };
+      admin_audit::insert_admin_audit_log_in_tx(tx.tx_mut(), actor_id, action, user_id, serde_json::json!({})).await?;
     }
     tx.commit()
       .await

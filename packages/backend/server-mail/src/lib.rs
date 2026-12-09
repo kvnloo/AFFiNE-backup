@@ -14,7 +14,9 @@ mod worker;
 use chrono::{DateTime, Datelike, Utc};
 use serde::{Deserialize, Serialize};
 
-pub use crate::smtp::{InlineAttachment, MailSendResult, SmtpConfig, SmtpError, SmtpMailer, normalize_helo_hostname};
+pub use crate::smtp::{
+  InlineAttachment, MailSendResult, SmtpConfig, SmtpError, SmtpMailer, SmtpProbeFailure, normalize_helo_hostname,
+};
 pub use crate::worker::{
   MailDeliveryOptions, MailWorkerError, ResolvedWorkspaceMailMeta, WorkspaceMailMetaResolver,
   process_ready_mail_deliveries, process_ready_mail_deliveries_with_options,

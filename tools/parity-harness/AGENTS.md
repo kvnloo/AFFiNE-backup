@@ -98,7 +98,7 @@ It then runs three live checks against identical `v0.27.5` predeploy baselines (
   Extract the 6-digit OTP from each captured email body and assert identical subjects.
   Complete `POST /api/auth/magic-link`, `GET /api/auth/session`, and CSRF `POST /api/auth/sign-out`.
   Diff 97-table PostgreSQL snapshots with 0 differences, then run live DB row and recorded GraphQL fault injections.
-  Exclude `_prisma_migrations`, `native_schema_migrations`, `runtime_rolling_quota_counters`, `storage_reconciliation_checkpoints`, and `sync_active_users_minutely` from the snapshot diff.
+  Exclude `_prisma_migrations`, `admin_audit_logs` (only `affine-server` has it), `native_schema_migrations`, `runtime_rolling_quota_counters`, `storage_reconciliation_checkpoints`, and `sync_active_users_minutely` from the snapshot diff.
 
 - **Shared-database and shared-Redis live coexistence**: boot both servers on one shared PostgreSQL 16 database and one shared Redis 7 instance.
   Verify bidirectional real-time SocketIO `space:broadcast-doc-updates`, `space:broadcast-doc-invalidation`, and `space:load-doc` convergence with distinct incremental Yjs updates and equal state vectors.

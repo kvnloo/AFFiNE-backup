@@ -9,6 +9,7 @@ pub use y_octo;
 
 pub mod acl;
 pub mod admin;
+pub mod admin_audit;
 pub mod app_config;
 pub mod auth;
 pub mod calendar;

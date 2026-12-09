@@ -878,7 +878,7 @@ pub(crate) async fn mutate_delete_account(ctx: &Context<'_>) -> Result<DeleteAcc
   let billing = state.extension.billing_spi();
   match state
     .users
-    .delete_user(&user.id, quota_gate.as_ref(), billing.as_ref())
+    .delete_user(None, &user.id, quota_gate.as_ref(), billing.as_ref())
     .await
   {
     Ok(cleanup) => {
@@ -906,7 +906,7 @@ pub(crate) async fn mutate_delete_user(ctx: &Context<'_>, id: String) -> Result<
   let billing = state.extension.billing_spi();
   match state
     .users
-    .delete_user(&id, quota_gate.as_ref(), billing.as_ref())
+    .delete_user(Some(&admin.id), &id, quota_gate.as_ref(), billing.as_ref())
     .await
   {
     Ok(cleanup) => {
@@ -1063,7 +1063,11 @@ pub(crate) async fn mutate_admin_ban_user(ctx: &Context<'_>, id: String) -> Resu
   let state = ctx.data_unchecked::<Arc<AppState>>();
   let quota_gate = state.extension.quota_gate();
   let billing = state.extension.billing_spi();
-  match state.users.ban_user(&id, quota_gate.as_ref(), billing.as_ref()).await {
+  match state
+    .users
+    .ban_user(Some(&admin.id), &id, quota_gate.as_ref(), billing.as_ref())
+    .await
+  {
     Ok(result) => {
       finish_deleted_user_cleanup(state, result.cleanup).await;
       let req_id = super::graphql_request_id(state);
@@ -1110,6 +1114,7 @@ pub(crate) async fn mutate_admin_enable_user(ctx: &Context<'_>, id: String) -> R
     .enable_user(&id)
     .await
     .map_err(|e| domain_error_to_graphql(&e))?;
+  publish_user_updated_realtime(state, &view.id).await;
   Ok(UserType::session(view))
 }
 
@@ -1118,14 +1123,15 @@ pub(crate) async fn mutate_admin_update_user_features(
   id: String,
   features: Vec<FeatureType>,
 ) -> Result<Vec<FeatureType>> {
-  let _admin = super::require_admin_user(ctx).await?;
+  let admin = super::require_admin_user(ctx).await?;
   let state = ctx.data_unchecked::<Arc<AppState>>();
   let names: Vec<String> = features.iter().copied().map(feature_to_domain_name).collect();
   let updated = state
     .users
-    .update_user_features(&id, &names)
+    .update_user_features(&admin.id, &id, &names)
     .await
     .map_err(|e| domain_error_to_graphql(&e))?;
+  publish_user_updated_realtime(state, &id).await;
   let out = updated
     .into_iter()
     .filter_map(|name| {

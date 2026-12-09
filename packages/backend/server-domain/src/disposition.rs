@@ -119,7 +119,7 @@ impl DomainDispositionHandler for DefaultDomainDispositionHandler {
   async fn ban_and_recreate_actor(&self, actor_user_id: &str) -> Result<String, DomainError> {
     let result = match self
       .users
-      .ban_user(actor_user_id, self.quota_gate.as_ref(), self.billing_spi.as_ref())
+      .ban_user(None, actor_user_id, self.quota_gate.as_ref(), self.billing_spi.as_ref())
       .await
     {
       Ok(res) => res,

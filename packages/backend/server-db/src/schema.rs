@@ -72,6 +72,17 @@ pub(crate) async fn apply_all_native_component_migrations_in_tx(
     .collect();
   apply_native_migrations_in_tx(tx, &search).await?;
 
+  let admin_audit: Vec<NativeMigration> = BUNDLED_ADMIN_AUDIT_MIGRATIONS
+    .iter()
+    .map(|m| NativeMigration {
+      component: "admin_audit",
+      version: m.version,
+      checksum: m.checksum,
+      sql: m.sql,
+    })
+    .collect();
+  apply_native_migrations_in_tx(tx, &admin_audit).await?;
+
   Ok(())
 }
 

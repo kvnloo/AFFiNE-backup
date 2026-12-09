@@ -565,7 +565,7 @@ fn delete_user_cleans_multiple_personal_workspaces_in_short_txs_and_blocks_team_
     }
 
     let cleanup = user_svc
-      .delete_user(&user_id, &CommunityQuotaGate::default(), billing.as_ref())
+      .delete_user(None, &user_id, &CommunityQuotaGate::default(), billing.as_ref())
       .await
       .expect("delete personal user");
     assert_eq!(cleanup.deleted_workspace_ids.len(), 2);
@@ -624,7 +624,7 @@ fn delete_user_cleans_multiple_personal_workspaces_in_short_txs_and_blocks_team_
       team_ws_id: ws_team.clone(),
     };
     let err = user_svc
-      .delete_user(&team_owner, &team_gate, billing.as_ref())
+      .delete_user(None, &team_owner, &team_gate, billing.as_ref())
       .await
       .expect_err("team workspace owner must not be deleted");
     assert!(
@@ -805,7 +805,7 @@ fn delete_user_rechecks_team_grant_under_workspace_lock() {
     };
 
     let del_err = user_svc
-      .delete_user(&user_id, &gate, billing.as_ref())
+      .delete_user(None, &user_id, &gate, billing.as_ref())
       .await
       .expect_err("team upgrade before workspace lock must reject delete_user");
     assert!(
@@ -904,7 +904,7 @@ fn delete_user_returns_partial_cleanup_on_midway_error_and_leaves_account_retrya
       .expect("lock ws2 storage");
 
     let del_err = user_svc
-      .delete_user(&user_id, &gate, billing.as_ref())
+      .delete_user(None, &user_id, &gate, billing.as_ref())
       .await
       .expect_err("ws2 storage lock timeout must fail midway");
     assert!(matches!(del_err.error, DomainError::Internal(_)));
@@ -929,7 +929,7 @@ fn delete_user_returns_partial_cleanup_on_midway_error_and_leaves_account_retrya
 
     blocker_tx.rollback().await.expect("release ws2 lock");
     let final_cleanup = user_svc
-      .delete_user(&user_id, &gate, billing.as_ref())
+      .delete_user(None, &user_id, &gate, billing.as_ref())
       .await
       .expect("retry delete_user succeeds");
     assert_eq!(final_cleanup.deleted_workspace_ids, vec![ws2.clone()]);

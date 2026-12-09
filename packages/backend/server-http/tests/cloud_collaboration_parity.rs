@@ -1777,7 +1777,7 @@ fn concurrency_delete_user_vs_transfer_and_compaction_fault_tolerance() {
     let billing = state.extension.billing_spi();
     let (res_transfer, res_delete) = tokio::join!(
       ws_svc.transfer_workspace_ownership(&owner_id, &ws_id, &target_id),
-      user_svc.delete_user(&target_id, qg.as_ref(), billing.as_ref()),
+      user_svc.delete_user(None, &target_id, qg.as_ref(), billing.as_ref()),
     );
     assert!(
       !(res_transfer.is_ok() && res_delete.is_ok()),

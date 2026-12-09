@@ -442,6 +442,20 @@ fn load_home_config_file(override_path: Option<&std::path::Path>) -> Result<Home
   ))
 }
 
+/// Merges the config file `deployment.type` over `--deployment-mode`.
+fn merge_deployment_mode(file_cfg: &AffineConfigFile, cli_mode: DeploymentModeArg) -> DeploymentMode {
+  match file_cfg
+    .deployment
+    .as_ref()
+    .and_then(|d| d.deployment_type.as_deref())
+    .map(str::trim)
+  {
+    Some("affine") => DeploymentMode::Cloud,
+    Some("selfhosted") => DeploymentMode::Selfhosted,
+    _ => cli_mode.into(),
+  }
+}
+
 fn generate_ephemeral_private_key() -> String {
   let mut bytes = [0u8; 32];
   rand::rng().fill_bytes(&mut bytes);
@@ -1012,7 +1026,8 @@ pub async fn build_server(
   ext: Arc<dyn ServerExtension>,
   shutdown: CancellationToken,
 ) -> Result<BuiltServer, ServerError> {
-  build_server_with_bound_port(cli, ext, shutdown, None).await
+  let home = load_home_config_file(cli.config_path.as_deref())?;
+  build_server_with_bound_port(cli, ext, shutdown, None, home).await
 }
 
 async fn build_server_with_bound_port(
@@ -1020,13 +1035,14 @@ async fn build_server_with_bound_port(
   ext: Arc<dyn ServerExtension>,
   shutdown: CancellationToken,
   bound_port: Option<u16>,
+  home: HomeConfigFile,
 ) -> Result<BuiltServer, ServerError> {
   let role = cli.resolve_role()?;
   let channel = cli.effective_channel();
   let bind_host = cli.effective_host();
   let effective_port = bound_port.unwrap_or(cli.port);
 
-  let (file_cfg, file_json, file_copilot_storage) = load_home_config_file(cli.config_path.as_deref())?;
+  let (file_cfg, file_json, file_copilot_storage) = home;
   // Fail-fast on explicitly blank AFFINE_PRIVATE_KEY for HTTP-serving roles;
   // otherwise resolve private key with File > Env priority (below DB override).
   let env_private_key = match cli.private_key.as_deref() {
@@ -1058,16 +1074,7 @@ async fn build_server_with_bound_port(
     .as_ref()
     .and_then(|s| s.hosts.clone())
     .unwrap_or_default();
-  let deployment_mode = match file_cfg
-    .deployment
-    .as_ref()
-    .and_then(|d| d.deployment_type.as_deref())
-    .map(str::trim)
-  {
-    Some("affine") => DeploymentMode::Cloud,
-    Some("selfhosted") => DeploymentMode::Selfhosted,
-    _ => cli.deployment_mode.into(),
-  };
+  let deployment_mode = merge_deployment_mode(&file_cfg, cli.deployment_mode);
 
   let normalize_sub_path = |raw: &str| -> Option<String> {
     let trimmed = raw.trim().trim_end_matches('/');
@@ -1895,11 +1902,33 @@ where
   F: FnOnce(&BuiltServer) -> Fut,
   Fut: std::future::Future<Output = Result<(), ServerError>>,
 {
+  serve(cli, ext, shutdown, before_serve, false).await
+}
+
+/// Reads the config file once, rejects the cloud deployment mode when
+/// `community` is set, then binds and serves with that config.
+async fn serve<F, Fut>(
+  cli: ServerCli,
+  ext: Arc<dyn ServerExtension>,
+  shutdown: CancellationToken,
+  before_serve: F,
+  community: bool,
+) -> Result<RunningServer, ServerError>
+where
+  F: FnOnce(&BuiltServer) -> Fut,
+  Fut: std::future::Future<Output = Result<(), ServerError>>,
+{
+  let home = load_home_config_file(cli.config_path.as_deref())?;
+  if community && merge_deployment_mode(&home.0, cli.deployment_mode) == DeploymentMode::Cloud {
+    return Err(ServerError::InvalidConfig(
+      "the community affine-server does not start in the cloud deployment mode".into(),
+    ));
+  }
   let bind_addr = SocketAddr::new(cli.effective_host(), cli.port);
   let listener = TcpListener::bind(bind_addr).await?;
   let local_addr = listener.local_addr()?;
 
-  let built = build_server_with_bound_port(&cli, ext, shutdown.clone(), Some(local_addr.port())).await?;
+  let built = build_server_with_bound_port(&cli, ext, shutdown.clone(), Some(local_addr.port()), home).await?;
   if !cli.skip_schema_check {
     built
       .state
@@ -2290,10 +2319,24 @@ where
   })
 }
 
-/// Top-level CLI entrypoint used by `affine-server` and `affine-server-pro`.
+/// Top-level CLI entrypoint for any `ServerExtension`.
 pub async fn build_app_and_serve(cli: ServerCli, ext: Arc<dyn ServerExtension>) -> Result<(), ServerError> {
+  serve_until_shutdown(cli, ext, false).await
+}
+
+/// Entrypoint of the community `affine-server` binary. It rejects the cloud
+/// deployment mode before it binds a port.
+pub async fn build_app_and_serve_community(cli: ServerCli) -> Result<(), ServerError> {
+  serve_until_shutdown(cli, Arc::new(server_spi::CommunityExtension::new()), true).await
+}
+
+async fn serve_until_shutdown(
+  cli: ServerCli,
+  ext: Arc<dyn ServerExtension>,
+  community: bool,
+) -> Result<(), ServerError> {
   let shutdown = CancellationToken::new();
-  let running = serve_with_extension(cli, ext, shutdown.clone()).await?;
+  let running = serve(cli, ext, shutdown.clone(), |_| async { Ok(()) }, community).await?;
   println!("AFFINE_SERVER_LISTENING={}", running.addr);
 
   let signal_token = shutdown.clone();
@@ -2398,6 +2441,32 @@ mod tests {
       db_max_connections: 4,
       skip_schema_check: true,
       ..ServerCli::default()
+    }
+  }
+
+  #[test]
+  fn merge_deployment_mode_prefers_config_file_type_over_cli() {
+    for (file_type, cli_mode, expected) in [
+      (None, DeploymentModeArg::Selfhosted, DeploymentMode::Selfhosted),
+      (None, DeploymentModeArg::Cloud, DeploymentMode::Cloud),
+      (Some("affine"), DeploymentModeArg::Selfhosted, DeploymentMode::Cloud),
+      (
+        Some(" selfhosted "),
+        DeploymentModeArg::Cloud,
+        DeploymentMode::Selfhosted,
+      ),
+    ] {
+      let file_cfg = AffineConfigFile {
+        deployment: Some(AffineConfigFileDeployment {
+          deployment_type: file_type.map(str::to_owned),
+        }),
+        ..AffineConfigFile::default()
+      };
+      assert_eq!(
+        merge_deployment_mode(&file_cfg, cli_mode),
+        expected,
+        "{file_type:?} {cli_mode:?}"
+      );
     }
   }
 

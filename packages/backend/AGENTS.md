@@ -32,6 +32,8 @@ It excludes `native/` and `server/` and does not join the root `Cargo.toml` work
 
 - `server-db` (library `server_db`): single `PgPool` with `min_connections = 0`, `statement_timeout`, `idle_in_transaction_session_timeout = '10s'`, and `application_name = "affine:<channel>:<role>:v2"`.
   It exports `WorkloadTier` admission, `with_long_query_timeout`, `dedicated_session_conn`, `with_query_scope`, `ensure_schema_ready`, `SessionRepository`, and `phase_a_compat::sessions::PhaseASessionRepository`.
+  `ensure_schema_ready` also applies the native `admin_audit` component in `server-db/sql/admin_audit_v1.sql`.
+  It creates the `admin_audit_logs` table outside the frozen `v0.27.5` set.
 
 - `server-spi` (library `server_spi`): SPI traits (`QuotaGate`, `SessionPolicyHook`, `CopilotPolicySpi`, `CopilotRuntimeSpi`, `RateLimitPolicy`, `BillingSpi`, `DomainDispositionHandler`, `ServerExtension`), `RequestSource`, `CommunityRateLimitPolicy`, `CommunityBillingSpi`, `CommunityCopilotRuntime`, and `CommunityExtension`.
 
@@ -41,6 +43,7 @@ It excludes `native/` and `server/` and does not join the root `Cargo.toml` work
   `CalendarService` manages Google Calendar OAuth (`SessionRedis` `CALENDAR_OAUTH_STATE:<UUID>`), CalDAV discovery/sync over `safe_fetch` + `xmlparser`, 12B IV + 12B tag AES-256-GCM credential encryption, and pool-safe polling without holding PostgreSQL connections across external HTTP requests.
   `McpCredentialService` manages `aff_mcp_v1.<id>.<secret>` workspace credentials with family-level `FOR UPDATE` rotation locking (24h grace), family-wide revocation, and `y-octo` document read/write operations under `workspace-doc-update` advisory locks.
   `acl` defines workspace and document permissions and classifies reserved documents.
+  `admin_audit` keeps the last active administrator under the `admin-set` lock and records grants, revokes, bans, and deletes.
   `doc_sharing` bounds workspace root doc reads at `16 MiB` (`MAX_PUBLIC_ROOT_DOC_BYTES`). Legacy workspaces that have not completed `workspace_doc_lifecycle` and whose root doc snapshot plus updates exceed `16 MiB` fail closed on alias-resolution routes until lifecycle migration completes; direct public root-doc HTTP routes (`GET /public-docs/:workspaceId` and `GET /public-docs/:docId/root-doc`) permanently cap root-doc binaries at `16 MiB` regardless of lifecycle state (Socket.IO sync is unaffected).
   `server-domain` has no `legacy_compat`, `phase_a_compat`, `axum`, or `async-graphql` dependencies.
 
@@ -77,6 +80,7 @@ It excludes `native/` and `server/` and does not join the root `Cargo.toml` work
 
 - `affine-server`: single-binary multi-role CLI (`--role front|graphql|worker|script|allinone`, `SERVER_FLAVOR`, `--static-dir`, `--port 0`, `ensure_schema_ready()`, `spawn_mail_delivery_worker`, expired-session cleanup worker, periodic maintenance workers, avatar storage, `/socket.io/`).
   It exports `build_server`, `serve_with_extension`, `serve_with_extension_and_init`, and `build_app_and_serve` for any `Arc<dyn ServerExtension>`.
+  The community binary starts through `build_app_and_serve_community` and rejects the cloud deployment mode before it binds a port.
 
 Pin both test images to multi-arch index digests in `test-db-harness/src/pg.rs`, `test-db-harness/src/redis.rs`, `.github/workflows/native-playground.yml`, and `scripts/ci/check-l0-tier-a.mjs`.
 Change all four places together.

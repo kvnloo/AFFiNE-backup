@@ -664,6 +664,7 @@ async function runMagicLinkPhase(leftBase, rightBase, newBin, baseScenario) {
     },
     ignore_tables: [
       '_prisma_migrations',
+      'admin_audit_logs',
       'native_schema_migrations',
       'runtime_rolling_quota_counters',
       'storage_reconciliation_checkpoints',
