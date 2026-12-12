@@ -7,6 +7,7 @@
 mod create_property_menu;
 pub(crate) mod doc_icon;
 mod icon_picker;
+mod journal;
 mod properties_table;
 pub(crate) mod property_cells;
 mod property_rows;
@@ -215,7 +216,16 @@ impl HeaderTarget {
             .on_click(move |_, window, app| {
                 let _ = shell.update(app, |this, cx| {
                     let is_icon = matches!(kind, PageHeaderOverlayKind::Icon);
-                    let overlay = PageHeaderOverlay::new(
+                    let journal_visit = match &kind {
+                        PageHeaderOverlayKind::JournalDate(workspace) => {
+                            let Some(pane) = target.journal_pane(this, workspace) else {
+                                return;
+                            };
+                            pane.history.current().map(|entry| entry.seq)
+                        }
+                        _ => None,
+                    };
+                    let mut overlay = PageHeaderOverlay::new(
                         kind.clone(),
                         this.state.store.active_workspace().id.clone(),
                         target.pane_id,
@@ -224,6 +234,7 @@ impl HeaderTarget {
                         anchor.get(),
                         this.new_page_header_search(cx),
                     );
+                    overlay.journal_visit = journal_visit;
                     if is_icon && overlay.is_current(this) {
                         icon_picker::prepare(this, &overlay, cx);
                     }
@@ -249,6 +260,7 @@ pub(crate) struct PageHeaderOverlay {
     pub(crate) anchor_y: f32,
     kind: PageHeaderOverlayKind,
     search: Entity<icon_picker::PickerSearch>,
+    journal_visit: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -257,6 +269,7 @@ enum PageHeaderOverlayKind {
     Tag,
     CreateProperty,
     EditProperty(SharedString),
+    JournalDate(String),
 }
 
 impl PageHeaderOverlay {
@@ -283,10 +296,28 @@ impl PageHeaderOverlay {
             anchor_y,
             kind,
             search,
+            journal_visit: None,
         }
     }
 
     pub(crate) fn is_current(&self, shell: &DesktopShellView) -> bool {
+        if matches!(self.kind, PageHeaderOverlayKind::JournalDate(_)) {
+            let pane = shell.state.split.active();
+            if pane.id != self.pane_id
+                || pane.active_mode() != crate::split_view::DocViewMode::Page
+                || self.journal_visit.is_none()
+                || pane.history.current().map(|entry| entry.seq) != self.journal_visit
+                || shell.has_blocking_modal()
+                || shell
+                    .state
+                    .store
+                    .get_doc(&self.doc_id)
+                    .and_then(|entry| entry.meta.journal_date.as_ref())
+                    .is_none()
+            {
+                return false;
+            }
+        }
         shell.state.store.active_workspace().id == self.workspace_id
             && shell.state.is_openable_doc(&self.doc_id)
             && !shell.is_pane_readonly(self.pane_id, self.tab_id, &self.doc_id)
@@ -408,6 +439,9 @@ pub(crate) fn render_page_header_overlay(
                 palette,
                 cx,
             ))
+        }
+        PageHeaderOverlayKind::JournalDate(_) => {
+            journal::render_calendar(shell, overlay, palette, cx)
         }
     }
 }

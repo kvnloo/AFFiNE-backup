@@ -15,6 +15,7 @@ use ui::{
 use ui_tokens::ThemeMode;
 use y_octo::{AHashMap, Any, TextDeltaOp, TextInsert, TypePath, TypeTarget};
 
+use super::set_doc_journal_date;
 use crate::{DesktopAppState, DesktopRoute, DesktopShellView, register_desktop_fonts};
 
 const TODAY: &str = "2026-12-07";
@@ -420,6 +421,266 @@ fn text_number_and_date_values_write_on_commit_and_lock_with_the_page() {
                 .bounds(&format!("desktop.page_header.prop.{id}.value"))
                 .is_some()
         );
+    }
+}
+
+#[cfg(test)]
+mod journal_tests {
+    use super::*;
+
+    #[test]
+    fn journal_date_picker_only_writes_a_changed_day_and_checkbox_clears_the_mark() {
+        use std::sync::{Arc, Mutex};
+
+        use affine_client::{HostKind, WorkspaceSession};
+        use affine_store::workspace_db::{
+            WORKSPACE_DB_TABLE_NAMES, WorkspaceDb, WorkspaceDbTableName,
+        };
+
+        use crate::doc_store::SessionWriter;
+
+        const CHECKBOX: &str = "desktop.page_header.prop.journal.checkbox";
+        const DATE: &str = "desktop.page_header.prop.journal.date";
+        const CALENDAR: &str = "desktop.page_header.custom.menu.date";
+        const NEXT: &str = "2026-12-24";
+        const TABLE: WorkspaceDbTableName = WorkspaceDbTableName::DocProperties;
+        let mut persisted = None;
+        let mut writer = None;
+        let shell = Shell::open(|state| {
+            assert!(set_doc_journal_date(&mut state.store, DOC, Some(TODAY)));
+            let db = state.store.directory.db();
+            let root = db.root().encode_update_v1().expect("workspace root");
+            let frames: Vec<_> = WORKSPACE_DB_TABLE_NAMES
+                .iter()
+                .filter_map(|&table| {
+                    Some((
+                        table,
+                        db.db_table(table)?.encode_update_v1().expect("table"),
+                    ))
+                })
+                .collect();
+            let tables: Vec<_> = frames
+                .iter()
+                .map(|(t, bytes)| (*t, bytes.as_slice()))
+                .collect();
+            persisted = Some(
+                WorkspaceDb::from_root_update_v1(db.space_id(), db.user_id(), 24, &root, &tables)
+                    .expect("stored workspace"),
+            );
+            let workspace = db.space_id().to_owned();
+            let db = WorkspaceDb::from_root_update_v1(&workspace, db.user_id(), 25, &root, &tables)
+                .expect("writer database");
+            let session = Arc::new(Mutex::new(
+                WorkspaceSession::from_local_workspace_db(db, 25, HostKind::Native, 1)
+                    .expect("writer session"),
+            ));
+            state.store.bind_writer(SessionWriter::new(
+                &workspace,
+                session.clone(),
+                Default::default(),
+                1,
+            ));
+            writer = Some(session);
+        });
+        let writer = writer.expect("bound writer");
+        let updates = || writer.lock().expect("writer lock").drain_persist_updates();
+        let date = || {
+            shell.update(|shell, _, _| {
+                shell
+                    .state
+                    .store
+                    .get_doc(DOC)
+                    .unwrap()
+                    .meta
+                    .journal_date
+                    .clone()
+            })
+        };
+        shell.open_table();
+        assert!(updates().is_empty());
+        for dismiss in ["escape", "outside", "focus", "same day"] {
+            shell.click(DATE);
+            assert!(
+                shell.bounds(CALENDAR).is_some(),
+                "{dismiss}: calendar opens"
+            );
+            assert_eq!(date().as_deref(), Some(TODAY));
+            assert!(updates().is_empty(), "{dismiss}: opening writes nothing");
+            match dismiss {
+                "escape" => shell.key("escape"),
+                "outside" => {
+                    shell.window.simulate_click(point(px(380.0), px(380.0)));
+                    shell.frame();
+                }
+                "focus" => {
+                    shell.update(|_, window, cx| window.blur(cx));
+                    shell.frame();
+                }
+                "same day" => {
+                    shell.click("desktop.page_header.custom.date.7");
+                    assert!(shell.bounds(CALENDAR).is_some());
+                    shell.key("escape");
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                shell.bounds(CALENDAR).is_none(),
+                "{dismiss}: calendar closes"
+            );
+            assert_eq!(date().as_deref(), Some(TODAY));
+            assert!(updates().is_empty(), "{dismiss}: selection stays unchanged");
+        }
+
+        shell.click(DATE);
+        shell.click("desktop.page_header.custom.date.24");
+        assert_eq!(date().as_deref(), Some(NEXT));
+        assert_eq!(
+            shell.text(DATE),
+            crate::locale_format::calendar_date(ui_i18n::Locale::En, NEXT),
+        );
+        assert!(shell.bounds("desktop.topbar.day.2026-12-24").is_some());
+        assert!(shell.bounds("desktop.topbar.day.2026-12-07").is_none());
+        let writes = updates();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].doc_id, TABLE.local_doc_id());
+        let mut reopened = persisted.expect("cold workspace");
+        reopened
+            .load_db_table(TABLE, &writes[0].update)
+            .expect("persisted journal update");
+        let table = reopened.db_table(TABLE).unwrap();
+        assert_eq!(table.get_raw_row(DOC).unwrap()["journal"], json!(NEXT));
+        shell.key("escape");
+
+        shell.update(|shell, _, cx| {
+            let pane = shell.state.split.active();
+            assert!(shell.toggle_pane_lock(pane.id, pane.active_tab().id, DOC));
+            cx.notify();
+        });
+        for control in [DATE, CHECKBOX] {
+            shell.frame();
+            shell.click(control);
+            assert!(shell.bounds(CALENDAR).is_none());
+            assert_eq!(date().as_deref(), Some(NEXT));
+            assert!(updates().is_empty());
+        }
+        shell.update(|shell, _, cx| {
+            let pane = shell.state.split.active();
+            assert!(!shell.toggle_pane_lock(pane.id, pane.active_tab().id, DOC));
+            cx.notify();
+        });
+        shell.frame();
+        shell.click(CHECKBOX);
+        assert_eq!(date(), None);
+        assert!(shell.bounds("desktop.topbar.journal_week").is_none());
+        let writes = updates();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].doc_id, TABLE.local_doc_id());
+    }
+
+    #[test]
+    fn journal_duplicate_entry_uses_the_journal_sidebar_and_ignores_trashed_docs() {
+        const PEER: &str = "doc-arch";
+        const CONFLICT_DATE: &str = "2026-12-09";
+        const DUPLICATE: &str = "desktop.page_header.prop.journal.duplicate";
+        const CONFLICT: &str = "desktop.inspector.journal.conflict";
+        let shell = Shell::open(|state| {
+            for doc in [DOC, PEER] {
+                assert!(set_doc_journal_date(
+                    &mut state.store,
+                    doc,
+                    Some(CONFLICT_DATE)
+                ));
+            }
+            let trashed = state
+                .store
+                .docs
+                .get_mut("doc-legacy-draft")
+                .expect("trashed fixture");
+            assert!(trashed.meta.trashed);
+            trashed.meta.journal_date = Some(CONFLICT_DATE.into());
+        });
+        shell.open_table();
+        shell.click(DUPLICATE);
+        assert!(shell.bounds(CONFLICT).is_some());
+        assert!(shell.bounds(&format!("{CONFLICT}.item.{PEER}")).is_some());
+        shell.update(|shell, _, cx| {
+            assert!(set_doc_journal_date(&mut shell.state.store, PEER, None));
+            cx.notify();
+        });
+        shell.frame();
+        assert!(shell.bounds(DUPLICATE).is_none());
+        assert!(shell.bounds(CONFLICT).is_none());
+    }
+
+    #[test]
+    fn journal_picker_scope_expires_on_document_tab_pane_or_workspace_switch() {
+        use crate::DocViewMode;
+
+        const DATE: &str = "desktop.page_header.prop.journal.date";
+        const CALENDAR: &str = "desktop.page_header.custom.menu.date";
+        for target in ["document", "tab", "pane", "workspace"] {
+            let shell = Shell::open(|state| {
+                assert!(set_doc_journal_date(&mut state.store, DOC, Some(TODAY)));
+            });
+            if target == "pane" {
+                shell.update(|shell, _, cx| {
+                    let scope = shell.state.current_scope();
+                    shell.state.split.open_in_split(
+                        scope,
+                        DesktopRoute::Doc("doc-arch".into()),
+                        DocViewMode::Page,
+                    );
+                    cx.notify();
+                });
+                shell.frame();
+            }
+            shell.open_table();
+            shell.click(DATE);
+            assert!(shell.bounds(CALENDAR).is_some(), "{target}");
+            shell.update(|shell, _, cx| {
+                assert!(
+                    shell
+                        .page_header_overlay
+                        .as_ref()
+                        .unwrap()
+                        .is_current(shell)
+                );
+                match target {
+                    "document" => {
+                        shell
+                            .state
+                            .navigate_active_pane(DesktopRoute::Doc("doc-arch".into()));
+                        shell
+                            .state
+                            .navigate_active_pane(DesktopRoute::Doc(DOC.into()));
+                    }
+                    "tab" => {
+                        let scope = shell.state.current_scope();
+                        shell.state.split.active_mut().push_tab(
+                            scope,
+                            DesktopRoute::Doc(DOC.into()),
+                            DocViewMode::Page,
+                        );
+                    }
+                    "pane" => shell.state.split.focus_pane(1),
+                    "workspace" => {
+                        let index = shell.state.store.append_local_workspace("Other".into());
+                        shell.state.switch_workspace(index);
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(
+                    !shell
+                        .page_header_overlay
+                        .as_ref()
+                        .unwrap()
+                        .is_current(shell)
+                );
+                cx.notify();
+            });
+            shell.frame();
+            assert!(shell.bounds(CALENDAR).is_none(), "{target}");
+        }
     }
 }
 

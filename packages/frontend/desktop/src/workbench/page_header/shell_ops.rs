@@ -328,13 +328,21 @@ impl DesktopShellView {
             .retain(|doc_id, _| live_docs.contains(doc_id.as_str()));
     }
 
-    pub(in crate::workbench) fn drop_stale_page_header_overlay(&mut self, force_close: bool) {
+    pub(in crate::workbench) fn drop_stale_page_header_overlay(
+        &mut self,
+        force_close: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
         if force_close
             || self.header_overlay.is_some()
-            || self
-                .page_header_overlay
-                .as_ref()
-                .is_some_and(|overlay| !overlay.is_current(self))
+            || self.page_header_overlay.as_ref().is_some_and(|overlay| {
+                !overlay.is_current(self)
+                    || (overlay.journal_visit.is_some()
+                        && (!window.is_window_active()
+                            || !(self.page_header_focus.is_focused(window)
+                                || self.page_header_focus.contains_focused(window, cx))))
+            })
         {
             self.page_header_overlay = None;
         }
