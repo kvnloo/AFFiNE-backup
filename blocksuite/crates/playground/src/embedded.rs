@@ -74,6 +74,7 @@ impl PlaygroundView {
         }
         let mut changed = false;
         if readonly {
+            self.cancel_media_pick();
             if self.finish_inline_targets(InlineTargetEnd::DiscardPreedit, None, Some(cx)) {
                 changed = true;
             }

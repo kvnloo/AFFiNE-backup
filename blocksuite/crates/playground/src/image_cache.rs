@@ -34,8 +34,8 @@ pub struct DownloadedBlob {
     pub bytes: Vec<u8>,
 }
 
-/// Host callback that takes ownership of each downloaded blob.
-pub type BlobDownloadFn = Box<dyn FnMut(DownloadedBlob)>;
+/// Return true only after the host saves the file. Cancellation and errors return false.
+pub type BlobDownloadFn = Box<dyn FnMut(DownloadedBlob, &mut ui::App) -> ui::Task<bool>>;
 
 fn image_ext_and_mime(bytes: &[u8]) -> (&'static str, &'static str) {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -128,18 +128,6 @@ impl ImageStore {
     /// needs a registered callback.
     pub(crate) fn can_deliver_downloads(&self) -> bool {
         cfg!(target_family = "wasm") || self.download_sink.is_some()
-    }
-
-    /// Hand `blob` to the host callback, or else to the browser. Returns `false` when nothing
-    /// took it.
-    fn deliver_download(&mut self, blob: DownloadedBlob) -> bool {
-        match self.download_sink.as_mut() {
-            Some(sink) => {
-                sink(blob);
-                true
-            }
-            None => web_download(&blob),
-        }
     }
 
     pub(crate) fn queue_retired(&mut self, img: Arc<RenderImage>) {
@@ -452,7 +440,7 @@ impl PlaygroundView {
 
     /// Download the bytes of an `affine:image` or `affine:attachment` block through the single
     /// host/Web download channel. Checks channel availability before copying blob bytes and shows
-    /// confirmation only after the host or browser took the bytes.
+    /// confirmation after the host saves the file or the browser starts the download.
     pub(crate) fn download_media_block(&mut self, block_id: &str, cx: &mut Context<Self>) -> bool {
         if !self.images.can_deliver_downloads() {
             return false;
@@ -517,17 +505,32 @@ impl PlaygroundView {
             mime_type,
             bytes,
         };
-        if self.images.deliver_download(blob) {
-            let toast = if is_image {
-                Key::EditorDownloadToastImage
-            } else {
-                Key::EditorDownloadToastFile
-            };
+        let toast = if is_image {
+            Key::EditorDownloadToastImage
+        } else {
+            Key::EditorDownloadToastFile
+        };
+        if let Some(save) = self.images.download_sink.as_mut() {
+            let saved = save(blob, cx);
+            let generation = self.page_generation();
+            cx.spawn(async move |view, cx| {
+                if saved.await {
+                    let _ = view.update(cx, |view, cx| {
+                        if view.page_generation() == generation {
+                            view.show_timed_context_toast(toast.t(view.locale), cx);
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        } else if web_download(&blob) {
             self.show_timed_context_toast(toast.t(self.locale), cx);
             cx.notify();
-            return true;
+        } else {
+            return false;
         }
-        false
+        true
     }
 }
 
