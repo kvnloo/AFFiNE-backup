@@ -167,13 +167,13 @@ impl WorkspaceSessionPool {
                     entry["name"] = Value::String(shown.name.clone());
                     window.store.remember_registry_entry(entry);
                 }
-                let link = window.pending_link.borrow().clone();
-                if link.as_ref().is_some_and(|target| {
-                    target.workspace_id == workspace.id && open_target(shell, target)
-                }) {
-                    window.pending_link.borrow_mut().take();
-                    shell.sync_editors(cx);
-                    cx.notify();
+                let mut pending = window.pending_link.borrow_mut();
+                if pending
+                    .as_ref()
+                    .is_some_and(|target| target.workspace_id == workspace.id)
+                    && let Some(target) = pending.take()
+                {
+                    open_target(shell, &target, cx);
                 }
                 anyhow::Ok(())
             }) {
@@ -184,6 +184,12 @@ impl WorkspaceSessionPool {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn finish_electron_import_links(&self) {
+        for window in self.windows.borrow().iter() {
+            window.pending_link.borrow_mut().take();
+        }
     }
 
     pub(crate) fn show_import_error(&self, cx: &mut App) {
