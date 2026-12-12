@@ -30,6 +30,8 @@ const SELECT_HEADER_OFFSET: f32 =
     SELECT_POP_PAD + SELECT_INPUT_H + SELECT_DIV_GAP + SELECT_DIV_H + SELECT_DIV_GAP;
 const SELECT_CHROME_H: f32 = SELECT_HEADER_OFFSET + SELECT_POP_PAD;
 const SELECT_CREATE_SEP_GAP: f32 = 5.0;
+pub(super) const SELECT_POPOVER_MIN_LIST_HEIGHT: f32 =
+    SELECT_CHROME_H + 2.0 * SELECT_ROW_H + SELECT_CREATE_SEP_GAP;
 
 #[derive(Clone, Copy, Debug)]
 struct SelectPopoverLayout {
@@ -43,6 +45,7 @@ struct SelectPopoverLayout {
 fn compute_select_popover_layout(
     data: &DatabaseData,
     editor: &ActiveCellEditor,
+    height_limit: f32,
 ) -> Option<SelectPopoverLayout> {
     let col = data.columns.iter().find(|c| c.id == editor.column_id)?;
     let options = col.select_options();
@@ -72,10 +75,10 @@ fn compute_select_popover_layout(
         .get(&(editor.row_id.clone(), editor.column_id.clone()))
         .map_or(0, |v| v.as_string_list().len().div_ceil(2));
     let content_h = (list_rows + chip_rows) as f32 * SELECT_ROW_H;
-    let max_list_h = (SELECT_POPOVER_MAX_HEIGHT - SELECT_CHROME_H - create_section_h).max(0.0);
+    let max_list_h = (height_limit - SELECT_CHROME_H - create_section_h).max(0.0);
     let list_h = content_h.min(max_list_h);
     let max_scroll = (content_h - list_h).max(0.0);
-    let total_h = (SELECT_CHROME_H + list_h + create_section_h).min(SELECT_POPOVER_MAX_HEIGHT);
+    let total_h = (SELECT_CHROME_H + list_h + create_section_h).min(height_limit);
     Some(SelectPopoverLayout {
         has_list_rows,
         content_h,
@@ -87,8 +90,12 @@ fn compute_select_popover_layout(
 
 /// Compute the maximum vertical scroll offset (logical px) for an open `Select` / `Multi-select`
 /// popover. Returns `0.0` when all rows fit within [`SELECT_POPOVER_MAX_HEIGHT`].
-pub fn select_popover_max_scroll(data: &DatabaseData, editor: &ActiveCellEditor) -> f32 {
-    compute_select_popover_layout(data, editor).map_or(0.0, |l| l.max_scroll)
+pub fn select_popover_max_scroll(
+    data: &DatabaseData,
+    editor: &ActiveCellEditor,
+    height_limit: f32,
+) -> f32 {
+    compute_select_popover_layout(data, editor, height_limit).map_or(0.0, |l| l.max_scroll)
 }
 
 /// Compute screen-space `(width, height)` for the `Select` / `Multi-select` picker popover,
@@ -96,11 +103,12 @@ pub fn select_popover_max_scroll(data: &DatabaseData, editor: &ActiveCellEditor)
 pub(super) fn measure_select_popover_size(
     ctx: &DbRenderCtx<'_>,
     editor: &ActiveCellEditor,
+    height_limit: f32,
 ) -> Option<(f32, f32)> {
     if ctx.ui_state.authoring.option_menu.is_some() {
-        return Some((260.0, 144.0));
+        return Some((260.0, 144.0_f32.min(height_limit)));
     }
-    let layout = compute_select_popover_layout(ctx.data, editor)?;
+    let layout = compute_select_popover_layout(ctx.data, editor, height_limit)?;
     Some((236.0, layout.total_h))
 }
 
@@ -242,14 +250,14 @@ pub(super) fn render_select_popover_at(
         ));
     }
 
-    let layout = compute_select_popover_layout(ctx.data, editor)?;
+    let layout = compute_select_popover_layout(ctx.data, editor, pop_rect.h)?;
     let div_y = input_rect.bottom() + SELECT_DIV_GAP;
     let list_top = div_y + SELECT_DIV_H + SELECT_DIV_GAP;
     let avail_body_h = (pop_rect.bottom() - pad - list_top).max(0.0);
     let list_h = (avail_body_h - layout.create_section_h).max(0.0);
     let list_bottom = list_top + list_h;
     let content_h = layout.content_h;
-    let max_scroll = (content_h - list_h).max(0.0);
+    let max_scroll = layout.max_scroll;
     let scroll_y = ctx
         .ui_state
         .authoring
