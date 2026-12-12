@@ -11,8 +11,8 @@ use y_octo::{Any, SessionValue};
 use crate::PlaygroundView;
 
 use super::{
-    AlignOp, DragItemInitial, SpatialItemInfo, SpatialItemKind, WorldRect, find_surface_element,
-    gestures::write_item_delta, parse_xywh, rotated_bounds,
+    AlignOp, CanvasCardScale, DragItemInitial, SpatialItemInfo, SpatialItemKind, WorldRect,
+    find_surface_element, gestures::write_item_delta, parse_xywh, prop_f32, rotated_bounds,
 };
 
 const ALIGN_HEIGHT: f32 = 200.0;
@@ -354,11 +354,21 @@ impl PlaygroundView {
                 for (item, xywh, original) in &updates_clone {
                     if item.kind.is_block() {
                         if op == AlignOp::AutoResize
-                            && snapshot
-                                .as_ref()
-                                .is_some_and(|snap| scales_with_resize(item, snap))
+                            && let Some(snap) = &snapshot
+                            && scales_with_resize(item, snap)
                         {
-                            let scale = SessionValue::Any(Any::from(f64::from(item.scale)));
+                            let mut scale = item.scale;
+                            if let Some(node) = snap.block(&item.id)
+                                && matches!(
+                                    CanvasCardScale::for_block(node),
+                                    Some(CanvasCardScale::Style { .. })
+                                )
+                            {
+                                let stored_scale =
+                                    prop_f32(node, "prop:scale", 1.0).clamp(0.1, 10.0);
+                                scale = stored_scale * (item.rect.h / original.h);
+                            }
+                            let scale = SessionValue::Any(Any::from(f64::from(scale)));
                             if item.kind == SpatialItemKind::Note {
                                 page.set_note_edgeless_prop(&item.id, &["scale"], scale, now_ms)?;
                             } else {

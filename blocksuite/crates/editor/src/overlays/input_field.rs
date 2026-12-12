@@ -11,17 +11,17 @@ use crate::theme::{FONT_SANS, Palette, TYPOGRAPHY};
 use super::{LinkBar, utf16_to_byte};
 
 /// Visual metrics and state for painting a single-line overlay text field's inner viewport.
-pub(super) struct SingleLineInputSpec {
+pub(crate) struct SingleLineInputSpec<T> {
     pub text_room: f32,
     pub inner_height: f32,
     pub caret_height: f32,
     pub caret_top: f32,
-    pub placeholder: &'static str,
+    pub placeholder: T,
     pub focused: bool,
 }
 
 /// Compute horizontal scroll offset so the active caret stays inside `text_room`.
-pub(super) fn single_line_scroll_x(text_width: f32, caret_x: f32, text_room: f32) -> f32 {
+pub(crate) fn single_line_scroll_x(text_width: f32, caret_x: f32, text_room: f32) -> f32 {
     if text_width + 1.0 <= text_room {
         0.0
     } else {
@@ -31,9 +31,9 @@ pub(super) fn single_line_scroll_x(text_width: f32, caret_x: f32, text_room: f32
     }
 }
 
-pub(super) struct SingleLineInput {
-    pub(super) inner: ui::Div,
-    pub(super) line: ShapedLine,
+pub(crate) struct SingleLineInput {
+    pub(crate) inner: ui::Div,
+    pub(crate) line: ShapedLine,
 }
 
 impl IntoElement for SingleLineInput {
@@ -48,7 +48,7 @@ impl IntoElement for SingleLineInput {
 pub(super) fn paint_single_line_input_inner(
     bar: &LinkBar,
     shown: &SharedString,
-    spec: SingleLineInputSpec,
+    spec: SingleLineInputSpec<impl Into<SharedString>>,
     palette: &Palette,
     window: &mut Window,
 ) -> ui::Div {
@@ -57,10 +57,10 @@ pub(super) fn paint_single_line_input_inner(
 }
 
 /// Paint the scrollable inner viewport of a single-line [`LinkBar`] input at an explicit `font_size`.
-pub(super) fn paint_single_line_input_inner_sized(
+pub(crate) fn paint_single_line_input_inner_sized(
     bar: &LinkBar,
     shown: &SharedString,
-    spec: SingleLineInputSpec,
+    spec: SingleLineInputSpec<impl Into<SharedString>>,
     font_size: f32,
     palette: &Palette,
     window: &mut Window,
