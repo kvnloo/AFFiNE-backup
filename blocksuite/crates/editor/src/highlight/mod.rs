@@ -37,11 +37,28 @@ pub enum TokenKind {
     DiffRemoved,
 }
 
-/// One byte-offset highlight span within a single line of source code.
+/// One byte-offset highlight span within a single line of source code. Each span is not empty,
+/// the spans of a line are in order and do not overlap, and they start and end on character
+/// boundaries of the line (`spans_fit_line`; an empty line has no spans). The lexer makes them
+/// so, and the text shaping of a code line needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HighlightSpan {
     pub bytes: Range<usize>,
     pub kind: TokenKind,
+}
+
+/// Whether `spans` are not empty, are in order, do not overlap, and start and end on character
+/// boundaries of `line`.
+pub(crate) fn spans_fit_line(line: &str, spans: &[HighlightSpan]) -> bool {
+    let mut end = 0;
+    spans.iter().all(|span| {
+        let fits = end <= span.bytes.start
+            && span.bytes.start < span.bytes.end
+            && line.is_char_boundary(span.bytes.start)
+            && line.is_char_boundary(span.bytes.end);
+        end = span.bytes.end;
+        fits
+    })
 }
 
 /// Highlighted spans and outgoing lexer state for a single source line.
@@ -473,6 +490,65 @@ pub fn syntax_color(kind: TokenKind, mode: ThemeMode) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spans_fit_line_accepts_only_ordered_non_empty_spans_on_character_boundaries() {
+        let span = |bytes: Range<usize>| HighlightSpan {
+            bytes,
+            kind: TokenKind::Keyword,
+        };
+        // "a混b": `混` takes bytes 1..4.
+        let line = "a混b";
+        let cases: [(&str, Vec<HighlightSpan>, bool); 8] = [
+            ("no spans", vec![], true),
+            ("adjacent", vec![span(0..1), span(1..4), span(4..5)], true),
+            ("gap", vec![span(0..1), span(4..5)], true),
+            ("empty span", vec![span(1..1)], false),
+            ("out of order", vec![span(4..5), span(0..1)], false),
+            ("overlapping", vec![span(0..4), span(1..5)], false),
+            ("past the end", vec![span(4..6)], false),
+            ("inside a character", vec![span(0..2)], false),
+        ];
+        for (case, spans, expected) in cases {
+            assert_eq!(spans_fit_line(line, &spans), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn every_lexer_makes_spans_that_fit_their_lines() {
+        // Escapes before multi-byte characters in strings, raw strings, and regular expressions,
+        // empty and blank lines, CRLF line ends, strings and comments that stay open up to the
+        // end of the text, a long token, and combining marks, ZWJ sequences, flags, and
+        // right-to-left text.
+        let long_token = format!("x{}混", "y".repeat(4096));
+        let corpus = [
+            r#"let a = "\混"; let b = '\🚀'; let c = r"\混"; let d = /\混/u;"#,
+            "s = '\\é' + \"\\\u{0301}\" + `\\👨‍👩‍👧‍👦` # 混 🇯🇵 مرحبا שלום",
+            "",
+            "   \t  ",
+            "x = 1;\r",
+            "/* comment 中文 🚀 \r",
+            "still open \\混",
+            "\"\"\" doc 混 \\",
+            r#"<!-- 混 --> <p a="\混">🎉</p> {{ 混 }} $\alpha$ % 混"#,
+            "# 标题 `code \\混` **粗** - [ ] e\u{0301} n\u{0303}",
+            "+ added 混\n- removed 🚀",
+            &long_token,
+            "\"unclosed string \\",
+            "'unclosed 混",
+        ]
+        .join("\n");
+        for lang in languages::ALL_LANGUAGES {
+            let lines = highlight_document_for_lang(lang, &corpus);
+            for (index, line) in corpus.split('\n').enumerate() {
+                let spans = &lines[index].spans;
+                assert!(
+                    spans_fit_line(line, spans),
+                    "{lang:?} line {index} {line:?}: {spans:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn resolves_language_aliases_across_thirty_families() {

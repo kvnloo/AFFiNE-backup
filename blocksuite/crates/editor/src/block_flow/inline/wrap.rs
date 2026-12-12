@@ -1,6 +1,9 @@
 use ui::{ShapedLine, TextRun, Window, px};
 
-use crate::{highlight::HighlightSpan, theme::ThemeMode};
+use crate::{
+    highlight::{HighlightSpan, spans_fit_line},
+    theme::ThemeMode,
+};
 
 use super::{
     InlineAlign, InlineBaseline, InlineLayout, InlinePiece, InlineStyle, baseline_in_line,
@@ -117,7 +120,8 @@ fn utf16_unit_len(text: &str) -> usize {
     }
 }
 
-/// Lay out a single syntax-highlighted code line using a precomputed baseline and scratch buffers.
+/// Lay out a syntax-highlighted code line with a precomputed baseline and scratch buffers.
+/// Invalid spans fail a debug assertion. In release builds the whole line has no highlighting.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn layout_highlighted_code_line_with_scratch(
     line: &str,
@@ -130,6 +134,9 @@ pub(crate) fn layout_highlighted_code_line_with_scratch(
     window: &Window,
     scratch: &mut CodeLineScratch,
 ) -> InlineLayout {
+    let spans_fit = spans_fit_line(line, spans);
+    debug_assert!(spans_fit, "{spans:?}");
+    let spans = if spans_fit { spans } else { &[] };
     let finish = |pieces: Vec<InlinePiece>, line_count: usize| InlineLayout {
         pieces,
         line_count,
@@ -158,10 +165,8 @@ pub(crate) fn layout_highlighted_code_line_with_scratch(
         return finish(vec![make_piece(0, full_shaped, 0, source_len)], 1);
     }
 
-    // Wrap across visual lines while preserving per-byte syntax highlight spans.
-    let spans_sorted = spans
-        .windows(2)
-        .all(|w| w[0].bytes.start <= w[1].bytes.start && w[0].bytes.end <= w[1].bytes.end);
+    // Wrap across visual lines while preserving per-byte syntax highlight spans, which are in
+    // order (see `HighlightSpan`).
     scratch.char_ends.clear();
     scratch.char_ends.push(0);
     scratch
@@ -177,7 +182,7 @@ pub(crate) fn layout_highlighted_code_line_with_scratch(
         |cursor: usize, seg_start: usize, seg_end: usize, out: &mut Vec<HighlightSpan>| {
             out.clear();
             for s in &spans[cursor..] {
-                if spans_sorted && s.bytes.start >= seg_end {
+                if s.bytes.start >= seg_end {
                     break;
                 }
                 let (s0, s1) = (s.bytes.start.max(seg_start), s.bytes.end.min(seg_end));
@@ -192,10 +197,8 @@ pub(crate) fn layout_highlighted_code_line_with_scratch(
 
     while base_char_idx < total_chars {
         let byte_start = scratch.char_ends[base_char_idx];
-        if spans_sorted {
-            while span_cursor < spans.len() && spans[span_cursor].bytes.end <= byte_start {
-                span_cursor += 1;
-            }
+        while span_cursor < spans.len() && spans[span_cursor].bytes.end <= byte_start {
+            span_cursor += 1;
         }
         let rem_char_ends = &scratch.char_ends[base_char_idx..];
         let n = total_chars - base_char_idx;
@@ -853,20 +856,6 @@ mod tests {
                     kind: TokenKind::Comment,
                 },
             ];
-            let unsorted_spans = vec![
-                HighlightSpan {
-                    bytes: cmt_start..cmt_end,
-                    kind: TokenKind::Comment,
-                },
-                HighlightSpan {
-                    bytes: str_start..str_end,
-                    kind: TokenKind::String,
-                },
-                HighlightSpan {
-                    bytes: 0..3,
-                    kind: TokenKind::Keyword,
-                },
-            ];
 
             let spaceless_url = format!("https://example.com/{}", "segment/".repeat(48));
             let whitespace_cases =
@@ -915,7 +904,7 @@ mod tests {
                     kind: TokenKind::Keyword,
                 },
                 HighlightSpan {
-                    bytes: 60..140,
+                    bytes: 60..141,
                     kind: TokenKind::String,
                 },
             ];
@@ -928,13 +917,6 @@ mod tests {
                     &code_spans,
                     &mono,
                     &[80.0, 180.0, 320.0],
-                ),
-                (
-                    "long_code_unsorted",
-                    long_code,
-                    &unsorted_spans,
-                    &mono,
-                    &[140.0],
                 ),
                 ("spaceless_url", &spaceless_url, &[], &mono, &[120.0, 260.0]),
                 (
@@ -1019,6 +1001,43 @@ mod tests {
                 window,
             );
             assert_layouts_match("wrapper_check", &wrapped, &expected);
+        });
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn layout_wrapped_code_line_with_invalid_spans_matches_unhighlighted_line() {
+        with_test_window(|window| {
+            let style = InlineStyle::new("IBM Plex Mono", 12.0, 400.0, hsla(0.0, 0.0, 0.1, 1.0));
+            let line = "abc def";
+            let width = f32::from(shape(window, "abc ", &style).width());
+            let layout = |spans: &[HighlightSpan]| {
+                layout_highlighted_code_line(
+                    line,
+                    &style,
+                    spans,
+                    ThemeMode::Light,
+                    width,
+                    20.0,
+                    window,
+                )
+            };
+            let expected = layout(&[]);
+            assert!(expected.line_count > 1, "the code line must wrap");
+            let span = |bytes| HighlightSpan {
+                bytes,
+                kind: TokenKind::String,
+            };
+            let cases = [
+                ("past the end", vec![span(0..99)]),
+                (
+                    "valid span before an empty span",
+                    vec![span(0..3), span(4..4)],
+                ),
+            ];
+            for (label, spans) in cases {
+                assert_layouts_match(label, &layout(&spans), &expected);
+            }
         });
     }
 

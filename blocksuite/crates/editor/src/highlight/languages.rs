@@ -460,13 +460,18 @@ impl LanguageLookup {
 const EMPTY_LOOKUP: LanguageLookup =
     LanguageLookup::from_spec(build_language_spec(LanguageId::Plain));
 
-const LANGUAGE_LOOKUPS: [LanguageLookup; 31] = {
+/// Every language family that the highlighter lexes.
+pub(crate) const ALL_LANGUAGES: [LanguageId; 31] = {
     use LanguageId::*;
-    let all = [
+    [
         Plain, Rust, TypeScript, Tsx, JavaScript, Python, Go, C, Cpp, Java, Kotlin, Swift, Shell,
         Json, Yaml, Toml, Sql, Html, Css, Markdown, Latex, Typst, Mermaid, Graphql, Dockerfile,
         Diff, Ruby, Php, CSharp, Lua, Zig,
-    ];
+    ]
+};
+
+const LANGUAGE_LOOKUPS: [LanguageLookup; 31] = {
+    let all = ALL_LANGUAGES;
     let mut table = [EMPTY_LOOKUP; 31];
     let mut i = 0;
     while i < all.len() {

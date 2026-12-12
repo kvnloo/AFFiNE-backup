@@ -353,6 +353,9 @@ pub(super) fn layout_code_line_number(
     }
 }
 
+/// Shape `text` with one text run for each highlight span and for each gap between them. The
+/// caller gives spans that follow the contract of [`crate::highlight::HighlightSpan`]. The runs
+/// cover `text` exactly because the platform text system takes consecutive slices of the text.
 pub(super) fn shape_highlighted_with_scratch(
     window: &Window,
     text: &str,
@@ -393,6 +396,10 @@ pub(super) fn shape_highlighted_with_scratch(
     if cursor < text.len() {
         runs_scratch.push(make_run(text.len() - cursor, font, style.color));
     }
+    debug_assert_eq!(
+        runs_scratch.iter().map(|run| run.len).sum::<usize>(),
+        text.len()
+    );
     window.text_system().shape_line(
         SharedString::from(text.to_string()),
         px(style.size),
