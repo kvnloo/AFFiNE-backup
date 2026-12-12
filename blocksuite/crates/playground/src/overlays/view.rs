@@ -119,6 +119,10 @@ impl PlaygroundView {
                 self.cancel_image_resize_drag();
                 self.finish_inline_targets(InlineTargetEnd::CommitPreedit, Some(window), Some(cx));
                 let now_ms = self.now_ms(cx);
+                // Without a selection the new-link popover goes with its toolbar.
+                if selection.is_none() {
+                    self.overlays.dismiss_link_create();
+                }
                 self.overlays.close_link_field();
                 self.overlays.close_equation_editor_at(now_ms);
                 self.overlays.close_bookmark_prompt_at(now_ms);
@@ -383,6 +387,9 @@ impl PlaygroundView {
         }
         if effects.restore_editor_focus {
             self.editor_focus.focus(window, cx);
+        }
+        if effects.clear_selection {
+            self.dispatch_overlay_event(OverlayEvent::SetSelection(None), window, cx);
         }
         if let Some(block_id) = effects.toggle_local_collapse {
             self.toggle_local_collapse_state(block_id.clone(), cx);

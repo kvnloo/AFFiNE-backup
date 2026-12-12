@@ -41,6 +41,15 @@ pub fn link_spans_in_range(text: &RichText, start: usize, end: usize) -> Selecti
     spans
 }
 
+/// One block under a Page text selection: its selected text and the link ranges in it,
+/// counted from the start of that text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedBlockText {
+    pub block_id: String,
+    pub text: String,
+    pub links: SelectionLinkSpans,
+}
+
 /// What the formatting toolbar reads from the editor's selection for one frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectionFormat {
@@ -55,6 +64,9 @@ pub struct SelectionFormat {
     pub selected_text: Option<ui::SharedString>,
     /// Exact link spans when editing a table cell. An empty list means the range has no link.
     pub link_spans: Option<SelectionLinkSpans>,
+    /// The selected text and links of each block of a Page text selection without a
+    /// uniform link. A new link is written only while the live selection reads the same.
+    pub page_text: Option<Vec<SelectedBlockText>>,
     /// Slash item id of the primary selected block (for `Turn into ▾` icon and selected row).
     pub current_turn_into_id: Option<&'static str>,
     /// Whether the selected paragraph and list blocks can become database rows.

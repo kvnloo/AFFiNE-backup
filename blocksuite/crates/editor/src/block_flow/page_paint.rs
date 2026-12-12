@@ -1,4 +1,4 @@
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, ops::Range, rc::Rc};
 
 use super::{FlowBlock, FlowLayout, FlowRect};
 
@@ -21,6 +21,9 @@ pub struct BlockPaint {
     pub chevron: Option<f32>,
     /// Horizontal scroll of an unwrapped code block, clamped to its [`CodeScroll`].
     pub code_scroll_x: f32,
+    /// UTF-16 range of the link under the pointer in the block's text, underlined as
+    /// BlockSuite underlines `affine-link a:hover`.
+    pub hovered_link: Option<Range<u64>>,
     pub(super) focused_comment: Option<Rc<str>>,
 }
 

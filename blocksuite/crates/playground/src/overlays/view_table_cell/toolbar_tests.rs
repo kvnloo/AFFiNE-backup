@@ -186,11 +186,10 @@ fn table_inline_toolbar_marks_and_link_undo_and_remote_link_guard() {
 
     select();
     s.click(&s.settle(), "overlay.format_toolbar.link");
+    // Text without a link opens the one-field `create` template: the text stays.
     input(None, URL_A);
-    s.key("tab");
-    input(Some(0..4), "Plan");
     s.overlay(OverlayEvent::LinkApply);
-    assert_eq!(text().plain, "Plan");
+    assert_eq!(text().plain, "Item");
     assert_eq!(mark("link"), Some(Any::String(URL_A.into())));
     s.undo();
     assert_eq!(text().plain, "Item");

@@ -159,6 +159,7 @@ impl PlaygroundView {
             .0
             .focused_comment
             .clone_from(&self.comment_hooks.focused);
+        self.paint_link_underline(&mut layer.0);
         layer
     }
 }

@@ -19,8 +19,8 @@ use crate::{
 
 use super::{
     BlockFormatCache, BlockMenuAction, EquationTarget, FormatCache, FormatMoreAction,
-    LayoutCacheKey, LinkedDocSource, MarkState, OverlayEvent, SelectionFormat, SelectionFormatKind,
-    marks_in_range, view_link_popup,
+    LayoutCacheKey, LinkedDocSource, MarkState, OverlayEvent, SelectedBlockText, SelectionFormat,
+    SelectionFormatKind, link_spans_in_range, marks_in_range, view_link_popup,
 };
 
 pub(super) fn slice_utf16(text: &str, start: usize, end: usize) -> String {
@@ -127,7 +127,13 @@ impl PlaygroundView {
                     let selected_text = self
                         .single_block_selected_text(&selection, layout)
                         .map(ui::SharedString::from);
-                    (marks, align, selected_text)
+                    // Only text without a uniform link opens the new-link field.
+                    let page_text = marks
+                        .link
+                        .is_none()
+                        .then(|| self.selected_page_text(&selection, layout))
+                        .flatten();
+                    (marks, align, selected_text, page_text)
                 });
             self.overlays.format_cache = Some(FormatCache {
                 key: LayoutCacheKey::new(self.doc_rev, layout),
@@ -135,7 +141,8 @@ impl PlaygroundView {
                 value,
             });
         }
-        let (marks, align, selected_text) = self.overlays.format_cache.as_ref()?.value.clone()?;
+        let (marks, align, selected_text, page_text) =
+            self.overlays.format_cache.as_ref()?.value.clone()?;
         let single_block = selection.anchor.block_id == selection.focus.block_id;
         let current_turn_into_id = layout
             .block(&selection.anchor.block_id)
@@ -147,6 +154,7 @@ impl PlaygroundView {
             align,
             selected_text,
             link_spans: None,
+            page_text,
             current_turn_into_id,
             can_create_table: !single_block
                 && self.page_snapshot().is_some_and(|snapshot| {
@@ -241,6 +249,56 @@ impl PlaygroundView {
         Some(slice_utf16(&block.body.plain, from, to))
     }
 
+    /// Read the live text and links of every block that a link over `selection` would cover:
+    /// the paragraph, list and title text, as `format_selection` writes it. `None` when a
+    /// block is missing or the selection ends past its live text.
+    pub(super) fn selected_page_text(
+        &self,
+        selection: &DocumentSelection,
+        layout: &FlowLayout,
+    ) -> Option<Vec<SelectedBlockText>> {
+        let (start, end, a, b, _) = selection.ordered(layout)?;
+        let page = self.page()?;
+        let mut blocks = Vec::new();
+        for block in &layout.blocks[a..=b] {
+            if !matches!(
+                block.body.kind,
+                FlowKind::Paragraph(_) | FlowKind::List(_) | FlowKind::Title
+            ) {
+                continue;
+            }
+            let id = block.block_id.as_str();
+            let (text, _) = page.read_editable_text(id).ok()?;
+            let len = text.plain.encode_utf16().count();
+            let from = if id == start.block_id {
+                start.offset() as usize
+            } else {
+                0
+            };
+            let to = if id == end.block_id {
+                end.offset() as usize
+            } else {
+                len
+            };
+            if to > len {
+                return None;
+            }
+            if to <= from {
+                continue;
+            }
+            let links = link_spans_in_range(&text, from, to)
+                .into_iter()
+                .map(|(s, e, url)| (s - from, e - from, url))
+                .collect();
+            blocks.push(SelectedBlockText {
+                block_id: id.to_string(),
+                text: slice_utf16(&text.plain, from, to),
+                links,
+            });
+        }
+        Some(blocks)
+    }
+
     /// Build a [`SelectionFormat`] for whole-block `BlockSelection` covering paragraph or list
     /// blocks so the desktop Format Bar mounts on `Esc` / block selection.
     pub(super) fn block_selection_format(
@@ -285,6 +343,7 @@ impl PlaygroundView {
                 align: None,
                 selected_text: None,
                 link_spans: None,
+                page_text: None,
                 current_turn_into_id: None,
                 can_create_table: false,
             });
@@ -302,6 +361,7 @@ impl PlaygroundView {
             align,
             selected_text: None,
             link_spans: None,
+            page_text: None,
             current_turn_into_id,
             can_create_table: self.page_snapshot().is_some_and(|snapshot| {
                 self.can_convert_to_database(snapshot, &self.editor.block_selection)

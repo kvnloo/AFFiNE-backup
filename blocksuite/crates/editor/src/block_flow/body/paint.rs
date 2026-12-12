@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use blocksuite_playground_doc::read::RichText;
 use ui::{App, Bounds, Corners, Hsla, Pixels, Point, TransformationMatrix, Window, point, px};
 
@@ -6,7 +8,9 @@ use crate::{
     surface::paint_surface_transformed, theme::IconPaint,
 };
 
-use super::{BlockBody, BlockPaint, CAPTION_GAP, FlowKind, FlowRect, Prim, paint_quad};
+use super::{
+    BlockBody, BlockPaint, CAPTION_GAP, FlowKind, FlowRect, FlowTextLayout, Prim, paint_quad,
+};
 
 /// Paint a disclosure chevron: `progress` runs from `0.0` (collapsed, pointing right) to
 /// `1.0` (expanded, pointing down); in between the collapsed glyph turns.
@@ -274,9 +278,14 @@ impl BlockBody {
             }
             Prim::Rich { x, y, layout, clip } => {
                 let text_origin = point(origin.x + px(*x), origin.y + px(*y));
+                // The hovered link range counts in the block's own text only.
+                let own_text = self.text.as_ref().is_some_and(|text| {
+                    matches!(&text.layout, FlowTextLayout::Rich(own) if Arc::ptr_eq(own, layout))
+                });
                 layout.paint_block_at(
                     text_origin,
                     clip.map(|clip| clip.bounds(origin)),
+                    state.hovered_link.as_ref().filter(|_| own_text),
                     state.focused_comment.as_deref(),
                     window,
                     cx,

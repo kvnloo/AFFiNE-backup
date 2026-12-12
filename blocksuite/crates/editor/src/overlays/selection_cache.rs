@@ -2,11 +2,19 @@
 
 use blocksuite_playground_doc::read::TextAlign as BlockAlign;
 
-use super::toolbar::MarkState;
+use super::toolbar::{MarkState, SelectedBlockText};
 use crate::{
     block_flow::{FlowLayout, FlowRect},
     editor_session::DocumentSelection,
 };
+
+/// Marks, shared alignment, single-block selected text, and Page text of a selection.
+pub type FormatCacheValue = (
+    MarkState,
+    Option<BlockAlign>,
+    Option<ui::SharedString>,
+    Option<Vec<SelectedBlockText>>,
+);
 
 /// Identity key for caches derived from one document revision and one `FlowLayout` instance.
 #[derive(Clone, Debug, Default)]
@@ -33,7 +41,7 @@ impl LayoutCacheKey {
 pub struct FormatCache {
     pub key: LayoutCacheKey,
     pub selection: DocumentSelection,
-    pub value: Option<(MarkState, Option<BlockAlign>, Option<ui::SharedString>)>,
+    pub value: Option<FormatCacheValue>,
 }
 
 /// Cached world-space visual selection rectangles for whole-block `block_selection`.

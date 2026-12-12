@@ -3,6 +3,7 @@
 
 use std::{
     cell::Cell,
+    ops::Range,
     rc::{Rc, Weak},
 };
 
@@ -42,6 +43,8 @@ pub(crate) struct LinkHoverPending {
     pub(super) hitbox: Rc<Cell<Option<HitboxId>>>,
     /// The last target found under the pointer from the start of its decoration.
     pub(super) hover: Option<(LinkReadKey, LinkPopupTarget)>,
+    /// The block and UTF-16 range of the link under the pointer, which the page underlines.
+    pub(super) underline: Option<(String, Range<u64>)>,
     /// The last open hover popup target that the text confirmed.
     confirmed: Option<(LinkReadKey, LinkPopupTarget)>,
     confirmed_page_title: Option<String>,
@@ -421,6 +424,11 @@ impl PlaygroundView {
     }
 
     fn dismiss_desktop_link_hover(&mut self, cx: &mut Context<Self>) {
+        let underlined = self
+            .link_hover_pending
+            .as_mut()
+            .and_then(|state| state.underline.take())
+            .is_some();
         let pending = self
             .link_hover_pending
             .as_mut()
@@ -434,7 +442,7 @@ impl PlaygroundView {
             .link_popup()
             .is_some_and(|popup| popup.from_hover)
             && self.overlays.close_link_popup(self.now_ms(cx));
-        if pending || closed {
+        if underlined || pending || closed {
             cx.notify();
         }
     }

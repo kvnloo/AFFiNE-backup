@@ -1264,7 +1264,7 @@ mod tests {
         assert_eq!(marks_in_range(&text, 4, 4), MarkState::default());
 
         assert_eq!(normalize_url(" affine.pro "), "https://affine.pro");
-        assert_eq!(normalize_url("http://a.b"), "http://a.b");
+        assert_eq!(normalize_url("http://affine.pro"), "http://affine.pro");
         assert_eq!(normalize_url("mailto:a@b.c"), "mailto:a@b.c");
         assert_eq!(normalize_url(""), "");
         assert_eq!(normalize_url("javascript://foo"), "");
@@ -1893,38 +1893,40 @@ mod tests {
         session.click(&open_align(), "overlay.format_toolbar.align_left");
         assert_eq!(align(), Some(BlockAlign::Left));
 
-        // The link field opens attached to the toolbar and takes the keyboard.
+        // The link button opens the `create` template of BlockSuite's `LinkPopup` below the
+        // selection in place of the toolbar: one link input that takes the keyboard and a
+        // confirm button that stays disabled until the input holds a link.
         let before = session.frame();
         assert!(
             !before
                 .elements
                 .contains_key("overlay.format_toolbar.link_input")
         );
+        let selection = element(&before, "page.selection").bounds;
         session.click(&before, "overlay.format_toolbar.link");
-        let linking = session.frame();
+        let linking = session.settle();
         assert_no_violations(&linking, "link field");
+        let popover = element(&linking, "overlay.format_toolbar").bounds;
+        assert_eq!((popover.width, popover.height), (349.0, 47.0));
+        assert!((popover.y - (selection.bottom() + 10.0)).abs() <= 0.5);
+        assert!((center(popover).0 - center(selection).0).abs() <= 1.0);
+        for hidden in ["bold", "link", "link_text_input", "link_remove"] {
+            let id = format!("overlay.format_toolbar.{hidden}");
+            assert!(!linking.elements.contains_key(&id), "{hidden}");
+        }
         let field = element(&linking, "overlay.format_toolbar.link_input");
+        assert_eq!((field.bounds.width, field.bounds.height), (280.0, 30.0));
+        assert!(field.focused);
         // The field's caret is the only one: the document keeps its selection wash.
         element(&before, "page.local_caret");
         element(&linking, "page.selection");
         assert!(!linking.elements.contains_key("page.local_caret"));
-        let grown = element(&linking, "overlay.format_toolbar").bounds;
-        let single = element(&before, "overlay.format_toolbar").bounds;
-        assert_eq!(grown.height, single.height + 63.0);
-        assert!(
-            field.bounds.y
-                >= element(&linking, "overlay.format_toolbar.bold")
-                    .bounds
-                    .bottom()
-        );
-        // New-link mode hides `Remove` and disables `Apply` until a valid URL is entered.
-        assert!(
-            !linking
-                .elements
-                .contains_key("overlay.format_toolbar.link_remove")
-        );
         let apply_btn = element(&linking, "overlay.format_toolbar.link_apply");
-        assert!(apply_btn.bounds.height >= 28.0 && !apply_btn.focused);
+        assert_eq!(
+            (apply_btn.bounds.width, apply_btn.bounds.height),
+            (28.0, 28.0)
+        );
+        assert!(!apply_btn.focused);
         let text_before = session.text(block).plain;
         // Typed keys reach the field as text through the input handler, like text from
         // an input method, and none of it reaches the document.
@@ -1936,6 +1938,7 @@ mod tests {
             session.view(|view, _| view.overlays().link_url().map(str::to_string)),
             Some("affine.pro/d".to_string())
         );
+        assert!(element(&session.frame(), "overlay.format_toolbar.link_apply").focused);
         assert_eq!(session.text(block).plain, text_before);
         assert_eq!(session.slash_query(), None);
         session.key("enter");
@@ -1950,12 +1953,18 @@ mod tests {
         session.undo();
         assert_eq!(marks().link, None);
 
-        // Opened over a link the field shows it; Apply rewrites it and Remove clears it.
+        // Over text without a link the confirm button writes the link too.
         session.click(&session.frame(), "overlay.format_toolbar.link");
         session.type_text("affine.pro");
         session.click(&session.frame(), "overlay.format_toolbar.link_apply");
         assert_eq!(marks().link.as_deref(), Some("https://affine.pro"));
+        // Over a link the field is the `edit` template inside the toolbar, with the link
+        // text and the link: Apply rewrites the link and Remove clears it.
         session.click(&session.frame(), "overlay.format_toolbar.link");
+        let editing = session.frame();
+        element(&editing, "overlay.format_toolbar.bold");
+        element(&editing, "overlay.format_toolbar.link_text_input");
+        element(&editing, "overlay.format_toolbar.link_remove");
         assert_eq!(
             session.view(|view, _| view.overlays().link_url().map(str::to_string)),
             Some("https://affine.pro".to_string())
@@ -2565,12 +2574,13 @@ mod tests {
             assert!(frame.elements.contains_key("overlay.keyboard_toolbar"));
             assert!(!frame.elements.contains_key("overlay.format_toolbar"));
 
+            // The new-link popover keeps BlockSuite's 6 px shift padding and gives the
+            // difference to its input.
             session.overlay(OverlayEvent::KeyboardToolbar(KeyboardToolbarAction::Link));
-            let frame = session.frame();
+            let frame = session.settle();
             assert_no_violations(&frame, "narrow mobile link field");
             let link_bar = element(&frame, "overlay.format_toolbar").bounds;
-            assert!(link_bar.x >= POPOVER_EDGE_MARGIN);
-            assert!(link_bar.right() <= 320.0 - POPOVER_EDGE_MARGIN);
+            assert_eq!((link_bar.x, link_bar.width), (6.0, 308.0));
             let field = element(&frame, "overlay.format_toolbar.link_input").bounds;
             assert!(field.width >= 100.0);
 
@@ -2746,21 +2756,21 @@ mod tests {
 
         // Caret keys, typed keys and a keyboard paste all edit the field.
         session.command("a");
-        session.type_text("x.io");
+        session.type_text("xa.io");
         session.key("home");
         session.key("delete");
         session.key("end");
-        assert_eq!(session.input(), (".io".to_string(), 3..3, None));
+        assert_eq!(session.input(), ("a.io".to_string(), 4..4, None));
         session.update(|_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string("/p\n".to_string()));
         });
         session.command("v");
-        assert_eq!(session.input(), (".io/p".to_string(), 5..5, None));
+        assert_eq!(session.input(), ("a.io/p".to_string(), 6..6, None));
         session.shift("left");
         session.command("x");
-        assert_eq!(session.input(), (".io/".to_string(), 4..4, None));
+        assert_eq!(session.input(), ("a.io/".to_string(), 5..5, None));
         session.command("v");
-        assert_eq!(session.input().0, ".io/p");
+        assert_eq!(session.input().0, "a.io/p");
         assert_eq!(session.written(), written);
         assert_no_violations(&session.frame(), "edited link field");
 
@@ -2771,7 +2781,7 @@ mod tests {
             marks_in_range(&session.text(block), start, end)
                 .link
                 .as_deref(),
-            Some("https://.io/p")
+            Some("https://a.io/p")
         );
         assert_eq!(session.input(), document_input);
 
@@ -2786,6 +2796,371 @@ mod tests {
     }
 
     #[test]
+    fn link_create_popover_follows_blocksuite_link_popup_keys_and_presses() {
+        #[derive(Clone, Copy, Debug)]
+        enum Step {
+            Type(&'static str),
+            Compose(&'static str),
+            Key(&'static str),
+            /// A press and release of a button on the center of an element.
+            Press(&'static str, MouseButton),
+        }
+        use Step::*;
+        const LEFT: MouseButton = MouseButton::Left;
+        // Steps after Mod+K, whether the popover is still open, and the link written.
+        let cases: [(&str, &[Step], bool, Option<&str>); 14] = [
+            (
+                "enter",
+                &[Type("affine.pro"), Key("enter")],
+                false,
+                Some("https://affine.pro"),
+            ),
+            ("empty enter", &[Key("enter")], true, None),
+            (
+                "invalid enter",
+                &[Type("javascript:alert(1)"), Key("enter")],
+                true,
+                None,
+            ),
+            ("no host enter", &[Type("a"), Key("enter")], true, None),
+            (
+                "spaces enter",
+                &[Type("hello world"), Key("enter")],
+                true,
+                None,
+            ),
+            (
+                "one-letter domain enter",
+                &[Type("http://a.b"), Key("enter")],
+                true,
+                None,
+            ),
+            ("tab stays", &[Key("tab")], true, None),
+            ("escape", &[Type("affine.pro"), Key("escape")], false, None),
+            (
+                "press outside",
+                &[Type("affine.pro"), Press("page.block.showcase-h1", LEFT)],
+                false,
+                None,
+            ),
+            (
+                "press the title",
+                &[Type("affine.pro"), Press("page.title_block", LEFT)],
+                false,
+                None,
+            ),
+            (
+                "press a to-do box",
+                &[Press("page.block.showcase-todo-open.checkbox", LEFT)],
+                false,
+                None,
+            ),
+            (
+                "secondary press",
+                &[Press("page.block.showcase-h1", MouseButton::Right)],
+                false,
+                None,
+            ),
+            (
+                "enter while composing",
+                &[
+                    Compose("affine.pro"),
+                    Key("enter"),
+                    Type("affine.pro"),
+                    Key("enter"),
+                ],
+                false,
+                Some("https://affine.pro"),
+            ),
+            (
+                "escape while composing",
+                &[Compose("a"), Key("escape")],
+                true,
+                None,
+            ),
+        ];
+        let block = "showcase-quote";
+        for (name, steps, open_after, link) in cases {
+            let session = open(1280, 800, PlaygroundTheme::Light);
+            let (start, end) = session.select(block, "Every block");
+            session.settle();
+            session.command("k");
+            let opened = session.settle();
+            assert!(element(&opened, "overlay.format_toolbar.link_input").focused);
+            assert!(!opened.elements.contains_key("overlay.format_toolbar.bold"));
+            let written = session.written();
+            for step in steps {
+                match *step {
+                    Type(text) => session.insert(text),
+                    Compose(text) => session.compose(text),
+                    Key(key) => session.key(key),
+                    Press(id, button) => {
+                        let (x, y) = center(element(&session.frame(), id).bounds);
+                        session.pointer(x, y, false);
+                        let position = point(px(x), px(y));
+                        session
+                            .headless
+                            .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                                button,
+                                position,
+                                modifiers: Modifiers::default(),
+                                click_count: 1,
+                                first_mouse: false,
+                            }));
+                        session
+                            .headless
+                            .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                                button,
+                                position,
+                                modifiers: Modifiers::default(),
+                                click_count: 1,
+                            }));
+                        session.platform.run_until_parked();
+                    }
+                }
+            }
+            let after = session.frame();
+            // The mask takes every press, the secondary one too.
+            assert!(
+                !after.elements.contains_key("overlay.context_menu"),
+                "{name}"
+            );
+            assert_eq!(
+                session.view(|view, _| view.overlays.dismiss_link_create()),
+                open_after,
+                "{name}"
+            );
+            assert_eq!(
+                marks_in_range(&session.text(block), start, end)
+                    .link
+                    .as_deref(),
+                link,
+                "{name}"
+            );
+            if link.is_none() {
+                assert_eq!(session.written(), written, "{name}");
+            }
+            if !open_after && link.is_none() {
+                // Cancelling clears the selection and drops the popover at once.
+                assert_eq!(session.selection(), None, "{name}");
+                assert!(
+                    !after.elements.contains_key("overlay.format_toolbar"),
+                    "{name}"
+                );
+            }
+            if link.is_some() {
+                // Confirming keeps the selection, under the formatting toolbar again.
+                assert_eq!(
+                    session.selection(),
+                    Some((
+                        block.to_string(),
+                        start as u64,
+                        block.to_string(),
+                        end as u64
+                    )),
+                    "{name}"
+                );
+                assert!(element(&session.settle(), "overlay.format_toolbar.link").focused);
+            }
+        }
+    }
+
+    #[test]
+    fn link_confirm_button_and_written_link_share_url_normalization() {
+        let cases = [
+            ("https://[bad]", None),
+            ("https://[::1]foo", None),
+            ("https://[::1]", Some("https://[::1]")),
+            ("https:affine.pro", Some("https://affine.pro")),
+            (
+                "https:affine.pro/?next=https://example.org",
+                Some("https://affine.pro/?next=https://example.org"),
+            ),
+            ("tel:123456", Some("tel:123456")),
+            ("ftp://files.example.com", None),
+        ];
+        let block = "showcase-quote";
+        for edit_mode in [false, true] {
+            for (input, expected) in cases {
+                let session = open(1280, 800, PlaygroundTheme::Light);
+                let (start, end) = session.select(block, "Every block");
+                if edit_mode {
+                    session.settle();
+                    session.command("k");
+                    session.insert("https://initial.example/");
+                    session.key("enter");
+                }
+                session.settle();
+                session.command("k");
+                let _ = session.settle();
+                if edit_mode {
+                    session.command("a");
+                }
+                session.insert(input);
+                let frame = session.settle();
+                let apply = element(&frame, "overlay.format_toolbar.link_apply");
+                assert_eq!(
+                    apply.focused,
+                    expected.is_some(),
+                    "edit={edit_mode} input={input:?}"
+                );
+                let written = session.written();
+                session.click(&frame, "overlay.format_toolbar.link_apply");
+                let _ = session.settle();
+                if let Some(expected_url) = expected {
+                    assert_ne!(
+                        session.written(),
+                        written,
+                        "edit={edit_mode} input={input:?}"
+                    );
+                    assert_eq!(
+                        marks_in_range(&session.text(block), start, end)
+                            .link
+                            .as_deref(),
+                        Some(expected_url),
+                        "edit={edit_mode} input={input:?}"
+                    );
+                } else {
+                    assert_eq!(
+                        session.written(),
+                        written,
+                        "edit={edit_mode} input={input:?}"
+                    );
+                    assert!(
+                        session
+                            .frame()
+                            .elements
+                            .contains_key("overlay.format_toolbar.link_apply"),
+                        "edit={edit_mode} input={input:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn link_create_writes_only_over_the_text_and_links_that_it_opened_on() {
+        enum Peer {
+            Nothing,
+            TypesBefore,
+            TypesInside,
+            LinksInside,
+        }
+        // From the end of `Blocks` to the start of the quote: `ocks` and `Every`.
+        let cases = [
+            ("no peer edit", Peer::Nothing, true),
+            ("peer types before the selection", Peer::TypesBefore, true),
+            ("peer types inside the selection", Peer::TypesInside, false),
+            ("peer links part of the selection", Peer::LinksInside, false),
+        ];
+        for (name, peer_edit, writes) in cases {
+            let session = open(1280, 800, PlaygroundTheme::Light);
+            session.update(|view, window, cx| {
+                view.select_document_range(
+                    DocumentSelection {
+                        anchor: DocPoint::new("showcase-h2", 2),
+                        focus: DocPoint::new("showcase-quote", 5),
+                    },
+                    window,
+                    cx,
+                );
+            });
+            session.settle();
+            session.command("k");
+            session.settle();
+            session.insert("affine.pro");
+            let mut peer = session.peer();
+            let update = match peer_edit {
+                Peer::Nothing => None,
+                Peer::TypesBefore => peer
+                    .insert_text("showcase-h2", "prop:text", 0, "X", 3_000_000)
+                    .expect("peer types"),
+                Peer::TypesInside => peer
+                    .insert_text("showcase-quote", "prop:text", 2, "Z", 3_000_000)
+                    .expect("peer types"),
+                Peer::LinksInside => peer
+                    .format_text(
+                        "showcase-quote",
+                        "prop:text",
+                        1,
+                        2,
+                        y_octo::TextAttributes::from([(
+                            "link".to_string(),
+                            Any::String("https://peer.example".to_string()),
+                        )]),
+                        3_000_000,
+                    )
+                    .expect("peer links"),
+            };
+            if let Some(commit) = update {
+                session.receive(&commit.update);
+            }
+            assert!(
+                session
+                    .settle()
+                    .elements
+                    .contains_key("overlay.format_toolbar.link_input"),
+                "{name}"
+            );
+            let written = session.written();
+            session.key("enter");
+            let shift = usize::from(matches!(peer_edit, Peer::TypesBefore));
+            let linked =
+                |id: &str, from: usize, to: usize| marks_in_range(&session.text(id), from, to).link;
+            let url = Some("https://affine.pro".to_string());
+            if writes {
+                assert_eq!(linked("showcase-h2", 2 + shift, 6 + shift), url, "{name}");
+                assert_eq!(linked("showcase-quote", 0, 5), url, "{name}");
+                assert_eq!(linked("showcase-h2", 0, 2 + shift), None, "{name}");
+                // One undo removes the link from both blocks.
+                session.undo();
+                assert_eq!(linked("showcase-h2", 2 + shift, 6 + shift), None, "{name}");
+                assert_eq!(linked("showcase-quote", 0, 5), None, "{name}");
+            } else {
+                assert_eq!(session.written(), written, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn link_create_popover_fades_in_and_comes_down_3px_over_200ms() {
+        let session = open(1280, 800, PlaygroundTheme::Light);
+        session.select("showcase-quote", "Every block");
+        session.settle();
+        session.command("k");
+        let popover = || {
+            let frame = session.frame();
+            let popover = element(&frame, "overlay.format_toolbar");
+            (popover.opacity, popover.bounds)
+        };
+        let mut frames = vec![popover()];
+        for _ in 0..5 {
+            session.platform.advance_clock(Duration::from_millis(40));
+            frames.push(popover());
+        }
+        let last = frames.last().unwrap();
+        assert_eq!(last.0, 1.0);
+        assert_eq!(frames[0].0, 0.0);
+        assert_eq!(frames[0].1.y, last.1.y - 3.0);
+        for pair in frames.windows(2) {
+            assert!(pair[0].0 < pair[1].0);
+            assert!(pair[0].1.y <= pair[1].1.y);
+            assert_eq!(pair[0].1.x, pair[1].1.x);
+        }
+    }
+
+    /// Link the selection, then open the dual-field `edit` template over the new link and
+    /// put `url` in its link field.
+    fn open_link_editor(session: &Session, url: &str) {
+        session.click(&session.settle(), "overlay.format_toolbar.link");
+        session.insert("https://seed.example/");
+        session.key("enter");
+        session.click(&session.settle(), "overlay.format_toolbar.link");
+        session.command("a");
+        session.insert(url);
+    }
+
+    #[test]
     fn link_field_switch_commits_preedit_to_the_field_that_loses_focus() {
         const TEXT: &str = "overlay.format_toolbar.link_text_input";
         const URL: &str = "overlay.format_toolbar.link_input";
@@ -2796,8 +3171,7 @@ mod tests {
                 let session = open(1280, 800, PlaygroundTheme::Light);
                 let (start, _) = session.select(block, "Every block");
                 let original = session.text(block).plain;
-                session.click(&session.settle(), "overlay.format_toolbar.link");
-                session.insert(url);
+                open_link_editor(&session, url);
                 session.click(&session.settle(), TEXT);
                 session.command("a");
                 session.insert("文😀字");
@@ -2883,10 +3257,9 @@ mod tests {
     fn clicking_link_fields_places_the_caret_at_the_clicked_glyph() {
         let session = open(1280, 800, PlaygroundTheme::Light);
         session.select("showcase-quote", "Every block");
-        session.click(&session.settle(), "overlay.format_toolbar.link");
+        open_link_editor(&session, "https://example.org/");
         let text = "overlay.format_toolbar.link_text_input";
         let url = "overlay.format_toolbar.link_input";
-        session.insert("https://example.org/");
         session.click(&session.frame(), text);
         session.command("a");
         session.insert("links");

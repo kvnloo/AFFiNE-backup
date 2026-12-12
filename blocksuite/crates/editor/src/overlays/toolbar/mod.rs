@@ -1,15 +1,19 @@
 mod selection;
 mod types;
+mod url;
 
-pub use selection::{SelectionFormat, SelectionLinkSpans, link_spans_in_range};
+pub use selection::{SelectedBlockText, SelectionFormat, SelectionLinkSpans, link_spans_in_range};
 pub use types::{
     ActiveSelection, FormatAction, FormatMoreAction, LinkBar, LinkEditField, MarkState,
     ToolbarSubmenu, marks_in_range, normalize_url,
 };
+pub use url::normalize_link_url;
 
 use blocksuite_playground_doc::read::TextAlign as BlockAlign;
 
 use crate::block_flow::FlowRect;
+
+use ui::{Motion, MotionCurve};
 
 use super::{DocEdit, OverlayEffects, Overlays, Presence, SelectionFormatKind};
 
@@ -31,14 +35,70 @@ pub(super) struct FormatToolbar {
     pub(super) link_expected_prev_url: Option<String>,
     /// The table cell's link spans when the field opened.
     link_expected_prev_spans: Option<SelectionLinkSpans>,
+    /// The Page text under the new-link field when it opened.
+    link_expected_page_text: Option<Vec<SelectedBlockText>>,
     /// Block ID when `link` was opened explicitly on a non-toolbar block (e.g. `prop:title`).
     pub(super) standalone_link_block_id: Option<String>,
+    /// Fade-in of the new-link popover, set when `link` opens on text without a link.
+    pub(super) link_create_fade: Option<Motion>,
     pub(super) submenu: Option<ToolbarSubmenu>,
     pub(super) presence: Presence,
     /// Screen-space box of the toolbar as last laid out.
     pub(super) rect: Option<FlowRect>,
     /// Screen-space box of the active dropdown submenu as last laid out.
     pub(super) submenu_rect: Option<FlowRect>,
+}
+
+/// BlockSuite `LinkPopup` fades in over 200 ms with CSS `ease` (`affine-popover-fade-in`).
+pub(super) const LINK_CREATE_FADE_MS: f64 = 200.0;
+const CSS_EASE: MotionCurve = MotionCurve::CubicBezier {
+    x1: 0.25,
+    y1: 0.1,
+    x2: 0.25,
+    y2: 1.0,
+};
+
+impl FormatToolbar {
+    fn closed(selection: SelectionFormat, now_ms: f64) -> Self {
+        Self {
+            selection,
+            link: None,
+            link_text: None,
+            link_initial_text: None,
+            active_link_field: LinkEditField::Url,
+            link_expected_prev_url: None,
+            link_expected_prev_spans: None,
+            link_expected_page_text: None,
+            standalone_link_block_id: None,
+            link_create_fade: None,
+            submenu: None,
+            presence: Presence::opening(now_ms),
+            rect: None,
+            submenu_rect: None,
+        }
+    }
+
+    /// Whether the link field is BlockSuite's `create` template: one link input over text
+    /// without a link. Text with a link gets the `edit` template, with `Text` and `Link`.
+    pub(super) fn creating_link(&self) -> bool {
+        self.link.is_some() && self.link_expected_prev_url.is_none()
+    }
+
+    /// Open the link field on the selection: the `edit` template over a link, else `create`.
+    fn open_link_fields(&mut self, now_ms: f64) {
+        let init_url = self.selection.marks.link.clone().unwrap_or_default();
+        let creating = init_url.is_empty();
+        let init_text = self.selection.selected_text.as_ref().map(|s| s.to_string());
+        self.link_expected_prev_url = (!creating).then(|| init_url.clone());
+        self.link_expected_prev_spans = self.selection.link_spans.clone();
+        self.link_expected_page_text = self.selection.page_text.clone().filter(|_| creating);
+        self.link = Some(LinkBar::new(init_url));
+        self.link_text = init_text.clone().filter(|_| !creating).map(LinkBar::new);
+        self.link_initial_text = init_text;
+        self.active_link_field = LinkEditField::Url;
+        self.link_create_fade =
+            creating.then(|| Motion::new(0.0, 1.0, CSS_EASE, now_ms, LINK_CREATE_FADE_MS));
+    }
 }
 
 impl Overlays {
@@ -79,6 +139,7 @@ impl Overlays {
             toolbar.active_link_field = LinkEditField::Url;
             toolbar.link_expected_prev_url = None;
             toolbar.link_expected_prev_spans = None;
+            toolbar.link_expected_page_text = None;
             toolbar.standalone_link_block_id = None;
             toolbar.submenu = None;
             toolbar.submenu_rect = None;
@@ -159,10 +220,6 @@ impl Overlays {
     pub fn open_link_field(&mut self, selection: &SelectionFormat, now_ms: f64) {
         self.close_slash(now_ms);
         self.hovered_tooltip = None;
-        let init_url = selection.marks.link.clone().unwrap_or_default();
-        let expected_prev = (!init_url.is_empty()).then(|| init_url.clone());
-        let init_text = selection.selected_text.as_ref().map(|s| s.to_string());
-        let link_text_bar = init_text.clone().map(LinkBar::new);
         match self.toolbar.as_mut() {
             Some(toolbar) => {
                 toolbar.selection = selection.clone();
@@ -170,32 +227,38 @@ impl Overlays {
                 toolbar.submenu = None;
                 toolbar.submenu_rect = None;
                 if toolbar.link.is_none() {
-                    toolbar.link = Some(LinkBar::new(init_url));
-                    toolbar.link_text = link_text_bar;
-                    toolbar.link_initial_text = init_text;
-                    toolbar.active_link_field = LinkEditField::Url;
-                    toolbar.link_expected_prev_url = expected_prev;
-                    toolbar.link_expected_prev_spans = selection.link_spans.clone();
+                    toolbar.open_link_fields(now_ms);
                     toolbar.standalone_link_block_id = None;
                 }
             }
             None => {
-                self.toolbar = Some(FormatToolbar {
-                    selection: selection.clone(),
-                    link: Some(LinkBar::new(init_url)),
-                    link_text: link_text_bar,
-                    link_initial_text: init_text,
-                    active_link_field: LinkEditField::Url,
-                    link_expected_prev_url: expected_prev,
-                    link_expected_prev_spans: selection.link_spans.clone(),
-                    standalone_link_block_id: None,
-                    submenu: None,
-                    presence: Presence::opening(now_ms),
-                    rect: None,
-                    submenu_rect: None,
-                });
+                let mut toolbar = FormatToolbar::closed(selection.clone(), now_ms);
+                toolbar.open_link_fields(now_ms);
+                self.toolbar = Some(toolbar);
             }
         }
+    }
+
+    /// Close the new-link popover as BlockSuite closes its `LinkPopup`: at once, and with the
+    /// formatting toolbar that it replaced. Returns whether one was open.
+    pub fn dismiss_link_create(&mut self) -> bool {
+        let open = self
+            .open_toolbar()
+            .is_some_and(FormatToolbar::creating_link);
+        if open {
+            self.toolbar = None;
+        }
+        open
+    }
+
+    /// Whether the new-link popover still fades in.
+    pub(super) fn link_create_in_flight(&self, now_ms: f64) -> bool {
+        self.open_toolbar().is_some_and(|toolbar| {
+            toolbar.creating_link()
+                && toolbar
+                    .link_create_fade
+                    .is_some_and(|fade| !fade.is_finished(now_ms))
+        })
     }
 
     /// Put pasted text into the link field, over its selection. Returns whether the
@@ -222,20 +285,7 @@ impl Overlays {
                 toolbar.presence = toolbar.presence.reopened(now_ms);
             }
             (Some(selection), None) => {
-                self.toolbar = Some(FormatToolbar {
-                    selection: selection.clone(),
-                    link: None,
-                    link_text: None,
-                    link_initial_text: None,
-                    active_link_field: LinkEditField::Url,
-                    link_expected_prev_url: None,
-                    link_expected_prev_spans: None,
-                    standalone_link_block_id: None,
-                    submenu: None,
-                    presence: Presence::opening(now_ms),
-                    rect: None,
-                    submenu_rect: None,
-                });
+                self.toolbar = Some(FormatToolbar::closed(selection.clone(), now_ms));
             }
             (None, Some(toolbar)) => {
                 toolbar.link = None;
@@ -244,6 +294,7 @@ impl Overlays {
                 toolbar.active_link_field = LinkEditField::Url;
                 toolbar.link_expected_prev_url = None;
                 toolbar.link_expected_prev_spans = None;
+                toolbar.link_expected_page_text = None;
                 toolbar.standalone_link_block_id = None;
                 toolbar.submenu = None;
                 toolbar.submenu_rect = None;
@@ -253,7 +304,12 @@ impl Overlays {
         }
     }
 
-    pub(super) fn format(&mut self, action: FormatAction, effects: &mut OverlayEffects) {
+    pub(super) fn format(
+        &mut self,
+        action: FormatAction,
+        now_ms: f64,
+        effects: &mut OverlayEffects,
+    ) {
         if self.open_toolbar().is_none() {
             return;
         }
@@ -272,6 +328,7 @@ impl Overlays {
                 toolbar.link_initial_text = None;
                 toolbar.link_expected_prev_url = None;
                 toolbar.link_expected_prev_spans = None;
+                toolbar.link_expected_page_text = None;
                 toolbar.standalone_link_block_id = None;
                 let target = match action {
                     FormatAction::TurnInto => ToolbarSubmenu::TurnInto,
@@ -309,22 +366,9 @@ impl Overlays {
                         toolbar.active_link_field = LinkEditField::Url;
                         toolbar.link_expected_prev_url = None;
                         toolbar.link_expected_prev_spans = None;
+                        toolbar.link_expected_page_text = None;
                     }
-                    None => {
-                        let init_url = toolbar.selection.marks.link.clone().unwrap_or_default();
-                        let init_text = toolbar
-                            .selection
-                            .selected_text
-                            .as_ref()
-                            .map(|s| s.to_string());
-                        toolbar.link_expected_prev_url =
-                            (!init_url.is_empty()).then(|| init_url.clone());
-                        toolbar.link_expected_prev_spans = toolbar.selection.link_spans.clone();
-                        toolbar.link = Some(LinkBar::new(init_url));
-                        toolbar.link_text = init_text.clone().map(LinkBar::new);
-                        toolbar.link_initial_text = init_text;
-                        toolbar.active_link_field = LinkEditField::Url;
-                    }
+                    None => toolbar.open_link_fields(now_ms),
                 }
             }
             _ => {
@@ -349,7 +393,7 @@ impl Overlays {
             let Some(link) = toolbar.link.as_ref() else {
                 return;
             };
-            if normalize_url(&link.text()).is_empty() {
+            if normalize_link_url(&link.text()).is_none() {
                 return;
             }
         }
@@ -361,9 +405,12 @@ impl Overlays {
         toolbar.active_link_field = LinkEditField::Url;
         let expected_prev_url = toolbar.link_expected_prev_url.take();
         let expected_prev_links = toolbar.link_expected_prev_spans.take();
+        let expected_page_text = toolbar.link_expected_page_text.take();
         let standalone = toolbar.standalone_link_block_id.take().is_some();
         effects.redraw = true;
-        let url = normalize_url(&link.into_committed_text());
+        let url = (!remove)
+            .then(|| normalize_link_url(&link.into_committed_text()))
+            .flatten();
         let display_text = link_text.and_then(|bar| {
             let committed = bar.into_committed_text();
             (!committed.is_empty() && initial_text.as_deref() != Some(committed.as_str()))
@@ -378,14 +425,16 @@ impl Overlays {
                 expected_prev_url,
                 expected_prev_text: initial_text.filter(|_| expected_prev_links.is_some()),
                 expected_prev_links,
+                expected_page_text: None,
                 display_text: None,
             });
-        } else if !url.is_empty() {
+        } else if let Some(url) = url {
             effects.edits.push(DocEdit::Link {
                 url: Some(url),
                 expected_prev_url,
                 expected_prev_text: initial_text,
                 expected_prev_links,
+                expected_page_text,
                 display_text,
             });
         }

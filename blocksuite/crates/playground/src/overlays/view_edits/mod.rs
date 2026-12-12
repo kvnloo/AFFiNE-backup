@@ -104,12 +104,14 @@ impl PlaygroundView {
                 url,
                 expected_prev_url,
                 expected_prev_text,
+                expected_page_text,
                 display_text,
                 ..
             } => self.apply_link_with_display_text(
                 url,
                 expected_prev_url,
                 expected_prev_text,
+                expected_page_text,
                 display_text,
                 window,
                 cx,

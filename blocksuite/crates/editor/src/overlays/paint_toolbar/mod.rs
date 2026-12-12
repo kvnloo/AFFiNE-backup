@@ -1,8 +1,10 @@
 //! Desktop floating `FormatToolbar` painting (`overlay.format_toolbar`) using the shared
 //! `ToolbarChrome`, including `Turn into ▾`, `Align ▾`, score-ordered inline marks, vertical
-//! labelled `Highlight ▾`, `Create Table`, `Create Linked Doc`, `⋮ More`, and dual-field LinkBar.
+//! labelled `Highlight ▾`, `Create Table`, `Create Linked Doc`, `⋮ More`, the dual-field LinkBar
+//! that edits a link, and the new-link popover that replaces the toolbar.
 
 mod dropdowns;
+mod link_create;
 mod link_fields;
 
 use blocksuite_playground_doc::read::TextAlign as BlockAlign;
@@ -43,6 +45,15 @@ impl Overlays {
         let suppress_buttons = self.keyboard_toolbar.visible
             || scene.suppress_floating_format_buttons
             || standalone_link;
+        if self.callout_icon_picker_block.is_none()
+            && self
+                .toolbar
+                .as_ref()
+                .is_some_and(FormatToolbar::creating_link)
+        {
+            out.extend(self.render_link_create(scene, palette, now_ms, window, cx));
+            return out;
+        }
         let mut host_actions = self.host_toolbar_actions().to_vec();
         let Some(toolbar) = self.toolbar.as_mut() else {
             return out;

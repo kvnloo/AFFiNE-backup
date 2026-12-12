@@ -378,6 +378,7 @@ impl PlaygroundView {
             align: None,
             selected_text: None,
             link_spans: None,
+            page_text: None,
             current_turn_into_id: None,
             can_create_table: false,
         })
@@ -474,12 +475,34 @@ impl PlaygroundView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if self.form_factor != FormFactor::Desktop || pressed {
+        if self.form_factor != FormFactor::Desktop {
             return;
         }
         if self.mode == PlaygroundMode::Edgeless && self.active_link_note_id().is_none() {
-            self.link_hover_pending = None;
+            if self
+                .link_hover_pending
+                .take()
+                .is_some_and(|s| s.underline.is_some())
+            {
+                cx.notify();
+            }
             self.link_hover_timer = None;
+            return;
+        }
+        let key = self.link_read_key();
+        let known = self
+            .link_hover_pending
+            .as_ref()
+            .and_then(|state| kept(&state.hover, key.as_ref()));
+        // An open text field covers the page as the mask of BlockSuite's `LinkPopup` does.
+        let hit = self
+            .overlays
+            .active_text_field()
+            .is_none()
+            .then(|| self.link_popup_target_at(x, y, window, known))
+            .flatten();
+        self.underline_link(hit.as_ref().map(|(target, ..)| target), cx);
+        if pressed {
             return;
         }
         if self.overlays.slash_menu().is_some()
@@ -516,12 +539,6 @@ impl PlaygroundView {
                 return;
             }
         }
-        let key = self.link_read_key();
-        let known = self
-            .link_hover_pending
-            .as_ref()
-            .and_then(|state| kept(&state.hover, key.as_ref()));
-        let hit = self.link_popup_target_at(x, y, window, known);
         if let Some((target, _, true)) = &hit
             && let Some(key) = key
         {
@@ -574,6 +591,45 @@ impl PlaygroundView {
         if !was_watching {
             self.link_hover_state().hitbox.set(None);
             cx.notify();
+        }
+    }
+
+    /// Underline the Page link under the pointer, as BlockSuite underlines
+    /// `affine-link a:hover`. The hit range and the pointer stay as they are.
+    fn underline_link(&mut self, target: Option<&LinkPopupTarget>, cx: &mut Context<Self>) {
+        let underline = match target {
+            Some(LinkPopupTarget::Link {
+                block_id,
+                start_utf16,
+                end_utf16,
+                ..
+            }) if self.mode == PlaygroundMode::Page => {
+                Some((block_id.clone(), *start_utf16 as u64..*end_utf16 as u64))
+            }
+            _ => None,
+        };
+        let current = self
+            .link_hover_pending
+            .as_ref()
+            .and_then(|state| state.underline.as_ref());
+        if current != underline.as_ref() {
+            self.link_hover_state().underline = underline;
+            cx.notify();
+        }
+    }
+
+    /// Put the underline of the hovered link into the paint state of its block. An open text
+    /// field covers the page as the mask of BlockSuite's `LinkPopup` does, so it hides it.
+    pub(crate) fn paint_link_underline(&self, paint: &mut crate::block_flow::PagePaint) {
+        if self.overlays.active_text_field().is_some() {
+            return;
+        }
+        if let Some((block_id, range)) = self
+            .link_hover_pending
+            .as_ref()
+            .and_then(|state| state.underline.clone())
+        {
+            paint.blocks.entry(block_id).or_default().hovered_link = Some(range);
         }
     }
 
@@ -691,7 +747,7 @@ mod tests {
     use y_octo::{Any, TextAttributes};
 
     use crate::{
-        HOME_PAGE_ID, PlaygroundTheme, PlaygroundView, TOPBAR_HEIGHT,
+        FormFactor, HOME_PAGE_ID, PlaygroundTheme, PlaygroundView, TOPBAR_HEIGHT,
         block_flow::FlowRect,
         editor_session::DocPoint,
         overlays::{
@@ -767,6 +823,33 @@ mod tests {
             );
         }
         (state, wrapped_len)
+    }
+
+    #[test]
+    fn hovering_a_page_link_underlines_it_on_desktop_only() {
+        let underline = |session: &Session| {
+            session.view(|v, _| {
+                let mut paint = crate::block_flow::PagePaint::default();
+                v.paint_link_underline(&mut paint);
+                paint
+                    .blocks
+                    .get("p-two")
+                    .and_then(|block| block.hovered_link.clone())
+            })
+        };
+        for (form_factor, underlined) in
+            [(FormFactor::Desktop, Some(2..7)), (FormFactor::Phone, None)]
+        {
+            let (session, _) = open_links();
+            session.view(|v, _| v.form_factor = form_factor);
+            let (x, y) = screen_point(&session, "p-two", 4);
+            session.pointer(x, y, false);
+            assert_eq!(underline(&session), underlined, "{form_factor:?}");
+            // The underline goes with the pointer, before the popup delay ends.
+            let (x, y) = screen_point(&session, "p-two", 9);
+            session.pointer(x, y, false);
+            assert_eq!(underline(&session), None, "{form_factor:?}");
+        }
     }
 
     pub(super) fn open_links() -> (Session, u64) {

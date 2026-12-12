@@ -78,6 +78,9 @@ pub enum DocEdit {
         /// Optional updated display text from the dual-field `Text` + `Link` editor.
         /// Exact link ranges originally selected in a table cell.
         expected_prev_links: Option<super::SelectionLinkSpans>,
+        /// The Page text under the new-link field when it opened; the link is written only
+        /// while the live selection still reads the same text and links.
+        expected_page_text: Option<Vec<super::SelectedBlockText>>,
         display_text: Option<String>,
     },
     /// Convert the current text selection into an inline LaTeX equation and open `EquationEditor`.
@@ -383,6 +386,8 @@ pub enum OverlayEvent {
     CardAliasReset,
     /// Dismiss the bookmark URL prompt without mutating the document.
     CloseBookmarkPrompt,
+    /// A press on the mask of the new-link popover: close it and clear the selection.
+    DismissLinkCreate,
     /// Select an `affine:image` block in Page mode.
     SelectImageBlock(String),
     /// Begin dragging an `affine:image` corner resize handle at window x `start_x`.
@@ -522,6 +527,8 @@ pub struct OverlayEffects {
     pub slash_preview_timer: bool,
     /// Restore keyboard focus to the playground editor after an overlay commits or closes.
     pub restore_editor_focus: bool,
+    /// Clear the editor's selection, as the new-link popover does when it is cancelled.
+    pub clear_selection: bool,
     /// A host action that the user started.
     pub host_action: Option<HostActionRequest>,
     pub redraw: bool,

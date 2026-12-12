@@ -311,7 +311,7 @@ impl Overlays {
                 self.run_image_toolbar_host_action(block_id, index, &mut effects);
             }
             OverlayEvent::Format(action) => {
-                self.format(action, &mut effects);
+                self.format(action, now_ms, &mut effects);
                 if self.toolbar_submenu().is_some() {
                     self.hovered_tooltip = None;
                 }
@@ -478,6 +478,12 @@ impl Overlays {
             OverlayEvent::CardAliasReset => self.reset_card_alias(now_ms, &mut effects),
             OverlayEvent::CloseBookmarkPrompt => {
                 if self.close_bookmark_prompt_at(now_ms) {
+                    effects.redraw = true;
+                }
+            }
+            OverlayEvent::DismissLinkCreate => {
+                if self.dismiss_link_create() {
+                    effects.clear_selection = true;
                     effects.redraw = true;
                 }
             }
@@ -723,7 +729,14 @@ impl Overlays {
                     ActiveFieldKind::CodeLang => {
                         let _ = self.close_code_lang_picker(now_ms);
                     }
-                    ActiveFieldKind::Link => self.close_link_field(),
+                    // BlockSuite's `LinkPopup` clears the selection on `Escape`.
+                    ActiveFieldKind::Link => {
+                        if self.dismiss_link_create() {
+                            effects.clear_selection = true;
+                        } else {
+                            self.close_link_field();
+                        }
+                    }
                 },
                 "v" if secondary => effects.paste = true,
                 "c" if secondary => {

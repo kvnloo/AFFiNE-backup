@@ -590,6 +590,7 @@ impl Overlays {
             || self.toolbar.as_ref().is_some_and(|toolbar| {
                 toolbar.presence.in_flight(now_ms) || toolbar.presence.closing
             })
+            || self.link_create_in_flight(now_ms)
             || self
                 .equation
                 .as_ref()

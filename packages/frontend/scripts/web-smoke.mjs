@@ -284,13 +284,14 @@ function inputProbe(cdp) {
     evaluate(
       "Array.from(document.querySelectorAll('textarea')).map(t=>({value:t.value,offset:t.selectionStart,end:t.selectionEnd}))[0]"
     );
-  const mouse = (type, [x, y], buttons) =>
+  const mouse = (type, [x, y], buttons, modifiers = 0) =>
     cdp.send('Input.dispatchMouseEvent', {
       type,
       x,
       y,
       button: type === 'mouseMoved' ? 'none' : 'left',
       buttons,
+      modifiers,
       clickCount: 1,
     });
   const click = async point => {
@@ -463,8 +464,30 @@ async function checkLinkField(cdp) {
     throw new Error('The paste event was not taken by the link field');
   await waitValue('你好.affine.pro');
 
+  // Escape closes the create popover and clears the selection, so no block takes text
+  // input. The next drag reads the paragraph back unchanged.
+  await key('Escape', 'Escape', 27);
+  await waitValue('');
+
+  // Create a link via the single-field create popover, then reopen Link on the linked text
+  // to enter the dual-field edit template.
+  await mouse('mousePressed', from, 1);
+  await mouse('mouseMoved', to, 1);
+  await mouse('mouseReleased', to, 0);
+  await settleLayout();
+  assert.deepEqual(await mirror(), paragraph);
+  await click(link);
+  await waitValue('');
+  await cdp.send('Input.insertText', { text: 'https://example.org/' });
+  await waitValue('https://example.org/');
+  await key('Enter', 'Enter', 13);
+  await waitValue(paragraph.value);
+  await settleLayout();
+  await click(link);
+  await waitValue('https://example.org/');
+
   // Dual-field LinkBar: clicking the Text row mirrors the selected paragraph slice, and
-  // clicking back to the URL row restores focus to the typed/pasted URL.
+  // clicking back to the URL row restores focus to the edited URL.
   const selectedSlice = paragraph.value.slice(paragraph.offset, paragraph.end);
   // With both fields open the toolbar is 100 px tall: the Text row starts 37 px and the
   // URL row 65 px below its top edge, and each row is 28 px tall.
@@ -477,11 +500,11 @@ async function checkLinkField(cdp) {
   await mouse('mouseMoved', urlFieldPt, 0);
   await mouse('mousePressed', urlFieldPt, 1);
   await mouse('mouseReleased', urlFieldPt, 0);
-  await waitValue('你好.affine.pro');
+  await waitValue('https://example.org/');
 
   const fields = [
     { point: textFieldPt, value: selectedSlice },
-    { point: urlFieldPt, value: '你好.affine.pro' },
+    { point: urlFieldPt, value: 'https://example.org/' },
   ];
   for (const [from, to] of [fields, [...fields].reverse()]) {
     await click(from.point);
@@ -519,15 +542,13 @@ async function checkLinkField(cdp) {
   async function openWithPreedit() {
     const selected = await mirror();
     if (selected.offset !== paragraph.offset || selected.end !== paragraph.end) {
-      await mouse('mousePressed', from, 1);
-      await mouse('mouseMoved', to, 1);
-      await mouse('mouseReleased', to, 0);
+      await mouse('mousePressed', from, 1, 1);
+      await mouse('mouseMoved', to, 1, 1);
+      await mouse('mouseReleased', to, 0, 1);
     }
     await settleLayout();
     assert.deepEqual(await mirror(), paragraph);
     await click(link);
-    await waitValue('');
-    await cdp.send('Input.insertText', { text: 'https://example.org/' });
     await waitValue('https://example.org/');
     await key('Tab', 'Tab', 9);
     await waitValue(selectedSlice);
@@ -555,13 +576,16 @@ async function checkLinkField(cdp) {
   await key('z', 'KeyZ', 90, 2);
   await waitValue(paragraph.value);
 
-  // Apply keeps the marked link text, then returns input to the paragraph.
+  // Apply keeps the marked link text, then returns input to the paragraph. Over a link, the
+  // URL row also shows the 64 px Remove button after a 4 px gap, so Apply is 68 px further left.
   await openWithPreedit();
   await settleLayout();
-  await click([midX + 197.5, urlFieldPt[1]]);
+  await click([midX + 197.5 - (64 + 4), urlFieldPt[1]]);
   await waitValue(
     paragraph.value.slice(0, paragraph.end) + 'ni' + paragraph.value.slice(paragraph.end)
   );
+  await key('z', 'KeyZ', 90, 2);
+  await waitValue(paragraph.value);
   await key('z', 'KeyZ', 90, 2);
   await waitValue(paragraph.value);
   console.log(

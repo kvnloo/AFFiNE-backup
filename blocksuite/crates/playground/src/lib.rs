@@ -7424,7 +7424,10 @@ pub(crate) mod tests {
             session.view(|v, _| v.overlays().link_field().is_some()),
             "Mod-k must open formatting toolbar link field"
         );
+        // `Escape` closes the new-link popover and clears the selection, as BlockSuite does.
         send_key(&session, "escape", ui::Modifiers::default());
+        assert!(session.view(|v, _| v.document_selection().is_none()));
+        set_caret(&session, &conv_block, 0);
 
         // A.11: Escape selects current block; second Mod-a selects all content blocks.
         send_key(&session, "escape", ui::Modifiers::default());

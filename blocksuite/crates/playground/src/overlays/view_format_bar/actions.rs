@@ -3,8 +3,8 @@
 use super::{Any, BlockAlign, BlockMenuAction, BlockSpec, Context, DocPoint, DocResult};
 use super::{
     DocumentSelection, EquationTarget, FlowKind, FormatMoreAction, OverlayEvent, PlaygroundView,
-    SessionValue, TextAttributes, TextDeltaOp, TextInsert, Window, marks_in_range, slice_utf16,
-    view_link_popup,
+    SelectedBlockText, SessionValue, TextAttributes, TextDeltaOp, TextInsert, Window,
+    marks_in_range, slice_utf16, view_link_popup,
 };
 use blocksuite_editor::i18n::Key;
 
@@ -18,16 +18,29 @@ use crate::{
 
 impl PlaygroundView {
     /// Apply dual-field `Text` + `Link` edit: replaces display text (if modified on a single-block
-    /// selection) and sets the `link` mark in one atomic undo step.
+    /// selection) and sets the `link` mark in one atomic undo step. A new link writes nothing
+    /// when a peer changed the text or the links under the selection after the field opened.
     pub(crate) fn apply_link_with_display_text(
         &mut self,
         url: Option<String>,
         expected_prev_url: Option<String>,
         expected_prev_text: Option<String>,
+        expected_page_text: Option<Vec<SelectedBlockText>>,
         display_text: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> DocResult {
+        if let Some(expected) = expected_page_text {
+            let live = self
+                .editor
+                .selection
+                .clone()
+                .zip(self.flow_layout())
+                .and_then(|(selection, layout)| self.selected_page_text(&selection, &layout));
+            if live.as_ref() != Some(&expected) {
+                return Ok(());
+            }
+        }
         let Some(new_text) = display_text else {
             return self.format_selection(None, Some((url, expected_prev_url)), window, cx);
         };

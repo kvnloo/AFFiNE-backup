@@ -1,10 +1,14 @@
-//! Dual-field `Text` + `Link` editor rows mounted inside the desktop `FormatToolbar`.
+//! Link input fields: the dual-field `Text` + `Link` rows of the `edit` template mounted inside
+//! the desktop `FormatToolbar`, and the single link input of the `create` template.
 //!
-//! New-link mode hides `Remove`; invalid or empty URLs disable `Apply`.
+//! Invalid or empty URLs disable `Apply`.
 
 use std::{cell::Cell, rc::Rc};
 
-use ui::{ClickEvent, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
+use ui::{
+    BoxShadow, ClickEvent, Context, FontWeight, Hsla, MouseButton, SharedString, Window, div,
+    prelude::*, px,
+};
 
 use crate::{
     i18n::{Key, Locale},
@@ -13,17 +17,45 @@ use crate::{
 
 use super::{
     LINK_APPLY_WIDTH, LINK_GAP, LINK_REMOVE_WIDTH, LinkBar, LinkEditField, OverlayEvent,
-    OverlayHost, POPOVER_BORDER, SingleLineInputSpec, TOOLBAR_BUTTON, emit, normalize_url,
+    OverlayHost, POPOVER_BORDER, SingleLineInputSpec, TOOLBAR_BUTTON, emit, normalize_link_url,
     paint_single_line_input_inner_sized,
 };
 
+/// Box, type size, and colors of one link input field.
+pub(super) struct LinkFieldStyle {
+    pub(super) height: f32,
+    pub(super) padding_x: f32,
+    pub(super) font_px: f32,
+    pub(super) radius: f32,
+    pub(super) background: Hsla,
+    pub(super) border: Hsla,
+    pub(super) focus_border: Hsla,
+    pub(super) focus_shadow: Vec<BoxShadow>,
+}
+
+impl LinkFieldStyle {
+    /// A row of the dual-field `edit` template inside the formatting toolbar.
+    fn toolbar_row(radius: f32, palette: &Palette) -> Self {
+        Self {
+            height: TOOLBAR_BUTTON,
+            padding_x: 8.0,
+            font_px: TYPOGRAPHY.font_xs_px,
+            radius,
+            background: palette.background,
+            border: palette.border,
+            focus_border: palette.brand,
+            focus_shadow: Vec::new(),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn render_link_field<V: OverlayHost>(
+pub(super) fn render_link_field<V: OverlayHost>(
     bar: &LinkBar,
     shown: SharedString,
     kind: LinkEditField,
     field_width: f32,
-    radius: f32,
+    style: LinkFieldStyle,
     interactive: bool,
     focused: bool,
     locale: Locale,
@@ -43,8 +75,8 @@ fn render_link_field<V: OverlayHost>(
             Key::EditorFormatToolbarLinkPlaceholder,
         ),
     };
-    let text_room = (field_width - 2.0 * (8.0 + POPOVER_BORDER)).max(16.0);
-    let inner_height = TOOLBAR_BUTTON - 2.0 * POPOVER_BORDER;
+    let text_room = (field_width - 2.0 * (style.padding_x + POPOVER_BORDER)).max(16.0);
+    let inner_height = style.height - 2.0 * POPOVER_BORDER;
     let caret_height = 16.0;
     let caret_top = (inner_height - caret_height) / 2.0;
     let input = paint_single_line_input_inner_sized(
@@ -58,7 +90,7 @@ fn render_link_field<V: OverlayHost>(
             placeholder: placeholder.t(locale),
             focused,
         },
-        TYPOGRAPHY.font_xs_px,
+        style.font_px,
         palette,
         window,
     );
@@ -67,20 +99,23 @@ fn render_link_field<V: OverlayHost>(
         .id(id)
         .flex_none()
         .w(px(field_width))
-        .h(px(TOOLBAR_BUTTON))
-        .px(px(8.0))
-        .rounded(px(radius))
-        .bg(palette.background)
+        .h(px(style.height))
+        .px(px(style.padding_x))
+        .rounded(px(style.radius))
+        .bg(style.background)
         .border_1()
         .border_color(if focused {
-            palette.brand
+            style.focus_border
         } else {
-            palette.border
+            style.border
+        })
+        .when(focused && !style.focus_shadow.is_empty(), |field| {
+            field.shadow(style.focus_shadow.into())
         })
         .flex()
         .items_center()
         .overflow_hidden()
-        .text_size(px(TYPOGRAPHY.font_xs_px))
+        .text_size(px(style.font_px))
         .snapshot(snapshot, Some("overlay.format_toolbar"))
         .snapshot_focused(focused)
         .snapshot_text(shown);
@@ -134,7 +169,7 @@ pub(super) fn render_toolbar_text_row<V: OverlayHost>(
         link_text.text().into(),
         LinkEditField::Text,
         (inner_width - btn_gap).max(100.0),
-        radius,
+        LinkFieldStyle::toolbar_row(radius, palette),
         interactive,
         focused,
         locale,
@@ -169,13 +204,13 @@ pub(super) fn render_toolbar_link_row<V: OverlayHost>(
 ) -> ui::Div {
     let hover = palette.hover;
     let shown: SharedString = link.text().into();
-    let url_valid = !normalize_url(&shown).is_empty();
+    let url_valid = normalize_link_url(&shown).is_some();
     let field = render_link_field(
         link,
         shown,
         LinkEditField::Url,
         field_width,
-        radius,
+        LinkFieldStyle::toolbar_row(radius, palette),
         interactive,
         focused,
         locale,

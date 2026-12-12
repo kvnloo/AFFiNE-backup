@@ -5,6 +5,7 @@ use y_octo::{Any, TextAttributes};
 use crate::{
     HOME_PAGE_ID, PlaygroundMode, PlaygroundView,
     block_flow::FlowRect,
+    editor_session::{DocPoint, DocumentSelection},
     overlays::{LINK_HOVER_DELAY_MS, TOOLBAR_CHROME_OFFSET, tests::Session},
     rich_text::DecorationKind,
 };
@@ -374,4 +375,43 @@ fn active_note_reference_hover_aligns_and_opens_in_offset_pane() {
         .unwrap()
     }));
     assert!(!frame().elements.contains_key(POPUP));
+}
+
+#[test]
+fn link_create_mask_takes_a_press_on_the_active_note() {
+    let (session, _) = open_links();
+    enter_active_note(&session, 0.75);
+    session.app.update(|cx| {
+        session
+            .window
+            .update(cx, |view, window, cx| {
+                view.select_document_range(
+                    DocumentSelection {
+                        anchor: DocPoint::new("p-two", 8),
+                        focus: DocPoint::new("p-two", 11),
+                    },
+                    window,
+                    cx,
+                );
+            })
+            .unwrap();
+    });
+    let _ = session.settle();
+    session.command("k");
+    let opened = session.settle();
+    assert!(
+        opened
+            .elements
+            .contains_key("overlay.format_toolbar.link_input")
+    );
+    let written = session.written();
+    let span = session.view(|view, _| link_screen(view, "p-two"));
+    let (x, y) = (span.x + span.w * 0.5, span.y + span.h * 0.5);
+    session.press(x, y, 1);
+    session.release(x, y);
+    let after = session.settle();
+    assert!(!after.elements.contains_key("overlay.format_toolbar"));
+    assert!(!after.elements.contains_key(POPUP));
+    assert!(session.view(|view, _| view.editor.selection.is_none()));
+    assert_eq!(session.written(), written);
 }

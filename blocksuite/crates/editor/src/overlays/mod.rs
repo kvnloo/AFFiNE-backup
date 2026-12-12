@@ -136,8 +136,8 @@ pub use table_cell::{
 };
 pub use toolbar::{
     ActiveSelection, FormatAction, FormatMoreAction, LinkBar, LinkEditField, MarkState,
-    SelectionFormat, SelectionLinkSpans, ToolbarSubmenu, link_spans_in_range, marks_in_range,
-    normalize_url,
+    SelectedBlockText, SelectionFormat, SelectionLinkSpans, ToolbarSubmenu, link_spans_in_range,
+    marks_in_range, normalize_link_url, normalize_url,
 };
 pub use toolbar_chrome::*;
 pub use transform::OverlayScreenTransform;

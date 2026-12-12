@@ -733,6 +733,7 @@ dependencies = [
  "unicode-linebreak",
  "unicode-normalization",
  "unicode-segmentation",
+ "url",
  "wasm-bindgen",
  "y-octo",
 ]

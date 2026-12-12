@@ -258,23 +258,17 @@ mod tests {
         );
         maybe_save_evidence(&session, "01-inline-link-hover-card.png");
 
-        // 2. Dual-field LinkBar: new-link mode hides Remove, invalid URL disables Apply,
-        //    and editing both Text + URL commits in 1 atomic undo step.
+        // 2. A new link opens the `create` template: no Text field, no Remove, and an invalid
+        //    URL disables Apply. Over the link, the dual-field `edit` template changes the
+        //    Text and the URL in one undo step.
         let _ = session.select("p-link", "plain");
         let _ = session.settle();
         session.overlay(OverlayEvent::Format(FormatAction::Link));
         let new_link_frame = session.frame();
-        assert!(
-            new_link_frame
-                .elements
-                .contains_key("overlay.format_toolbar.link_text_input")
-        );
-        assert!(
-            !new_link_frame
-                .elements
-                .contains_key("overlay.format_toolbar.link_remove"),
-            "new-link mode must hide Remove button"
-        );
+        for hidden in ["link_text_input", "link_remove"] {
+            let id = format!("overlay.format_toolbar.{hidden}");
+            assert!(!new_link_frame.elements.contains_key(&id), "{hidden}");
+        }
         assert!(
             !element(&new_link_frame, "overlay.format_toolbar.link_apply").focused,
             "empty URL must disable Apply"
@@ -290,9 +284,17 @@ mod tests {
             session.view(|v, _| v.overlays().link_field().is_some()),
             "Apply on invalid URL must be a no-op"
         );
-        // Clear URL, enter valid URL, switch to Text field, update display text, Apply!
         session.command("a");
         session.type_text("example.org");
+        session.overlay(OverlayEvent::LinkApply);
+        let _ = session.settle();
+        session.overlay(OverlayEvent::Format(FormatAction::Link));
+        assert!(
+            session
+                .frame()
+                .elements
+                .contains_key("overlay.format_toolbar.link_text_input")
+        );
         session.overlay(OverlayEvent::FocusLinkField(LinkEditField::Text));
         session.command("a");
         session.type_text("UpdatedLabel");

@@ -73,6 +73,7 @@ impl PlaygroundView {
             align: None,
             selected_text: Some(cell.input.selected_text().to_owned().into()),
             link_spans: Some(link_spans_in_range(text, selection.start, selection.end)),
+            page_text: None,
             current_turn_into_id: None,
             can_create_table: false,
         })

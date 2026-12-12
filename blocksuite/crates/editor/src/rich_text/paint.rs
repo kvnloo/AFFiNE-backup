@@ -33,12 +33,20 @@ impl LaidOutRichParagraph {
         &self,
         origin: Point<Pixels>,
         clip: Option<Bounds<Pixels>>,
+        hovered_link: Option<&Range<u64>>,
         focused_comment: Option<&str>,
         window: &mut Window,
         cx: &mut App,
     ) {
         let mut paint = |window: &mut Window| {
-            self.paint_with_comment_focus(origin, &[], &[], None, focused_comment, (window, cx));
+            self.paint_with_comment_focus(
+                origin,
+                &[],
+                &[],
+                hovered_link,
+                focused_comment,
+                (window, cx),
+            );
         };
         match clip {
             Some(bounds) => window.with_local_paint_mask(ui::ContentMask { bounds }, paint),
@@ -525,7 +533,7 @@ mod tests {
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, cx| {
-                        layout.paint_block_at(bounds.origin, None, focused, window, cx);
+                        layout.paint_block_at(bounds.origin, None, None, focused, window, cx);
                     },
                 )
                 .w(size.width)
