@@ -55,9 +55,59 @@ pub(crate) struct NativeAuth {
     pub(crate) host_has_probe: bool,
     preferences: Option<ShellPreferencesStore>,
     preferred_account: Option<AccountScope>,
+    account_restore: Option<bool>,
+    restored_catalog: Option<(AccountScope, Option<u64>)>,
+    catalog_changed: Option<Box<dyn Fn()>>,
 }
 
 impl MobileShellView {
+    /// Notify the host when the account restore or its active workspace list changes.
+    pub fn on_native_catalog_changed(&mut self, callback: impl Fn() + 'static) {
+        self.native_auth.catalog_changed = Some(Box::new(callback));
+    }
+
+    /// Whether the first account restore has reported an outcome.
+    pub fn native_account_restore_settled(&self) -> bool {
+        self.native_auth.account_restore == Some(false)
+    }
+
+    /// Whether the vault is still reporting the accounts of the first restore.
+    pub fn native_accounts_restoring(&self) -> bool {
+        self.native_auth.account_restore == Some(true)
+    }
+
+    /// Whether the cold-start workspace list for the link's server can still arrive.
+    pub fn native_catalog_pending(&self, origin: Option<&CanonicalOrigin>) -> bool {
+        let cloud = &self.state.cloud;
+        let origin = origin.map_or_else(|| cloud.official_cloud_url(), CanonicalOrigin::as_str);
+        let active = cloud.active_account.as_ref();
+        if self.native_accounts_restoring() {
+            let preferred = self.native_auth.preferred_account.as_ref();
+            return active.is_some_and(|scope| scope.origin.as_str() == origin)
+                || preferred.is_some_and(|scope| scope.origin.as_str() == origin)
+                || (active.is_none()
+                    && preferred.is_none()
+                    && cloud.registry.list().iter().any(|server| {
+                        CanonicalOrigin::parse(&server.base_url)
+                            .is_ok_and(|known| known.as_str() == origin)
+                    }));
+        }
+        self.native_auth
+            .restored_catalog
+            .as_ref()
+            .is_some_and(|(scope, epoch)| {
+                scope.origin.as_str() == origin
+                    && active == Some(scope)
+                    && self.catalog_reader_current(scope, *epoch)
+            })
+    }
+
+    fn notify_native_catalog(&self) {
+        if let Some(callback) = &self.native_auth.catalog_changed {
+            callback();
+        }
+    }
+
     /// Load the server IDs of the Android shell before the vault publishes its accounts.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn restore_android_cloud_preferences(&mut self, path: std::path::PathBuf) {
@@ -313,6 +363,14 @@ impl MobileShellView {
                 self.state.cloud.native_sign_in_busy = false;
                 self.state.cloud.sign_in_error = text("message").map(str::to_owned);
             }
+            Some("accountRestore") => {
+                self.native_auth.account_restore = match text("state") {
+                    Some("pending") => Some(true),
+                    Some("ready" | "locked" | "failed") => Some(false),
+                    _ => return false,
+                };
+                self.notify_native_catalog();
+            }
             Some("account" | "accessChanged" | "signedIn" | "signOut") => {
                 let Some(origin) =
                     text("origin").and_then(|value| CanonicalOrigin::parse(value).ok())
@@ -392,7 +450,7 @@ impl MobileShellView {
                         }
                         self.state.sync_account_settings();
                         if load_catalog || signed_in {
-                            self.refresh_native_catalog(scope, cx);
+                            self.refresh_native_catalog(scope, restored, cx);
                         }
                     }
                     Some(access @ ("vault_locked" | "reauth_required")) => {
@@ -420,6 +478,9 @@ impl MobileShellView {
                     Some("sealed") => self.state.revoke_access(&scope, text("workspaceId"), now),
                     _ => return false,
                 }
+                if !restored {
+                    self.notify_native_catalog();
+                }
             }
             _ => return false,
         }
@@ -432,41 +493,54 @@ impl MobileShellView {
     /// the host that one of them holds, and reads again after a transient failure, while the
     /// same sign-in of the account stays active. A late answer of an earlier sign-in changes
     /// nothing.
-    fn refresh_native_catalog(&self, scope: AccountScope, cx: &mut Context<Self>) {
+    fn refresh_native_catalog(
+        &mut self,
+        scope: AccountScope,
+        restored: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(shared) = self.cloud_host.clone() else {
             return;
         };
         let epoch = self.state.cloud.session_epoch_for(&scope);
         let read_profile = self.state.cloud.registry.platform() == PlatformKind::Android;
+        if read_profile
+            && restored
+            && self.state.cloud.active_account.as_ref() == Some(&scope)
+            && self.catalog_reader_current(&scope, epoch)
+        {
+            self.native_auth.restored_catalog = Some((scope.clone(), epoch));
+        }
         let mut first = HostCheckout::take(&shared);
         cx.spawn(async move |view, cx| {
             let current = |shell: &mut MobileShellView| shell.catalog_reader_current(&scope, epoch);
             let (mut host_waits, mut reads, mut backoff) = (0, 0, CATALOG_RETRY);
             loop {
                 if !view.update(cx, |shell, _| current(shell)).unwrap_or(false) {
-                    return;
+                    break;
                 }
                 let mut checkout =
                     match wait_for_host(first.take(), &shared, &view, cx, current).await {
                         HostTurn::Ready(checkout) => checkout,
-                        HostTurn::Stale => return,
+                        HostTurn::Stale => break,
                         HostTurn::Busy => {
                             host_waits += 1;
                             if host_waits == CATALOG_HOST_WAITS {
-                                return;
+                                break;
                             }
                             first = HostCheckout::take(&shared);
                             continue;
                         }
                     };
                 let Some(port) = checkout.as_mut().and_then(|host| host.catalog_port()) else {
-                    return;
+                    break;
                 };
                 let wait = match port.list_workspaces(&scope).await {
                     Ok(workspaces) => {
                         let _ = view.update(cx, |shell, cx| {
                             if shell.catalog_reader_current(&scope, epoch) {
                                 shell.add_catalog_workspaces(&scope, workspaces, cx);
+                                shell.finish_restored_catalog(&scope, epoch, cx);
                             }
                         });
                         None
@@ -479,7 +553,7 @@ impl MobileShellView {
                     }
                     // The authentication worker reports an expired, revoked, or deleted
                     // account; another failure does not pass with a retry.
-                    Err(_) => return,
+                    Err(_) => break,
                 };
                 if read_profile
                     && wait.is_none()
@@ -506,16 +580,38 @@ impl MobileShellView {
                 }
                 drop(checkout);
                 reads += 1;
-                let Some(wait) = wait else { return };
+                let Some(wait) = wait else { break };
                 if reads == CATALOG_READS {
-                    return;
+                    break;
                 }
                 cx.background_executor().timer(wait).await;
                 backoff = (backoff * 2).min(CATALOG_LONGEST_WAIT);
                 first = HostCheckout::take(&shared);
             }
+            let _ = view.update(cx, |shell, cx| {
+                shell.finish_restored_catalog(&scope, epoch, cx)
+            });
         })
         .detach();
+    }
+
+    fn finish_restored_catalog(
+        &mut self,
+        scope: &AccountScope,
+        epoch: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .native_auth
+            .restored_catalog
+            .as_ref()
+            .map(|(scope, epoch)| (scope, *epoch))
+            == Some((scope, epoch))
+        {
+            self.native_auth.restored_catalog = None;
+            self.notify_native_catalog();
+            cx.notify();
+        }
     }
 
     /// Whether a workspace list read for the sign-in `epoch` of `scope` still applies.
