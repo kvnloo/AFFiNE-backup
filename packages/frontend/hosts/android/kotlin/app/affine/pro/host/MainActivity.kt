@@ -157,6 +157,14 @@ object NativeBridge {
     payloadJson: String,
     allowedKeysCsv: String,
   ): Boolean
+  external fun nativeIncomingShareScope(filesDir: String): String?
+  external fun nativeBeginShellShareBatch(handle: Long, filesDir: String, scope: String): String?
+  external fun nativePrepareShellCatalog(
+    handle: Long,
+    filesDir: String,
+    payloadJson: String,
+    nowMs: Long,
+  ): Boolean
   external fun nativeCanCreateDefaultWorkspace(handle: Long): Boolean
   external fun nativeGetAllowlistedWorkspaceIdsJson(handle: Long): String
   external fun nativeGetPreservedLocalWorkspaceRaw(handle: Long): String?
@@ -3648,17 +3656,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCall
     if (nativeHandle == 0L || !::shareIntentBridge.isInitialized || !bootstrap.completed) {
       return
     }
-    val drainTargetProvider: () -> ShareIntentBridge.ShareDrainTarget = {
-      ShareIntentBridge.resolveDrainTarget(bootstrap.completed, bootstrap.outcome)
-    }
-    val ingestNow: () -> Int = {
-      val targetWsKey = when (val target = drainTargetProvider()) {
-        is ShareIntentBridge.ShareDrainTarget.DurableWorkspace -> target.storageKey
-        else -> ""
-      }
+    if (!bootstrap.workspaceMounted || bootstrap.outcome?.isComplete != true) return
+    val ingestNow: (ShareIntentBridge.ShareDrainTarget) -> Int = { target ->
+      require(target is ShareIntentBridge.ShareDrainTarget.DurableWorkspace)
       val ingested = NativeBridge.nativeIngestSharedItems(
         nativeHandle,
-        targetWsKey,
+        target.storageKey,
         "",
         System.currentTimeMillis(),
       )
@@ -3670,8 +3673,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCall
     val inbox = ShareDiskInbox(java.io.File(filesDir, ShareDiskInbox.DEFAULT_DIR_NAME))
     shareIntentBridge.triggerDiskInboxDrainAsync(
       inbox = inbox,
-      drainTargetProvider = drainTargetProvider,
-      isReady = { nativeHandle != 0L && bootstrap.completed },
+      drainTargetProvider = { bootstrap.shareTarget(nativeHandle, filesDir.absolutePath, it.scope) },
+      isReady = { nativeHandle != 0L && bootstrap.workspaceMounted && bootstrap.outcome?.isComplete == true },
       ingestNative = ingestNow,
       runNative = { block ->
         val latch = java.util.concurrent.CountDownLatch(1)
@@ -3790,7 +3793,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCall
   /**
    * Records the outcome of bootstrap run [run] (first start, retried start, or
    * `retryFailedWorkspaces`), shows its mounted local workspace in the shell in place of the
-   * showcase, and resumes pending share intents. An outcome of a replaced run is dropped.
+   * temporary view, and resumes pending share intents. An outcome of a replaced run is dropped.
    */
   private fun applyBootstrapOutcome(run: Long, outcome: BootstrapOutcome) {
     if (!bootstrap.finish(run, outcome, ::mountShellWorkspace)) return

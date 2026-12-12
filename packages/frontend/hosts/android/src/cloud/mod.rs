@@ -25,6 +25,73 @@ pub use runtime::{CloudCommand, CloudConfig, CloudRuntime, SignInAction, shell_c
 pub use stream::{PendingStream, STREAM_FLOW_CANCELLED, STREAM_FLOW_KEEP, STREAM_FLOW_PAUSE};
 pub use transport::{AndroidHttpTransport, PeerKey, SOCKET_PATH, WsBridge, WsFrame};
 pub use vault::{AndroidCredentialVault, VAULT_KEY_PREFIX};
+#[cfg(test)]
+pub(crate) use vault::{LEGACY_MARKER_PREFIX, tests as vault_tests};
+
+/// Only completed sign-outs and legacy rollback entries may accompany a local share.
+#[cfg(any(target_os = "android", test, feature = "host-jni"))]
+pub(crate) fn signed_out_epochs(
+    store: &crate::datastore::PreferencesDataStore,
+) -> Option<Vec<Vec<u64>>> {
+    use crate::datastore::{
+        AUTH_INSTALLATION_ID_KEY, AUTH_TOKEN_KEY_PREFIX, V1EncryptedEnvelope, auth_token_key,
+    };
+
+    // Accept the same fields as the vault, in any order. Keep unknown states pending.
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        #[serde(flatten)]
+        meta: vault::EntryMeta,
+        #[serde(flatten)]
+        extra: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+    }
+
+    // DataStore iterates in key order. Within each entry the vault appends each sign-out.
+    let mut epochs = Vec::new();
+    for key in store.keys().filter(|key| *key != AUTH_INSTALLATION_ID_KEY) {
+        let raw = store.get_string(key)?;
+        if vault::scope_for(key).is_some() {
+            let Entry { meta, extra } = serde_json::from_str(raw).ok()?;
+            if meta.generation.is_some()
+                || meta.session_epoch.is_some()
+                || meta.sealed.is_some()
+                || meta.retired_epochs.is_empty()
+                || !extra.is_empty()
+            {
+                return None;
+            }
+            epochs.push(meta.retired_epochs);
+        } else if let Some(endpoint) = key.strip_prefix(AUTH_TOKEN_KEY_PREFIX) {
+            // The legacy importer keeps the envelope for rollback. Only a completed import
+            // makes it safe to ignore. Never open it on the receiver thread.
+            let origin = legacy::origin_for_legacy_key(endpoint)?;
+            let marker = format!("{}{}", vault::LEGACY_MARKER_PREFIX, origin.as_str());
+            if store.get_string(&marker)? != "1" {
+                return None;
+            }
+            V1EncryptedEnvelope::parse(raw).ok()?;
+        } else {
+            let origin = if let Some(origin) = key.strip_prefix(vault::LEGACY_MARKER_PREFIX) {
+                (raw == "1").then_some(origin)?
+            } else {
+                let origin = key.strip_prefix(LEGACY_REFRESH_ATTEMPT_PREFIX)?;
+                let (digest, attempt) = raw.split_once('|')?;
+                if digest.len() != 64
+                    || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+                    || !affine_compat_v027::api_client::is_valid_lowercase_uuid(attempt)
+                {
+                    return None;
+                }
+                origin
+            };
+            if affine_store::CanonicalOrigin::parse(origin).ok()?.as_str() != origin {
+                return None;
+            }
+            store.get_string(&auth_token_key(origin))?;
+        }
+    }
+    Some(epochs)
+}
 
 #[cfg(any(target_os = "android", test, feature = "host-jni"))]
 pub(crate) fn dispatch_shell_auth(

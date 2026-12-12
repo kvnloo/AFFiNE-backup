@@ -27,6 +27,19 @@ class ShareReceiverActivity : Activity() {
         Thread(runnable, "affine-share-receiver").apply { isDaemon = true }
       }
 
+    /** Capture each destination before an earlier attachment can delay this batch. */
+    internal fun enqueueShare(
+      filesDir: File,
+      executor: java.util.concurrent.Executor,
+      persist: (String?) -> Unit,
+    ) {
+      val scope = runCatching {
+        AuthSessionStore(filesDir.absolutePath).getOrCreateInstallationId()
+        NativeBridge.nativeIncomingShareScope(filesDir.absolutePath)
+      }.getOrNull()
+      executor.execute { persist(scope) }
+    }
+
     fun toastMessageForFailure(
       reason: ShareDiskInbox.ShareRejectReason,
       hasPendingManifests: Boolean = true,
@@ -99,7 +112,7 @@ class ShareReceiverActivity : Activity() {
     val appCtx = applicationContext
     val inboxDir = File(filesDir, ShareDiskInbox.DEFAULT_DIR_NAME)
     val resolver = appCtx.contentResolver
-    sharedWorkerExecutor.execute {
+    enqueueShare(filesDir, sharedWorkerExecutor) { scope ->
       val resolvedStreams = ShareIntentBridge.resolveStreamsWithStatsStatic(resolver, uris)
       val streamBytes = resolvedStreams.bytesByUri
       val streamMimes = LinkedHashMap<String, String>()
@@ -111,6 +124,7 @@ class ShareReceiverActivity : Activity() {
       }
       val inbox = ShareDiskInbox(inboxDir)
       val writeResult = inbox.writeBatchWithStats(
+        scope = scope,
         action = action,
         mimeType = mimeType,
         subject = subject,

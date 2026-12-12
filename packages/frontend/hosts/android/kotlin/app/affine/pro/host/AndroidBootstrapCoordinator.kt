@@ -15,10 +15,9 @@ data class BootstrapOutcome(
 }
 
 /**
- * Coordinates the Android startup migration path:
- * `LegacyLocalStorageProbe` -> `nativeImportLegacyLocalStorageProbe` ->
- * mounting allowlisted legacy local workspaces in place via `nativeConnectWorkspace`
- * (zero mounts on empty/corrupt/failed probes so deleted `.db` files never resurrect).
+ * Import the WebView probe before opening any local workspace. On a verified empty
+ * probe, the shell reopens its native list or registers the first database on a new
+ * installation. A listed database must already exist.
  */
 class AndroidBootstrapCoordinator(
   private val handleProvider: () -> Long,
@@ -52,7 +51,11 @@ class AndroidBootstrapCoordinator(
       payloadJson,
       allowedKeysCsv,
     )
-    if (!imported) {
+    val filesDir = filesDirProvider()
+    if (!imported || allowedKeysCsv.isNotEmpty() || !NativeBridge.nativePrepareShellCatalog(
+        handle, filesDir, payloadJson, System.currentTimeMillis(),
+      )
+    ) {
       return BootstrapOutcome(
         imported = false,
         canCreateDefaultWorkspace = false,
@@ -62,70 +65,45 @@ class AndroidBootstrapCoordinator(
       )
     }
 
-    val canCreateDefault = NativeBridge.nativeCanCreateDefaultWorkspace(handle)
-    val preservedRaw = NativeBridge.nativeGetPreservedLocalWorkspaceRaw(handle)
-    val allowlistedIds = parseJsonStringArray(
-      NativeBridge.nativeGetAllowlistedWorkspaceIdsJson(handle),
-    )
-    val filesDir = filesDirProvider()
-    val connected = mutableListOf<String>()
-    val failed = mutableListOf<String>()
-    for (workspaceId in allowlistedIds) {
-      val key = NativeBridge.nativeConnectWorkspace(handle, filesDir, "local", workspaceId)
-      if (key != null) {
-        connected.add(key)
-      } else {
-        failed.add(workspaceId)
-      }
-    }
-    return BootstrapOutcome(
-      imported = true,
-      canCreateDefaultWorkspace = canCreateDefault,
-      connectedWorkspaceKeys = connected,
-      failedWorkspaceIds = failed,
-      preservedLocalWorkspaceRaw = preservedRaw,
-    )
+    return connectMissing(handle, filesDir, emptySet())
   }
 
-  /**
-   * Re-evaluates local workspace mounts against the current allowlist in Rust,
-   * dropping obsolete failed IDs removed from the allowlist while preserving
-   * already connected healthy workspace handles without reconnecting them.
-   */
+  /** Recheck failed entries without opening a second store for a healthy workspace. */
   fun retryFailedWorkspaces(previous: BootstrapOutcome): BootstrapOutcome {
-    if (previous.isComplete || !previous.imported) {
-      return previous
-    }
+    if (previous.isComplete || !previous.imported) return previous
     val handle = handleProvider()
-    if (handle == 0L) {
-      return previous
-    }
-    val currentAllowlistedIds = parseJsonStringArray(
-      NativeBridge.nativeGetAllowlistedWorkspaceIdsJson(handle),
-    )
-    val filesDir = filesDirProvider()
+    if (handle == 0L) return previous
+    return connectMissing(handle, filesDirProvider(), previous.connectedWorkspaceKeys.toSet())
+  }
+
+  private fun connectMissing(handle: Long, filesDir: String, healthy: Set<String>): BootstrapOutcome {
+    val allowlistedIds = parseJsonStringArray(NativeBridge.nativeGetAllowlistedWorkspaceIdsJson(handle))
     val connected = mutableListOf<String>()
-    val remainingFailed = mutableListOf<String>()
-    for (workspaceId in currentAllowlistedIds) {
-      val key = NativeBridge.nativeConnectWorkspace(handle, filesDir, "local", workspaceId)
-      if (key != null) {
-        if (!connected.contains(key)) {
-          connected.add(key)
-        }
-      } else {
-        remainingFailed.add(workspaceId)
+    val failed = mutableListOf<String>()
+    try {
+      for (workspaceId in allowlistedIds) {
+        val existing = "workspace:local:$workspaceId"
+        val key = if (existing in healthy) existing else
+          NativeBridge.nativeConnectWorkspace(handle, filesDir, "local", workspaceId)
+        if (key != null) connected.add(key) else failed.add(workspaceId)
       }
+      return BootstrapOutcome(
+        imported = true,
+        canCreateDefaultWorkspace = NativeBridge.nativeCanCreateDefaultWorkspace(handle),
+        connectedWorkspaceKeys = connected,
+        failedWorkspaceIds = failed,
+        preservedLocalWorkspaceRaw = NativeBridge.nativeGetPreservedLocalWorkspaceRaw(handle),
+      )
+    } catch (failure: Throwable) {
+      // No outcome reaches releaseForShell when the run aborts.
+      for (key in connected) if (key !in healthy) NativeBridge.nativeStorageClose(handle, key)
+      throw failure
     }
-    return previous.copy(
-      connectedWorkspaceKeys = connected,
-      failedWorkspaceIds = remainingFailed,
-      preservedLocalWorkspaceRaw = NativeBridge.nativeGetPreservedLocalWorkspaceRaw(handle),
-    )
   }
 
   /**
    * Allowlisted local workspaces that `outcome` mounted, in allowlist order, which the shell
-   * lists in place of the showcase. Empty before an import or when no allowlisted workspace
+   * lists in place of the temporary view. Empty before an import or when no allowlisted workspace
    * mounted.
    */
   fun shellWorkspaceIds(outcome: BootstrapOutcome): List<String> {
@@ -138,12 +116,11 @@ class AndroidBootstrapCoordinator(
 
   /** Close each bootstrap store before the shell opens its store. */
   fun releaseForShell(outcome: BootstrapOutcome): List<String> {
-    val ids = shellWorkspaceIds(outcome)
     val handle = handleProvider()
     if (handle != 0L) {
       for (key in outcome.connectedWorkspaceKeys) NativeBridge.nativeStorageClose(handle, key)
     }
-    return ids
+    return shellWorkspaceIds(outcome)
   }
 
   /** What a bootstrap retry runs. */
@@ -164,8 +141,8 @@ class AndroidBootstrapCoordinator(
      */
     fun retryPlan(current: BootstrapOutcome?, shellWorkspaceMounted: Boolean): Retry = when {
       current == null || !current.imported -> Retry.RESTART
-      current.isComplete && shellWorkspaceMounted -> Retry.NONE
-      current.isComplete -> Retry.RESTART
+      !shellWorkspaceMounted -> Retry.RESTART
+      current.isComplete -> Retry.NONE
       else -> Retry.FAILED_WORKSPACES
     }
 
@@ -216,8 +193,20 @@ internal class ShellBootstrapState(private val maxAutoRetries: Int) {
   var completed: Boolean = false
     private set
 
+  @Volatile
   var workspaceMounted: Boolean = false
     private set
+
+  fun shareTarget(handle: Long, filesDir: String, scope: String?): ShareIntentBridge.ShareDrainTarget {
+    val result = outcome
+    if (workspaceMounted && result?.isComplete == true && scope != null) {
+      val key = NativeBridge.nativeBeginShellShareBatch(handle, filesDir, scope)
+      if (key != null && key in result.connectedWorkspaceKeys) {
+        return ShareIntentBridge.ShareDrainTarget.DurableWorkspace(key)
+      }
+    }
+    return ShareIntentBridge.ShareDrainTarget.PendingBootstrap
+  }
 
   private var inFlight = false
   private var generation = 0L
@@ -268,9 +257,10 @@ internal class ShellBootstrapState(private val maxAutoRetries: Int) {
   fun finish(run: Long, result: BootstrapOutcome, mount: (BootstrapOutcome) -> Boolean?): Boolean {
     if (run != generation) return false
     inFlight = false
+    val changed = outcome?.connectedWorkspaceKeys != result.connectedWorkspaceKeys
     outcome = result
     completed = true
-    if (!workspaceMounted) {
+    if (!workspaceMounted || changed) {
       workspaceMounted = mount(result) == true
     }
     if (!wantsAutoRetry) autoRetries = 0
