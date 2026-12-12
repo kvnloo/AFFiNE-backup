@@ -36,6 +36,7 @@ mod shell;
 mod sign_in_flow;
 mod sign_in_style;
 mod sign_in_view;
+mod sync_progress;
 #[cfg(not(target_family = "wasm"))]
 mod vault;
 pub(crate) mod view;
@@ -213,6 +214,7 @@ pub struct DesktopCloudState {
     /// Scopes whose sign-out dialog closed while `cloud_runtime` was checked out.
     pub(crate) pending_cancel_sign_out: std::collections::BTreeSet<AccountScope>,
     pub(crate) workspace_access: BTreeMap<(AccountScope, String), AccountAccess>,
+    sync_progress: sync_progress::WorkspaceProgress,
     pub(crate) write_fenced_workspaces: std::collections::BTreeSet<(AccountScope, String)>,
     pub(crate) active_scope: Option<AccountScope>,
     pub(crate) mounted_keys: BTreeMap<(AccountScope, String), String>,

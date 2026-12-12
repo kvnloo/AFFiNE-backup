@@ -6,7 +6,7 @@ use std::{
 };
 
 use affine_client::{
-    ClientError, ClientResult, WorkspaceSession, WorkspaceSyncStatus,
+    ClientError, ClientResult, WorkspaceSession, WorkspaceSyncProgress, WorkspaceSyncStatus,
     auth::AuthEffect,
     doc_sync::SyncWake,
     enable_cloud::SourceFuture,
@@ -56,6 +56,7 @@ pub(crate) struct Replica {
     deleted: BTreeSet<String>,
     pending_ops: Array,
     storage_failed: bool,
+    sync_progress: Option<WorkspaceSyncProgress>,
     /// The blob uploads and downloads of the replica.
     blobs: BlobSyncQueue,
     pending_blob_uploads: crate::blobs::PendingUploads,
@@ -77,10 +78,14 @@ impl Replica {
     fn tick_sending(&mut self, docs: &[String], sends: bool, now: i64) -> ClientResult<()> {
         let shared = self.session.clone();
         let mut session = shared.lock().map_err(Self::lock_error)?;
-        merge_pending_updates(&self.editor, &mut session, now)?;
+        if let Err(error) = merge_pending_updates(&self.editor, &mut session, now) {
+            self.sync_progress = Some(WorkspaceSyncProgress::Failed);
+            return Err(error);
+        }
+        let copy_docs = self.copy_docs.snapshot();
         self.control.update(
             docs.iter()
-                .chain(&self.copy_docs.snapshot())
+                .chain(&copy_docs)
                 .filter_map(|doc| session.doc_address(doc))
                 .collect(),
             self.io.can_write(),
@@ -88,11 +93,31 @@ impl Replica {
         let online = self.active && sends;
         let sync = if online {
             session.poll_web_reconciliation(self.unpushed.keys().map(String::as_str), now);
-            self.socket.tick(&mut session, now)
+            let result = self.socket.tick(&mut session, now);
+            for address in self.control.take_started_loads() {
+                session.record_peer_load_started(&address);
+            }
+            result
         } else {
             Ok(())
         };
-        self.persist(&mut session)?;
+        let persisted = self.persist(&mut session);
+        self.sync_progress = if online {
+            let progress = session.workspace_sync_progress(docs);
+            if (sync.is_err() || persisted.is_err() || self.io.storage_failed())
+                && matches!(
+                    progress,
+                    Some(WorkspaceSyncProgress::Synced | WorkspaceSyncProgress::Syncing { .. })
+                )
+            {
+                Some(WorkspaceSyncProgress::Failed)
+            } else {
+                progress
+            }
+        } else {
+            Some(WorkspaceSyncProgress::Offline)
+        };
+        persisted?;
         sync?;
         if !online {
             return Ok(());
@@ -146,6 +171,9 @@ impl Replica {
             .io
             .persist(&self.pending_ops, &acknowledged, &acknowledged_deletes);
         self.storage_failed = persist.is_err();
+        if !self.storage_failed && !self.io.has_pending_storage() {
+            session.confirm_web_deletes_persisted();
+        }
         persist.map_err(|_| ClientError::Store("Cannot save the Web Desktop workspace.".into()))?;
         self.pending_ops = Array::new();
         for id in settled {
@@ -590,6 +618,7 @@ impl DesktopCloudHost for WebHost {
                         deleted,
                         pending_ops: Array::new(),
                         storage_failed: false,
+                        sync_progress: None,
                         blobs: BlobSyncQueue::new(),
                         pending_blob_uploads: Default::default(),
                     },
@@ -676,6 +705,27 @@ impl DesktopCloudHost for WebHost {
             }
         }
         errors
+    }
+
+    fn visit_workspace_sync_progress(
+        &self,
+        visit: &mut dyn FnMut(&AccountScope, &str, WorkspaceSyncProgress),
+    ) {
+        let offline = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("navigator"))
+            .and_then(|navigator| js_sys::Reflect::get(&navigator, &JsValue::from_str("onLine")))
+            .ok()
+            .and_then(|online| online.as_bool())
+            == Some(false);
+        for ((scope, id), replica) in self.replicas.borrow().iter() {
+            let progress = if offline || !replica.active {
+                Some(WorkspaceSyncProgress::Offline)
+            } else {
+                replica.sync_progress
+            };
+            if let Some(progress) = progress {
+                visit(scope, id, progress);
+            }
+        }
     }
 
     fn web_workspace_storage_failed(&self) -> bool {
