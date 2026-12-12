@@ -63,6 +63,16 @@ pub(crate) struct ExplorerModel {
 }
 
 pub(crate) const EXPLORER_CARD_GAP: f32 = 10.0;
+pub(crate) const CARD_PADDING: f32 = 12.0;
+pub(crate) const CARD_BORDER: f32 = 1.0;
+pub(crate) const CARD_CONTENT_GAP: f32 = 6.0;
+pub(crate) const CARD_TITLE_LINES: usize = 2;
+pub(crate) const CARD_TITLE_LINE_H: f32 = 22.0;
+pub(crate) const CARD_PREVIEW_LINE_H: f32 = 20.0;
+const CARD_PREVIEW_MAX_LINES: usize = 4;
+const CARD_PREVIEW_CHARS_PER_LINE: usize = 24;
+pub(crate) const CARD_DATE_LINE_H: f32 = 18.0;
+pub(crate) const CARD_TAG_ROW_H: f32 = 20.0;
 /// Height of the `AllDocsHeader` tab bar, the only header of the tab lists.
 pub(crate) const EXPLORER_TABS_H: f32 = 44.0;
 /// Gap between two tabs of the `AllDocsHeader`.
@@ -165,17 +175,16 @@ pub(crate) fn explorer_model(state: &mut MobileAppState) -> Arc<ExplorerModel> {
     )
 }
 
-fn doc_row(ws: &WorkspaceData, doc: &crate::state::MobileDocRecord, locale: Locale) -> ExplorerRow {
+fn doc_row(ws: &WorkspaceData, doc: &crate::state::MobileDocRecord, title: String) -> ExplorerRow {
     let ws_id = ws.scope.workspace_id.as_str();
     let id = SharedString::from(format!(
         "mobile.explorer.doc.{}:{ws_id}{}",
         ws_id.len(),
         doc.id
     ));
-    let label = SharedString::from(doc.display_title(locale));
     ExplorerRow {
         id,
-        label,
+        label: SharedString::from(title),
         depth: 0,
         count: 0,
         action: RowAction::Doc(SharedString::from(doc.id.as_str())),
@@ -210,7 +219,7 @@ fn build_model(
     let doc_rows = |keep: &dyn Fn(&crate::state::MobileDocRecord) -> bool| -> Vec<ExplorerRow> {
         docs.iter()
             .filter(|d| keep(d))
-            .map(|d| doc_row(ws, d, locale))
+            .map(|d| doc_row(ws, d, d.display_title(locale)))
             .collect()
     };
     let mut model = match target {
@@ -241,7 +250,7 @@ fn build_model(
                     .doc_links_in_folder(folder_id)
                     .into_iter()
                     .filter_map(|p| ws.doc(&p.doc_id).filter(|d| !d.trashed))
-                    .map(|d| doc_row(ws, d, locale)),
+                    .map(|d| doc_row(ws, d, d.display_title(locale))),
             );
             drilldown(title, parent, back, rows)
         }
@@ -268,7 +277,7 @@ fn build_model(
             let col = ws.collections.iter().find(|c| c.id == *col_id);
             let rows = col.map_or_else(Vec::new, |c| {
                 ws.collection_members(c)
-                    .map(|doc| doc_row(ws, doc, locale))
+                    .map(|doc| doc_row(ws, doc, doc.display_title(locale)))
                     .collect()
             });
             drilldown(
@@ -360,13 +369,32 @@ fn build_model(
             let mut cards = [Vec::new(), Vec::new()];
             let mut bottoms = [0.0_f32; 2];
             for (index, doc) in sorted.into_iter().enumerate() {
-                rows.push(doc_row(ws, doc, locale));
+                let title = doc
+                    .journal_date
+                    .as_deref()
+                    .filter(|date| !date.is_empty())
+                    .map_or_else(
+                        || doc.display_title(locale),
+                        |date| crate::locale_format::journal_day_title(locale, date),
+                    );
+                rows.push(doc_row(ws, doc, title));
                 let col = usize::from(bottoms[1] < bottoms[0]);
-                let preview_lines = doc.body_preview.chars().count().div_ceil(24).clamp(1, 4);
-                let has_tags = !valid_tags.is_empty()
-                    && doc.tags.iter().any(|id| valid_tags.contains(id.as_str()));
-                // The tag pills need more room than the timestamp and preview text.
-                let height = 108.0 + preview_lines as f32 * 18.0 + if has_tags { 4.0 } else { 0.0 };
+                // Reserve both title lines without measuring documents outside the viewport.
+                let preview_lines = doc
+                    .body_preview
+                    .chars()
+                    .take(CARD_PREVIEW_MAX_LINES * CARD_PREVIEW_CHARS_PER_LINE)
+                    .count()
+                    .div_ceil(CARD_PREVIEW_CHARS_PER_LINE)
+                    .max(1);
+                let has_date = crate::state::stored_doc_time(doc.updated_at_ms).is_some();
+                let has_tags = doc.tags.iter().any(|id| valid_tags.contains(id.as_str()));
+                let height = 2.0 * (CARD_PADDING + CARD_BORDER)
+                    + CARD_TITLE_LINES as f32 * CARD_TITLE_LINE_H
+                    + CARD_CONTENT_GAP
+                    + preview_lines as f32 * CARD_PREVIEW_LINE_H
+                    + u8::from(has_date) as f32 * (CARD_CONTENT_GAP + CARD_DATE_LINE_H)
+                    + u8::from(has_tags) as f32 * (CARD_CONTENT_GAP + CARD_TAG_ROW_H);
                 cards[col].push(CardPlacement {
                     index,
                     top: bottoms[col],
