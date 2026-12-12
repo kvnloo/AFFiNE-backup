@@ -659,6 +659,173 @@ mod tests {
     }
 
     #[test]
+    fn live_database_page_accessibility_adds_one_dated_row_and_rejects_stale_calendar_actions() {
+        use blocksuite_playground_doc::{
+            read::BlockContent,
+            schema::{BlockSpec, DatabaseColumnSpec, ParagraphType},
+        };
+        use playground::database::DatabaseHitKind;
+        use serde_json::json;
+
+        const DAY_MS: i64 = 86_400_000;
+        const FIRST_DAY: i64 = 20_802;
+        let host = Host::from_state(database_state(false, 2));
+        let table_add = named(&host.tree(), "New record").id.clone();
+        host.update(|view, cx| {
+            view.page_editor()
+                .unwrap()
+                .clone()
+                .update(cx, |editor, cx| {
+                    editor.set_calendar_clock(Some(Rc::new(|| (FIRST_DAY * DAY_MS, 0))));
+                    editor.set_calendar_offset_at(|_| 0, cx);
+                    editor
+                        .edit_page(cx, |page| {
+                            page.add_database_column(
+                                "database",
+                                None,
+                                DatabaseColumnSpec {
+                                    id: "date".into(),
+                                    column_type: "date".into(),
+                                    name: "Date".into(),
+                                    data: json!({}),
+                                },
+                                None,
+                                10,
+                            )?;
+                            page.add_database_view(
+                                "database",
+                                json!({
+                                    "id": "calendar.view", "name": "Calendar", "mode": "calendar",
+                                    "date": {"startColumnId": "date"}
+                                }),
+                                10,
+                            )?;
+                            for index in 0..32 {
+                                page.add_block(
+                                    format!("tail-{index}"),
+                                    BlockSpec::Paragraph {
+                                        paragraph_type: ParagraphType::Text,
+                                        text: format!("Line {index}"),
+                                    },
+                                    Some("note"),
+                                    None,
+                                    10,
+                                )?;
+                            }
+                            Ok(())
+                        })
+                        .unwrap();
+                });
+        });
+        host.pump();
+        let table = named(&host.tree(), "Table View").id.clone();
+        let calendar = named(&host.tree(), "Calendar").id.clone();
+        host.update_window(|view, window, cx| {
+            assert_eq!(
+                view.activate_editor_a11y_control(&calendar, window, cx),
+                Some(true)
+            );
+        });
+        host.pump();
+        let first_add = named(&host.tree(), "New row").id.clone();
+        let selected_day = FIRST_DAY + 1;
+        host.update_window(|view, window, cx| {
+            view.page_editor().unwrap().clone().update(cx, |editor, cx| {
+                let hit = editor.database_hits("database").iter().find(|hit| {
+                    matches!(hit.kind, DatabaseHitKind::CalendarSelectDay { day_index } if day_index == selected_day)
+                }).unwrap().rect;
+                assert!(editor.click_database_point(
+                    "database", hit.x + hit.w / 2.0, hit.y + hit.h / 2.0, Some(window), cx
+                ));
+            });
+            assert_eq!(view.activate_editor_a11y_control(&first_add, window, cx), Some(false));
+        });
+        assert_eq!(record_count(&host), 2);
+        host.pump();
+        let add = named(&host.tree(), "New row").id.clone();
+        assert_ne!(first_add, add);
+        host.update_window(|view, window, cx| {
+            assert!(view.state.toggle_page_readonly());
+            assert_eq!(
+                view.activate_editor_a11y_control(&add, window, cx),
+                Some(false)
+            );
+            assert!(view.state.toggle_page_readonly());
+            assert_eq!(
+                view.activate_editor_a11y_control(&add, window, cx),
+                Some(true)
+            );
+            assert_eq!(
+                view.activate_editor_a11y_control(&add, window, cx),
+                Some(false)
+            );
+            let editor = view.page_editor().unwrap().read(cx);
+            let sheet = editor.database_record_sheet().unwrap();
+            let snapshot = editor.page_snapshot().unwrap();
+            let BlockContent::Database(data) = &snapshot.block("database").unwrap().content else {
+                panic!("Calendar database");
+            };
+            assert_eq!(data.rows.len(), 3);
+            assert_eq!(
+                data.cell(&sheet.row_id, "date")
+                    .and_then(|value| value.as_i64()),
+                Some(selected_day * DAY_MS),
+            );
+        });
+        host.update_window(|view, window, cx| {
+            view.page_editor()
+                .unwrap()
+                .clone()
+                .update(cx, |editor, cx| {
+                    assert!(editor.close_database_record_sheet(cx));
+                    editor.history(false, window, cx).unwrap();
+                });
+        });
+        host.pump();
+        assert_eq!(record_count(&host), 2);
+
+        host.update_window(|view, window, cx| {
+            assert_eq!(
+                view.activate_editor_a11y_control(&table, window, cx),
+                Some(true)
+            );
+            assert_eq!(
+                view.activate_editor_a11y_control(&add, window, cx),
+                Some(false)
+            );
+        });
+        host.pump();
+        assert_eq!(named(&host.tree(), "New record").id, table_add);
+        host.update_window(|view, window, cx| {
+            assert_eq!(
+                view.activate_editor_a11y_control(&calendar, window, cx),
+                Some(true)
+            );
+        });
+        host.pump();
+        let stale_tree = host.tree();
+        let add = named(&stale_tree, "New row").id.clone();
+        host.headless
+            .dispatch_input(ui::PlatformInput::Scroll(ui::ScrollEvent {
+                position: point(px(195.0), px(400.0)),
+                delta: ui::ScrollDelta::Pixels(point(px(0.0), px(-20_000.0))),
+                modifiers: ui::Modifiers::default(),
+                touch_phase: ui::TouchPhase::Moved,
+                source: ui::ScrollSource::Pointer,
+            }));
+        host.pump();
+        assert!(!host.tree().nodes.contains_key(&add));
+        host.update_window(|view, window, cx| {
+            view.published_a11y_tree = stale_tree;
+            assert_eq!(
+                view.activate_editor_a11y_control(&add, window, cx),
+                Some(false)
+            );
+        });
+        assert_eq!(record_count(&host), 2);
+    }
+
+    #[test]
     fn live_database_page_accessibility_hides_controls_under_editor_overlays() {
         use blocksuite_playground_doc::schema::BlockSpec;
         use playground::{
