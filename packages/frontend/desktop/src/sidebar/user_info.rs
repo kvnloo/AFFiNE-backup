@@ -17,7 +17,7 @@ use crate::{
     DesktopFlexExt, DesktopPalette, PLUS_ICON_SVG, SETTINGS_ICON_SVG,
     cloud::{DesktopCloudAccount, DesktopCloudState},
     doc_store::{DesktopDocStore, WorkspaceKind},
-    settings_modal::workspace_avatar_for_id,
+    settings_modal::WorkspaceAvatar,
     workbench::DesktopShellView,
 };
 
@@ -486,7 +486,6 @@ fn workspace_row_controls(
 pub(super) fn workspace_list(
     store: &DesktopDocStore,
     cloud: &DesktopCloudState,
-    prefs_path: Option<&std::path::Path>,
     locale: Locale,
     palette: DesktopPalette,
     trigger_bounds: Option<PopupTriggerBounds>,
@@ -575,8 +574,10 @@ pub(super) fn workspace_list(
                 .binding
                 .as_ref()
                 .is_some_and(|binding| binding.scope == scope && binding.remote_id == id);
-            let shell_id = crate::cloud::cloud_shell_workspace_id(&scope, &id);
-            let avatar = workspace_avatar_for_id(&shell_id, &name, prefs_path, cx);
+            let avatar = WorkspaceAvatar::new(
+                &name,
+                cloud.workspace_avatar_image(store, Some(&scope), &id),
+            );
             let key = ui::hash(&(&scope, &id));
             list = list.child(
                 workspace_card(
@@ -653,7 +654,10 @@ pub(super) fn workspace_list(
         .filter(|(_, workspace)| workspace.kind == WorkspaceKind::Local)
     {
         let selected = store.active_workspace_idx == index;
-        let avatar = workspace_avatar_for_id(&workspace.id, &workspace.name, prefs_path, cx);
+        let avatar = WorkspaceAvatar::new(
+            &workspace.name,
+            cloud.workspace_avatar_image(store, None, &workspace.id),
+        );
         let key = ui::hash(&workspace.id);
         list = list.child(
             workspace_card(

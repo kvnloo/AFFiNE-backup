@@ -25,6 +25,7 @@ mod loopback;
 mod members_ops;
 mod migration;
 pub(crate) mod notifications;
+pub(crate) mod profile_image;
 pub mod public_reader;
 mod replica_clock;
 mod revoke_ops;
@@ -41,6 +42,7 @@ pub(crate) mod view;
 pub mod web;
 pub mod web_replica;
 mod web_session;
+pub(crate) mod workspace_avatar;
 mod workspace_names;
 mod workspace_settings_ops;
 
@@ -51,7 +53,7 @@ pub use billing_ops::{BillingState, INVOICE_PAGE_SIZE};
 pub use collab::{
     CatalogPorts, DesktopCollabPorts, DesktopCollabState, DesktopCopyBlobs, DesktopLocalCopyHost,
     DocFactsPorts, HistoryModalState, InviteModalState, InviteOutcomeKind, LeaveWorkspaceChoice,
-    MembersPanelState, SharePublishState, StreamPorts,
+    MembersPanelState, SharePublishState, StreamPorts, WorkspaceBlobPorts,
 };
 pub use controller::{DesktopCloud, DesktopCloudHost, DesktopSignInAction};
 pub use deployment::DesktopReleaseChannel;
@@ -73,6 +75,7 @@ pub use settings_ops::{
 pub use sign_in_style::ExternalUrlObserver;
 #[cfg(not(target_family = "wasm"))]
 pub use vault::{DesktopCredentialCipher, DesktopFileCredentialVault, DesktopInstanceLock};
+pub use workspace_avatar::WorkspaceProfileStore;
 pub use workspace_names::WorkspaceNameStore;
 
 use std::{
@@ -150,6 +153,7 @@ pub struct DesktopCloudState {
     pub(crate) notifications: notifications::Inbox,
     pub(crate) comments: comments::Comments,
     pub(crate) workspace_names: workspace_names::WorkspaceNameCache,
+    pub(crate) workspace_avatars: workspace_avatar::WorkspaceAvatarCache,
     pub(crate) workspace_error: Option<String>,
     pub(super) retry_web_catalog: bool,
     /// The accounts sign in with the browser cookie of the page origin.

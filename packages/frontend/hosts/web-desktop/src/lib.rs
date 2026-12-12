@@ -95,7 +95,9 @@ mod mount {
         public_address,
         socket::BrowserCloud,
         vault::CookieVault,
-        workspace::{Replicas, WebHost, WebLastWorkspace, WebWorkspaceNameStore},
+        workspace::{
+            Replicas, WebHost, WebLastWorkspace, WebWorkspaceNameStore, WebWorkspaceProfileStore,
+        },
     };
 
     struct WebPublicReader(CompatV027PublicReader<WebHttpTransport>);
@@ -314,6 +316,16 @@ mod mount {
                         ports.workspace_name_store = Some(Box::new(WebWorkspaceNameStore {
                             browser: browser.clone(),
                             origin: origin.to_string(),
+                        }));
+                        ports.workspace_profile_store = Some(Rc::new(WebWorkspaceProfileStore {
+                            browser: browser.clone(),
+                            origin: origin.to_string(),
+                            replicas: replicas.clone(),
+                        }));
+                        let avatar_ports = (http.clone(), origin.clone(), notices.clone());
+                        ports.workspace_blob_ports = Some(Rc::new(move || {
+                            let (http, origin, notices) = avatar_ports.clone();
+                            Box::new(CookiePorts::new(http, origin, notices)) as Box<dyn BlobPort>
                         }));
                         let stream = (http.clone(), origin.clone(), notices.clone());
                         ports.stream_ports = Some(Rc::new(move || {

@@ -28,6 +28,7 @@ mod sockets;
 pub mod transport;
 pub mod vault;
 mod workspace_names;
+mod workspace_profile;
 
 #[cfg(test)]
 mod blob_sync_tests;
@@ -214,6 +215,9 @@ impl NativeCloud {
         .with_license(Box::new(self.ports()))
         .with_admin(Box::new(self.ports()), Box::new(self.ports()));
         shell.attach_cloud(cloud, cx);
+        let (http, ports_shared) = (self.http.clone(), shared.clone());
+        let blob_ports: host::BlobPorts =
+            Rc::new(move || Box::new(bearer_ports(&http, &ports_shared)) as Box<dyn BlobPort>);
         shell.attach_collab_ports(
             DesktopCollabPorts {
                 comments: Some(Box::new(self.ports())),
@@ -234,6 +238,10 @@ impl NativeCloud {
                         shared.data_dir.join("workspace-names"),
                     ),
                 )),
+                workspace_profile_store: Some(Rc::new(workspace_profile::NativeProfileStore(
+                    shared.clone(),
+                ))),
+                workspace_blob_ports: Some(blob_ports.clone()),
                 stream_ports: Some(self.stream_ports()),
                 opaque_events: Some(shared.opaque_events.clone()),
             },
@@ -248,9 +256,6 @@ impl NativeCloud {
         );
         // The clock ticks the shared replicas through a host of its own, so an account
         // operation of the shell stops no sync, and received frames wake it.
-        let (http, ports_shared) = (self.http.clone(), shared.clone());
-        let blob_ports: host::BlobPorts =
-            Rc::new(move || Box::new(bearer_ports(&http, &ports_shared)) as Box<dyn BlobPort>);
         shell.start_cloud_replica_clock(
             Box::new(NativeCloudHost::new(shared.clone()).with_blob_ports(blob_ports)),
             shared.wake.clone(),
