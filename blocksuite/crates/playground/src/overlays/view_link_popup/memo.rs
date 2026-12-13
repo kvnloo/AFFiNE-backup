@@ -388,16 +388,16 @@ impl PlaygroundView {
     }
 
     fn reference_page_title(&self, page_id: &str) -> Option<String> {
+        let preview = self
+            .doc_directory()
+            .doc_preview(&EditorDocId::from(page_id));
+        if let Some(preview) = preview {
+            return (!preview.title.is_empty()).then_some(preview.title);
+        }
         self.page_titles
             .get(page_id)
             .filter(|t| !t.is_empty())
             .cloned()
-            .or_else(|| {
-                self.doc_directory()
-                    .doc_preview(&EditorDocId::from(page_id))
-                    .map(|preview| preview.title)
-                    .filter(|t| !t.is_empty())
-            })
     }
 
     pub(crate) fn resolve_ref_title(&self, page_id: &str, fallback: &str) -> String {

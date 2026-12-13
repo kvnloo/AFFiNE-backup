@@ -575,6 +575,11 @@ pub fn block_drawn_link_snapshot(
                         icons.push(kind);
                     }
                 }
+                let mut rich_text = String::new();
+                layout.append_accessibility_text(&mut rich_text);
+                if !rich_text.is_empty() {
+                    texts.push(rich_text);
+                }
             }
             super::Prim::Text { layout, .. } => {
                 texts.push(

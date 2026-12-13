@@ -113,13 +113,16 @@ fn load_doc_into_playground(
 ) -> (u64, Vec<u8>) {
     view.cancel_media_pick();
     let workspace_id = &store.active_workspace().id;
+    let initial_title = store
+        .get_doc(doc_id)
+        .map_or("", |entry| entry.meta.title.as_str());
     let update = source_session.encode_update_v1().unwrap_or_default();
     view.edit_document(cx, |doc_state| {
         if let Ok(client_id) = try_random_client_id()
             && let Ok(mut ws) = WorkspaceSession::new(workspace_id, client_id)
         {
             let _ = ws.initialize_meta();
-            let _ = ws.create_page(doc_id, "", 0);
+            let _ = ws.create_page(doc_id, initial_title, 0);
             if let Ok(page) = ws.ensure_page(doc_id)
                 && !update.is_empty()
             {
@@ -157,11 +160,23 @@ fn load_doc_into_playground(
 fn apply_update_to_playground(
     view: &mut PlaygroundView,
     doc_id: &str,
+    title: &str,
     update: &[u8],
     cx: &mut Context<PlaygroundView>,
 ) -> (u64, Vec<u8>) {
     let has_update = !update.is_empty() && update != [0, 0];
-    if !has_update {
+    let title_changed = view
+        .document()
+        .workspace
+        .list_pages_shared()
+        .ok()
+        .is_some_and(|pages| {
+            pages
+                .iter()
+                .find(|p| p.id == doc_id)
+                .is_some_and(|p| p.title != title)
+        });
+    if !has_update && !title_changed {
         return view
             .document()
             .workspace
@@ -174,13 +189,16 @@ fn apply_update_to_playground(
             });
     }
     view.edit_document(cx, |doc_state| {
-        if let Ok(page) = doc_state.workspace.ensure_page(doc_id) {
+        if has_update && let Ok(page) = doc_state.workspace.ensure_page(doc_id) {
             let _ = page.apply_remote_update_v1(update);
             if page.inner().client_required()
                 && let Ok(cid) = try_random_client_id()
             {
                 page.inner_mut().set_client(cid);
             }
+        }
+        if title_changed {
+            let _ = doc_state.workspace.set_page_title(doc_id, title);
         }
     });
     view.document()
@@ -329,7 +347,13 @@ impl DesktopEditorHost {
             });
             if let (Some(entry), Some(update)) = (entry, update) {
                 let (new_view_rev, new_view_sv) = mounted.entity.update(cx, |view, cx| {
-                    apply_update_to_playground(view, &mounted.doc_id, &update, cx)
+                    apply_update_to_playground(
+                        view,
+                        &mounted.doc_id,
+                        &entry.meta.title,
+                        &update,
+                        cx,
+                    )
                 });
                 mounted.last_seen_view_rev = new_view_rev;
                 mounted.last_seen_view_sv = new_view_sv;

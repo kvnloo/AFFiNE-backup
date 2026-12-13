@@ -437,6 +437,7 @@ impl DesktopEditorHost {
                 Some(apply_update_to_playground(
                     view,
                     doc_id,
+                    &entry.meta.title,
                     &update.unwrap_or_default(),
                     cx,
                 ))

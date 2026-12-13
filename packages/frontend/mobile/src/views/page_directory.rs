@@ -102,7 +102,12 @@ impl WorkspaceDocDirectory for MobileShellDocDirectory {
             return Err(DirectoryError::NotFound(id.clone()));
         };
         doc.title = title.to_string();
-        Ok(doc.clone())
+        let updated = doc.clone();
+        if let Some(preview) = shared.previews.get_mut(id.as_str()) {
+            preview.title = updated.title.clone();
+            preview.revision = preview.revision.wrapping_add(1);
+        }
+        Ok(updated)
     }
 
     fn create_linked_doc(
@@ -485,5 +490,25 @@ mod tests {
             assert_eq!(ws.doc(id).map(|doc| doc.title.as_str()), Some(title));
             assert_eq!(ws.doc_crdt_updates().get(id.as_str()), Some(&seed));
         }
+    }
+
+    #[test]
+    fn rename_doc_title_updates_cached_preview_title_and_revision() {
+        use playground::directory::{EditorDocId, WorkspaceDocDirectory};
+
+        use super::MobileShellDocDirectory;
+
+        let state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-04");
+        let shared = Rc::new(RefCell::new(MobileDirShared::default()));
+        sync_directory_snapshot(&state, &shared, None);
+        let mut directory = MobileShellDocDirectory::new(shared);
+        let id = EditorDocId::new("doc-sync");
+        let before = directory.doc_preview(&id).expect("doc-sync preview");
+        directory
+            .rename_doc_title(&id, "Sync Protocol v2")
+            .expect("rename");
+        let after = directory.doc_preview(&id).expect("updated preview");
+        assert_eq!(after.title, "Sync Protocol v2");
+        assert_ne!(after.revision, before.revision);
     }
 }

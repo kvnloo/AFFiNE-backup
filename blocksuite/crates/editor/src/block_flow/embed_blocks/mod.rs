@@ -113,16 +113,15 @@ impl FlowPass<'_> {
             .input
             .doc_directory
             .and_then(|dir| dir.doc_preview(&doc_id));
-        let title_from_preview = preview
-            .as_ref()
-            .map(|p| p.title.as_str())
-            .filter(|s| !s.trim().is_empty());
-        let title_from_map = self
-            .input
-            .page_titles
-            .get(page_id)
-            .map(String::as_str)
-            .filter(|s| !s.trim().is_empty());
+        let title_from_directory = match &preview {
+            Some(p) => Some(p.title.as_str()).filter(|s| !s.trim().is_empty()),
+            None => self
+                .input
+                .page_titles
+                .get(page_id)
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty()),
+        };
         let alias = |key| {
             node.props
                 .get(key)
@@ -130,8 +129,7 @@ impl FlowPass<'_> {
                 .filter(|s| !s.trim().is_empty())
         };
         let resolved_title = alias("prop:title")
-            .or(title_from_preview)
-            .or(title_from_map)
+            .or(title_from_directory)
             .unwrap_or(Key::EditorCommonUntitled.t(self.input.locale));
         let params = node.props.get("prop:params");
         let param = |key| params.and_then(|p| p.get(key));
@@ -390,18 +388,16 @@ impl FlowPass<'_> {
             .input
             .doc_directory
             .and_then(|dir| dir.doc_preview(&doc_id));
-        let resolved_title = preview
-            .as_ref()
-            .map(|p| p.title.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| {
-                self.input
-                    .page_titles
-                    .get(page_id)
-                    .map(String::as_str)
-                    .filter(|s| !s.trim().is_empty())
-            })
-            .unwrap_or(Key::EditorCommonUntitled.t(self.input.locale));
+        let resolved_title = match &preview {
+            Some(p) => Some(p.title.as_str()).filter(|s| !s.trim().is_empty()),
+            None => self
+                .input
+                .page_titles
+                .get(page_id)
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty()),
+        }
+        .unwrap_or(Key::EditorCommonUntitled.t(self.input.locale));
 
         // Match `0.27.5` `embed-synced-doc-block/styles.ts` Page mode:
         // transparent background, no permanent border or 3px blue bar, header hidden at rest
@@ -742,6 +738,223 @@ mod tests {
                         assert!(text[1].1.pieces[0].shaped.text.starts_with("First"));
                     }
                 }
+            });
+        });
+    }
+
+    #[test]
+    fn embed_synced_doc_inline_self_reference_prefers_directory_and_tracks_rename() {
+        use std::sync::Arc;
+
+        use blocksuite_playground_doc::read::{NoteDisplayMode, RichText};
+        use y_octo::{Any, TextDeltaOp, TextInsert};
+
+        use crate::directory::{
+            EditorDocId, EditorDocMode, EditorDocPreview, EditorDocSummary, InMemoryDocDirectory,
+            WorkspaceDocDirectory as _,
+        };
+
+        let mut dir = InMemoryDocDirectory::new();
+        let host_id = EditorDocId::new("doc-sync");
+        let arch_id = EditorDocId::new("doc-arch");
+        dir.upsert(EditorDocSummary {
+            id: host_id.clone(),
+            title: "Offline Sync Protocol v1".into(),
+            mode: EditorDocMode::Edgeless,
+            updated_at_ms: 1_000,
+        });
+        dir.upsert_preview(
+            host_id.clone(),
+            EditorDocPreview {
+                title: "Offline Sync Protocol v1".into(),
+                snippet: String::new(),
+                updated_at_ms: 1_000,
+                revision: 1,
+            },
+        );
+        dir.upsert(EditorDocSummary {
+            id: arch_id.clone(),
+            title: "AFFiNE Desktop Shell Architecture".into(),
+            mode: EditorDocMode::Page,
+            updated_at_ms: 1_000,
+        });
+
+        let mut ref_obj = y_octo::AHashMap::default();
+        ref_obj.insert("type".to_string(), Any::String("LinkedPage".to_string()));
+        ref_obj.insert("pageId".to_string(), Any::String("doc-sync".to_string()));
+        let mut ref_attrs = std::collections::BTreeMap::new();
+        ref_attrs.insert("reference".to_string(), Any::Object(Box::new(ref_obj)));
+
+        let ref_paragraph = BlockNode {
+            id: "arch-p1".into(),
+            flavour: "affine:paragraph".into(),
+            version: Some(1),
+            props: std::collections::BTreeMap::new(),
+            content: BlockContent::Paragraph {
+                kind: blocksuite_playground_doc::schema::ParagraphType::Text,
+                text: RichText {
+                    plain: "Reference:  ".into(),
+                    delta: vec![
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text("Reference: ".into()),
+                            format: None,
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text(" ".into()),
+                            format: Some(ref_attrs),
+                        },
+                    ],
+                },
+                collapsed: false,
+                text_align: None,
+            },
+            children: Vec::new(),
+        };
+        let arch_snap = PageSnapshot {
+            doc_id: "doc-arch".into(),
+            surface_ref_registration: Default::default(),
+            root: Some(BlockNode {
+                id: "arch-page".into(),
+                flavour: "affine:page".into(),
+                version: Some(2),
+                props: std::collections::BTreeMap::new(),
+                content: BlockContent::Page {
+                    title: RichText::default(),
+                },
+                children: vec![BlockNode {
+                    id: "arch-note".into(),
+                    flavour: "affine:note".into(),
+                    version: Some(1),
+                    props: std::collections::BTreeMap::new(),
+                    content: BlockContent::Note {
+                        display_mode: NoteDisplayMode::Both,
+                        xywh: "[0,0,800,100]".into(),
+                        background: serde_json::Value::Null,
+                        hidden: false,
+                    },
+                    children: vec![ref_paragraph],
+                }],
+            }),
+            detached: Vec::new(),
+            lookup: Default::default(),
+        };
+        dir.upsert_snapshot(arch_id.clone(), Arc::new(arch_snap));
+
+        let host_snap = PageSnapshot {
+            doc_id: "doc-sync".into(),
+            surface_ref_registration: Default::default(),
+            root: Some(BlockNode {
+                id: "sync-page".into(),
+                flavour: "affine:page".into(),
+                version: Some(2),
+                props: std::collections::BTreeMap::new(),
+                content: BlockContent::Page {
+                    title: RichText::default(),
+                },
+                children: vec![BlockNode {
+                    id: "sync-note".into(),
+                    flavour: "affine:note".into(),
+                    version: Some(1),
+                    props: std::collections::BTreeMap::new(),
+                    content: BlockContent::Note {
+                        display_mode: NoteDisplayMode::Both,
+                        xywh: "[0,0,800,100]".into(),
+                        background: serde_json::Value::Null,
+                        hidden: false,
+                    },
+                    children: vec![BlockNode {
+                        id: "embed-arch".into(),
+                        flavour: "affine:embed-synced-doc".into(),
+                        version: Some(1),
+                        props: std::collections::BTreeMap::new(),
+                        content: BlockContent::EmbedSyncedDoc {
+                            page_id: "doc-arch".into(),
+                            caption: String::new(),
+                        },
+                        children: Vec::new(),
+                    }],
+                }],
+            }),
+            detached: Vec::new(),
+            lookup: Default::default(),
+        };
+
+        let platform = ui::HeadlessPlatform::new(800, 400, 1.0);
+        let _ = ui::Application::with_platform(platform).run_embedded(move |cx| {
+            use ui::AppContext as _;
+            crate::register_bundled_fonts(cx).unwrap();
+            let window = cx
+                .open_window(ui::WindowOptions::default(), |_, cx| cx.new(|_| ui::Empty))
+                .unwrap();
+            let _ = window.update(cx, |_, window, _| {
+                let mut flow = crate::block_flow::BlockFlow::new();
+                // Simulate a stale/empty host `page_titles` entry while the directory holds the
+                // live title.
+                let mut stale_titles = std::collections::BTreeMap::new();
+                stale_titles.insert("doc-sync".to_string(), String::new());
+                let images = std::collections::HashMap::new();
+
+                let read_rendered_text =
+                    |flow: &mut crate::block_flow::BlockFlow,
+                     dir: &InMemoryDocDirectory,
+                     titles: &std::collections::BTreeMap<String, String>| {
+                        let input = crate::block_flow::FlowInput {
+                            typography: Default::default(),
+                            snapshot: &host_snap,
+                            width: 600.0,
+                            theme: crate::theme::PlaygroundTheme::Light,
+                            page_titles: titles,
+                            images: &images,
+                            pdf_previews: None,
+                            doc_directory: Some(dir),
+                            equation_draft: None,
+                            env_rev: 1,
+                            direction: ui::Direction::Ltr,
+                            locale: ui_i18n::Locale::En,
+                            form_factor: crate::capabilities::FormFactor::Desktop,
+                            default_code_line_numbers: None,
+                            utc_offset_minutes: 0,
+                            utc_offset_at: None,
+                        };
+                        let layout = flow.layout(&input, window);
+                        let blk = layout.block("embed-arch").expect("embed-arch");
+                        crate::block_flow::block_drawn_link_snapshot(&blk.body)
+                            .1
+                            .join("\n")
+                    };
+
+                let before = read_rendered_text(&mut flow, &dir, &stale_titles);
+                assert!(
+                    before.contains("Offline Sync Protocol v1"),
+                    "expected directory title in synced embed, got: {before:?}"
+                );
+                assert!(
+                    !before.contains("Untitled"),
+                    "stale empty page_titles must not shadow directory title: {before:?}"
+                );
+
+                // Renaming the host doc updates `doc_preview` and invalidates the synced embed
+                // fingerprint without bumping `env_rev`.
+                dir.rename_doc_title(&host_id, "Sync Protocol v2")
+                    .expect("rename");
+                let after = read_rendered_text(&mut flow, &dir, &stale_titles);
+                assert!(
+                    after.contains("Sync Protocol v2"),
+                    "expected renamed host title in synced embed, got: {after:?}"
+                );
+                assert!(!after.contains("Offline Sync Protocol v1"));
+
+                // Clearing the host doc title to empty must render `Untitled` even when
+                // `page_titles` still holds an older non-empty title.
+                stale_titles.insert("doc-sync".to_string(), "Offline Sync Protocol v1".into());
+                dir.rename_doc_title(&host_id, "").expect("clear title");
+                let cleared = read_rendered_text(&mut flow, &dir, &stale_titles);
+                assert!(
+                    cleared.contains("Untitled"),
+                    "cleared host title must render Untitled, got: {cleared:?}"
+                );
+                assert!(!cleared.contains("Offline Sync Protocol v1"));
+                assert!(!cleared.contains("Sync Protocol v2"));
             });
         });
     }

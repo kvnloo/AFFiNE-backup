@@ -340,7 +340,13 @@ impl WorkspaceDocDirectory for InMemoryDocDirectory {
         self.clock_ms += 1;
         doc.title = title.to_string();
         doc.updated_at_ms = self.clock_ms;
-        Ok(doc.clone())
+        let updated = doc.clone();
+        if let Some(preview) = self.previews.get_mut(id) {
+            preview.title = updated.title.clone();
+            preview.updated_at_ms = self.clock_ms;
+            preview.revision = preview.revision.wrapping_add(1);
+        }
+        Ok(updated)
     }
 
     fn create_linked_doc(
