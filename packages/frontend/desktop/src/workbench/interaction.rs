@@ -13,10 +13,7 @@ use crate::{
     views_extra::{capture_trash_confirm_key, has_active_explorer_modal, has_active_trash_confirm},
 };
 
-use super::{
-    DesktopShellView,
-    search_input::{ShellToastOverlay, show_shell_toast},
-};
+use super::{DesktopShellView, search_input::ShellToastOverlay};
 
 enum AppTabCommand {
     New,
@@ -467,7 +464,7 @@ impl DesktopShellView {
             return false;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(link));
-        show_shell_toast(Key::DocPageHeaderCopiedLinkToast.t(self.state.locale()), cx);
+        self.notify_success(Key::DocPageHeaderCopiedLinkToast.t(self.state.locale()), cx);
         true
     }
 
@@ -483,6 +480,11 @@ impl DesktopShellView {
             || self.state.collection_editor.is_some()
             || self.state.sidebar.has_confirm_modal()
         {
+            return;
+        }
+        if self.handle_notification_key(event, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         let key = event.keystroke.key.as_str();

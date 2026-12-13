@@ -9,6 +9,7 @@ mod interaction;
 mod keys;
 mod local_workspace;
 mod motion;
+mod notifications;
 pub(crate) mod page_footer;
 pub(crate) mod page_header;
 pub(crate) mod preferences;
@@ -122,6 +123,7 @@ pub struct DesktopShellView {
     local: Option<local_workspace::LocalBinding>,
     pub(crate) contributions: crate::contributions::Contributions,
     pub(crate) admin: crate::admin_modal::AdminState,
+    pub(crate) notifications: notifications::DesktopNotificationHost,
 }
 
 impl DesktopShellView {
@@ -197,6 +199,7 @@ impl DesktopShellView {
             window_controls_inset: 0.0,
             contributions,
             admin: Default::default(),
+            notifications: Default::default(),
         }
     }
 
@@ -277,6 +280,7 @@ impl Render for DesktopShellView {
         let _rendering = self.rendering_contributions();
         let capturing_editor = self.editor_host.edgeless_capture_stage(cx);
         if capturing_editor.is_none() {
+            self.step_notifications(window, cx);
             #[cfg(not(target_family = "wasm"))]
             if let Some(connection) = &self.connection
                 && connection.workspace_id != self.state.store.active_workspace().id
@@ -726,6 +730,7 @@ impl Render for DesktopShellView {
         root = root.child(self.dnd.preview.clone());
         root = root.children(crate::dnd::render_split_indicator(&self.dnd, palette));
         root = root.child(pointer_capture(self.resize.is_some(), top, cx));
+        root = root.child(self.render_notification_layer(cx));
         if cloud_open
             || quick_search_open
             || settings_open
@@ -780,16 +785,6 @@ impl DesktopShellView {
     pub(crate) fn open_account_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_start_page = Some(SettingsStartPage::Account);
         self.open_settings(window, cx);
-    }
-
-    /// Write the route of the bound cloud workspace through the store of the local workspaces,
-    /// which keeps the link of the page. The next save of a local workspace writes its own route
-    /// again. Only a host that restores the last cloud workspace calls it.
-    pub(crate) fn save_cloud_route(&mut self, shell_id: &str, route: &crate::DesktopRoute) {
-        if let Some(local) = &mut self.local {
-            local.workspaces.store.set_view_route(shell_id, route);
-            local.saved = None;
-        }
     }
 }
 

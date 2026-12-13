@@ -394,6 +394,16 @@ impl DesktopShellView {
     /// How often the shell writes the local workspaces to their store.
     pub const LOCAL_SAVE_INTERVAL: Duration = Duration::from_millis(250);
 
+    /// Write the route of the bound cloud workspace through the store of the local workspaces,
+    /// which keeps the link of the page. The next save of a local workspace writes its own route
+    /// again. Only a host that restores the last cloud workspace calls it.
+    pub(crate) fn save_cloud_route(&mut self, shell_id: &str, route: &crate::DesktopRoute) {
+        if let Some(local) = &mut self.local {
+            local.workspaces.store.set_view_route(shell_id, route);
+            local.saved = None;
+        }
+    }
+
     /// Make each session the writer of its workspace and write their updates to `store`.
     /// `now_ms` is the host time at this call. The host calls [`LocalWorkspaces::save`] on
     /// the returned workspaces when it cannot wait for the next save, such as when its page

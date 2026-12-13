@@ -15,7 +15,7 @@ harness = ["ui/harness"]
 
 [dependencies]
 ui = { path = "../ui" }
+ui-tokens = { path = "../tokens" }
 
 [dev-dependencies]
 ui = { path = "../ui", features = ["harness"] }
-ui-tokens = { path = "../tokens" }

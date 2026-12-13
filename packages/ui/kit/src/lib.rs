@@ -12,6 +12,7 @@ pub mod logical;
 pub mod measured_popover;
 pub mod micro_icon;
 pub mod motion;
+pub mod notification;
 pub mod presence_motion;
 pub mod progress_ring;
 pub mod rotated;
@@ -39,7 +40,7 @@ pub use motion::{
     HoverTransition, MotionPolicy, MotionPreset, PresenceTransition, ScalarTransition,
     SkeletonPulse, TransformOpacityLayer, lerp_hsla,
 };
-pub use presence_motion::{DelayedHoverPresence, ScrollbarFadeState, ToastQueueState, ToastView};
+pub use presence_motion::{DelayedHoverPresence, ScrollbarFadeState};
 pub use progress_ring::{ProgressRing, ProgressRingArc, ProgressRingMode, ProgressRingState};
 pub use rotated::{Rotated, rotated};
 pub use safe_area::{SafeArea, SafeAreaEdges};

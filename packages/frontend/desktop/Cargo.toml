@@ -50,3 +50,4 @@ wasm-bindgen.workspace = true
 crc32fast = "1.5.5"
 playground = { path = "../../../blocksuite/crates/playground", default-features = false, features = ["harness"] }
 ui = { path = "../../ui/ui", features = ["harness"] }
+ui-kit = { path = "../../ui/kit", features = ["harness"] }

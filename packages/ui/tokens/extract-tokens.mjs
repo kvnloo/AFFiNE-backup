@@ -81,6 +81,7 @@ const CORE_ICONS = [
   ['ELLIPSE', 'EllipseIcon'],
   ['MORE_HORIZONTAL', 'MoreHorizontalIcon'],
   ['INFORMATION', 'InformationIcon'],
+  ['INFORMATION_FILL_DUOTONE', 'InformationFillDuotoneIcon'],
   ['INFO', 'InfoIcon'],
   ['ACCOUNT', 'AccountIcon'],
   ['WARNING', 'WarningIcon'],

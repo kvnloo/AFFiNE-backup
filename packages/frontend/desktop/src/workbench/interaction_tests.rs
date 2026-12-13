@@ -1187,7 +1187,7 @@ mod web_parity {
                 .and_then(|item| item.text())
                 .expect("clipboard link");
             assert!(clip.contains("/doc-sync"), "unexpected link: {clip}");
-            let toast = &window.frame_snapshot().elements["desktop.workbench.toast"];
+            let toast = &window.frame_snapshot().elements["desktop.notify.card.0"];
             assert_eq!(toast.text.as_deref(), Some("Copied link to clipboard"));
             assert!(view.state.split.panes[0].tabs.len() >= 1);
         });
@@ -1286,7 +1286,7 @@ mod web_parity {
         app.key(primary("cmd-shift-c", "ctrl-shift-c"));
         app.shell(|_, window, _| {
             assert_eq!(
-                window.frame_snapshot().elements["desktop.workbench.toast"]
+                window.frame_snapshot().elements["desktop.notify.card.0"]
                     .text
                     .as_deref(),
                 Some("Copied link to clipboard")

@@ -22,6 +22,7 @@ mod cloud_fixture;
 mod cloud_gallery;
 mod collab_gallery;
 mod collab_gallery_ports;
+mod notify_gallery;
 mod settings_gallery;
 mod shot;
 mod sidebar_notif_gallery;
@@ -595,6 +596,10 @@ fn run_command() -> Result<()> {
         "sidebar-notif-gallery" => sidebar_notif_gallery::run_sidebar_notif_gallery(PathBuf::from(
             args.next()
                 .context("sidebar-notif-gallery needs an output directory")?,
+        )),
+        "notify-gallery" => notify_gallery::run_notify_gallery(PathBuf::from(
+            args.next()
+                .context("notify-gallery needs an output directory")?,
         )),
         "stress-sqlite" => {
             let mut db_path: Option<PathBuf> = None;

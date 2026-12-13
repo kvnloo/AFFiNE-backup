@@ -1,4 +1,4 @@
-//! Timed presence states for hover cards, toast queues and overlay scrollbars.
+//! Timed presence states for hover cards and overlay scrollbars.
 //!
 //! Each state depends only on scheduler time. While a state waits for a deadline, it
 //! reports `is_animating == false` and gives the remaining time through `next_wakeup_ms`, so
@@ -7,8 +7,8 @@
 use ui::{Motion, MotionCurve};
 
 use crate::motion::{
-    MotionPolicy, MotionPreset, POPOVER_SLIDE_FADE, PresenceTransition, SCROLLBAR_FADE_IN,
-    SCROLLBAR_FADE_OUT, SCROLLBAR_HOLD_MS, TOOLTIP_FADE_IN, TOOLTIP_FADE_OUT,
+    MotionPolicy, PresenceTransition, SCROLLBAR_FADE_IN, SCROLLBAR_FADE_OUT, SCROLLBAR_HOLD_MS,
+    TOOLTIP_FADE_IN, TOOLTIP_FADE_OUT,
 };
 
 /// A hover card that opens after a delay and closes when the pointer leaves.
@@ -105,153 +105,6 @@ impl<Id: Clone + PartialEq> DelayedHoverPresence<Id> {
         self.pending
             .as_ref()
             .map(|(_, open_at)| (open_at - now_ms).max(0.0))
-    }
-}
-
-#[derive(Debug)]
-struct ToastEntry<Id, T> {
-    id: Id,
-    payload: T,
-    remaining_ttl_ms: f64,
-    counting_since_ms: f64,
-    paused_at_ms: Option<f64>,
-    presence: PresenceTransition<()>,
-}
-
-impl<Id, T> ToastEntry<Id, T> {
-    /// The time at which the toast closes, or `None` while it pauses or closes.
-    fn expires_at(&self) -> Option<f64> {
-        (self.presence.accepts_input() && self.paused_at_ms.is_none())
-            .then(|| self.counting_since_ms + self.remaining_ttl_ms)
-    }
-}
-
-/// One toast as the host draws it.
-#[derive(Debug)]
-pub struct ToastView<'a, Id, T> {
-    pub id: &'a Id,
-    pub payload: &'a T,
-    pub progress: f32,
-    pub accepts_input: bool,
-}
-
-/// A queue of toasts that close after their time to live.
-///
-/// Reduced motion removes only the enter and exit transitions. Each toast stays for its full
-/// time to live, so that people can read it.
-#[derive(Debug)]
-pub struct ToastQueueState<Id, T> {
-    pub preset: MotionPreset,
-    entries: Vec<ToastEntry<Id, T>>,
-}
-
-impl<Id, T> Default for ToastQueueState<Id, T> {
-    fn default() -> Self {
-        Self {
-            preset: POPOVER_SLIDE_FADE,
-            entries: Vec::new(),
-        }
-    }
-}
-
-impl<Id: PartialEq, T> ToastQueueState<Id, T> {
-    /// Show a toast for `ttl_ms`. A toast with the same ID gets the new payload and time to live.
-    pub fn push(&mut self, id: Id, payload: T, ttl_ms: f64, now_ms: f64, policy: MotionPolicy) {
-        let preset = self.preset;
-        let index = match self.entries.iter().position(|entry| entry.id == id) {
-            Some(index) => {
-                self.entries[index].payload = payload;
-                index
-            }
-            None => {
-                self.entries.push(ToastEntry {
-                    id,
-                    payload,
-                    remaining_ttl_ms: 0.0,
-                    counting_since_ms: now_ms,
-                    paused_at_ms: None,
-                    presence: PresenceTransition::default(),
-                });
-                self.entries.len() - 1
-            }
-        };
-        let entry = &mut self.entries[index];
-        entry.remaining_ttl_ms = ttl_ms.max(0.0);
-        entry.counting_since_ms = now_ms;
-        entry.paused_at_ms = None;
-        entry.presence.open((), now_ms, preset, policy);
-    }
-
-    pub fn dismiss(&mut self, id: &Id, now_ms: f64, policy: MotionPolicy) {
-        let preset = self.preset;
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == *id) {
-            entry.presence.close(now_ms, preset, policy);
-        }
-    }
-
-    /// Stop the time to live of a toast, for example while the pointer is over it.
-    pub fn pause(&mut self, id: &Id, now_ms: f64) {
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == *id)
-            && let Some(expires_at) = entry.expires_at()
-        {
-            entry.remaining_ttl_ms = (expires_at - now_ms).max(0.0);
-            entry.paused_at_ms = Some(now_ms);
-        }
-    }
-
-    pub fn resume(&mut self, id: &Id, now_ms: f64) {
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == *id)
-            && entry.paused_at_ms.take().is_some()
-        {
-            entry.counting_since_ms = now_ms;
-        }
-    }
-
-    /// Run before each frame and at each wakeup. A toast whose time to live ended closes with its
-    /// exit anchored at the expiry time, and a toast whose exit ended goes out of the queue.
-    pub fn prune(&mut self, now_ms: f64, policy: MotionPolicy) {
-        let preset = self.preset;
-        for entry in &mut self.entries {
-            if let Some(expires_at) = entry.expires_at().filter(|at| now_ms >= *at) {
-                entry.presence.close(expires_at, preset, policy);
-            }
-            entry.presence.advance(now_ms);
-        }
-        self.entries.retain(|entry| entry.presence.is_mounted());
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn items(&self, now_ms: f64) -> impl Iterator<Item = ToastView<'_, Id, T>> {
-        self.entries.iter().map(move |entry| ToastView {
-            id: &entry.id,
-            payload: &entry.payload,
-            progress: entry.presence.progress(now_ms),
-            accepts_input: entry.presence.accepts_input(),
-        })
-    }
-
-    /// True only while a toast enters or exits.
-    pub fn is_animating(&self, now_ms: f64, _policy: MotionPolicy) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| entry.presence.is_active(now_ms))
-    }
-
-    /// The time that remains until the first toast expires. Paused toasts do not expire.
-    pub fn next_wakeup_ms(&self, now_ms: f64, _policy: MotionPolicy) -> Option<f64> {
-        self.entries
-            .iter()
-            .filter_map(ToastEntry::expires_at)
-            .filter(|at| at.is_finite())
-            .map(|at| (at - now_ms).max(0.0))
-            .min_by(f64::total_cmp)
     }
 }
 

@@ -316,6 +316,7 @@ const DESKTOP_SECTION11_RATCHET_312_PREFIXES = [
   'desktop.sidebar.link_picker.item.',
   'desktop.topbar.',
 ];
+const DESKTOP_NOTIFY_CARD_PREFIXES = ['desktop.notify.card.'];
 const RATCHET_312_BROAD_PARENTS = new Set([
   'desktop.settings.appearance.',
   'desktop.settings.delete_workspace_confirm',
@@ -439,8 +440,8 @@ test('rejects bare snapshot container IDs in Wasm Data segments', () => {
   }
 });
 
-test('verifies all 312 live prefixes including desktop production sources', () => {
-  assert.equal(ZERO_IN_PRODUCTION.length, 312);
+test('verifies all 313 live prefixes including desktop production sources', () => {
+  assert.equal(ZERO_IN_PRODUCTION.length, 313);
   const firstBatchAdditions = ZERO_IN_PRODUCTION.slice(81, 175);
   assert.deepEqual(
     firstBatchAdditions,
@@ -518,7 +519,7 @@ test('verifies all 312 live prefixes including desktop production sources', () =
     [...ratchet271Additions].sort(),
     'Desktop Section 11 ratchet 271 prefixes must stay sorted lexicographically'
   );
-  const ratchet312Additions = ZERO_IN_PRODUCTION.slice(271);
+  const ratchet312Additions = ZERO_IN_PRODUCTION.slice(271, 312);
   assert.deepEqual(
     ratchet312Additions,
     DESKTOP_SECTION11_RATCHET_312_PREFIXES,
@@ -528,6 +529,11 @@ test('verifies all 312 live prefixes including desktop production sources', () =
     ratchet312Additions,
     [...ratchet312Additions].sort(),
     'Desktop Section 11 ratchet 312 prefixes must stay sorted lexicographically'
+  );
+  assert.deepEqual(
+    ZERO_IN_PRODUCTION.slice(312),
+    DESKTOP_NOTIFY_CARD_PREFIXES,
+    'Desktop notification card prefixes must match appended order'
   );
   assert.equal(
     new Set(ZERO_IN_PRODUCTION).size,
@@ -628,7 +634,7 @@ test('verifies all 312 live prefixes including desktop production sources', () =
     true,
     `Missing prefixes in repo: ${result.missing.join(', ')}`
   );
-  assert.equal(Object.keys(result.counts).length, 312);
+  assert.equal(Object.keys(result.counts).length, 313);
   for (const prefix of [
     ...DESKTOP_PREFIXES,
     ...NEW_DESKTOP_PREFIXES,
@@ -644,6 +650,7 @@ test('verifies all 312 live prefixes including desktop production sources', () =
     ...PAGE_FIND_PREFIXES,
     ...DESKTOP_SECTION11_RATCHET_271_PREFIXES,
     ...DESKTOP_SECTION11_RATCHET_312_PREFIXES,
+    ...DESKTOP_NOTIFY_CARD_PREFIXES,
   ]) {
     assert.ok(
       result.counts[prefix] >= 1,
@@ -851,7 +858,7 @@ test('fails CLI gate on desktop prefixes in Section 11 and ignores custom/code s
       encoding: 'utf8',
     });
     assert.equal(passRun.status, 0, passRun.stderr);
-    assert.match(passRun.stdout, /312\/312 prefixes at 0/);
+    assert.match(passRun.stdout, /313\/313 prefixes at 0/);
 
     const desktopOnlyOptWasm = join(dir, 'affine_desktop_bg.opt.wasm');
     writeFileSync(
@@ -864,7 +871,7 @@ test('fails CLI gate on desktop prefixes in Section 11 and ignores custom/code s
       { encoding: 'utf8' }
     );
     assert.equal(singleRun.status, 0, singleRun.stderr);
-    assert.match(singleRun.stdout, /312\/312 prefixes at 0/);
+    assert.match(singleRun.stdout, /313\/313 prefixes at 0/);
     assert.match(singleRun.stdout, /affine_desktop_bg\.opt\.wasm/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -28,6 +28,11 @@ pub const PANEL_SLIDE: MotionPreset = MotionPreset {
     duration_ms: 300.0,
     curve: EASE,
 };
+/// A desktop notification card slides over 400 ms with the CSS default `ease` curve.
+pub const NOTIFICATION_SLIDE: MotionPreset = MotionPreset {
+    duration_ms: 400.0,
+    curve: EASE,
+};
 pub const SEGMENT_SLIDE: MotionPreset = MotionPreset {
     duration_ms: 250.0,
     curve: MotionCurve::CubicBezier {
