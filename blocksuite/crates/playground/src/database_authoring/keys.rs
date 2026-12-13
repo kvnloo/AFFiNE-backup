@@ -56,6 +56,8 @@ impl PlaygroundView {
         }
         if key == "enter"
             && m.shift
+            && !cmd
+            && !m.alt
             && self
                 .database_input
                 .as_ref()
@@ -63,14 +65,40 @@ impl PlaygroundView {
         {
             return self.database_authoring_input_edit(window, cx, |a| a.input.replace(None, "\n"));
         }
-        if cmd && key == "a" && self.database_input.is_some() {
-            return self.database_authoring_input_edit(window, cx, |a| {
-                a.input.select_all();
-                None
-            });
+        if cmd && !m.alt && !m.shift && self.database_input.is_some() {
+            match key {
+                "a" => {
+                    return self.database_authoring_input_edit(window, cx, |a| {
+                        a.input.select_all();
+                        None
+                    });
+                }
+                "c" | "x" => {
+                    let selected = self
+                        .database_input
+                        .as_ref()
+                        .map(|d| d.anchored.input.selected_text().to_string())
+                        .unwrap_or_default();
+                    if !selected.is_empty() {
+                        cx.write_to_clipboard(ui::ClipboardItem::new_string(selected));
+                        if key == "x" {
+                            let _ = self.database_authoring_input_edit(window, cx, |a| {
+                                a.input.replace(None, "")
+                            });
+                        }
+                    }
+                    return true;
+                }
+                _ => {}
+            }
         }
         if self.database_input.is_none() && self.database_navigation_ready(&block_id) {
-            if cmd && matches!(key, "c" | "v") && self.database_focused_cell(&block_id).is_some() {
+            if cmd
+                && !m.alt
+                && !m.shift
+                && matches!(key, "c" | "x" | "v")
+                && self.database_focused_cell(&block_id).is_some()
+            {
                 return self.database_clipboard_key(&block_id, key, cx);
             }
             let nav = if cmd && key == "a" {
@@ -196,7 +224,8 @@ impl PlaygroundView {
             );
         }
         if self.database_navigation_ready(&block_id) {
-            return self.database_input.is_none()
+            return self.page_find.is_none()
+                && self.database_input.is_none()
                 && self.dispatch_database_navigation(
                     &block_id,
                     DatabaseNavKey::Escape,
@@ -305,7 +334,7 @@ impl PlaygroundView {
 
     /// Run a navigation key on the focused Table cell of `block_id` (see
     /// [`database::handle_navigation_key`]); `Enter` opens the inline editor of the cell.
-    fn dispatch_database_navigation(
+    pub(super) fn dispatch_database_navigation(
         &mut self,
         block_id: &str,
         key: DatabaseNavKey,

@@ -310,6 +310,9 @@ impl EntityInputHandler for PlaygroundView {
         if self.database_authoring_input_edit(w, cx, |a| a.input.replace(r.clone(), text)) {
             return;
         }
+        if self.start_database_cell_edit_with_text(text, w, cx) {
+            return;
+        }
         if self.mode == crate::PlaygroundMode::Page && self.page_readonly {
             return;
         }
@@ -386,6 +389,9 @@ impl EntityInputHandler for PlaygroundView {
             a.input.mark(r.clone(), text, selected.clone());
             None
         }) {
+            return;
+        }
+        if self.start_database_cell_edit_with_mark(text, selected.clone(), w, cx) {
             return;
         }
         if self.mode == crate::PlaygroundMode::Page && self.page_readonly {

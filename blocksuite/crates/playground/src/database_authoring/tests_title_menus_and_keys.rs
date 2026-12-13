@@ -98,7 +98,7 @@ impl Table {
             .update(|cx| read_db(self.win.read(cx).unwrap(), &self.db))
     }
 
-    fn click(&self, kind: impl Fn(&Hit) -> bool) {
+    pub(super) fn click(&self, kind: impl Fn(&Hit) -> bool) {
         let point = self.app.update(|cx| {
             self.win
                 .update(cx, |view, window, _| {
@@ -110,7 +110,7 @@ impl Table {
         self.frame();
     }
 
-    fn update<R>(
+    pub(super) fn update<R>(
         &self,
         f: impl FnOnce(&mut PlaygroundView, &mut Window, &mut ui::Context<PlaygroundView>) -> R,
     ) -> R {

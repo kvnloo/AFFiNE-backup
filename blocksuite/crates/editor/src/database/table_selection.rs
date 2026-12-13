@@ -45,8 +45,15 @@ impl DatabaseFlowState {
     /// Check or uncheck one Table row.
     pub fn toggle_row_selected(&mut self, block_id: &str, row_id: &str) {
         let entry = self.ui_states.entry(block_id.to_string()).or_default();
-        if !entry.selected_rows.remove(row_id) {
+        let order = self
+            .row_selection_order
+            .entry(block_id.to_string())
+            .or_default();
+        if entry.selected_rows.remove(row_id) {
+            order.retain(|(_, id)| id != row_id);
+        } else {
             entry.selected_rows.insert(row_id.to_string());
+            order.push((None, row_id.to_string()));
         }
         self.mark_dirty(block_id);
     }
@@ -55,12 +62,18 @@ impl DatabaseFlowState {
     /// each of them is checked already.
     pub fn toggle_rows_selected(&mut self, block_id: &str, row_ids: &[String]) {
         let entry = self.ui_states.entry(block_id.to_string()).or_default();
+        let order = self
+            .row_selection_order
+            .entry(block_id.to_string())
+            .or_default();
         let all = row_ids.iter().all(|id| entry.selected_rows.contains(id));
-        entry.selected_rows = if all {
-            BTreeSet::new()
+        if all {
+            entry.selected_rows = BTreeSet::new();
+            order.clear();
         } else {
-            row_ids.iter().cloned().collect()
-        };
+            entry.selected_rows = row_ids.iter().cloned().collect();
+            *order = row_ids.iter().map(|id| (None, id.clone())).collect();
+        }
         self.mark_dirty(block_id);
     }
 
@@ -85,6 +98,9 @@ impl DatabaseFlowState {
         let entry = self.ui_states.entry(block_id.to_string()).or_default();
         let before = (entry.selected_rows.len(), entry.focused_cell.is_some());
         entry.selected_rows.retain(|id| shown.contains(id));
+        if let Some(order) = self.row_selection_order.get_mut(block_id) {
+            order.retain(|(_, id)| entry.selected_rows.contains(id));
+        }
         if entry
             .focused_cell
             .as_ref()
@@ -108,6 +124,9 @@ impl DatabaseFlowState {
             return false;
         }
         entry.selected_rows.clear();
+        if let Some(order) = self.row_selection_order.get_mut(block_id) {
+            order.clear();
+        }
         entry.focused_cell = None;
         entry.cell_range = None;
         entry.focused_group = None;
@@ -362,8 +381,9 @@ pub(super) fn focused_position(ui: &super::DatabaseUiState) -> Option<CellPositi
 }
 
 /// Handle a navigation key for the focused Table cell of `block_id`: arrows and `Tab` move the
-/// focus, `Enter` edits the focused cell (or flips a checkbox), `Delete` removes the checked
-/// rows the view shows, and `Escape` clears the selection, then the focus.
+/// focus, `Enter` edits the focused cell (or returns a row selection to cell selection), `Delete`
+/// removes checked rows or clears focused cells, and `Escape` promotes cell/area selection to row
+/// selection or returns row selection to cell/area selection (`0.27.5` `hotkeys.ts`).
 #[allow(clippy::too_many_arguments)]
 pub fn handle_navigation_key(
     page: &mut PageDocSession,
@@ -387,24 +407,6 @@ pub fn handle_navigation_key(
     }
     let ui = flow_state.state_for(block_id);
     match key {
-        DatabaseNavKey::Escape => {
-            let entry = flow_state
-                .ui_states
-                .entry(block_id.to_string())
-                .or_default();
-            if entry.cell_range.take().is_some() {
-                flow_state.mark_dirty(block_id);
-                return Ok(done(false));
-            }
-            if entry.selected_rows.is_empty() {
-                entry.focused_cell = None;
-                entry.focused_group = None;
-            } else {
-                entry.selected_rows.clear();
-            }
-            flow_state.mark_dirty(block_id);
-            return Ok(done(false));
-        }
         DatabaseNavKey::Delete => {
             if ui.selected_rows.is_empty() {
                 return super::table_clipboard::clear_table_cells(
@@ -427,9 +429,51 @@ pub fn handle_navigation_key(
     }
     let Some((rows, cols)) = table_grid(flow_state, block_id, data, page_titles, offset_at_ms)
     else {
+        if key == DatabaseNavKey::Escape {
+            flow_state.clear_table_focus(block_id);
+        }
         return Ok(done(false));
     };
     if rows.is_empty() || cols.is_empty() {
+        if key == DatabaseNavKey::Escape {
+            flow_state.clear_table_focus(block_id);
+        }
+        return Ok(done(false));
+    }
+    if key == DatabaseNavKey::Escape {
+        let entry = flow_state
+            .ui_states
+            .entry(block_id.to_string())
+            .or_default();
+        let order = flow_state
+            .row_selection_order
+            .entry(block_id.to_string())
+            .or_default();
+        if entry.selected_rows.is_empty() {
+            let promoted_slots: Vec<RowSlot> = if let Some(range) = &entry.cell_range {
+                rows.iter()
+                    .filter(|(group, row_id)| range.contains_row(group.as_deref(), row_id))
+                    .cloned()
+                    .collect()
+            } else if let Some((row_id, _)) = &entry.focused_cell {
+                rows.iter()
+                    .find(|(group, id)| id == row_id && group == &entry.focused_group)
+                    .or_else(|| rows.iter().find(|(_, id)| id == row_id))
+                    .cloned()
+                    .into_iter()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            entry.selected_rows = promoted_slots.iter().map(|(_, id)| id.clone()).collect();
+            *order = promoted_slots;
+            entry.cell_range = None;
+            entry.focused_cell = None;
+            entry.focused_group = None;
+        } else {
+            apply_rows_to_area(entry, order, &rows, &cols);
+        }
+        flow_state.mark_dirty(block_id);
         return Ok(done(false));
     }
     if key == DatabaseNavKey::SelectAll {
@@ -437,9 +481,44 @@ pub fn handle_navigation_key(
             .ui_states
             .entry(block_id.to_string())
             .or_default();
+        let order = flow_state
+            .row_selection_order
+            .entry(block_id.to_string())
+            .or_default();
         entry.selected_rows = selectable_row_ids(&rows).into_iter().collect();
+        *order = rows.clone();
         entry.cell_range = None;
+        entry.focused_cell = None;
+        entry.focused_group = None;
         flow_state.mark_dirty(block_id);
+        return Ok(done(false));
+    }
+    if !ui.selected_rows.is_empty() {
+        let entry = flow_state
+            .ui_states
+            .entry(block_id.to_string())
+            .or_default();
+        let order = flow_state
+            .row_selection_order
+            .entry(block_id.to_string())
+            .or_default();
+        match key {
+            DatabaseNavKey::Enter => {
+                apply_rows_to_area(entry, order, &rows, &cols);
+                flow_state.mark_dirty(block_id);
+            }
+            DatabaseNavKey::Up
+            | DatabaseNavKey::Down
+            | DatabaseNavKey::ExtendUp
+            | DatabaseNavKey::ExtendDown => {
+                let up = matches!(key, DatabaseNavKey::Up | DatabaseNavKey::ExtendUp);
+                let append = matches!(key, DatabaseNavKey::ExtendUp | DatabaseNavKey::ExtendDown);
+                if navigate_row_selection(entry, order, &rows, up, append) {
+                    flow_state.mark_dirty(block_id);
+                }
+            }
+            _ => {}
+        }
         return Ok(done(false));
     }
     let focused = focused_position(&ui);
@@ -524,6 +603,9 @@ pub fn handle_navigation_key(
         entry.cell_range = range;
         if extending {
             entry.selected_rows.clear();
+            if let Some(order) = flow_state.row_selection_order.get_mut(block_id) {
+                order.clear();
+            }
         }
         entry.focused_cell = Some((rows[next_r].1.clone(), cols[next_c].0.clone()));
         entry.focused_group = rows[next_r].0.clone();
@@ -551,6 +633,139 @@ pub fn handle_navigation_key(
         offset_at_ms,
         now_ms,
     )
+}
+
+/// Mirror BlockSuite `rowsToArea`: return a single-group row selection to a cell/area selection
+/// on column 0, or clear selection when the selected rows span multiple groups or are no longer
+/// shown.
+fn apply_rows_to_area(
+    entry: &mut super::DatabaseUiState,
+    order: &mut Vec<RowSlot>,
+    rows: &[RowSlot],
+    cols: &[(String, String)],
+) {
+    let mut group: Option<&Option<String>> = None;
+    let mut start: Option<usize> = None;
+    let mut end: Option<usize> = None;
+    let mut mixed_group = false;
+    for (idx, (slot_group, row_id)) in rows.iter().enumerate() {
+        if !entry.selected_rows.contains(row_id) {
+            continue;
+        }
+        if let Some(prev) = group {
+            if prev != slot_group {
+                mixed_group = true;
+                break;
+            }
+        } else {
+            group = Some(slot_group);
+        }
+        start.get_or_insert(idx);
+        end = Some(idx);
+    }
+    entry.selected_rows.clear();
+    order.clear();
+    let (Some(start), Some(end)) = (start, end) else {
+        entry.cell_range = None;
+        entry.focused_cell = None;
+        entry.focused_group = None;
+        return;
+    };
+    if mixed_group {
+        entry.cell_range = None;
+        entry.focused_cell = None;
+        entry.focused_group = None;
+        return;
+    }
+    let first_col = cols[0].0.clone();
+    entry.focused_cell = Some((rows[start].1.clone(), first_col.clone()));
+    entry.focused_group = rows[start].0.clone();
+    if end > start {
+        let mut selected_rows = BTreeMap::<_, BTreeSet<_>>::new();
+        for (slot_group, row_id) in &rows[start..=end] {
+            selected_rows
+                .entry(row_id.clone())
+                .or_default()
+                .insert(slot_group.clone());
+        }
+        entry.cell_range = Some(CellRange {
+            anchor: (rows[start].clone(), first_col.clone()),
+            rows: selected_rows,
+            columns: BTreeSet::from([first_col]),
+        });
+    } else {
+        entry.cell_range = None;
+    }
+}
+
+/// Mirror BlockSuite `navigateRowSelection` (`selection.ts:551-606`): anchor on the most recently
+/// added row within its own group, shrink when `Shift+Arrow` hits an already-selected neighbor,
+/// and keep the selection unchanged at group boundaries.
+fn navigate_row_selection(
+    entry: &mut super::DatabaseUiState,
+    order: &mut Vec<RowSlot>,
+    rows: &[RowSlot],
+    up: bool,
+    append: bool,
+) -> bool {
+    let last_row = order
+        .iter()
+        .rev()
+        .find(|slot| {
+            entry.selected_rows.contains(&slot.1)
+                && rows
+                    .iter()
+                    .any(|r| r == *slot || (slot.0.is_none() && r.1 == slot.1))
+        })
+        .and_then(|slot| {
+            rows.iter()
+                .find(|r| *r == slot)
+                .or_else(|| rows.iter().find(|r| r.1 == slot.1))
+                .cloned()
+        })
+        .or_else(|| {
+            rows.iter()
+                .rev()
+                .find(|(_, id)| entry.selected_rows.contains(id))
+                .cloned()
+        });
+    let Some(last_row) = last_row else {
+        return false;
+    };
+    let group_slots: Vec<&RowSlot> = rows.iter().filter(|(g, _)| *g == last_row.0).collect();
+    let Some(last_idx) = group_slots.iter().position(|(_, id)| *id == last_row.1) else {
+        return false;
+    };
+    let target = if up {
+        last_idx.checked_sub(1).map(|i| group_slots[i].clone())
+    } else {
+        group_slots.get(last_idx + 1).map(|&slot| slot.clone())
+    };
+    let Some(target) = target else {
+        return false;
+    };
+    if append {
+        let included = entry.selected_rows.contains(&target.1)
+            && (order.is_empty()
+                || order
+                    .iter()
+                    .any(|slot| *slot == target || (slot.0.is_none() && slot.1 == target.1)));
+        if included {
+            order.retain(|slot| *slot != last_row && !(slot.0.is_none() && slot.1 == last_row.1));
+            if !order.iter().any(|(_, id)| *id == last_row.1) {
+                entry.selected_rows.remove(&last_row.1);
+            }
+        } else {
+            entry.selected_rows.insert(target.1.clone());
+            order.retain(|slot| *slot != target);
+            order.push(target);
+        }
+    } else {
+        entry.selected_rows.clear();
+        entry.selected_rows.insert(target.1.clone());
+        *order = vec![target];
+    }
+    true
 }
 
 #[cfg(test)]
@@ -789,5 +1004,194 @@ mod tests {
                 "{collapsed:?}"
             );
         }
+    }
+
+    #[test]
+    fn escape_promotes_cell_or_area_to_row_selection_and_navigates_or_returns_to_area() {
+        let mut page = crate::database::tests::tagged_database_page(4);
+        let before = row_order(&page);
+        let data = database_data(&page);
+        let titles = BTreeMap::new();
+        let mut state = DatabaseFlowState::default();
+        let nav = |page: &mut PageDocSession, state: &mut DatabaseFlowState, key| {
+            handle_navigation_key(page, state, "db", &data, &titles, key, &|_| 0, 1_000).unwrap()
+        };
+
+        // 1. Single cell -> Escape promotes to row selection; Down/Shift+Down navigate rows;
+        //    Escape/Enter returns to column-0 area selection.
+        state.ui_states.entry("db".into()).or_default().focused_cell =
+            Some(("r0".into(), "title".into()));
+        nav(&mut page, &mut state, DatabaseNavKey::Escape);
+        assert_eq!(state.state_for("db").focused_cell, None);
+        assert_eq!(
+            state
+                .state_for("db")
+                .selected_rows
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            ["r0"]
+        );
+        nav(&mut page, &mut state, DatabaseNavKey::Down);
+        assert_eq!(
+            state
+                .state_for("db")
+                .selected_rows
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            ["r1"]
+        );
+        nav(&mut page, &mut state, DatabaseNavKey::ExtendDown);
+        assert_eq!(
+            state
+                .state_for("db")
+                .selected_rows
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            ["r1", "r2"]
+        );
+        nav(&mut page, &mut state, DatabaseNavKey::Escape);
+        assert!(state.state_for("db").selected_rows.is_empty());
+        assert_eq!(
+            state.state_for("db").focused_cell,
+            Some(("r1".into(), "title".into()))
+        );
+        assert!(state.state_for("db").cell_range.is_some());
+
+        // 2. Multi-row cell_range -> Escape promotes all covered rows -> Delete removes them
+        //    in one undo step.
+        nav(&mut page, &mut state, DatabaseNavKey::Escape);
+        assert_eq!(
+            state
+                .state_for("db")
+                .selected_rows
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            ["r1", "r2"]
+        );
+        // Enter returns row selection to cell/area selection without editing.
+        nav(&mut page, &mut state, DatabaseNavKey::Enter);
+        assert!(state.state_for("db").selected_rows.is_empty());
+        assert!(state.state_for("db").authoring.active_cell.is_none());
+        assert_eq!(
+            state.state_for("db").focused_cell,
+            Some(("r1".into(), "title".into()))
+        );
+        nav(&mut page, &mut state, DatabaseNavKey::Escape);
+        let deleted = nav(&mut page, &mut state, DatabaseNavKey::Delete);
+        assert!(deleted.doc_mutated);
+        assert_eq!(row_order(&page), ["r0", "r3"]);
+        assert!(page.undo().unwrap().is_some());
+        assert_eq!(row_order(&page), before);
+
+        // 3. Row-selection navigation: shrink on reverse Shift+Arrow, keep multi-selection at
+        //    group boundaries, and never cross groups (`selection.ts:551-606`).
+        let selected_vec = |st: &DatabaseFlowState| -> Vec<String> {
+            st.state_for("db").selected_rows.iter().cloned().collect()
+        };
+        state.clear_table_focus("db");
+        state.ui_states.entry("db".into()).or_default().focused_cell =
+            Some(("r1".into(), "title".into()));
+        nav(&mut page, &mut state, DatabaseNavKey::Escape);
+        for (label, key, expected) in [
+            (
+                "extend down to r2",
+                DatabaseNavKey::ExtendDown,
+                &["r1", "r2"][..],
+            ),
+            (
+                "extend down to r3",
+                DatabaseNavKey::ExtendDown,
+                &["r1", "r2", "r3"][..],
+            ),
+            (
+                "boundary down keeps multi",
+                DatabaseNavKey::Down,
+                &["r1", "r2", "r3"][..],
+            ),
+            (
+                "shrink up drops r3",
+                DatabaseNavKey::ExtendUp,
+                &["r1", "r2"][..],
+            ),
+            ("shrink up drops r2", DatabaseNavKey::ExtendUp, &["r1"][..]),
+            (
+                "extend up to r0",
+                DatabaseNavKey::ExtendUp,
+                &["r0", "r1"][..],
+            ),
+            (
+                "boundary up keeps multi",
+                DatabaseNavKey::Up,
+                &["r0", "r1"][..],
+            ),
+        ] {
+            nav(&mut page, &mut state, key);
+            assert_eq!(selected_vec(&state), expected, "{label}");
+        }
+
+        // Cross-group guard on grouped Table `[A:R, B:R, B:S]`.
+        let grouped = grouped_tags();
+        let mut gpage = PageDocSession::new("tags", 9).unwrap();
+        let mut gstate = DatabaseFlowState::default();
+        let gnav = |page: &mut PageDocSession, st: &mut DatabaseFlowState, key| {
+            handle_navigation_key(page, st, "db", &grouped, &titles, key, &|_| 0, 1_000).unwrap()
+        };
+        {
+            let entry = gstate.ui_states.entry("db".into()).or_default();
+            entry.focused_cell = Some(("R".into(), "title".into()));
+            entry.focused_group = Some("a".into());
+        }
+        gnav(&mut gpage, &mut gstate, DatabaseNavKey::Escape);
+        for (label, key, expected) in [
+            ("group A down stays in A", DatabaseNavKey::Down, &["R"][..]),
+            (
+                "group A shift-down stays in A",
+                DatabaseNavKey::ExtendDown,
+                &["R"][..],
+            ),
+        ] {
+            gnav(&mut gpage, &mut gstate, key);
+            assert_eq!(selected_vec(&gstate), expected, "{label}");
+        }
+        gstate.clear_table_focus("db");
+        {
+            let entry = gstate.ui_states.entry("db".into()).or_default();
+            entry.focused_cell = Some(("R".into(), "title".into()));
+            entry.focused_group = Some("b".into());
+        }
+        gnav(&mut gpage, &mut gstate, DatabaseNavKey::Escape);
+        for (label, key, expected) in [
+            ("group B up stays in B", DatabaseNavKey::Up, &["R"][..]),
+            ("group B down moves to S", DatabaseNavKey::Down, &["S"][..]),
+            (
+                "group B shift-up adds R",
+                DatabaseNavKey::ExtendUp,
+                &["R", "S"][..],
+            ),
+            (
+                "group B shift-down shrinks to S",
+                DatabaseNavKey::ExtendDown,
+                &["S"][..],
+            ),
+        ] {
+            gnav(&mut gpage, &mut gstate, key);
+            assert_eq!(selected_vec(&gstate), expected, "{label}");
+        }
+
+        // 4. Switching active view clears `row_selection_order` so later Shift+Up extends
+        //    instead of mistaking a stale row as selected.
+        state.clear_table_focus("db");
+        state.toggle_row_selected("db", "r1");
+        state.toggle_row_selected("db", "r2");
+        let first_view = data.views[0].id.clone();
+        state.set_active_view("db", "other-view");
+        state.set_active_view("db", first_view);
+        state.toggle_row_selected("db", "r3");
+        nav(&mut page, &mut state, DatabaseNavKey::ExtendUp);
+        assert_eq!(selected_vec(&state), ["r2", "r3"]);
     }
 }

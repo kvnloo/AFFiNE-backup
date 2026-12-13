@@ -204,6 +204,7 @@ impl PlaygroundView {
             .transpose()?
             .flatten();
         if let Some(s) = restored {
+            self.dismiss_all_database_authoring(None, cx);
             self.editor.selection = Some(DocumentSelection {
                 anchor: DocPoint::new(s.anchor.0, s.anchor.1),
                 focus: DocPoint::new(s.focus.0, s.focus.1),

@@ -60,6 +60,8 @@ mod tests_sideways_scroll_controls;
 #[cfg(test)]
 mod tests_table_clipboard;
 #[cfg(test)]
+mod tests_table_keys_and_clipboard;
+#[cfg(test)]
 mod tests_title_menus_and_keys;
 #[cfg(test)]
 mod tests_touch_row_ops;

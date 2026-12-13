@@ -493,6 +493,107 @@ impl PlaygroundView {
         true
     }
 
+    /// Start editing the focused non-editing Table cell when printable text arrives, replacing its
+    /// existing content (mirrors BlockSuite `0.27.5` `handleCharStartEdit`).
+    pub(crate) fn start_database_cell_edit_with_text(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if text.is_empty() || text.chars().all(char::is_control) {
+            return false;
+        }
+        if !self.open_focused_database_cell_for_typing(window, cx) {
+            return false;
+        }
+        self.database_authoring_input_edit(window, cx, |a| {
+            a.input.select_all();
+            a.input.replace(None, text)
+        })
+    }
+
+    /// Start editing the focused non-editing Table cell when IME composition begins, marking the
+    /// existing content as the preedit replacement range so canceling IME restores the cell.
+    pub(crate) fn start_database_cell_edit_with_mark(
+        &mut self,
+        text: &str,
+        selected: Option<std::ops::Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        if !self.open_focused_database_cell_for_typing(window, cx) {
+            return false;
+        }
+        self.database_authoring_input_edit(window, cx, |a| {
+            a.input.select_all();
+            a.input.mark(None, text, selected);
+            None
+        })
+    }
+
+    fn open_focused_database_cell_for_typing(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.database_input.is_some()
+            || self.editor.selection.is_some()
+            || !self.editor.block_selection.is_empty()
+            || self.is_database_write_readonly()
+        {
+            return false;
+        }
+        let Some(block_id) = self.active_database_authoring_block() else {
+            return false;
+        };
+        if !self.database_navigation_ready(&block_id) {
+            return false;
+        }
+        let ui = self.flow.database_state.state_for(&block_id);
+        if !ui.selected_rows.is_empty() {
+            return false;
+        }
+        let Some((_, column_id)) = ui.focused_cell else {
+            return false;
+        };
+        let col_type = {
+            let Some(db_data) = self.database_data(&block_id) else {
+                return false;
+            };
+            if column_id == "title" {
+                "title".to_string()
+            } else {
+                let Some(col) = db_data.columns.iter().find(|c| c.id == column_id) else {
+                    return false;
+                };
+                col.column_type.clone()
+            }
+        };
+        if !matches!(
+            col_type.as_str(),
+            "title" | "rich-text" | "number" | "progress" | "link" | "select" | "multi-select"
+        ) {
+            return false;
+        }
+        if !self.dispatch_database_navigation(
+            &block_id,
+            database::DatabaseNavKey::Enter,
+            window,
+            cx,
+        ) || self.database_input.is_none()
+        {
+            return false;
+        }
+        if let Ok(page) = self.page_mut() {
+            let _ = page.stop_capturing();
+        }
+        true
+    }
+
     /// Exit any active database inline editing target cleanly (called from
     /// `PlaygroundView::finish_inline_targets`).
     ///

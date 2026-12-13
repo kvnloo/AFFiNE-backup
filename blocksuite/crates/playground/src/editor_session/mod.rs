@@ -213,6 +213,7 @@ impl PlaygroundView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_all_database_authoring(None, cx);
         self.editor_focus.focus(w, cx);
         self.change_selection(selection, w, cx);
     }

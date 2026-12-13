@@ -630,8 +630,15 @@ impl LaidOutRichParagraph {
 
     /// Append the shaped text, including the displayed labels of inline references.
     pub(crate) fn append_accessibility_text(&self, text: &mut String) {
-        for fragment in self.lines.iter().flat_map(|line| &line.fragments) {
-            text.push_str(fragment.shaped.text.as_ref());
+        let mut prev_end = None;
+        for line in &self.lines {
+            if prev_end.is_some_and(|end| line.source_utf16.start > end) {
+                text.push('\n');
+            }
+            for fragment in &line.fragments {
+                text.push_str(fragment.shaped.text.as_ref());
+            }
+            prev_end = Some(line.source_utf16.end);
         }
     }
     pub fn inline_decorations(&self) -> &[InlineDecoration] {
@@ -2126,6 +2133,29 @@ mod tests {
                     new_plat * 2 < old_plat,
                     "{name}: expected >50% platform layout_line reduction: new={new_plat}, old={old_plat}"
                 );
+            }
+        });
+    }
+
+    #[test]
+    fn accessibility_text_keeps_hard_breaks_and_joins_soft_wraps() {
+        let platform = HeadlessPlatform::new(400, 120, 1.);
+        let app = Application::with_platform(platform.clone())
+            .run_embedded(|cx| crate::register_bundled_fonts(cx).unwrap());
+        app.update(|_| {
+            let text_system = platform.text_system();
+            let ts = WindowTextSystem::new(std::sync::Arc::new(ui::TextSystem::new(text_system)));
+            let style = RichParagraphStyle::default();
+            for (text, max_width, expected) in [
+                ("ab\ncd", 400.0, "ab\ncd"),
+                ("ab\n\ncd", 400.0, "ab\n\ncd"),
+                ("hello world again", 50.0, "hello world again"),
+            ] {
+                let para = RichParagraph::from_delta(vec![insert(text, None)]).unwrap();
+                let laid = para.layout(&ts, &style, max_width);
+                let mut out = String::new();
+                laid.append_accessibility_text(&mut out);
+                assert_eq!(out, expected, "{text:?}");
             }
         });
     }

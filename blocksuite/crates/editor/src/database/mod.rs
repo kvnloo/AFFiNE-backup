@@ -52,7 +52,8 @@ pub use accessibility::{DatabaseAccessibility, DatabaseTableCell, DatabaseViewTa
 pub use title::DATABASE_TITLE_FONT;
 mod table_clipboard;
 pub use table_clipboard::{
-    TableClipboardCell, TableClipboardColumn, copy_table_cells, paste_table_cells,
+    TableClipboardCell, TableClipboardColumn, clear_table_cells, copy_table_cells,
+    paste_table_cells,
 };
 mod view_action;
 mod view_config;
@@ -248,6 +249,9 @@ pub struct DatabaseFlowState {
     /// Private, so each change of the state of one block goes through a method that marks
     /// that block dirty.
     ui_states: HashMap<String, DatabaseUiState>,
+    /// Ordered row-selection history per block so `navigateRowSelection` anchors on the most
+    /// recently added row within its group (`0.27.5` `selection.ts`) without invalidating layout.
+    row_selection_order: HashMap<String, Vec<table_selection::RowSlot>>,
     pub clock_ms: i64,
     pub mobile_readonly: bool,
     revision: u64,
@@ -261,6 +265,7 @@ impl Clone for DatabaseFlowState {
     fn clone(&self) -> Self {
         Self {
             ui_states: self.ui_states.clone(),
+            row_selection_order: self.row_selection_order.clone(),
             clock_ms: self.clock_ms,
             mobile_readonly: self.mobile_readonly,
             revision: self.revision,
@@ -351,6 +356,9 @@ impl DatabaseFlowState {
             entry.active_view_id = Some(next_id);
             entry.reveal_active_tab = true;
             entry.selected_rows.clear();
+            if let Some(order) = self.row_selection_order.get_mut(block_id) {
+                order.clear();
+            }
             entry.focused_cell = None;
             entry.cell_range = None;
             entry.focused_group = None;

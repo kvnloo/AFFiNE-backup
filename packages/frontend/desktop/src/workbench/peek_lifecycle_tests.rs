@@ -833,14 +833,17 @@ mod table_cell_escape {
         ui.window.simulate_click(position);
         ui.frame();
 
-        for (open, editing, focused_cell) in [
-            (true, true, Some((ROW, COLUMN))),
-            (true, false, Some((ROW, COLUMN))),
-            (true, false, None),
-            (false, false, None),
+        // Mirror BlockSuite 0.27.5 `hotkeys.ts` (verified on live Web): inside CenterPeek,
+        // 1st Escape exits cell editing to cell focus, 2nd Escape promotes to row selection,
+        // and 3rd Escape returns to column-0 cell focus while CenterPeek stays open.
+        for (editing, focused_cell) in [
+            (true, Some((ROW, COLUMN))),
+            (false, Some((ROW, COLUMN))),
+            (false, None),
+            (false, Some((ROW, COLUMN))),
         ] {
             ui.shell(|shell, window, cx| {
-                assert_eq!(shell.state.peek_view.is_open(), open);
+                assert!(shell.state.peek_view.is_open());
                 assert_eq!(
                     window
                         .frame_snapshot()
@@ -850,11 +853,39 @@ mod table_cell_escape {
                 );
                 assert_eq!(peek.read(cx).database_focused_cell(TABLE), focused_cell);
             });
-            if open {
-                ui.escape();
-                ui.frame();
-            }
+            ui.escape();
+            ui.frame();
         }
+
+        // Leaving the database table for a body paragraph inside Peek lets Escape close
+        // CenterPeek and restore focus to the source editor.
+        let body_point = ui.shell(|_, window, cx| {
+            let editor = peek.read(cx);
+            let layout = editor.flow_layout().unwrap();
+            let paragraph = layout
+                .blocks
+                .iter()
+                .find(|block| block.editable() && block.block_id != ROW)
+                .expect("editable body paragraph in Peek");
+            let (origin, size) = editor.canvas_rect(window);
+            let column = page_geometry_with_full_width(
+                size.width.into(),
+                editor.is_current_page_full_width(),
+            );
+            point(
+                origin.x + px(column.column_x + paragraph.x + 12.0),
+                origin.y + px(paragraph.y - editor.scroll_offset() + paragraph.body.height * 0.5),
+            )
+        });
+        ui.window.simulate_click(body_point);
+        ui.frame();
+        ui.shell(|shell, _, cx| {
+            assert!(shell.state.peek_view.is_open());
+            assert_eq!(peek.read(cx).database_focused_cell(TABLE), None);
+        });
+        ui.escape();
+        ui.frame();
+        ui.shell(|shell, _, _| assert!(!shell.state.peek_view.is_open()));
 
         assert_eq!(ui.input(|input| input.focus_id()), Some(source_focus));
     }

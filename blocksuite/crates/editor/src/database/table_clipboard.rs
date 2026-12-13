@@ -190,7 +190,7 @@ pub fn paste_table_cells(
     write_cells(page, block_id, data, cells, offset, now_ms)
 }
 
-pub(super) fn clear_table_cells(
+pub fn clear_table_cells(
     page: &mut PageDocSession,
     state: &DatabaseFlowState,
     block_id: &str,

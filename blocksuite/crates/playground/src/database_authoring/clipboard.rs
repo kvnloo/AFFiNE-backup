@@ -26,7 +26,7 @@ impl PlaygroundView {
         if !expected.selected_rows.is_empty() {
             return false;
         }
-        if key == "c" {
+        if matches!(key, "c" | "x") {
             let Some(page) = self.page() else {
                 return false;
             };
@@ -41,6 +41,9 @@ impl PlaygroundView {
             ) {
                 let (plain, html) = TableClipboard::encode(rows);
                 write_text_and_html(plain, html, cx);
+                if key == "x" && !self.is_database_write_readonly() {
+                    self.clear_focused_database_cells(block_id, cx);
+                }
             }
         } else if let Some(item) = cx.read_from_clipboard() {
             self.paste_database_cells(block_id, &item, cx);
@@ -118,6 +121,43 @@ impl PlaygroundView {
                     now_ms,
                 )
                 .unwrap_or_default()
+            });
+        if changed {
+            self.sync_after_database_mutation(before, cx);
+        }
+    }
+
+    fn clear_focused_database_cells(&mut self, block_id: &str, cx: &mut Context<Self>) {
+        let snap = self.snapshot.clone();
+        let Some(data) = snap
+            .as_deref()
+            .and_then(|snap| super::snapshot_database(snap, block_id))
+        else {
+            return;
+        };
+        let before = self
+            .page()
+            .and_then(|page| page.encode_state_vector_v1().ok());
+        let now_ms = self.now_ms(cx) as u64;
+        let offset = self.utc_offset_resolver();
+        let changed = self
+            .page_id
+            .as_deref()
+            .and_then(|id| self.state.workspace.page_mut(id))
+            .is_some_and(|page| {
+                let _ = page.stop_capturing();
+                let res = database::clear_table_cells(
+                    page,
+                    &self.flow.database_state,
+                    block_id,
+                    data,
+                    &self.page_titles,
+                    &offset,
+                    now_ms,
+                )
+                .unwrap_or_default();
+                let _ = page.stop_capturing();
+                res
             });
         if changed {
             self.sync_after_database_mutation(before, cx);
