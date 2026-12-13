@@ -4,6 +4,7 @@
 
 mod menu;
 
+pub(super) use super::view_tabs::active_render_view;
 pub use menu::column_menu_scroll_limit;
 pub(super) use menu::{measure_column_menu_size, render_column_menu_at, render_table_select_pills};
 
@@ -54,6 +55,31 @@ pub(super) struct ResolvedTableCol<'a> {
     pub schema: Option<&'a DatabaseColumn>,
 }
 
+fn has_title_column(data: &DatabaseData, view: &DatabaseView) -> bool {
+    view.header
+        .as_ref()
+        .and_then(|h| h.title_column.as_deref())
+        .is_some_and(|id| !id.is_empty())
+        || data.columns.iter().any(|c| c.column_type == "title")
+        || data.columns.is_empty()
+}
+
+/// Single-source implicit title column ID for a view (`view.header.title_column` -> first
+/// `title` schema column -> fallback `"title"`).
+pub(super) fn implicit_title_col_id<'a>(data: &'a DatabaseData, view: &'a DatabaseView) -> &'a str {
+    view.header
+        .as_ref()
+        .and_then(|h| h.title_column.as_deref())
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            data.columns
+                .iter()
+                .find(|c| c.column_type == "title")
+                .map(|c| c.id.as_str())
+        })
+        .unwrap_or("title")
+}
+
 /// Resolve visible Table columns in display order, respecting explicit `hide: true`.
 ///
 /// - When `view.header.title_column` points to a real schema column, preserves that column's
@@ -66,20 +92,10 @@ pub(super) fn resolve_visible_columns<'a>(
     data: &'a DatabaseData,
 ) -> Vec<ResolvedTableCol<'a>> {
     let mut result = Vec::new();
-    let header_title_col = view
-        .header
-        .as_ref()
-        .and_then(|h| h.title_column.as_deref())
-        .filter(|id| !id.is_empty());
-    let explicit_title_id = header_title_col.or_else(|| {
-        data.columns
-            .iter()
-            .find(|c| c.column_type == "title")
-            .map(|c| c.id.as_str())
-    });
-    let title_col_id = explicit_title_id.or_else(|| data.columns.is_empty().then_some("title"));
+    let title_col_id = has_title_column(data, view).then(|| implicit_title_col_id(data, view));
+    let title_in_view = title_col_id.is_some_and(|id| view.columns.iter().any(|c| c.id == id));
 
-    if let Some(title_col_id) = title_col_id {
+    let push_title_col = |result: &mut Vec<ResolvedTableCol<'a>>, title_col_id: &str| {
         let title_view_col = view.columns.iter().find(|c| c.id == title_col_id);
         let title_schema = data.columns.iter().find(|c| c.id == title_col_id);
         let include = if title_view_col.is_some_and(|c| c.hide == Some(true)) {
@@ -108,6 +124,10 @@ pub(super) fn resolve_visible_columns<'a>(
                 schema: title_schema,
             });
         }
+    };
+
+    if let Some(title_col_id) = title_col_id.filter(|_| !title_in_view) {
+        push_title_col(&mut result, title_col_id);
     }
 
     let mut seen: Vec<String> = result.iter().map(|c| c.id.clone()).collect();
@@ -116,6 +136,10 @@ pub(super) fn resolve_visible_columns<'a>(
             continue;
         }
         seen.push(vc.id.clone());
+        if title_col_id == Some(vc.id.as_str()) {
+            push_title_col(&mut result, &vc.id);
+            continue;
+        }
         if vc.hide == Some(true) {
             continue;
         }
@@ -150,15 +174,18 @@ pub(super) fn resolve_visible_columns<'a>(
     result
 }
 
-/// Order of properties in view settings, including hidden columns.
+/// Order of properties in view settings, including hidden columns, aligned with table column order
+/// (pins implicit `title` first only when absent from `view.columns`).
 pub(super) fn ordered_properties<'a>(
     data: &'a DatabaseData,
     view: &DatabaseView,
 ) -> Vec<&'a DatabaseColumn> {
     let mut columns: Vec<_> = data.columns.iter().filter(|col| col.id != "type").collect();
+    let title_col_id = implicit_title_col_id(data, view);
+    let pin_implicit_title = !view.columns.iter().any(|entry| entry.id == title_col_id);
     columns.sort_by_cached_key(|col| {
         (
-            col.column_type != "title",
+            pin_implicit_title && col.id != title_col_id,
             view.columns
                 .iter()
                 .position(|entry| entry.id == col.id)
@@ -168,12 +195,15 @@ pub(super) fn ordered_properties<'a>(
     columns
 }
 
-/// The index space of the document's view column reorder API.
-pub(super) fn stored_column_order<'a>(
-    data: &'a DatabaseData,
-    view: &'a DatabaseView,
-) -> Vec<&'a str> {
+/// The index space of `doc::reorder_database_view_column`: `view.columns`, an omitted implicit
+/// non-schema `title` column at index `0`, then any remaining `data.columns` in schema order.
+pub fn stored_column_order<'a>(data: &'a DatabaseData, view: &'a DatabaseView) -> Vec<&'a str> {
     let mut ordered: Vec<_> = view.columns.iter().map(|col| col.id.as_str()).collect();
+    if let Some(tid) = omitted_implicit_title_id(data, view)
+        && !data.columns.iter().any(|col| col.id == tid)
+    {
+        ordered.insert(0, tid);
+    }
     for col in &data.columns {
         if !ordered.contains(&col.id.as_str()) {
             ordered.push(&col.id);
@@ -182,17 +212,27 @@ pub(super) fn stored_column_order<'a>(
     ordered
 }
 
+fn omitted_implicit_title_id<'a>(
+    data: &'a DatabaseData,
+    view: &'a DatabaseView,
+) -> Option<&'a str> {
+    has_title_column(data, view)
+        .then(|| implicit_title_col_id(data, view))
+        .filter(|id| !view.columns.iter().any(|vc| vc.id == *id))
+}
+
 /// Canonical `0.27.5` column types selectable from the column type switcher.
-pub const COLUMN_TYPES: [(&str, Key); 9] = [
+pub const COLUMN_TYPES: [(&str, Key); 10] = [
     ("title", Key::EditorDatabaseColumnTypeTitle),
-    ("rich-text", Key::EditorDatabaseColumnTypeText),
-    ("select", Key::EditorDatabaseColumnTypeSelect),
-    ("multi-select", Key::EditorDatabaseColumnTypeMultiSelect),
-    ("number", Key::EditorDatabaseColumnTypeNumber),
     ("checkbox", Key::EditorDatabaseColumnTypeCheckbox),
     ("date", Key::EditorDatabaseColumnTypeDate),
+    ("multi-select", Key::EditorDatabaseColumnTypeMultiSelect),
+    ("number", Key::EditorDatabaseColumnTypeNumber),
     ("progress", Key::EditorDatabaseColumnTypeProgress),
-    ("link", Key::EditorDatabaseColumnTypeUrl),
+    ("select", Key::EditorDatabaseColumnTypeSelect),
+    ("link", Key::EditorDatabaseColumnTypeLink),
+    ("rich-text", Key::EditorDatabaseColumnTypeText),
+    ("created-time", Key::EditorDatabaseColumnTypeCreatedTime),
 ];
 
 /// Default tag color palette for newly created `select` / `multi-select` options.
@@ -231,7 +271,39 @@ pub fn make_new_column_spec(id: String, name: String, col_type: &str) -> Databas
     }
 }
 
+/// Next unique column name matching BlockSuite `newPropertyName(prefix)`:
+/// `"Column"`, then `"Column 2"`, `"Column 3"`, ...
+pub(super) fn next_column_name(data: &DatabaseData, prefix: &str) -> String {
+    let mut i = 1usize;
+    loop {
+        let candidate = if i == 1 {
+            prefix.to_string()
+        } else {
+            format!("{prefix} {i}")
+        };
+        if !data.columns.iter().any(|col| col.name == candidate) {
+            return candidate;
+        }
+        i += 1;
+    }
+}
+
+fn effective_stored_order<'a>(
+    data: &'a DatabaseData,
+    view: &'a DatabaseView,
+) -> (Vec<&'a str>, Option<&'a str>) {
+    let materialize_title_id = omitted_implicit_title_id(data, view);
+    let mut ordered = stored_column_order(data, view);
+    if let Some(tid) = materialize_title_id {
+        ordered.retain(|id| *id != tid);
+        ordered.insert(0, tid);
+    }
+    (ordered, materialize_title_id)
+}
+
 /// Apply a column insertion to the left or right of `anchor_col_id` in one undo step.
+/// Returns `Ok(Some((new_col_id, new_col_name)))` when committed so the caller can open
+/// the new column's rename menu.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn insert_column_relative(
     page: &mut PageDocSession,
@@ -241,47 +313,64 @@ pub(super) fn insert_column_relative(
     anchor_col_id: &str,
     right: bool,
     now_ms: u64,
-) -> blocksuite_playground_doc::DocResult<bool> {
-    let Some(schema_index) = data.columns.iter().position(|col| col.id == anchor_col_id) else {
-        return Ok(false);
-    };
-    let is_title = data.columns[schema_index].column_type == "title";
-    if is_title && !right {
-        return Ok(false);
+) -> blocksuite_playground_doc::DocResult<Option<(String, String)>> {
+    let schema_index = data.columns.iter().position(|col| col.id == anchor_col_id);
+    if schema_index.is_none() && anchor_col_id != implicit_title_col_id(data, view) {
+        return Ok(None);
     }
-    let ordered = stored_column_order(data, view);
+    let (ordered, materialize_title_id) = effective_stored_order(data, view);
     let Some(anchor_index) = ordered.iter().position(|id| *id == anchor_col_id) else {
+        return Ok(None);
+    };
+    let to_index = anchor_index + usize::from(right);
+    let schema_insert_index = schema_index.map_or(Some(0), |idx| Some(idx + usize::from(right)));
+    let id = authoring_id::fresh_database_id(page, data, "col");
+    let name = next_column_name(data, "Column");
+    let spec = make_new_column_spec(id.clone(), name.clone(), "multi-select");
+    let commit = page.structural_edit(now_ms, |page| {
+        if let Some(tid) = materialize_title_id {
+            page.reorder_database_view_column(block_id, &view.id, tid, 0, now_ms)?;
+        }
+        page.add_database_column(block_id, Some(&view.id), spec, schema_insert_index, now_ms)?;
+        page.reorder_database_view_column(block_id, &view.id, &id, to_index, now_ms)?;
+        Ok(())
+    })?;
+    Ok(commit.map(|_| (id, name)))
+}
+
+/// Move `col_id` one visible column left or right in `view.columns`, skipping hidden columns.
+pub(super) fn move_column_relative(
+    page: &mut PageDocSession,
+    block_id: &str,
+    data: &DatabaseData,
+    view: &DatabaseView,
+    col_id: &str,
+    move_right: bool,
+    now_ms: u64,
+) -> blocksuite_playground_doc::DocResult<bool> {
+    let visible = resolve_visible_columns(view, data);
+    let Some(vis_idx) = visible.iter().position(|c| c.id == col_id) else {
         return Ok(false);
     };
-    let to_index = if is_title {
-        ordered
-            .iter()
-            .position(|id| {
-                *id != "type"
-                    && data
-                        .columns
-                        .iter()
-                        .any(|col| col.id == *id && col.column_type != "title")
-            })
-            .unwrap_or(anchor_index + 1)
+    let adj_vis_idx = if move_right {
+        vis_idx + 1
+    } else if vis_idx > 0 {
+        vis_idx - 1
     } else {
-        anchor_index + usize::from(right)
+        return Ok(false);
     };
-    let id = authoring_id::fresh_database_id(page, data, "col");
-    let spec = make_new_column_spec(
-        id.clone(),
-        format!("Column {}", data.columns.len() + 1),
-        "rich-text",
-    );
+    let Some(adj_col) = visible.get(adj_vis_idx) else {
+        return Ok(false);
+    };
+    let (ordered, materialize_title_id) = effective_stored_order(data, view);
+    let Some(to_index) = ordered.iter().position(|id| *id == adj_col.id) else {
+        return Ok(false);
+    };
     let commit = page.structural_edit(now_ms, |page| {
-        page.add_database_column(
-            block_id,
-            Some(&view.id),
-            spec,
-            Some(schema_index + usize::from(right)),
-            now_ms,
-        )?;
-        page.reorder_database_view_column(block_id, &view.id, &id, to_index, now_ms)?;
+        if let Some(tid) = materialize_title_id {
+            page.reorder_database_view_column(block_id, &view.id, tid, 0, now_ms)?;
+        }
+        page.reorder_database_view_column(block_id, &view.id, col_id, to_index, now_ms)?;
         Ok(())
     })?;
     Ok(commit.is_some())
@@ -595,5 +684,153 @@ mod tests {
             })
             .expect("update window");
         });
+    }
+
+    #[test]
+    fn column_types_and_next_column_name_match_js_order_and_naming() {
+        let ids: Vec<&str> = COLUMN_TYPES.iter().map(|(id, _)| *id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "title",
+                "checkbox",
+                "date",
+                "multi-select",
+                "number",
+                "progress",
+                "select",
+                "link",
+                "rich-text",
+                "created-time",
+            ]
+        );
+        assert_eq!(column_type_label("link"), Key::EditorDatabaseColumnTypeLink);
+        assert_eq!(
+            column_type_label("created-time"),
+            Key::EditorDatabaseColumnTypeCreatedTime
+        );
+
+        let make_col = |id: &str, name: &str| DatabaseColumn {
+            id: id.into(),
+            column_type: "multi-select".into(),
+            name: name.into(),
+            data: json!({}),
+        };
+        let cases = [
+            (vec![make_col("t", "Title")], "Column"),
+            (
+                vec![make_col("t", "Title"), make_col("c1", "Column")],
+                "Column 2",
+            ),
+            (
+                vec![
+                    make_col("t", "Title"),
+                    make_col("c1", "Column"),
+                    make_col("c2", "Column 2"),
+                ],
+                "Column 3",
+            ),
+            (
+                vec![make_col("t", "Title"), make_col("c2", "Column 2")],
+                "Column",
+            ),
+        ];
+        for (cols, expected) in cases {
+            let data = DatabaseData {
+                title: RichText::default(),
+                columns: cols,
+                views: vec![],
+                cells: BTreeMap::new(),
+                rows: vec![],
+            };
+            assert_eq!(next_column_name(&data, "Column"), expected);
+        }
+    }
+
+    #[test]
+    fn resolve_visible_columns_follows_stored_order_when_title_is_present() {
+        use blocksuite_playground_doc::read::DatabaseViewColumn;
+        let data = DatabaseData {
+            title: RichText::default(),
+            columns: vec![
+                DatabaseColumn {
+                    id: "col-title".into(),
+                    column_type: "title".into(),
+                    name: String::new(),
+                    data: json!({}),
+                },
+                DatabaseColumn {
+                    id: "col-left".into(),
+                    column_type: "multi-select".into(),
+                    name: "Column".into(),
+                    data: json!({}),
+                },
+                DatabaseColumn {
+                    id: "col-tags".into(),
+                    column_type: "multi-select".into(),
+                    name: "Tags".into(),
+                    data: json!({}),
+                },
+            ],
+            views: vec![],
+            cells: BTreeMap::new(),
+            rows: vec![],
+        };
+        let make_view = |cols: Vec<DatabaseViewColumn>| DatabaseView {
+            id: "v-table".into(),
+            name: "Table".into(),
+            mode: DatabaseViewMode::Table,
+            columns: cols,
+            filter: None,
+            sort: None,
+            group_by: None,
+            group_properties: vec![],
+            header: None,
+            date: None,
+            card: None,
+            ui: None,
+            extra: BTreeMap::new(),
+        };
+        let vc = |id: &str| DatabaseViewColumn {
+            id: id.into(),
+            width: None,
+            hide: None,
+            stat_calc_type: None,
+        };
+        // Explicit title position in view.columns is respected (not forced to index 0).
+        let stored_view = make_view(vec![vc("col-left"), vc("col-title"), vc("col-tags")]);
+        let stored_left = resolve_visible_columns(&stored_view, &data);
+        assert_eq!(
+            stored_left
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["col-left", "col-title", "col-tags"]
+        );
+        // Legacy view.columns omitting title keeps title first.
+        let omitted_view = make_view(vec![vc("col-tags"), vc("col-left")]);
+        let omitted_title = resolve_visible_columns(&omitted_view, &data);
+        assert_eq!(
+            omitted_title
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["col-title", "col-tags", "col-left"]
+        );
+        // ordered_properties matches table header order in both stored and legacy omitted cases.
+        assert_eq!(
+            ordered_properties(&data, &stored_view)
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["col-left", "col-title", "col-tags"]
+        );
+        assert_eq!(
+            ordered_properties(&data, &omitted_view)
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["col-title", "col-tags", "col-left"]
+        );
     }
 }

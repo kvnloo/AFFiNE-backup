@@ -1412,6 +1412,14 @@ mod tests {
         let added = db_after.columns.last().unwrap();
         assert_ne!(added.id, "col-1");
         assert_ne!(added.id, "col-8-1");
+        assert_eq!(added.column_type, "multi-select");
+        assert_eq!(added.name, "Column");
+        assert!(
+            fresh_ui
+                .ui_state(&db_id)
+                .and_then(|s| s.authoring.column_menu.as_ref())
+                .is_some_and(|m| m.column_id == added.id && m.rename_draft == "Column")
+        );
 
         // Reload again into a fresh session and add another column.
         let saved2 = reloaded.encode_update_v1().unwrap();
@@ -1439,5 +1447,13 @@ mod tests {
         assert_ne!(added2.id, "col-1");
         assert_ne!(added2.id, "col-8-1");
         assert_ne!(added2.id, added.id);
+        assert_eq!(added2.column_type, "multi-select");
+        assert_eq!(added2.name, "Column 2");
+        assert!(
+            fresh_ui2
+                .ui_state(&db_id)
+                .and_then(|s| s.authoring.column_menu.as_ref())
+                .is_some_and(|m| m.column_id == added2.id && m.rename_draft == "Column 2")
+        );
     }
 }

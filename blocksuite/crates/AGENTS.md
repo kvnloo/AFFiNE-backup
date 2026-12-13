@@ -108,3 +108,7 @@ These crates belong to the client Cargo workspace rooted at `packages/frontend/C
 ### Recent icons
 
 Call `RecentIcons::bind_file` before the first picker reads or writes recents. One application shares one history, and the first native file binding owns it for the lifetime of the app. The native Desktop host binds `<data-dir>/icon-recents` before it mounts a shell. A standalone Desktop shell with a preferences file uses its sibling `icon-recents` only when the host has not initialized the history. Web pickers use browser local storage.
+
+### Database columns
+
+The table title column can be moved out of column 0 (and columns can be inserted to its left) via `prop:views[].columns`; when `title` appears in stored order it follows that order without sticky/first-column pinning.

@@ -94,7 +94,9 @@ pub use cell_editor::{
     next_tag_color, parse_cell_draft, parse_date_input_ms, progress_from_bar_x,
     resolve_initial_cell_draft,
 };
-pub use column_ops::{COLUMN_TYPES, TAG_COLOR_PALETTE, column_type_label, make_new_column_spec};
+pub use column_ops::{
+    COLUMN_TYPES, TAG_COLOR_PALETTE, column_type_label, make_new_column_spec, stored_column_order,
+};
 pub use cursor::{database_authoring_hit_cursor, database_hit_cursor};
 pub use filter_sort_bar::{
     FilterDraftState, FilterRuleItem, SortRuleItem, append_filter_rule_json,

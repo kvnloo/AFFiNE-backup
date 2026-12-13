@@ -330,23 +330,23 @@ fn desktop_playground_mouse_drag_key_ime_and_undo_e2e_database_authoring() {
                 );
                 let db = read_db(v, &db_id);
                 assert_eq!(db.columns.len(), 6);
-                db.columns.last().unwrap().id.clone()
+                let added = db.columns.last().unwrap();
+                assert_eq!(added.column_type, "multi-select");
+                assert_eq!(added.name, "Column");
+                assert!(
+                    v.flow
+                        .database_state
+                        .ui_state(&db_id)
+                        .and_then(|s| s.authoring.column_menu.as_ref())
+                        .is_some_and(|m| m.column_id == added.id && m.rename_draft == "Column"),
+                    "clicking header '+' must immediately open column menu in rename state"
+                );
+                added.id.clone()
             })
             .unwrap()
     });
 
-    // 2. Click new column header -> open Type submenu -> change type to "number".
-    let col_hdr_pt = app.update(|cx| {
-        window_handle
-            .update(cx, |v, w, _| {
-                screen_pt_for_auth_hit(v, w, &db_id, |k| {
-                    matches!(k, DatabaseAuthoringHitKind::OpenColumnMenu { column_id } if column_id == &new_col_id)
-                })
-            })
-            .unwrap()
-    });
-    headless.simulate_click(col_hdr_pt);
-    tick();
+    // 2. Open Type submenu on the already-open new column menu -> change type to "number".
     let type_btn_pt = app.update(|cx| {
         window_handle
             .update(cx, |v, w, _| {

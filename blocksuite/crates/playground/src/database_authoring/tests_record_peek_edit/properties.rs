@@ -319,7 +319,7 @@ fn record_add_property_creates_the_chosen_type_in_one_undo_step() {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(types.len(), 8);
+            assert_eq!(types.len(), 9);
             let rect = types.iter().find(|(kind, _)| *kind == "number").unwrap().1;
             point(px(rect.x + 12.0), px(rect.y + rect.h * 0.5))
         });

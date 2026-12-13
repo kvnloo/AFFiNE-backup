@@ -16,7 +16,8 @@ use super::{
         layout_rich_cell_sized,
     },
     column_ops::{SelectColumnStyleCache, for_each_select_cell_id},
-    format_database_date, format_database_progress, format_number_cell,
+    format_database_created_time, format_database_date, format_database_progress,
+    format_number_cell,
     render::{DatabasePrim, DbRenderCtx},
     render_kanban::kanban_title_column_id,
     resolve_rich_text_display,
@@ -128,6 +129,12 @@ fn collect_kanban_card_props<'a>(
             "date" => KanbanValue::Text(
                 val.and_then(DatabaseCellValue::as_i64)
                     .map(|ts| format_database_date(ts, (ctx.offset_at_ms)(ts)))
+                    .unwrap_or_default(),
+            ),
+            "created-time" => KanbanValue::Text(
+                row.created_at
+                    .or_else(|| val.and_then(DatabaseCellValue::as_i64))
+                    .map(|ts| format_database_created_time(ts, (ctx.offset_at_ms)(ts)))
                     .unwrap_or_default(),
             ),
             _ => KanbanValue::Text(match val {

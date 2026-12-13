@@ -163,6 +163,11 @@ pub(super) fn coerce_column_cells(
         if matches!(val, DatabaseCellValue::Null) {
             continue;
         }
+        // `created-time` reads `row.created_at` with no value converter in JS `0.27.5` (`converts.ts`).
+        if target_type == "created-time" || old_col.column_type == "created-time" {
+            coerced_cells.push((row.row_id.clone(), DatabaseCellSpec::Null));
+            continue;
+        }
         let plain = cell_to_plain_text(val, old_col);
         let is_blank_text = !matches!(
             val,
@@ -281,4 +286,122 @@ pub(super) fn coerce_column_cells(
         other => default_data_for_type(other),
     };
     (new_data, coerced_cells)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::{
+        read::BlockContent,
+        schema::{
+            BlockSpec, DatabaseCellSpec, DatabaseColumnSpec, DatabaseSpec, DatabaseViewSpec,
+            ParagraphType,
+        },
+        session::PageDocSession,
+    };
+
+    #[test]
+    fn converting_to_and_from_created_time_clears_stale_cells_and_undoes() {
+        let mut page = PageDocSession::new("coerce-ct", 1).unwrap();
+        page.add_block(
+            "p-root",
+            BlockSpec::Page {
+                title: "Page".into(),
+            },
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+        page.add_block(
+            "db1",
+            BlockSpec::Database(DatabaseSpec {
+                title: "DB".into(),
+                columns: vec![DatabaseColumnSpec {
+                    id: "c-note".into(),
+                    column_type: "rich-text".into(),
+                    name: "Note".into(),
+                    data: json!({}),
+                }],
+                views: vec![DatabaseViewSpec {
+                    id: "v-table".into(),
+                    name: "Table".into(),
+                    mode: "table".into(),
+                    raw: json!({ "columns": [{ "id": "title" }, { "id": "c-note" }] }),
+                }],
+                cells: std::collections::BTreeMap::new(),
+            }),
+            Some("p-root"),
+            None,
+            2,
+        )
+        .unwrap();
+        page.add_block(
+            "r1",
+            BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::Text,
+                text: "Row".into(),
+            },
+            Some("db1"),
+            None,
+            3,
+        )
+        .unwrap();
+        page.set_database_cell_value(
+            "db1",
+            "r1",
+            "c-note",
+            DatabaseCellSpec::RichText("Keep me".into()),
+            4,
+        )
+        .unwrap();
+        page.stop_capturing().unwrap();
+
+        page.change_database_column_type("db1", "c-note", "created-time", 10)
+            .unwrap()
+            .unwrap();
+        page.stop_capturing().unwrap();
+        let snap_ct = page.read_page_snapshot().unwrap();
+        let Some(BlockContent::Database(db_ct)) = snap_ct.block("db1").map(|b| &b.content) else {
+            panic!("missing db1");
+        };
+        assert!(
+            db_ct
+                .cell("r1", "c-note")
+                .is_none_or(|v| matches!(v, crate::read::DatabaseCellValue::Null)),
+            "converting text -> created-time must clear existing cell values, got {:?}",
+            db_ct.cell("r1", "c-note")
+        );
+
+        page.change_database_column_type("db1", "c-note", "rich-text", 20)
+            .unwrap()
+            .unwrap();
+        page.stop_capturing().unwrap();
+        let snap_back = page.read_page_snapshot().unwrap();
+        let Some(BlockContent::Database(db_back)) = snap_back.block("db1").map(|b| &b.content)
+        else {
+            panic!("missing db1");
+        };
+        assert!(
+            db_back
+                .cell("r1", "c-note")
+                .is_none_or(|v| matches!(v, crate::read::DatabaseCellValue::Null)),
+            "converting created-time -> rich-text must stay cleared, got {:?}",
+            db_back.cell("r1", "c-note")
+        );
+
+        // Undoing back twice restores original RichText cell value cleanly.
+        assert!(page.undo().unwrap().is_some());
+        assert!(page.undo().unwrap().is_some());
+        let snap_undo = page.read_page_snapshot().unwrap();
+        let Some(BlockContent::Database(db_undo)) = snap_undo.block("db1").map(|b| &b.content)
+        else {
+            panic!("missing db1");
+        };
+        assert_eq!(
+            db_undo.cell("r1", "c-note").and_then(|v| v.as_str()),
+            Some("Keep me")
+        );
+    }
 }

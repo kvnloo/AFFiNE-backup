@@ -7,13 +7,16 @@ use blocksuite_playground_doc::{
 use serde_json::{Value, json};
 use y_octo::{Any, SessionReadValue, SessionValue, TypePath, TypeTarget};
 
-use crate::i18n::Key;
+use crate::i18n::{Key, Locale};
 
 use super::{
     ActiveToolbarPanel, AuthoringActionResult, ColumnMenuState, DatabaseFlowState,
     FilterDraftState,
     authoring_id::fresh_database_id,
-    column_ops::resolve_visible_columns,
+    column_ops::{
+        column_type_label, insert_column_relative, make_new_column_spec, move_column_relative,
+        next_column_name, resolve_visible_columns,
+    },
     filter_sort_bar::default_operator_for_column_type,
     wire_entries::{copy_value, database_field, field, find_entry, set_entry_field},
 };
@@ -306,6 +309,86 @@ pub(super) fn handle_column_action(
     Ok(AuthoringActionResult {
         handled: true,
         doc_mutated: changed,
+    })
+}
+
+pub(super) fn handle_add_or_create_column(
+    page: &mut PageDocSession,
+    flow_state: &mut DatabaseFlowState,
+    block_id: &str,
+    data: &DatabaseData,
+    view: &DatabaseView,
+    explicit_type: Option<&str>,
+    open_menu_for_new: bool,
+    now_ms: u64,
+) -> DocResult<AuthoringActionResult> {
+    let column_type = explicit_type.unwrap_or("multi-select");
+    let prefix = if explicit_type.is_some() {
+        column_type_label(column_type).t(Locale::En)
+    } else {
+        "Column"
+    };
+    let col_id = fresh_database_id(page, data, "col");
+    let name = next_column_name(data, prefix);
+    let spec = make_new_column_spec(col_id.clone(), name.clone(), column_type);
+    let commit = page.add_database_column(block_id, Some(&view.id), spec, None, now_ms)?;
+    let auth = flow_state.authoring_mut(block_id);
+    auth.dismiss_popovers();
+    if open_menu_for_new && commit.is_some() {
+        auth.column_menu = Some(ColumnMenuState {
+            column_id: col_id,
+            rename_draft: name,
+            type_submenu_open: false,
+        });
+    }
+    Ok(AuthoringActionResult {
+        handled: true,
+        doc_mutated: commit.is_some(),
+    })
+}
+
+pub(super) fn handle_insert_column_relative(
+    page: &mut PageDocSession,
+    flow_state: &mut DatabaseFlowState,
+    block_id: &str,
+    data: &DatabaseData,
+    view: &DatabaseView,
+    column_id: &str,
+    right: bool,
+    now_ms: u64,
+) -> DocResult<AuthoringActionResult> {
+    let inserted = insert_column_relative(page, block_id, data, view, column_id, right, now_ms)?;
+    let auth = flow_state.authoring_mut(block_id);
+    auth.dismiss_popovers();
+    let mutated = inserted.is_some();
+    if let Some((new_col_id, new_name)) = inserted {
+        auth.column_menu = Some(ColumnMenuState {
+            column_id: new_col_id,
+            rename_draft: new_name,
+            type_submenu_open: false,
+        });
+    }
+    Ok(AuthoringActionResult {
+        handled: true,
+        doc_mutated: mutated,
+    })
+}
+
+pub(super) fn handle_move_column_relative(
+    page: &mut PageDocSession,
+    flow_state: &mut DatabaseFlowState,
+    block_id: &str,
+    data: &DatabaseData,
+    view: &DatabaseView,
+    column_id: &str,
+    move_right: bool,
+    now_ms: u64,
+) -> DocResult<AuthoringActionResult> {
+    let mutated = move_column_relative(page, block_id, data, view, column_id, move_right, now_ms)?;
+    flow_state.authoring_mut(block_id).column_menu = None;
+    Ok(AuthoringActionResult {
+        handled: true,
+        doc_mutated: mutated,
     })
 }
 

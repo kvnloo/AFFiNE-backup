@@ -32,7 +32,13 @@ impl PlaygroundView {
             return false;
         };
         let max = if let Some(menu) = &state.authoring.column_menu {
-            database::column_menu_scroll_limit(db, menu, height)
+            database::column_menu_scroll_limit(
+                db,
+                state.active_view_id.as_deref(),
+                menu,
+                height,
+                self.form_factor.is_touch_form_factor(),
+            )
         } else if let Some(panel) = state.authoring.toolbar_panel
             && panel != database::ActiveToolbarPanel::Filter
         {

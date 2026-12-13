@@ -215,7 +215,7 @@ pub fn layout_database_popover_overlay(
         let input = super::view_tabs::render_view_menu(&ctx, menu, bounds, &mut prims, &mut hits);
         (bounds, None, Some(input))
     } else if !mobile_readonly && let Some(menu) = &auth.column_menu {
-        let size = column_ops::measure_column_menu_size(data, menu, viewport.h);
+        let size = column_ops::measure_column_menu_size(ctx.view, data, menu, viewport.h, touch);
         let placed = place_popover(
             anchor_screen,
             size,

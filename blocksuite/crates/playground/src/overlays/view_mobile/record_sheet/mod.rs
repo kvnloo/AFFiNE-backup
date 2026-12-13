@@ -133,7 +133,12 @@ fn format_field_entry(
             .and_then(DatabaseCellValue::as_i64)
             .map(|ts| format_database_date(ts, offset_at(ts)))
             .unwrap_or_else(|| Key::EditorDatabaseCellEmpty.t(locale).to_string()),
-        ("created-time" | "last-edited-time", Some(v)) => v
+        ("created-time", value) => row
+            .created_at
+            .or_else(|| value.and_then(DatabaseCellValue::as_i64))
+            .map(|ts| format_database_created_time(ts, offset_at(ts)))
+            .unwrap_or_else(|| "-".to_string()),
+        ("last-edited-time", Some(v)) => v
             .as_i64()
             .map(|ts| format_database_created_time(ts, offset_at(ts)))
             .unwrap_or_else(|| "-".to_string()),

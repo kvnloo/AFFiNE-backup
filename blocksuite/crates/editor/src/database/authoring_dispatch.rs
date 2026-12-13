@@ -16,7 +16,6 @@ use super::{
     authoring_id::fresh_database_id,
     calendar_edit::{create_calendar_row_on_day, reschedule_calendar_row_to_day},
     cell_editor::is_editable_column_type,
-    column_ops::{insert_column_relative, make_new_column_spec, resolve_visible_columns},
     filter_sort_bar::{
         build_group_by_for_column, default_operator_for_column_type, operators_for_column_type,
         remove_filter_condition_json, remove_sort_rule_json, toggle_sort_rule_dir_json,
@@ -72,20 +71,20 @@ pub fn handle_authoring_hit(
                 page, flow_state, block_id, data, &view, action, now_ms,
             )
         }
-        DatabaseAuthoringHitKind::AddColumn | DatabaseAuthoringHitKind::CreateProperty { .. } => {
-            let column_type = match &hit.kind {
-                DatabaseAuthoringHitKind::CreateProperty { column_type } => column_type.as_str(),
-                _ => "rich-text",
-            };
-            let col_id = fresh_database_id(page, data, "col");
-            let name = format!("Column {}", data.columns.len() + 1);
-            let spec = make_new_column_spec(col_id, name, column_type);
-            let commit = page.add_database_column(block_id, Some(&view.id), spec, None, now_ms)?;
-            flow_state.authoring_mut(block_id).dismiss_popovers();
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: commit.is_some(),
-            })
+        DatabaseAuthoringHitKind::AddColumn => super::column_actions::handle_add_or_create_column(
+            page, flow_state, block_id, data, &view, None, true, now_ms,
+        ),
+        DatabaseAuthoringHitKind::CreateProperty { column_type } => {
+            super::column_actions::handle_add_or_create_column(
+                page,
+                flow_state,
+                block_id,
+                data,
+                &view,
+                Some(column_type.as_str()),
+                false,
+                now_ms,
+            )
         }
         DatabaseAuthoringHitKind::OpenColumnMenu { column_id } => Ok(
             super::column_actions::open_column_menu(flow_state, block_id, data, column_id),
@@ -119,13 +118,9 @@ pub fn handle_authoring_hit(
                 hit.kind,
                 DatabaseAuthoringHitKind::ColumnMenuInsertRight { .. }
             );
-            let mutated =
-                insert_column_relative(page, block_id, data, &view, column_id, right, now_ms)?;
-            flow_state.authoring_mut(block_id).dismiss_popovers();
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: mutated,
-            })
+            super::column_actions::handle_insert_column_relative(
+                page, flow_state, block_id, data, &view, column_id, right, now_ms,
+            )
         }
         DatabaseAuthoringHitKind::ColumnMenuMoveLeft { column_id }
         | DatabaseAuthoringHitKind::ColumnMenuMoveRight { column_id } => {
@@ -133,32 +128,9 @@ pub fn handle_authoring_hit(
                 hit.kind,
                 DatabaseAuthoringHitKind::ColumnMenuMoveRight { .. }
             );
-            let visible = resolve_visible_columns(&view, data);
-            let cur_idx = visible.iter().position(|c| c.id == *column_id);
-            let mutated = if let Some(idx) = cur_idx {
-                let target_idx = if move_right {
-                    (idx + 1).min(visible.len().saturating_sub(1))
-                } else {
-                    let min_idx =
-                        usize::from(visible.first().is_some_and(|c| c.col_type == "title"));
-                    idx.saturating_sub(1).max(min_idx)
-                };
-                if target_idx != idx {
-                    page.reorder_database_view_column(
-                        block_id, &view.id, column_id, target_idx, now_ms,
-                    )?
-                    .is_some()
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            flow_state.authoring_mut(block_id).column_menu = None;
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: mutated,
-            })
+            super::column_actions::handle_move_column_relative(
+                page, flow_state, block_id, data, &view, column_id, move_right, now_ms,
+            )
         }
         DatabaseAuthoringHitKind::ColumnMenuHide { column_id } => {
             let commit =

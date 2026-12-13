@@ -275,12 +275,37 @@ impl PageDocSession {
         let columns = entry_field(self, &view, "columns")?
             .map(|value| self.export_y_value(&value))
             .transpose()?;
+        let header = entry_field(self, &view, "header")?
+            .map(|value| self.export_y_value(&value))
+            .transpose()?;
+        let header_title_col = header
+            .as_ref()
+            .and_then(|v| v.as_object())
+            .and_then(|obj| obj.get("titleColumn"))
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty());
+        let implicit_title_id = header_title_col.map(str::to_string).or_else(|| {
+            (schema_columns.is_empty() || column_id == "title").then(|| "title".into())
+        });
 
         // Complete column list in current display order, one entry per column ID.
         let mut ordered: Vec<String> = DatabaseViewColumn::project(columns.as_ref())
             .into_iter()
             .map(|c| c.id)
             .collect();
+        let mut title_missing = None;
+        if let Some(tid) = implicit_title_id
+            && !schema_columns.iter().any(|c| c.id == tid)
+            && !ordered.contains(&tid)
+        {
+            ordered.insert(0, tid.clone());
+            title_missing = Some(view_column_to_session_value(&DatabaseViewColumn {
+                id: tid,
+                width: Some(220.0),
+                hide: None,
+                stat_calc_type: None,
+            }));
+        }
         let mut missing = Vec::new();
         for schema_col in &schema_columns {
             if !ordered.contains(&schema_col.id) {
@@ -301,34 +326,45 @@ impl PageDocSession {
             return Ok(None);
         };
         let target_idx = to_index.min(ordered.len().saturating_sub(1));
-        if from_idx == target_idx {
+        let needs_move = from_idx != target_idx;
+        if !needs_move && title_missing.is_none() {
             return Ok(None);
         }
-        let moved = ordered.remove(from_idx);
-        ordered.insert(target_idx, moved);
-        let next_id = ordered.get(target_idx + 1).cloned();
+        let next_id = if needs_move {
+            let moved = ordered.remove(from_idx);
+            ordered.insert(target_idx, moved);
+            ordered.get(target_idx + 1).cloned()
+        } else {
+            None
+        };
 
         self.structural_edit(now_ms, move |page| {
             let Some(view) = find_view_target_in_tx(page, block_id, view_id)? else {
                 return Ok(());
             };
             let columns = view_columns_array(page, &view)?;
+            if let Some(title_entry) = title_missing {
+                page.inner_mut()
+                    .array_insert(&columns, 0, vec![title_entry])?;
+            }
             if !missing.is_empty() {
                 page.inner_mut().array_push(&columns, missing)?;
             }
-            let Some(moved) = take_keyed_entry(page, &columns, ("id", column_id))? else {
-                return Ok(());
-            };
-            let mut stored = Vec::new();
-            for item in page.inner().read_array(&columns)? {
-                stored.push(entry_key(page, &item, "id")?);
+            if needs_move {
+                let Some(moved) = take_keyed_entry(page, &columns, ("id", column_id))? else {
+                    return Ok(());
+                };
+                let mut stored = Vec::new();
+                for item in page.inner().read_array(&columns)? {
+                    stored.push(entry_key(page, &item, "id")?);
+                }
+                // Insert before the first entry of the column that follows in the new order.
+                let to = next_id
+                    .and_then(|next| stored.iter().position(|k| k.as_deref() == Some(&next)))
+                    .unwrap_or(stored.len());
+                page.inner_mut()
+                    .array_insert(&columns, to as u64, vec![moved])?;
             }
-            // Insert before the first entry of the column that follows in the new order.
-            let to = next_id
-                .and_then(|next| stored.iter().position(|k| k.as_deref() == Some(&next)))
-                .unwrap_or(stored.len());
-            page.inner_mut()
-                .array_insert(&columns, to as u64, vec![moved])?;
             Ok(())
         })
     }
@@ -1075,5 +1111,66 @@ mod tests {
                 Some(SessionReadValue::Any(Any::False))
             );
         }
+    }
+
+    #[test]
+    fn reorder_materializes_implicit_title_at_index_zero_even_when_target_matches() {
+        let mut page = PageDocSession::new("reorder-implicit-title", 1).unwrap();
+        page.add_block(
+            "p-root",
+            BlockSpec::Page {
+                title: "Page".into(),
+            },
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+        page.add_block(
+            "db",
+            BlockSpec::Database(DatabaseSpec {
+                title: "DB".into(),
+                columns: vec![DatabaseColumnSpec {
+                    id: "c-tag".into(),
+                    column_type: "multi-select".into(),
+                    name: "Column".into(),
+                    data: serde_json::json!({ "options": [] }),
+                }],
+                views: vec![DatabaseViewSpec {
+                    id: "v-table".into(),
+                    name: "Table".into(),
+                    mode: "table".into(),
+                    raw: serde_json::json!({
+                        "columns": [{ "id": "c-tag", "width": 180 }],
+                        "header": { "titleColumn": "title", "iconColumn": "type" }
+                    }),
+                }],
+                cells: std::collections::BTreeMap::new(),
+            }),
+            Some("p-root"),
+            None,
+            2,
+        )
+        .unwrap();
+        page.stop_capturing().unwrap();
+
+        assert!(
+            page.reorder_database_view_column("db", "v-table", "title", 0, 10)
+                .unwrap()
+                .is_some()
+        );
+        let snap = page.read_page_snapshot().unwrap();
+        let Some(BlockContent::Database(db)) = snap.block("db").map(|b| &b.content) else {
+            panic!("missing db");
+        };
+        assert_eq!(
+            db.views[0]
+                .columns
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["title", "c-tag"]
+        );
+        assert_eq!(db.views[0].columns[0].width, Some(220.0));
     }
 }

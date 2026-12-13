@@ -47,7 +47,7 @@ pub fn operators_for_column_type(col_type: &str) -> &'static [&'static str] {
             "isNotEmpty",
         ],
         "checkbox" => &["isChecked", "isUnchecked"],
-        "date" => &["before", "after", "isEmpty", "isNotEmpty"],
+        "date" | "created-time" => &["before", "after", "isEmpty", "isNotEmpty"],
         "select" => &["isOneOf", "isNotOneOf", "isEmpty", "isNotEmpty"],
         "multi-select" => &[
             "containsOneOf",
@@ -141,7 +141,7 @@ pub fn normalize_operator_for_column_type(col_type: &str, func: &str, raw_value:
                 }
             }
         },
-        "date" => match func {
+        "date" | "created-time" => match func {
             "lessThan" => "before",
             "greatThan" | "greaterThan" => "after",
             _ => default_operator_for_column_type(col_type),
@@ -186,7 +186,7 @@ fn format_condition_arg(
             })
             .unwrap_or_else(|| s.clone()),
         JsonValue::Number(n) => {
-            if col.is_some_and(|c| c.column_type == "date")
+            if col.is_some_and(|c| matches!(c.column_type.as_str(), "date" | "created-time"))
                 && let Some(ts) = n.as_i64()
             {
                 return format_database_date(ts, offset_at_ms(ts))
@@ -298,7 +298,7 @@ pub fn rule_to_condition_json(
                 .ok()
                 .and_then(serde_json::Number::from_f64)
                 .map_or_else(|| json!(rule.value), JsonValue::Number),
-            "date" => parse_date_input_ms(&rule.value, offset_at_ms)
+            "date" | "created-time" => parse_date_input_ms(&rule.value, offset_at_ms)
                 .or_else(|| rule.value.trim().parse::<i64>().ok())
                 .map_or_else(|| json!(rule.value), |ms| json!(ms)),
             "select" | "multi-select" => {
@@ -522,7 +522,7 @@ pub fn build_group_by_for_column(col: &DatabaseColumn) -> DatabaseGroupBy {
         "multi-select" => "multi-select",
         "checkbox" => "checkbox",
         "number" | "progress" => "number",
-        "date" => "date-month",
+        "date" | "created-time" => "date-month",
         _ => "text",
     };
     DatabaseGroupBy {
@@ -635,6 +635,7 @@ mod tests {
             ("progress", num_ops),
             ("checkbox", "isChecked isUnchecked"),
             ("date", "before after isEmpty isNotEmpty"),
+            ("created-time", "before after isEmpty isNotEmpty"),
             ("select", "isOneOf isNotOneOf isEmpty isNotEmpty"),
             ("multi-select", multi_ops),
         ];

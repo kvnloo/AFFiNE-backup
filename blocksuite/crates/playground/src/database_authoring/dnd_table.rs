@@ -678,15 +678,10 @@ impl PlaygroundView {
         let hits = self.flow.database_authoring_hits(&block_id);
         let cols = collect_table_column_rects(&hits);
         let target_visible_id = cols.get(target_col_index).map(|(id, _)| id.clone());
-        let mut ordered_ids: Vec<String> = view.columns.iter().map(|c| c.id.clone()).collect();
-        for schema_col in &db_data.columns {
-            if !ordered_ids.contains(&schema_col.id) {
-                ordered_ids.push(schema_col.id.clone());
-            }
-        }
+        let ordered_ids = blocksuite_editor::database::stored_column_order(&db_data, view);
         let ordered_target_index = target_visible_id
-            .as_ref()
-            .and_then(|tid| ordered_ids.iter().position(|id| id == tid))
+            .as_deref()
+            .and_then(|tid| ordered_ids.iter().position(|id| *id == tid))
             .unwrap_or(target_col_index);
         let before_sv = self.page().and_then(|p| p.encode_state_vector_v1().ok());
         let mutated = if let Ok(page) = self.page_mut() {
@@ -861,5 +856,127 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn column_drag_preserves_implicit_title_when_omitted_from_view_columns() {
+        use std::collections::BTreeMap;
+
+        use blocksuite_playground_doc::{
+            read::BlockContent,
+            schema::{BlockSpec, DatabaseColumnSpec, DatabaseSpec, DatabaseViewSpec},
+        };
+        use serde_json::json;
+
+        use crate::{HOME_PAGE_ID, PlaygroundOptions, room_client::DocState};
+
+        use super::super::{
+            tests::{key_event, screen_pt_for_auth_hit, undo_modifiers},
+            tests_dnd_motion::{mouse_down, mouse_move, mouse_up},
+            tests_inline_and_popovers::open_authoring_window,
+        };
+
+        let mut doc = DocState::new("dnd-implicit-title", 83).expect("doc");
+        doc.workspace.initialize_meta().unwrap();
+        doc.workspace
+            .create_page(HOME_PAGE_ID, "Implicit Title DnD", 1_773_000_000_000)
+            .unwrap();
+        let page = doc.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+        page.add_block(
+            "p-root",
+            BlockSpec::Page {
+                title: "Implicit Title DnD".into(),
+            },
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+        let db_id = "db-dnd-implicit".to_string();
+        page.add_block(
+            &db_id,
+            BlockSpec::Database(DatabaseSpec {
+                title: "Table".into(),
+                columns: vec![
+                    DatabaseColumnSpec {
+                        id: "col-a".into(),
+                        column_type: "multi-select".into(),
+                        name: "A".into(),
+                        data: json!({ "options": [] }),
+                    },
+                    DatabaseColumnSpec {
+                        id: "col-b".into(),
+                        column_type: "number".into(),
+                        name: "B".into(),
+                        data: json!({ "format": "number" }),
+                    },
+                ],
+                views: vec![DatabaseViewSpec {
+                    id: "v-table".into(),
+                    name: "Table".into(),
+                    mode: "table".into(),
+                    raw: json!({
+                        "columns": [],
+                        "header": { "titleColumn": "title", "iconColumn": "type" }
+                    }),
+                }],
+                cells: BTreeMap::new(),
+            }),
+            Some("p-root"),
+            None,
+            2,
+        )
+        .unwrap();
+        page.stop_capturing().unwrap();
+
+        let (platform, app, win, hw) =
+            open_authoring_window(1280, 800, PlaygroundOptions::default(), doc);
+        let frame = || {
+            platform.run_until_parked();
+            hw.request_frame();
+            platform.run_until_parked();
+        };
+        frame();
+
+        let header_pt = |col_id: &str| {
+            app.update(|cx| {
+                win.update(cx, |v, w, _| {
+                    screen_pt_for_auth_hit(v, w, &db_id, |k| {
+                        matches!(k, DatabaseAuthoringHitKind::OpenColumnMenu { column_id } if column_id == col_id)
+                    })
+                })
+                .unwrap()
+            })
+        };
+        let from_pt = header_pt("col-b");
+        let target_pt = header_pt("col-a");
+        let drop_x = f32::from(target_pt.x) - 20.0;
+        let y = f32::from(target_pt.y);
+        mouse_down(&hw, f32::from(from_pt.x), f32::from(from_pt.y));
+        mouse_move(&hw, drop_x, y, true);
+        frame();
+        mouse_up(&hw, drop_x, y);
+        frame();
+
+        let order = |cx: &mut ui::App| -> Vec<String> {
+            let snap = win.read(cx).unwrap().snapshot.as_ref().expect("snapshot");
+            let BlockContent::Database(db) = &snap.block(&db_id).expect("db").content else {
+                panic!("expected database");
+            };
+            db.views[0].columns.iter().map(|c| c.id.clone()).collect()
+        };
+        assert_eq!(app.update(order), vec!["title", "col-b", "col-a"]);
+
+        app.update(|cx| {
+            win.update(cx, |v, w, cx| {
+                v.editor_key_down(&key_event("z", None, undo_modifiers()), w, cx);
+            })
+            .unwrap();
+        });
+        frame();
+        assert!(
+            app.update(order).is_empty(),
+            "single undo must restore empty stored columns"
+        );
     }
 }

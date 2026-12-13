@@ -339,6 +339,23 @@ fn push_bucket_row_owned(
     bucket_rows.insert(key, vec![row_idx]);
 }
 
+fn is_date_group_column(col_type: &str, group_by_name: &str) -> bool {
+    matches!(col_type, "date" | "created-time") || group_by_name.starts_with("date")
+}
+
+fn date_group_timestamp(
+    col_type: &str,
+    row: &DatabaseRow,
+    cell: Option<&DatabaseCellValue>,
+) -> Option<i64> {
+    if col_type == "created-time" {
+        row.created_at
+            .or_else(|| cell.and_then(DatabaseCellValue::as_i64))
+    } else {
+        cell.and_then(DatabaseCellValue::as_i64)
+    }
+}
+
 /// Group rows into ordered buckets, expanding `@reference` chips via `page_titles`.
 pub fn group_database_rows_with_titles(
     rows: &[DatabaseRow],
@@ -391,7 +408,7 @@ pub fn group_database_rows_with_titles(
         );
     }
 
-    let is_date = col_type == "date" || group_by.name.starts_with("date");
+    let is_date = is_date_group_column(col_type, &group_by.name);
     let is_number = col_type == "number" || group_by.name == "number";
 
     let mut bucket_rows: HashMap<String, Vec<usize>> =
@@ -494,8 +511,8 @@ pub fn group_database_rows_with_titles(
                     row_idx,
                 );
             }
-            (_, Some(val)) if is_date => {
-                if let Some(ts) = val.as_i64() {
+            (_, cell) if is_date => {
+                if let Some(ts) = date_group_timestamp(col_type, row, cell) {
                     let (k, label) =
                         date_group_key_and_label(ts, &group_by.name, now_ms, offset_at_ms);
                     push_bucket_row_owned(
@@ -651,6 +668,7 @@ pub fn group_database_rows_with_titles(
             None
         } else {
             match col_type {
+                "created-time" => None,
                 "select" => Some(DatabaseCellSpec::Text(key.clone())),
                 "multi-select" => Some(DatabaseCellSpec::MultiSelect(vec![key.clone()])),
                 "checkbox" => Some(DatabaseCellSpec::Bool(key == "true")),
@@ -1345,7 +1363,7 @@ mod tests {
             );
         }
 
-        let is_date = col_type == "date" || group_by.name.starts_with("date");
+        let is_date = is_date_group_column(col_type, &group_by.name);
         let is_number = col_type == "number" || group_by.name == "number";
         let mut bucket_rows: BTreeMap<String, Vec<DatabaseRow>> = BTreeMap::new();
         for row in rows {
@@ -1365,8 +1383,8 @@ mod tests {
                     vec![if checked { "true" } else { "false" }.to_string()]
                 }
                 ("checkbox", None) => vec!["false".to_string()],
-                (_, Some(val)) if is_date => {
-                    if let Some(ts) = val.as_i64() {
+                (_, cell) if is_date => {
+                    if let Some(ts) = date_group_timestamp(col_type, row, cell) {
                         let (k, label) =
                             date_group_key_and_label(ts, &group_by.name, now_ms, offset_at_ms);
                         key_meta.entry(k.clone()).or_insert_with(|| (label, None));
@@ -1473,6 +1491,7 @@ mod tests {
                 None
             } else {
                 match col_type {
+                    "created-time" => None,
                     "select" => Some(DatabaseCellSpec::Text(key.clone())),
                     "multi-select" => Some(DatabaseCellSpec::MultiSelect(vec![key.clone()])),
                     "checkbox" => Some(DatabaseCellSpec::Bool(key == "true")),
@@ -1497,6 +1516,65 @@ mod tests {
             });
         }
         buckets
+    }
+
+    #[test]
+    fn created_time_date_month_groups_by_row_created_at_with_none_seed_value() {
+        let mut r_jan = make_row("r-jan");
+        r_jan.created_at = Some(1_768_478_400_000); // 2026-01-15 UTC
+        let r_none = make_row("r-none");
+        let rows = vec![r_jan.clone(), r_none];
+        let data = DatabaseData {
+            title: RichText::default(),
+            columns: vec![DatabaseColumn {
+                id: "col-created".into(),
+                column_type: "created-time".into(),
+                name: "Created Time".into(),
+                data: json!({}),
+            }],
+            views: vec![],
+            cells: BTreeMap::new(),
+            rows: rows.clone(),
+        };
+        let gb = DatabaseGroupBy {
+            kind: "groupBy".into(),
+            column_id: "col-created".into(),
+            name: "date-month".into(),
+            hide_empty: Some(true),
+            sort: None,
+        };
+        let utc_tz = |_: i64| 0;
+        let buckets = group_database_rows(&rows, &gb, &[], &data, 1_768_478_400_000, &utc_tz);
+        let month_bucket = buckets
+            .iter()
+            .find(|b| b.rows.iter().any(|r| r.row_id == "r-jan"))
+            .expect("created-time row must bucket into month group");
+        assert_eq!(month_bucket.key, "1767225600000");
+        assert_eq!(month_bucket.label.text(Locale::En).as_ref(), "Jan 2026");
+        assert!(
+            month_bucket.seed_value.is_none(),
+            "created-time bucket must not emit seed_value: {:?}",
+            month_bucket.seed_value
+        );
+        assert!(
+            buckets
+                .iter()
+                .any(|b| b.key == UNGROUPS_KEY && b.rows.iter().any(|r| r.row_id == "r-none"))
+        );
+        let ref_buckets = reference_group_database_rows(
+            &rows,
+            &gb,
+            &[],
+            &data,
+            1_768_478_400_000,
+            &utc_tz,
+            &BTreeMap::new(),
+        );
+        let ref_month = ref_buckets
+            .iter()
+            .find(|b| b.key == month_bucket.key)
+            .expect("reference grouping path must also bucket created-time by row.created_at");
+        assert!(ref_month.seed_value.is_none());
     }
 
     #[test]

@@ -467,44 +467,312 @@ mod properties_and_view_options {
     }
 
     #[test]
-    fn database_title_menu_inserts_right_when_title_is_absent_from_stored_order() {
+    fn database_title_menu_inserts_left_and_right_when_title_is_absent_from_stored_order() {
         let table = Table::new();
         table.set_stored_columns(json!([
             { "id": "type" }, { "id": "removed-column" }, { "id": "amount" }, { "id": "c-status" },
         ]));
         let before = table.read();
-        table.click(|hit| matches!(hit, Hit::OpenColumnMenu { column_id } if column_id == "title"));
-        assert!(
-            table
-                .popover()
-                .hits
+        for insert_right in [false, true] {
+            table.click(
+                |hit| matches!(hit, Hit::OpenColumnMenu { column_id } if column_id == "title"),
+            );
+            let menu_hits = table.popover().hits;
+            assert!(
+                menu_hits
+                    .iter()
+                    .any(|hit| matches!(hit.kind, Hit::ColumnMenuInsertLeft { ref column_id } if column_id == "title")),
+                "title menu must include Insert Left Column"
+            );
+            assert!(
+                menu_hits
+                    .iter()
+                    .any(|hit| matches!(hit.kind, Hit::ColumnMenuInsertRight { ref column_id } if column_id == "title")),
+                "title menu must include Insert Right Column"
+            );
+            table.click(|hit| match hit {
+                Hit::ColumnMenuInsertLeft { column_id } => !insert_right && column_id == "title",
+                Hit::ColumnMenuInsertRight { column_id } => insert_right && column_id == "title",
+                _ => false,
+            });
+            let inserted = table.read();
+            let added = inserted
+                .columns
                 .iter()
-                .all(|hit| !matches!(hit.kind, Hit::ColumnMenuInsertLeft { .. }))
-        );
-        table.click(
-            |hit| matches!(hit, Hit::ColumnMenuInsertRight { column_id } if column_id == "title"),
-        );
-        let inserted = table.read();
-        let added = inserted
-            .columns
-            .iter()
-            .find(|col| before.columns.iter().all(|old| old.id != col.id))
+                .find(|col| before.columns.iter().all(|old| old.id != col.id))
+                .unwrap();
+            assert_eq!(added.column_type, "multi-select");
+            assert_eq!(added.name, "Column");
+            let displayed: Vec<_> = inserted.views[0]
+                .columns
+                .iter()
+                .filter(|entry| inserted.columns.iter().any(|col| col.id == entry.id))
+                .map(|entry| entry.id.as_str())
+                .collect();
+            let expected_prefix = if insert_right {
+                ["title", added.id.as_str(), "amount"]
+            } else {
+                [added.id.as_str(), "title", "amount"]
+            };
+            assert_eq!(&displayed[..3], expected_prefix);
+
+            // Verify rendered header hit X order & frozen-column layout stay sound when title shifts right.
+            let rendered_header_ids: Vec<String> = table.update(|view, _, _| {
+                let mut cols: Vec<_> = view
+                    .flow
+                    .database_authoring_hits(&table.db)
+                    .iter()
+                    .filter_map(|h| match &h.kind {
+                        Hit::OpenColumnMenu { column_id } => Some((h.rect.x, column_id.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                cols.sort_by(|a, b| a.0.total_cmp(&b.0));
+                cols.into_iter().map(|(_, id)| id).collect()
+            });
+            assert_eq!(
+                rendered_header_ids
+                    .iter()
+                    .take(3)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                expected_prefix
+            );
+            table.undo();
+            assert_eq!(table.read().views, before.views);
+            assert_eq!(table.read().columns, before.columns);
+        }
+    }
+
+    #[test]
+    fn implicit_title_with_empty_prop_columns_supports_insert_move_and_undo() {
+        for stored_title in [true, false] {
+            let mut doc = DocState::new("slash-db-implicit-title", 79).unwrap();
+            doc.workspace.initialize_meta().unwrap();
+            doc.workspace
+                .create_page(HOME_PAGE_ID, "Slash DB", 1_773_000_000_000)
+                .unwrap();
+            let page = doc.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+            page.add_block(
+                "p-root",
+                blocksuite_playground_doc::schema::BlockSpec::Page {
+                    title: "Slash DB".into(),
+                },
+                None,
+                None,
+                1,
+            )
             .unwrap();
-        let displayed: Vec<_> = inserted.views[0]
-            .columns
-            .iter()
-            .filter(|entry| {
-                inserted
+            let view_cols = if stored_title {
+                json!([{ "id": "title", "width": 260 }])
+            } else {
+                json!([])
+            };
+            page.add_block(
+                "db-slash",
+                blocksuite_playground_doc::schema::BlockSpec::Database(
+                    blocksuite_playground_doc::schema::DatabaseSpec {
+                        title: "Untitled".into(),
+                        columns: Vec::new(),
+                        views: vec![blocksuite_playground_doc::schema::DatabaseViewSpec {
+                            id: "v-table".into(),
+                            name: "Table View".into(),
+                            mode: "table".into(),
+                            raw: json!({
+                                "columns": view_cols,
+                                "header": { "titleColumn": "title", "iconColumn": "type" }
+                            }),
+                        }],
+                        cells: std::collections::BTreeMap::new(),
+                    },
+                ),
+                Some("p-root"),
+                None,
+                2,
+            )
+            .unwrap();
+            page.stop_capturing().unwrap();
+
+            let table = Table::open(doc, "db-slash".into(), 800);
+            let before = table.read();
+
+            // Insert Left relative to implicit `title` creates Multi-select `"Column"` before `title`.
+            table.click(
+                |hit| matches!(hit, Hit::OpenColumnMenu { column_id } if column_id == "title"),
+            );
+            table.click(
+                |hit| matches!(hit, Hit::ColumnMenuInsertLeft { column_id } if column_id == "title"),
+            );
+            let after_left = table.read();
+            let left_id = after_left.columns[0].id.clone();
+            assert_eq!(after_left.columns[0].name, "Column");
+            assert_eq!(after_left.columns[0].column_type, "multi-select");
+            assert_eq!(
+                after_left.views[0]
                     .columns
                     .iter()
-                    .any(|col| col.id == entry.id && col.column_type != "title")
-            })
-            .map(|entry| entry.id.as_str())
+                    .map(|c| c.id.as_str())
+                    .collect::<Vec<_>>(),
+                vec![left_id.as_str(), "title"]
+            );
+
+            // Move `"Column"` right across `title` swaps them.
+            table.click(
+                |hit| matches!(hit, Hit::OpenColumnMenu { column_id } if *column_id == left_id),
+            );
+            table.click(
+                |hit| matches!(hit, Hit::ColumnMenuMoveRight { column_id } if *column_id == left_id),
+            );
+            let after_move = table.read();
+            assert_eq!(
+                after_move.views[0]
+                    .columns
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["title", left_id.as_str()]
+            );
+
+            // Insert Right on implicit `title` lands between `title` and `"Column"` as `"Column 2"`.
+            table.click(
+                |hit| matches!(hit, Hit::OpenColumnMenu { column_id } if column_id == "title"),
+            );
+            table.click(
+                |hit| matches!(hit, Hit::ColumnMenuInsertRight { column_id } if column_id == "title"),
+            );
+            let after_right = table.read();
+            let right_col = after_right
+                .columns
+                .iter()
+                .find(|c| c.id != left_id)
+                .unwrap();
+            assert_eq!(right_col.name, "Column 2");
+            assert_eq!(
+                after_right.views[0]
+                    .columns
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["title", right_col.id.as_str(), left_id.as_str()]
+            );
+
+            // Undoing all 3 steps restores empty `columns` and original view order.
+            table.undo();
+            table.undo();
+            table.undo();
+            assert_eq!(table.read().columns, before.columns);
+            assert_eq!(table.read().views, before.views);
+        }
+    }
+
+    #[test]
+    fn create_property_uses_type_english_label_prefix_while_add_column_keeps_column() {
+        let table = Table::new();
+        for _ in 0..2 {
+            table.update(|view, _, cx| {
+                view.flow
+                    .database_state
+                    .authoring_mut(&table.db)
+                    .toolbar_panel =
+                    Some(blocksuite_editor::database::ActiveToolbarPanel::NewProperty);
+                cx.notify();
+            });
+            table.frame();
+            table.click(
+                |hit| matches!(hit, Hit::CreateProperty { column_type } if column_type == "number"),
+            );
+        }
+        table.update(|v, _, cx| {
+            let layout = v.flow_layout().expect("flow layout");
+            let block = layout.block(&table.db).expect("database block");
+            let add_hit = v
+                .flow
+                .database_authoring_hits(&table.db)
+                .iter()
+                .find(|h| h.kind == Hit::AddColumn)
+                .expect("AddColumn hit");
+            let sx = (add_hit.rect.x + add_hit.rect.w - block.body.width + 40.0).max(0.0);
+            v.scroll_database_x(&table.db, sx, cx);
+        });
+        table.click(|hit| *hit == Hit::AddColumn);
+        let db = table.read();
+        let names: Vec<&str> = db.columns.iter().map(|c| c.name.as_str()).collect();
+        assert!(names.contains(&"Number"), "expected Number in {names:?}");
+        assert!(
+            names.contains(&"Number 2"),
+            "expected Number 2 in {names:?}"
+        );
+        assert!(names.contains(&"Column"), "expected Column in {names:?}");
+    }
+
+    #[test]
+    fn database_column_menu_hides_edge_moves_and_moves_around_title() {
+        let table = Table::new();
+        table.set_stored_columns(json!([
+            { "id": "title" },
+            { "id": "amount" },
+            { "id": "c-status", "hide": true },
+            { "id": "c-note" },
+            { "id": "c-prog", "hide": true },
+            { "id": "c-due", "hide": true },
+        ]));
+
+        // First visible column ("title") hides MoveLeft, shows MoveRight.
+        table.click(|hit| matches!(hit, Hit::OpenColumnMenu { column_id } if column_id == "title"));
+        let title_hits = table.popover().hits;
+        assert!(
+            title_hits
+                .iter()
+                .all(|h| !matches!(h.kind, Hit::ColumnMenuMoveLeft { .. }))
+        );
+        assert!(title_hits.iter().any(
+            |h| matches!(h.kind, Hit::ColumnMenuMoveRight { ref column_id } if column_id == "title")
+        ));
+
+        // Middle visible column ("amount") shows both MoveLeft and MoveRight.
+        table.open_number_menu();
+        let mid_hits = table.popover().hits;
+        assert!(mid_hits.iter().any(
+            |h| matches!(h.kind, Hit::ColumnMenuMoveLeft { ref column_id } if column_id == "amount")
+        ));
+        assert!(
+            mid_hits
+                .iter()
+                .any(|h| matches!(h.kind, Hit::ColumnMenuMoveRight { ref column_id } if column_id == "amount"))
+        );
+
+        // Moving "amount" left moves it before "title" (no frozen pinning).
+        table.click(
+            |hit| matches!(hit, Hit::ColumnMenuMoveLeft { column_id } if column_id == "amount"),
+        );
+        let after_move = table.read();
+        let vis_ids: Vec<_> = after_move.views[0]
+            .columns
+            .iter()
+            .filter(|c| c.hide != Some(true))
+            .map(|c| c.id.as_str())
             .collect();
-        assert_eq!(&displayed[..2], [added.id.as_str(), "amount"]);
-        table.undo();
-        assert_eq!(table.read().views, before.views);
-        assert_eq!(table.read().columns, before.columns);
+        assert_eq!(vis_ids, vec!["amount", "title", "c-note"]);
+
+        // Now "amount" is first visible (no MoveLeft) and "c-note" is last visible (no MoveRight).
+        table.open_number_menu();
+        let moved_hits = table.popover().hits;
+        assert!(
+            moved_hits
+                .iter()
+                .all(|h| !matches!(h.kind, Hit::ColumnMenuMoveLeft { .. }))
+        );
+        table
+            .click(|hit| matches!(hit, Hit::OpenColumnMenu { column_id } if column_id == "c-note"));
+        let last_hits = table.popover().hits;
+        assert!(
+            last_hits
+                .iter()
+                .all(|h| !matches!(h.kind, Hit::ColumnMenuMoveRight { .. }))
+        );
+        assert!(last_hits.iter().any(
+            |h| matches!(h.kind, Hit::ColumnMenuMoveLeft { ref column_id } if column_id == "c-note")
+        ));
     }
 
     #[test]
@@ -1194,7 +1462,8 @@ mod view_menu_hover_tests {
 
         fn expected_desktop_dividers(self) -> usize {
             match self {
-                Self::ColumnMenu | Self::RowMenuTable => 1,
+                Self::ColumnMenu => 5,
+                Self::RowMenuTable => 1,
                 Self::ViewTab | Self::RowMenuKanban => 2,
                 Self::ViewSettings => 4,
             }

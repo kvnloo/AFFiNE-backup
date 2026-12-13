@@ -20,7 +20,7 @@ use crate::{
 use super::{
     calendar::days_from_civil,
     column_ops::TAG_COLOR_PALETTE,
-    format_database_date,
+    format_database_created_time, format_database_date,
     render::{DatabasePrim, DbRenderCtx},
     rich_cell_cache::{CellSlot, ResolvedReference},
 };
@@ -68,7 +68,15 @@ pub fn initial_cell_draft(
     if col.column_type == "title" {
         return row.title.plain.clone();
     }
-    let Some(val) = data.cell(&row.row_id, &col.id) else {
+    let val = data.cell(&row.row_id, &col.id);
+    if col.column_type == "created-time" {
+        return row
+            .created_at
+            .or_else(|| val.and_then(|v| v.as_i64()))
+            .map(|ts| format_database_created_time(ts, offset_at_ms(ts)))
+            .unwrap_or_default();
+    }
+    let Some(val) = val else {
         return String::new();
     };
     match col.column_type.as_str() {
@@ -507,7 +515,8 @@ mod tests {
 
     use crate::database::{
         DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabaseAuthoringKey, DatabaseFlowState,
-        handle_authoring_hit, handle_authoring_key, resolve_initial_cell_draft,
+        format_database_created_time, handle_authoring_hit, handle_authoring_key,
+        initial_cell_draft, resolve_initial_cell_draft,
     };
 
     #[test]
@@ -554,6 +563,18 @@ mod tests {
         assert_eq!(
             resolve_initial_cell_draft(&data, &data.rows[0], "title", "title", &utc),
             "Synthesized Title Text"
+        );
+        let created_col = DatabaseColumn {
+            id: "col-created".into(),
+            name: "Created Time".into(),
+            column_type: "created-time".into(),
+            data: serde_json::Value::Null,
+        };
+        let mut created_row = data.rows[0].clone();
+        created_row.created_at = Some(1_773_000_000_000);
+        assert_eq!(
+            initial_cell_draft(&data, &created_row, &created_col, &utc),
+            format_database_created_time(1_773_000_000_000, 0)
         );
 
         let mut states = DatabaseFlowState::default();

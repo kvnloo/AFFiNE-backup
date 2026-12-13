@@ -33,6 +33,7 @@ enum CompiledNode<'a> {
 struct CompiledLeaf<'a> {
     col_id: &'a str,
     is_title_col: bool,
+    is_created_time_col: bool,
     negate: bool,
     op: CompiledFilterOp<'a>,
 }
@@ -305,6 +306,7 @@ fn compile_single_filter<'a>(
         .and_then(|v| v.get("value"));
     let col = data.columns.iter().find(|c| c.id == col_id);
     let is_title_col = col_id == "title" || col.is_some_and(|c| c.column_type == "title");
+    let is_created_time_col = col.is_some_and(|c| c.column_type == "created-time");
 
     let (op, negate) = match func {
         "isEmpty" => (CompiledFilterOp::IsEmpty, false),
@@ -418,6 +420,7 @@ fn compile_single_filter<'a>(
     CompiledNode::Leaf(CompiledLeaf {
         col_id,
         is_title_col,
+        is_created_time_col,
         negate,
         op,
     })
@@ -451,9 +454,13 @@ fn eval_leaf(
     let cell = data.cell(&row.row_id, leaf.col_id);
     let matched = match &leaf.op {
         CompiledFilterOp::IsEmpty => {
-            cell.and_then(DatabaseCellValue::as_f64).is_none()
-                && cell_list_is_empty(cell)
-                && cell_text_is_empty(leaf.is_title_col, row, cell)
+            if leaf.is_created_time_col {
+                row.created_at.is_none() && cell.and_then(DatabaseCellValue::as_i64).is_none()
+            } else {
+                cell.and_then(DatabaseCellValue::as_f64).is_none()
+                    && cell_list_is_empty(cell)
+                    && cell_text_is_empty(leaf.is_title_col, row, cell)
+            }
         }
         CompiledFilterOp::IsText(needle) => {
             let text = row_cell_query_cow(leaf.is_title_col, row, cell, page_titles);
@@ -468,15 +475,21 @@ fn eval_leaf(
             page_titles,
         ),
         CompiledFilterOp::NumCmp(cmp, rhs) => {
-            cell.and_then(DatabaseCellValue::as_f64)
-                .is_some_and(|lhs| match cmp {
-                    NumCmpOp::Eq => lhs == *rhs,
-                    NumCmpOp::Ne => lhs != *rhs,
-                    NumCmpOp::Gt => lhs > *rhs,
-                    NumCmpOp::Lt => lhs < *rhs,
-                    NumCmpOp::Ge => lhs >= *rhs,
-                    NumCmpOp::Le => lhs <= *rhs,
-                })
+            let lhs = if leaf.is_created_time_col {
+                row.created_at
+                    .map(|ts| ts as f64)
+                    .or_else(|| cell.and_then(DatabaseCellValue::as_f64))
+            } else {
+                cell.and_then(DatabaseCellValue::as_f64)
+            };
+            lhs.is_some_and(|lhs| match cmp {
+                NumCmpOp::Eq => lhs == *rhs,
+                NumCmpOp::Ne => lhs != *rhs,
+                NumCmpOp::Gt => lhs > *rhs,
+                NumCmpOp::Lt => lhs < *rhs,
+                NumCmpOp::Ge => lhs >= *rhs,
+                NumCmpOp::Le => lhs <= *rhs,
+            })
         }
         CompiledFilterOp::Contains(needle) => {
             let text = row_cell_query_cow(leaf.is_title_col, row, cell, page_titles);
@@ -801,7 +814,7 @@ mod tests {
         let r1 = DatabaseRow {
             row_id: "r1".into(),
             title: rt("Row 1"),
-            created_at: None,
+            created_at: Some(1_773_000_000_000),
         };
         let r_empty = DatabaseRow {
             row_id: "r-empty".into(),
@@ -845,6 +858,12 @@ mod tests {
                     id: "col-date".into(),
                     column_type: "date".into(),
                     name: "Due".into(),
+                    data: json!({}),
+                },
+                DatabaseColumn {
+                    id: "col-created".into(),
+                    column_type: "created-time".into(),
+                    name: "Created Time".into(),
                     data: json!({}),
                 },
             ],
@@ -1015,6 +1034,30 @@ mod tests {
             (
                 "after date",
                 rule("col-date", "after", Some(json!(1_772_000_000_000_i64))),
+                true,
+                false,
+            ),
+            (
+                "before created-time",
+                rule("col-created", "before", Some(json!(1_774_000_000_000_i64))),
+                true,
+                false,
+            ),
+            (
+                "after created-time",
+                rule("col-created", "after", Some(json!(1_772_000_000_000_i64))),
+                true,
+                false,
+            ),
+            (
+                "isEmpty created-time",
+                rule("col-created", "isEmpty", None),
+                false,
+                true,
+            ),
+            (
+                "isNotEmpty created-time",
+                rule("col-created", "isNotEmpty", None),
                 true,
                 false,
             ),
@@ -1832,6 +1875,12 @@ mod tests {
                     id: "col-date".into(),
                     column_type: "date".into(),
                     name: "Due".into(),
+                    data: json!({}),
+                },
+                DatabaseColumn {
+                    id: "col-created".into(),
+                    column_type: "created-time".into(),
+                    name: "Created Time".into(),
                     data: json!({}),
                 },
             ],
