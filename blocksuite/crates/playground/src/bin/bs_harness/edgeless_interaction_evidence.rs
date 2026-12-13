@@ -193,18 +193,16 @@ pub(super) fn render_edgeless_interactions(out: &Path) -> Result<()> {
         save(&session, &hover_dir, &format!("{elapsed:03}ms"))?;
     }
     let frame = session.frame()?;
-    if let Ok((x, y)) = element_center(&frame, "edgeless.mindmap.add_child_right") {
-        click(&session, x, y);
-        save_update(&session, out, "mindmap-added-child")?;
-        reset(&session)?;
-    }
+    let (x, y) = element_center(&frame, "edgeless.mindmap.add_child_right")?;
+    click(&session, x, y);
+    save_update(&session, out, "mindmap-added-child")?;
+    reset(&session)?;
     select(&session, "mind-review")?;
     save(&session, out, "mindmap-branch")?;
     let frame = session.frame()?;
-    if let Ok((x, y)) = element_center(&frame, "edgeless.mindmap.add_sibling") {
-        click(&session, x, y);
-        save_update(&session, out, "mindmap-added-sibling")?;
-    }
+    let (x, y) = element_center(&frame, "edgeless.mindmap.add_sibling")?;
+    click(&session, x, y);
+    save_update(&session, out, "mindmap-added-sibling")?;
 
     reset(&session)?;
     select(&session, "mind-review")?;

@@ -1,7 +1,9 @@
 //! Per-type button group builders for `chrome.edgeless_element_toolbar`.
 
 use blocksuite_playground_doc::read::{ConnectorMode, MindmapLayoutType, StrokeStyle};
-use ui::{BorderStyle, Bounds, Context, Corners, Edges, Hsla, canvas, point, prelude::*, px, size};
+use ui::{
+    BorderStyle, Bounds, Context, Corners, Edges, Hsla, Window, canvas, point, prelude::*, px, size,
+};
 
 use crate::{
     i18n::{self, Key, Locale},
@@ -17,8 +19,9 @@ use super::{
     render::ToolbarRow,
     rough_style_icon,
     widgets::{
-        BTN_SIZE, ColorDotTokens, ICON_SIZE, align_action_btn, custom_icon_btn, icon_action_btn,
-        paint_color_dot, stroke_style_btn, swatch_btn, text_action_btn, text_color_btn,
+        BTN_SIZE, ColorDotTokens, ICON_SIZE, align_action_btn, custom_icon_btn, fit_text_btn_width,
+        icon_action_btn, paint_color_dot, stroke_style_btn, swatch_btn, text_action_btn,
+        text_color_btn,
     },
 };
 
@@ -54,6 +57,7 @@ fn append_frame_or_group_actions<V: EdgelessElementToolbarHost>(
     show_tooltips: bool,
     palette: &Palette,
     locale: Locale,
+    window: &Window,
     cx: &mut Context<V>,
 ) {
     let (insert_id, insert_action) = if frame {
@@ -67,13 +71,15 @@ fn append_frame_or_group_actions<V: EdgelessElementToolbarHost>(
             EdgelessElementAction::InsertGroupIntoPage,
         )
     };
+    let insert_label = Key::EditorElementToolbarInsertIntoPage.t(locale);
+    let insert_w = fit_text_btn_width(window, &insert_label, &insert_action, false, 114.0);
     row.push(
-        114.0,
+        insert_w,
         text_action_btn(
             insert_id,
             ui::snap_id!("chrome.edgeless_element_toolbar.insert_page"),
-            Key::EditorElementToolbarInsertIntoPage.t(locale),
-            114.0,
+            insert_label,
+            insert_w,
             false,
             false,
             show_tooltips,
@@ -122,12 +128,13 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
     panel_bg: Hsla,
     can_pick_attachments: bool,
     locale: Locale,
+    window: &Window,
     cx: &mut Context<V>,
 ) {
     let show_tooltips = open_sub.is_none() && open_color_picker.is_none();
     if summary.has_frame_actions || summary.has_group_actions {
         let frame = summary.has_frame_actions;
-        append_frame_or_group_actions(row, frame, show_tooltips, palette, locale, cx);
+        append_frame_or_group_actions(row, frame, show_tooltips, palette, locale, window, cx);
     }
 
     if let Some(mm) = &summary.mindmap {
@@ -190,6 +197,7 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
             show_tooltips,
             palette,
             locale,
+            window,
             cx,
         );
     }
@@ -294,19 +302,22 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
         && !summary.has_connector_props
         && !summary.has_shape_type
     {
+        let label = format!("{}px", summary.stroke_width.round() as i32);
+        let action = EdgelessElementAction::ToggleSubMenu(ElementSubMenu::LineWidth);
+        let width = fit_text_btn_width(window, &label, &action, true, 44.0);
         row.submenu(
             ElementSubMenu::LineWidth,
-            44.0,
+            width,
             text_action_btn(
                 "el-tb-stroke-width",
                 ui::snap_id!("chrome.edgeless_element_toolbar.stroke_width"),
-                format!("{}px", summary.stroke_width.round() as i32),
-                44.0,
+                label,
+                width,
                 open_sub == Some(ElementSubMenu::LineWidth),
                 true,
                 show_tooltips,
                 palette,
-                EdgelessElementAction::ToggleSubMenu(ElementSubMenu::LineWidth),
+                action,
                 cx,
             ),
         );
@@ -455,7 +466,8 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
         } else {
             weight.into()
         };
-        let width = (24.0 + label.chars().count() as f32 * 6.8).ceil().max(64.0);
+        let action = EdgelessElementAction::ToggleSubMenu(ElementSubMenu::FontWeight);
+        let width = fit_text_btn_width(window, &label, &action, true, 64.0);
         row.submenu(
             ElementSubMenu::FontWeight,
             width,
@@ -468,7 +480,7 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
                 true,
                 show_tooltips,
                 palette,
-                EdgelessElementAction::ToggleSubMenu(ElementSubMenu::FontWeight),
+                action,
                 cx,
             ),
         );
@@ -476,7 +488,8 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
 
     if summary.has_font_size {
         let label = format!("{}", summary.font_size.round() as i32);
-        let width = font_size_button_width(&label);
+        let action = EdgelessElementAction::ToggleSubMenu(ElementSubMenu::FontSize);
+        let width = fit_text_btn_width(window, &label, &action, true, 40.0);
         row.submenu(
             ElementSubMenu::FontSize,
             width,
@@ -489,7 +502,7 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
                 true,
                 show_tooltips,
                 palette,
-                EdgelessElementAction::ToggleSubMenu(ElementSubMenu::FontSize),
+                action,
                 cx,
             ),
         );
@@ -531,19 +544,22 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
             ),
         );
 
+        let label = format!("{}%", (summary.note_scale * 100.0).round() as i32);
+        let action = EdgelessElementAction::ToggleSubMenu(ElementSubMenu::NoteScale);
+        let width = fit_text_btn_width(window, &label, &action, true, 54.0);
         row.submenu(
             ElementSubMenu::NoteScale,
-            54.0,
+            width,
             text_action_btn(
                 "el-tb-note-scale",
                 ui::snap_id!("chrome.edgeless_element_toolbar.note_scale"),
-                format!("{}%", (summary.note_scale * 100.0).round() as i32),
-                54.0,
+                label,
+                width,
                 open_sub == Some(ElementSubMenu::NoteScale),
                 true,
                 show_tooltips,
                 palette,
-                EdgelessElementAction::ToggleSubMenu(ElementSubMenu::NoteScale),
+                action,
                 cx,
             ),
         );
@@ -555,13 +571,20 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
         } else {
             Key::EditorElementToolbarDisplayInPage.t(locale)
         };
-        row.push(
+        let width = fit_text_btn_width(
+            window,
+            &label,
+            &EdgelessElementAction::ToggleNoteDisplayMode,
+            false,
             133.0,
+        );
+        row.push(
+            width,
             text_action_btn(
                 "el-tb-note-display",
                 ui::snap_id!("chrome.edgeless_element_toolbar.note_display"),
                 label,
-                133.0,
+                width,
                 summary.note_in_page,
                 false,
                 show_tooltips,
@@ -597,31 +620,5 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
                 cx,
             ),
         );
-    }
-}
-
-fn font_size_button_width(label: &str) -> f32 {
-    (20.0 + label.chars().count() as f32 * 7.5).max(40.0).ceil()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn font_size_button_width_fits_numeric_labels_and_dropdown_chevron() {
-        // `text_action_btn` consumes 20 px for horizontal padding, gap, and chevron.
-        const CHROME_OVERHEAD: f32 = 20.0;
-        for (size_px, min_text_slot) in [(8, 8.0), (20, 16.0), (100, 22.0), (1000, 30.0)] {
-            let label = size_px.to_string();
-            let width = font_size_button_width(&label);
-            assert!(
-                width - CHROME_OVERHEAD >= min_text_slot,
-                "{label} width {width} leaves insufficient text slot {}",
-                width - CHROME_OVERHEAD
-            );
-        }
-        assert!(font_size_button_width("20") >= 40.0);
-        assert!(font_size_button_width("100") > font_size_button_width("20"));
     }
 }

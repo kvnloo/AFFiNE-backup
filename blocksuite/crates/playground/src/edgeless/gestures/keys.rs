@@ -185,14 +185,7 @@ impl PlaygroundView {
             None => self.edgeless.camera,
         };
         let view = camera.visible_world_bounds(vp_size);
-        let (pad_x, pad_y) = (20.0 / camera.zoom, 90.0 / camera.zoom);
-        let probe = WorldRect::new(
-            node.x - pad_x,
-            node.y - pad_y,
-            node.w + pad_x,
-            node.h + pad_y,
-        );
-        if view.contains_rect(probe) {
+        if !outside_viewport(view, node, (90.0, 20.0), camera.zoom) {
             return;
         }
         let (pad_x, pad_y) = (20.0, 100.0);
@@ -215,6 +208,46 @@ impl PlaygroundView {
             |camera| {
                 camera.pan_x -= dx;
                 camera.pan_y += dy;
+            },
+            cx,
+        );
+    }
+
+    /// Centers the camera on the mind map node that `Tab` or `Enter` just added and edits, when
+    /// it lies outside the viewport (`isElementOutsideViewport` with `[20, 20]`, then
+    /// `smoothTranslate` to the node center).
+    pub(in crate::edgeless) fn edgeless_center_added_mindmap_node(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(node) = self
+            .edgeless
+            .authoring
+            .label_editor()
+            .map(|editor| editor.world_rect)
+        else {
+            return;
+        };
+        let (vw, vh) = self.edgeless_viewport_size();
+        let vp_size = size(px(vw), px(vh));
+        let camera = match self.edgeless_camera_transition {
+            Some(transition) => transition.target_camera(),
+            None => self.edgeless.camera,
+        };
+        if !outside_viewport(
+            camera.visible_world_bounds(vp_size),
+            node,
+            (20.0, 20.0),
+            camera.zoom,
+        ) {
+            return;
+        }
+        let (x, y) = node.center();
+        self.animate_edgeless_camera(
+            vp_size,
+            |camera| {
+                camera.pan_x = x - vw / (2.0 * camera.zoom);
+                camera.pan_y = y - vh / (2.0 * camera.zoom);
             },
             cx,
         );
@@ -277,4 +310,21 @@ impl PlaygroundView {
         }
         true
     }
+}
+
+/// BlockSuite `isElementOutsideViewport`: `node` grown by `pad` (`[vertical, horizontal]` screen
+/// pixels) before its start edges does not fit in `view`.
+fn outside_viewport(
+    view: WorldRect,
+    node: WorldRect,
+    (pad_y, pad_x): (f32, f32),
+    zoom: f32,
+) -> bool {
+    let (pad_x, pad_y) = (pad_x / zoom, pad_y / zoom);
+    !view.contains_rect(WorldRect::new(
+        node.x - pad_x,
+        node.y - pad_y,
+        node.w + pad_x,
+        node.h + pad_y,
+    ))
 }

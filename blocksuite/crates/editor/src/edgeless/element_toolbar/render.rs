@@ -29,8 +29,8 @@ use super::{
     summarize_element_toolbar,
     widgets::{
         BAR_GAP, BAR_HEIGHT, BAR_PAD_X, BAR_RADIUS, BTN_SIZE, ICON_SIZE, SEP_W, custom_icon_btn,
-        host_action_btn, icon_action_btn, isolate_floating_chrome, more_vertical_glyph,
-        text_action_btn, token_icon, toolbar_chrome_tokens, toolbar_separator,
+        fit_text_btn_width, host_action_btn, icon_action_btn, isolate_floating_chrome,
+        more_vertical_glyph, text_action_btn, token_icon, toolbar_chrome_tokens, toolbar_separator,
     },
 };
 
@@ -359,7 +359,15 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     let show_tooltips = open_sub.is_none() && open_color_picker.is_none();
 
     if summary.is_locked {
-        let placed = place(132.0)?;
+        let unlock_label = Key::EditorElementToolbarClickToUnlock.t(locale);
+        let unlock_w = fit_text_btn_width(
+            window,
+            &unlock_label,
+            &EdgelessElementAction::ToggleLock,
+            false,
+            118.0,
+        );
+        let placed = place(unlock_w + 2.0 * BAR_PAD_X + 2.0)?;
         let mut bar = isolate_floating_chrome(
             div()
                 .absolute()
@@ -381,8 +389,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         .child(text_action_btn(
             "el-tb-unlock",
             ui::snap_id!("chrome.edgeless_element_toolbar.unlock"),
-            Key::EditorElementToolbarClickToUnlock.t(locale),
-            118.0,
+            unlock_label,
+            unlock_w,
             false,
             false,
             show_tooltips,
@@ -447,13 +455,21 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         );
     }
     if summary.can_wrap_frame {
-        row.push(
+        let label = Key::EditorElementToolbarFrame.t(locale);
+        let width = fit_text_btn_width(
+            window,
+            &label,
+            &EdgelessElementAction::WrapInFrame,
+            false,
             66.0,
+        );
+        row.push(
+            width,
             text_action_btn(
                 "el-tb-wrap-frame",
                 ui::snap_id!("chrome.edgeless_element_toolbar.frame"),
-                Key::EditorElementToolbarFrame.t(locale),
-                66.0,
+                label,
+                width,
                 false,
                 false,
                 show_tooltips,
@@ -464,13 +480,15 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         );
     }
     if summary.can_group {
+        let label = Key::EditorElementToolbarGroup.t(locale);
+        let width = fit_text_btn_width(window, &label, &EdgelessElementAction::Group, false, 66.0);
         row.push(
-            66.0,
+            width,
             text_action_btn(
                 "el-tb-group",
                 ui::snap_id!("chrome.edgeless_element_toolbar.group"),
-                Key::EditorElementToolbarGroup.t(locale),
-                66.0,
+                label,
+                width,
                 false,
                 false,
                 show_tooltips,
@@ -523,6 +541,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         panel_bg,
         can_pick_attachments,
         locale,
+        window,
         cx,
     );
     if row.items.len() == type_start {

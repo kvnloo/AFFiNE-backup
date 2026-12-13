@@ -2,10 +2,13 @@ use blocksuite_playground_doc::{
     read::{PageSnapshot, RichText, SurfaceConnector, SurfaceElementKind},
     session::PageDocSession,
 };
-use ui::{EntityInputHandler, Modifiers, point, px};
+use ui::{EntityInputHandler, Modifiers, point, px, size};
 use y_octo::{Any, TypePath, TypeTarget};
 
-use super::{find_surface_element, frame, keystroke, start_edgeless_toolbar_view};
+use super::{
+    find_surface_element, frame, keystroke, start_edgeless_toolbar_view,
+    start_edgeless_toolbar_view_sized,
+};
 use crate::overlays::marks_in_range;
 
 fn label<'a>(snapshot: &'a PageSnapshot, id: &str) -> &'a RichText {
@@ -217,6 +220,87 @@ fn mindmap_tab_and_enter_focus_new_labels_and_undo_creation_once() {
             win.update(cx, |view, _, _| {
                 assert!(view.edgeless.authoring.label_editor().is_none());
                 assert!(find_surface_element(view.page_snapshot().unwrap(), &id).is_none());
+            })
+        })
+        .unwrap();
+    }
+}
+
+/// The root `+` button (`edgeless-auto-complete.ts` `_addMindmapNode`) and `Tab`
+/// (`edgeless-keyboard.ts`) both add an edited child of the selected root. Only `Tab` moves the
+/// camera to a new node outside the viewport, as `0.27.5` does.
+#[test]
+fn mindmap_root_plus_button_and_tab_add_an_edited_child_and_tab_centers_it() {
+    for via_tab in [false, true] {
+        // The root and its `+` button fit in the 700 px window, and its child column does not.
+        let (platform, app, win, hw) = start_edgeless_toolbar_view_sized(700, 600);
+        app.update(|cx| {
+            win.update(cx, |view, _, cx| {
+                view.set_edgeless_camera(0.0, 300.0, 1.0, cx);
+                view.edgeless_set_selection(["mm-root".to_string()], cx);
+            })
+        })
+        .unwrap();
+        if via_tab {
+            keystroke(&app, win, &hw, &platform, "tab", Modifiers::default());
+        } else {
+            let snap = frame(&app, win, &hw);
+            let bounds = snap
+                .elements
+                .get("edgeless.mindmap.add_child_right")
+                .unwrap_or_else(|| {
+                    let keys = snap
+                        .elements
+                        .keys()
+                        .filter(|k| k.starts_with("edgeless.mindmap"));
+                    panic!("no add_child_right: {:?}", keys.collect::<Vec<_>>())
+                })
+                .bounds;
+            hw.simulate_click(point(
+                px(bounds.x + bounds.width * 0.5),
+                px(bounds.y + bounds.height * 0.5),
+            ));
+            platform.run_until_parked();
+        }
+        app.update(|cx| {
+            win.update(cx, |view, window, _| {
+                assert!(view.editor_focus.is_focused(window), "via_tab={via_tab}");
+                let id = view.edgeless.authoring.selection.first().unwrap().clone();
+                let editor = view.edgeless.authoring.label_editor().unwrap();
+                assert_eq!(editor.target.item_id(), id);
+                let SurfaceElementKind::Mindmap(map) =
+                    &find_surface_element(view.page_snapshot().unwrap(), "mm-1")
+                        .unwrap()
+                        .1
+                        .kind
+                else {
+                    panic!("Expected a mind map");
+                };
+                assert_eq!(map.nodes[&id].parent.as_deref(), Some("mm-root"));
+                let camera = view
+                    .edgeless_camera_transition
+                    .map_or(view.edgeless.camera, |t| t.target_camera());
+                let (w, h) = view.edgeless_viewport_size();
+                let shown = camera
+                    .visible_world_bounds(size(px(w), px(h)))
+                    .contains_rect(editor.world_rect);
+                assert_eq!(shown, via_tab, "{:?}", editor.world_rect);
+            })
+        })
+        .unwrap();
+        keystroke(&app, win, &hw, &platform, "escape", Modifiers::default());
+        keystroke(&app, win, &hw, &platform, "z", modifier());
+        app.update(|cx| {
+            win.update(cx, |view, _, _| {
+                let SurfaceElementKind::Mindmap(map) =
+                    &find_surface_element(view.page_snapshot().unwrap(), "mm-1")
+                        .unwrap()
+                        .1
+                        .kind
+                else {
+                    panic!("Expected a mind map");
+                };
+                assert_eq!(map.nodes.len(), 3, "via_tab={via_tab}");
             })
         })
         .unwrap();

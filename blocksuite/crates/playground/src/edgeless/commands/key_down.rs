@@ -443,12 +443,14 @@ impl PlaygroundView {
             }
             "tab" if plain_no_shift => {
                 if self.edgeless_add_mindmap_node_and_focus(true, window, cx) {
+                    self.edgeless_center_added_mindmap_node(cx);
                     return true;
                 }
                 return false;
             }
             "enter" if plain_no_shift => {
                 if self.edgeless_add_mindmap_node_and_focus(false, window, cx) {
+                    self.edgeless_center_added_mindmap_node(cx);
                     return true;
                 }
                 return self

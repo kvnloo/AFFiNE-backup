@@ -11,7 +11,7 @@ pub(super) use rich_label::label_format_shortcut;
 #[cfg(test)]
 use super::{
     edgeless_canvas_media_tests::{frame, keystroke},
-    edgeless_toolbar_tests::start_edgeless_toolbar_view,
+    edgeless_toolbar_tests::{start_edgeless_toolbar_view, start_edgeless_toolbar_view_sized},
 };
 
 use std::rc::Rc;

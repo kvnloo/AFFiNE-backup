@@ -4,7 +4,8 @@
 
 use blocksuite_playground_doc::read::{BlockContent, BlockNode, ExternalEmbedKind};
 use ui::{
-    AnyElement, ClickEvent, Context, FontWeight, MouseButton, SharedString, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, FontWeight, MouseButton, SharedString, Window, div,
+    prelude::*, px,
 };
 
 use crate::{
@@ -23,8 +24,8 @@ use super::{
     SurfaceBlockKind, SurfaceBlockToolbarSummary, prop_f32,
     render::ToolbarRow,
     widgets::{
-        BTN_SIZE, attach_tooltip, icon_action_btn, isolate_floating_chrome, text_action_btn,
-        toolbar_chrome_tokens,
+        BTN_SIZE, attach_tooltip, fit_text_btn_width, icon_action_btn, isolate_floating_chrome,
+        text_action_btn, toolbar_chrome_tokens,
     },
 };
 
@@ -200,6 +201,7 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
     show_tooltips: bool,
     palette: &Palette,
     locale: Locale,
+    window: &Window,
     cx: &mut Context<V>,
 ) {
     use ui_tokens::icons;
@@ -217,7 +219,14 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
             .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
             .map(hostname_preview);
         if let Some(domain) = domain {
-            let width = (domain.chars().count() as f32 * 7.0 + 12.0).clamp(64.0, 132.0);
+            let width = fit_text_btn_width(
+                window,
+                &domain,
+                &EdgelessElementAction::MediaOpenLink,
+                false,
+                64.0,
+            )
+            .min(132.0);
             row.push(
                 width,
                 text_action_btn(
@@ -291,19 +300,21 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
         } else {
             Key::EditorCommonCardView.t(locale)
         };
+        let action = EdgelessElementAction::ToggleSubMenu(ElementSubMenu::MediaView);
+        let width = fit_text_btn_width(window, &view_label, &action, true, 94.0);
         row.submenu(
             ElementSubMenu::MediaView,
-            94.0,
+            width,
             text_action_btn(
                 "el-tb-media-view",
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_view"),
                 view_label,
-                94.0,
+                width,
                 open_sub == Some(ElementSubMenu::MediaView),
                 true,
                 show_tooltips,
                 palette,
-                EdgelessElementAction::ToggleSubMenu(ElementSubMenu::MediaView),
+                action,
                 cx,
             ),
         );
@@ -386,20 +397,22 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
         row.push(BTN_SIZE, caption(cx));
     }
     if let Some(percent) = sb.scale_percent {
-        const SCALE_WIDTH: f32 = 73.0;
+        let label = format!("{percent}%");
+        let action = EdgelessElementAction::ToggleSubMenu(ElementSubMenu::MediaScale);
+        let width = fit_text_btn_width(window, &label, &action, true, 73.0);
         row.submenu(
             ElementSubMenu::MediaScale,
-            SCALE_WIDTH,
+            width,
             text_action_btn(
                 "el-tb-media-scale",
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_scale"),
-                format!("{percent}%"),
-                SCALE_WIDTH,
+                label,
+                width,
                 open_sub == Some(ElementSubMenu::MediaScale),
                 true,
                 show_tooltips,
                 palette,
-                EdgelessElementAction::ToggleSubMenu(ElementSubMenu::MediaScale),
+                action,
                 cx,
             ),
         );

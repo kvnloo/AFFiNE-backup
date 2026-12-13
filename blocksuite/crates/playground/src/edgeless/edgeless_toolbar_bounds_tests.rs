@@ -659,3 +659,70 @@ fn edgeless_crdt_themed_color_encoding_group_naming_mindmap_bounds_mixed_brush_a
     })
     .unwrap();
 }
+
+/// A text button of the element toolbar is as wide as its padding, icon, and shaped label, so its
+/// label never ends in an ellipsis, as BlockSuite `editor-icon-button` sizes `.label` to its text.
+#[test]
+fn element_toolbar_text_buttons_fit_their_labels() {
+    let (_platform, app, win, hw) = start_edgeless_toolbar_view();
+    for (selection, button) in [
+        (
+            &["frame-outer"][..],
+            "chrome.edgeless_element_toolbar.insert_page",
+        ),
+        (
+            &["shape-a", "shape-b"][..],
+            "chrome.edgeless_element_toolbar.frame",
+        ),
+        (
+            &["shape-a", "shape-b"][..],
+            "chrome.edgeless_element_toolbar.group",
+        ),
+    ] {
+        app.update(|cx| {
+            win.update(cx, |v, _, cx| {
+                v.set_edgeless_camera(-20.0, -200.0, 1.0, cx);
+                v.edgeless_set_selection(selection.iter().map(|id| id.to_string()), cx);
+            })
+        })
+        .unwrap();
+        hw.request_frame();
+        app.update(|cx| {
+            win.update(cx, |_, window, _| {
+                let snap = window.frame_snapshot().clone();
+                let el = snap.elements.get(button).unwrap_or_else(|| {
+                    let keys = snap
+                        .elements
+                        .keys()
+                        .filter(|k| k.contains("element_toolbar"));
+                    panic!("{button} missing: {:?}", keys.collect::<Vec<_>>())
+                });
+                let label = el.text.clone().unwrap();
+                let mut font = ui::font(crate::theme::FONT_SANS);
+                font.weight = ui::FontWeight::MEDIUM;
+                font.fallbacks = Some(blocksuite_editor::default_font_fallbacks());
+                let shaped = window.text_system().shape_line(
+                    label.clone().into(),
+                    px(crate::theme::TYPOGRAPHY.font_xs_px),
+                    &[ui::TextRun {
+                        len: label.len(),
+                        font,
+                        color: ui::transparent_black(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    }],
+                    None,
+                );
+                // 4 px padding on each side, then the 20 px icon and its 2 px gap.
+                let needed = 8.0 + 22.0 + f32::from(shaped.width());
+                assert!(
+                    el.bounds.width >= needed,
+                    "{button} `{label}`: {} < {needed}",
+                    el.bounds.width
+                );
+            })
+        })
+        .unwrap();
+    }
+}

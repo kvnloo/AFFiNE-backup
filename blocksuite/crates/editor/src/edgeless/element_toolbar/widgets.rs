@@ -4,7 +4,7 @@
 use blocksuite_playground_doc::read::{StrokeStyle, TextAlign};
 use ui::{
     BorderStyle, Bounds, ClickEvent, Context, Corners, Edges, FontWeight, Hsla, MouseButton,
-    SharedString, Window, canvas, div, point, prelude::*, px, size,
+    SharedString, TextRun, Window, canvas, div, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
         TOOLBAR_CHROME_HEIGHT, TOOLBAR_CHROME_ICON, TOOLBAR_CHROME_PX, TOOLBAR_CHROME_RADIUS,
         TOOLBAR_SEP_SLOT, chrome_border_color, text_align_icon, toolbar_tooltip_colors,
     },
-    theme::{IconPaint, Palette, PlaygroundTheme, TYPOGRAPHY},
+    theme::{FONT_SANS, IconPaint, Palette, PlaygroundTheme, TYPOGRAPHY},
 };
 
 use super::{EdgelessElementAction, EdgelessElementToolbarHost, ElementColorSlot};
@@ -208,8 +208,8 @@ pub(super) fn chevron_down_glyph(color: Hsla) -> ui::Canvas<()> {
                 .paint(bounds, color, window, cx);
         },
     )
-    .w(px(10.0))
-    .h(px(10.0))
+    .w(px(TEXT_BTN_CHEVRON))
+    .h(px(TEXT_BTN_CHEVRON))
 }
 
 /// Three-dot icon for the More trigger.
@@ -413,6 +413,68 @@ pub(super) fn swatch_btn<V: EdgelessElementToolbarHost>(
 /// Compact 24 px high label/dropdown button firing on release; active state uses primary color
 /// only (no blue background), with optional trailing chevron.
 #[allow(clippy::too_many_arguments)]
+const TEXT_BTN_PAD_X: f32 = 4.0;
+const TEXT_BTN_GAP: f32 = 2.0;
+const TEXT_BTN_CHEVRON: f32 = 10.0;
+
+fn text_btn_has_icon(action: &EdgelessElementAction) -> bool {
+    matches!(
+        action,
+        EdgelessElementAction::ToggleLock
+            | EdgelessElementAction::Group
+            | EdgelessElementAction::WrapInFrame
+            | EdgelessElementAction::InsertFrameIntoPage
+            | EdgelessElementAction::InsertGroupIntoPage
+            | EdgelessElementAction::ToggleNoteDisplayMode
+            | EdgelessElementAction::Ungroup
+    )
+}
+
+/// Width of a [`text_action_btn`] that shows `label` in full, at least `min_width`. The label is
+/// shaped in the button font, as BlockSuite `editor-icon-button` sizes its `.label` to its text.
+pub(super) fn fit_text_btn_width(
+    window: &Window,
+    label: &str,
+    action: &EdgelessElementAction,
+    has_chevron: bool,
+    min_width: f32,
+) -> f32 {
+    let mut font = ui::font(FONT_SANS);
+    font.weight = FontWeight::MEDIUM;
+    font.fallbacks = Some(crate::default_font_fallbacks());
+    let label_w = f32::from(
+        window
+            .text_system()
+            .shape_line(
+                SharedString::from(label.to_owned()),
+                px(TYPOGRAPHY.font_xs_px),
+                &[TextRun {
+                    len: label.len(),
+                    font,
+                    color: ui::transparent_black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }],
+                None,
+            )
+            .width(),
+    );
+    let icon = if text_btn_has_icon(action) {
+        ICON_SIZE + TEXT_BTN_GAP
+    } else {
+        0.0
+    };
+    let chevron = if has_chevron {
+        TEXT_BTN_GAP + TEXT_BTN_CHEVRON
+    } else {
+        0.0
+    };
+    (2.0 * TEXT_BTN_PAD_X + icon + label_w + chevron)
+        .ceil()
+        .max(min_width)
+}
+
 pub(super) fn text_action_btn<V: EdgelessElementToolbarHost>(
     id: &'static str,
     snap_id: ui::SnapshotId,
@@ -435,28 +497,19 @@ pub(super) fn text_action_btn<V: EdgelessElementToolbarHost>(
     let chevron_col = if active { palette.brand } else { palette.icon };
     let tip = label.clone();
     let icon_action = action.clone();
-    let has_icon = matches!(
-        action,
-        EdgelessElementAction::ToggleLock
-            | EdgelessElementAction::Group
-            | EdgelessElementAction::WrapInFrame
-            | EdgelessElementAction::InsertFrameIntoPage
-            | EdgelessElementAction::InsertGroupIntoPage
-            | EdgelessElementAction::ToggleNoteDisplayMode
-            | EdgelessElementAction::Ungroup
-    );
+    let has_icon = text_btn_has_icon(&action);
     let icon_color = palette.icon;
     let mut btn = div()
         .id(id)
         .flex_none()
         .w(px(width))
         .h(px(BTN_SIZE))
-        .px(px(4.0))
+        .px(px(TEXT_BTN_PAD_X))
         .rounded(px(BTN_RADIUS))
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(2.0))
+        .gap(px(TEXT_BTN_GAP))
         .text_size(px(TYPOGRAPHY.font_xs_px))
         .font_weight(FontWeight::MEDIUM)
         .text_color(text_col)
