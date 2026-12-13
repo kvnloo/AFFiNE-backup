@@ -622,7 +622,6 @@ impl DesktopShellView {
         // Read the published documents and the member names of the workspace again too.
         self.cloud.doc_facts.forget_reads();
         self.sync_cloud_doc_facts(cx);
-        crate::workbench::show_sync_reset_toast(cx);
         cx.notify();
         true
     }

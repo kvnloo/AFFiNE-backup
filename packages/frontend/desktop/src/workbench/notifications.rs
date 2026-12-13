@@ -12,7 +12,7 @@ use std::{borrow::Cow, collections::HashMap, time::Duration};
 use ui::{Context, Direction, IntoElement, KeyDownEvent, SharedString, Task, Window};
 use ui_kit::notification::{
     ClosedNotice, DesktopNotificationEvent, DesktopNotificationLayer, DesktopNotificationState,
-    Notification, NotificationId, NotificationPalette,
+    Notification, NotificationCheck, NotificationId, NotificationPalette,
 };
 use ui_tokens::{Rgba, ThemeMode};
 
@@ -78,13 +78,59 @@ impl DesktopShellView {
         self.notify(Notification::success(title), cx)
     }
 
+    /// Show the localized "Copied link to clipboard" success notification card.
+    pub(crate) fn notify_copied_link(&mut self, cx: &mut Context<Self>) -> NotificationId {
+        let title = affine_i18n::Key::DocPageHeaderCopiedLinkToast.t(self.state.locale());
+        self.notify_success(title, cx)
+    }
+
+    /// Show the localized background workspace move completion success notification card.
+    pub(crate) fn notify_workspace_move_complete(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> NotificationId {
+        let title =
+            affine_i18n::Key::DocPageHeaderWorkspaceMoveCompleteToast.t(self.state.locale());
+        self.notify_success(title, cx)
+    }
+
+    /// Show or update the keyed split-view folder warning notification unless suppressed in memory.
+    pub(crate) fn show_split_folder_warning(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<NotificationId> {
+        if self.hide_split_folder_warning {
+            return None;
+        }
+        let locale = self.state.locale();
+        let id = self.notify_keyed(
+            "split-folder-warning",
+            Notification::info(affine_i18n::Key::DesktopSplitViewFolderWarningTitle.t(locale))
+                .message(affine_i18n::Key::DesktopSplitViewFolderWarning.t(locale))
+                .check(NotificationCheck::new(
+                    affine_i18n::Key::DesktopSplitViewFolderWarningDoNotShowAgain.t(locale),
+                    self.hide_split_folder_warning,
+                )),
+            cx,
+        );
+        self.set_notification_callbacks(
+            id,
+            NotificationCallbacks {
+                on_check: Some(Box::new(|checked, shell, _cx| {
+                    shell.hide_split_folder_warning = checked;
+                })),
+                ..Default::default()
+            },
+        );
+        Some(id)
+    }
+
     /// Read-only access to the desktop notification stack state (for motion telemetry / harness).
     pub fn notification_state(&self) -> &DesktopNotificationState {
         &self.notifications.state
     }
 
     /// Attach optional host callbacks to an active notification ID.
-    #[cfg(test)]
     pub(crate) fn set_notification_callbacks(
         &mut self,
         id: NotificationId,
@@ -503,5 +549,131 @@ mod tests {
                 })
                 .unwrap();
         });
+    }
+
+    #[test]
+    fn split_folder_warning_updates_in_place_and_honors_in_memory_suppression() {
+        let (_platform, app, handle, window) = start_test_shell(MotionPolicy::INSTANT);
+        let first_id = app.update(|cx| {
+            handle
+                .update(cx, |view, _, cx| {
+                    let id1 = view.show_split_folder_warning(cx).expect("first warning");
+                    let id2 = view.show_split_folder_warning(cx).expect("keyed update");
+                    assert_eq!(id1, id2, "keyed warning must update in place");
+                    id1
+                })
+                .unwrap()
+        });
+        window.request_frame();
+        app.update(|cx| {
+            handle
+                .update(cx, |view, window, cx| {
+                    let snap = window.frame_snapshot();
+                    assert_eq!(
+                        snap.elements["desktop.notify.card.split-folder-warning"]
+                            .text
+                            .as_deref(),
+                        Some("Tips")
+                    );
+                    let entries = view
+                        .notification_state()
+                        .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                    assert_eq!(entries.len(), 1);
+                    assert_eq!(
+                        entries[0].notification.tone,
+                        ui_kit::notification::Tone::Info
+                    );
+                    assert_eq!(
+                        entries[0].notification.message.as_deref(),
+                        Some("Split view does not support folders.")
+                    );
+                    assert_eq!(
+                        entries[0]
+                            .notification
+                            .check
+                            .as_ref()
+                            .map(|c| (c.label.as_ref(), c.checked)),
+                        Some(("Do not show this again", false))
+                    );
+
+                    // Toggling the checkbox suppresses subsequent warnings in memory.
+                    view.handle_notification_event(
+                        ui_kit::notification::DesktopNotificationEvent::ToggleCheck(first_id),
+                        cx,
+                    );
+                    assert!(view.hide_split_folder_warning);
+                    assert!(view.show_split_folder_warning(cx).is_none());
+
+                    // Unchecking before dismissal re-enables the warning.
+                    view.handle_notification_event(
+                        ui_kit::notification::DesktopNotificationEvent::ToggleCheck(first_id),
+                        cx,
+                    );
+                    assert!(!view.hide_split_folder_warning);
+                    assert_eq!(view.show_split_folder_warning(cx), Some(first_id));
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn migrated_shell_notifications_use_expected_tones_and_locales() {
+        let (_platform, app, handle, window) = start_test_shell(MotionPolicy::INSTANT);
+        for (lang, expected_err_title, expected_err_msg, expected_move, expected_copy) in [
+            (
+                "en",
+                "Could not open some workspaces",
+                "Some workspaces could not open or import. Their files are still on disk.",
+                "Workspace is now on AFFiNE Cloud",
+                "Copied link to clipboard",
+            ),
+            (
+                "zh-Hans",
+                "部分工作区无法打开",
+                "部分工作区无法打开或导入，其文件仍保留在磁盘上。",
+                "工作区已迁移至 AFFiNE Cloud",
+                "复制链接到剪贴板",
+            ),
+        ] {
+            app.update(|cx| {
+                handle
+                    .update(cx, |view, _, cx| {
+                        view.state.display_language = lang.to_owned();
+                        view.show_local_workspace_read_error(cx);
+                        view.notify_workspace_move_complete(cx);
+                        view.notify_copied_link(cx);
+                    })
+                    .unwrap();
+            });
+            window.request_frame();
+            app.update(|cx| {
+                handle
+                    .update(cx, |view, _, cx| {
+                        let entries = view
+                            .notification_state()
+                            .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                        assert_eq!(entries[0].notification.title.as_ref(), expected_copy);
+                        assert_eq!(
+                            entries[0].notification.tone,
+                            ui_kit::notification::Tone::Success
+                        );
+                        assert_eq!(entries[1].notification.title.as_ref(), expected_move);
+                        assert_eq!(
+                            entries[1].notification.tone,
+                            ui_kit::notification::Tone::Success
+                        );
+                        assert_eq!(entries[2].notification.title.as_ref(), expected_err_title);
+                        assert_eq!(
+                            entries[2].notification.message.as_deref(),
+                            Some(expected_err_msg)
+                        );
+                        assert_eq!(
+                            entries[2].notification.tone,
+                            ui_kit::notification::Tone::Error
+                        );
+                    })
+                    .unwrap();
+            });
+        }
     }
 }

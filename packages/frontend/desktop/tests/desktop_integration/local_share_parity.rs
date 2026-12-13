@@ -1164,7 +1164,7 @@ fn local_share_localizes_across_all_23_locales_without_audit_violations() -> Res
         desktop.click(COPY_BTN)?;
         assert_eq!(desktop.text(COPY_BTN)?, expected_btn, "{code}");
         assert_eq!(
-            desktop.text("desktop.workbench.toast")?,
+            desktop.text("desktop.notify.card.0")?,
             expected_toast,
             "{code}"
         );

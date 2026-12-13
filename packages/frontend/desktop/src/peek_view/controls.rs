@@ -237,7 +237,7 @@ fn dispatch_control_action(
                 && let Some(link) = shell.peek_doc_url(&doc_id)
             {
                 cx.write_to_clipboard(ClipboardItem::new_string(link));
-                DesktopShellView::show_copied_link_toast(cx);
+                shell.notify_copied_link(cx);
             }
         }
         ControlAction::OpenInfo => {

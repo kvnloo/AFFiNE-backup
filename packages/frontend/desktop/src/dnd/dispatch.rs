@@ -366,10 +366,7 @@ impl DesktopShellView {
                 true
             }
             DropPlan::SplitFolderWarning => {
-                self.show_toast(
-                    affine_i18n::Key::DesktopSplitViewFolderWarning.t(self.state.locale()),
-                    cx,
-                );
+                self.show_split_folder_warning(cx);
                 return true;
             }
             DropPlan::Split {

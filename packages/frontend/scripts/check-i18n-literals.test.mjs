@@ -118,6 +118,12 @@ test('scans all 8 explicit UI sinks by exact arg index and catches raw strings',
       show_error("Import failed", err, window, cx);
       let _ = button(id, "Add tag", palette, true);
       let _ = action_button("invite-sign-in", "Sign in to accept", palette, true, false);
+      shell.notify_success("Copied link to clipboard", cx);
+      let _ = Notification::info("Split view tips");
+      let _ = Notification::success("Workspace synced");
+      let _ = Notification::warning("Unsaved changes remain");
+      let _ = ui_kit::notification::Notification::error("Could not open workspace");
+      let _ = NotificationCheck::new("Do not show this again", false);
     }
   `;
 
@@ -142,6 +148,12 @@ test('scans all 8 explicit UI sinks by exact arg index and catches raw strings',
       'Import failed',
       'Add tag',
       'Sign in to accept',
+      'Copied link to clipboard',
+      'Split view tips',
+      'Workspace synced',
+      'Unsaved changes remain',
+      'Could not open workspace',
+      'Do not show this again',
     ]
   );
 });

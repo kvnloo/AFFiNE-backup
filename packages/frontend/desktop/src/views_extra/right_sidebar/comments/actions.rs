@@ -373,7 +373,7 @@ impl RenderOnce for Actions {
                         if action == Action::CopyLink {
                             let url = comment_link(scope.origin.as_str(), &workspace, &doc, entry);
                             cx.write_to_clipboard(ClipboardItem::new_string(url));
-                            DesktopShellView::show_copied_link_toast(cx);
+                            view.notify_copied_link(cx);
                         } else if view.comments_writable(&doc) {
                             let owned = authored_by(entry, &scope.user_id);
                             match action {

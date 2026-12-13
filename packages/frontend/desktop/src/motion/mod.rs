@@ -29,6 +29,18 @@ pub fn set_desktop_motion_policy(app: &mut App, policy: MotionPolicy) {
     app.refresh_windows();
 }
 
+/// Ensure a monotonic scheduler epoch exists even when a host or test keeps the default
+/// [`MotionPolicy::INSTANT`] without calling [`set_desktop_motion_policy`].
+pub(crate) fn ensure_epoch(app: &mut App) {
+    if !app.has_global::<DesktopMotionPolicy>() {
+        let epoch = app.background_executor().now();
+        app.set_global(DesktopMotionPolicy {
+            policy: MotionPolicy::INSTANT,
+            epoch,
+        });
+    }
+}
+
 fn desktop_policy(app: &App) -> Option<&DesktopMotionPolicy> {
     app.has_global::<DesktopMotionPolicy>()
         .then(|| app.global::<DesktopMotionPolicy>())

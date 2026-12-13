@@ -1,4 +1,3 @@
-use affine_i18n::Key;
 use ui::{
     ClickEvent, ClipboardItem, Context, CursorStyle, DispatchPhase, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseMoveEvent,
@@ -464,7 +463,7 @@ impl DesktopShellView {
             return false;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(link));
-        self.notify_success(Key::DocPageHeaderCopiedLinkToast.t(self.state.locale()), cx);
+        self.notify_copied_link(cx);
         true
     }
 

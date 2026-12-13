@@ -22,7 +22,7 @@ use super::{
     navigation::bind_action,
 };
 use crate::{
-    DesktopFlexExt, DesktopPalette, DesktopShellView,
+    DesktopFlexExt, DesktopPalette,
     cloud::{input::CloudTextInput, view::action_button},
     doc_store::WorkspaceKind,
 };
@@ -379,7 +379,7 @@ impl SettingsModal {
                                 app.write_to_clipboard(ClipboardItem::new_string(url_copy.clone()));
                                 let _ = copy_shell.update(app, |shell, cx| {
                                     shell.collab.members.copied_link = true;
-                                    DesktopShellView::show_copied_link_toast(cx);
+                                    shell.notify_copied_link(cx);
                                     cx.notify();
                                 });
                             }),

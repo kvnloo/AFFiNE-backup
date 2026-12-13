@@ -448,14 +448,13 @@ fn drop_parity_split_edges_open_groups_and_warn_for_folders() {
                     assert_eq!(shell.state.split.panes.len(), 1);
                 }
             });
-            assert_eq!(ui.has("desktop.workbench.toast"), route.is_none());
+            let card = "desktop.notify.card.split-folder-warning";
+            assert_eq!(ui.has(card), route.is_none());
             if route.is_none() {
                 ui.shell(|_, window, _| {
                     assert_eq!(
-                        window.frame_snapshot().elements["desktop.workbench.toast"]
-                            .text
-                            .as_deref(),
-                        Some("Split view does not support folders.")
+                        window.frame_snapshot().elements[card].text.as_deref(),
+                        Some("Tips")
                     );
                 });
             }

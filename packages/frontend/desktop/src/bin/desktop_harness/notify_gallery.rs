@@ -88,6 +88,52 @@ pub(super) fn run_notify_gallery(out_dir: PathBuf) -> Result<()> {
             })
             .context("updating desktop shell")?;
         session.render_png(&out_dir.join(format!("notify-actions-check-{tag}.png")))?;
+
+        // 4. Split-view folder warning (unchecked vs checked) via keyed update
+        let session = start_session(1280, 800, 1.0, DesktopAppState::seed_showcase(mode, TODAY))?;
+        session
+            .app
+            .update(|cx| {
+                session.window_handle.update(cx, |view, _, cx| {
+                    view.notify_keyed(
+                        "split-folder-warning",
+                        Notification::info("Tips")
+                            .message("Split view does not support folders.")
+                            .check(NotificationCheck::new("Do not show this again", false)),
+                        cx,
+                    );
+                })
+            })
+            .context("enqueue unchecked split folder warning")?;
+        session.render_png(&out_dir.join(format!("notify-split-folder-unchecked-{tag}.png")))?;
+
+        session
+            .app
+            .update(|cx| {
+                session.window_handle.update(cx, |view, _, cx| {
+                    view.notify_keyed(
+                        "split-folder-warning",
+                        Notification::info("Tips")
+                            .message("Split view does not support folders.")
+                            .check(NotificationCheck::new("Do not show this again", true)),
+                        cx,
+                    );
+                })
+            })
+            .context("update checked split folder warning")?;
+        session.render_png(&out_dir.join(format!("notify-split-folder-checked-{tag}.png")))?;
+
+        // 5. Local workspace read error card
+        let session = start_session(1280, 800, 1.0, DesktopAppState::seed_showcase(mode, TODAY))?;
+        session
+            .app
+            .update(|cx| {
+                session.window_handle.update(cx, |view, _, cx| {
+                    view.show_local_workspace_read_error(cx);
+                })
+            })
+            .context("enqueue local workspace read error")?;
+        session.render_png(&out_dir.join(format!("notify-local-workspace-error-{tag}.png")))?;
     }
 
     run_motion_keyframes(&out_dir)?;

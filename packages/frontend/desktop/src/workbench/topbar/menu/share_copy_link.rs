@@ -396,7 +396,7 @@ fn apply_copy_outcome(
 ) {
     if succeeded {
         let locale = shell.state.locale();
-        shell.show_toast(Key::CollabLocalShareCopiedToast.t(locale), cx);
+        shell.notify_success(Key::CollabLocalShareCopiedToast.t(locale), cx);
     }
     if let Some(overlay) = &mut shell.header_overlay
         && overlay.target == *target
@@ -478,8 +478,8 @@ mod tests {
                         Some("Copy Link")
                     );
                     assert!(
-                        !snapshot.elements.contains_key("desktop.workbench.toast"),
-                        "rejected clipboard write must not show copied toast"
+                        !snapshot.elements.contains_key("desktop.notify.card.0"),
+                        "rejected clipboard write must not show copied notification"
                     );
 
                     // Success settlement flips state to copied and emits toast.
@@ -508,7 +508,7 @@ mod tests {
                         Some("Copied to clipboard")
                     );
                     assert_eq!(
-                        snapshot.elements["desktop.workbench.toast"].text.as_deref(),
+                        snapshot.elements["desktop.notify.card.0"].text.as_deref(),
                         Some("Copied link to clipboard")
                     );
                 })
@@ -544,7 +544,7 @@ mod tests {
                         !window
                             .frame_snapshot()
                             .elements
-                            .contains_key("desktop.workbench.toast")
+                            .contains_key("desktop.notify.card.0")
                     );
                 })
                 .unwrap();

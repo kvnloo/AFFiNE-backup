@@ -21,6 +21,7 @@ use crate::{
 use super::{DesktopShellView, SPLIT_BREAKPOINT, interaction::modal_size};
 
 impl DesktopShellView {
+    /// Show a centered single-line toast for Quick Search commands until the shared line toast lands.
     pub(crate) fn show_toast(&self, message: &'static str, cx: &mut Context<Self>) {
         show_shell_toast(message, cx);
     }
@@ -371,6 +372,7 @@ impl SingleLineHost for DesktopShellView {
 }
 single_line_ime!(DesktopShellView);
 
+// Temporary single-line toast state for Quick Search commands; remove once the shared line toast lands.
 struct ShellToast {
     generation: u64,
     message: &'static str,

@@ -991,13 +991,13 @@ mod controls_and_info {
                         Some(expected),
                         "web_chrome={web_chrome}, doc={doc_id}"
                     );
-                    let toast = &window.frame_snapshot().elements["desktop.workbench.toast"];
-                    assert_eq!(toast.text.as_deref(), Some("Copied link to clipboard"));
+                    let notice = &window.frame_snapshot().elements["desktop.notify.card.0"];
+                    assert_eq!(notice.text.as_deref(), Some("Copied link to clipboard"));
                 });
 
-                // Advancing the scheduler clock dismisses the toast while keeping Peek open.
+                // Advancing the scheduler clock dismisses the notification while keeping Peek open.
                 ui.platform
-                    .advance_clock(std::time::Duration::from_millis(2_200));
+                    .advance_clock(std::time::Duration::from_millis(4_000));
                 ui.frame();
                 ui.shell(|shell, window, _| {
                     assert!(shell.state.peek_view.is_open());
@@ -1005,7 +1005,7 @@ mod controls_and_info {
                         !window
                             .frame_snapshot()
                             .elements
-                            .contains_key("desktop.workbench.toast")
+                            .contains_key("desktop.notify.card.0")
                     );
                 });
             }

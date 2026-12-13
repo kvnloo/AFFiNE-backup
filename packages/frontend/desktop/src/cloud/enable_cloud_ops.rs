@@ -224,7 +224,7 @@ impl DesktopShellView {
         let state = &mut self.state.store;
         let (index, shell_id) = self.cloud.register_workspace(state, &scope, &id, name);
         if !activate {
-            crate::workbench::show_workspace_move_complete(cx);
+            self.notify_workspace_move_complete(cx);
             return;
         }
         self.sync_editors(cx);

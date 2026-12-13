@@ -8,9 +8,13 @@ use crate::{DesktopDocStore, DesktopShellView, DesktopWorkspace, doc_store::Work
 
 impl DesktopShellView {
     /// Tell the user that a local workspace could not open or import.
-    pub fn show_local_workspace_read_error(&self, cx: &mut Context<Self>) {
-        self.show_toast(
-            "Some workspaces could not open or import. Their files are still on disk.",
+    pub fn show_local_workspace_read_error(&mut self, cx: &mut Context<Self>) {
+        let locale = self.state.locale();
+        self.notify(
+            ui_kit::notification::Notification::error(
+                affine_i18n::Key::DesktopLocalWorkspaceReadErrorTitle.t(locale),
+            )
+            .message(affine_i18n::Key::DesktopLocalWorkspaceReadError.t(locale)),
             cx,
         );
     }

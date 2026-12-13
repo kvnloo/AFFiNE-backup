@@ -27,7 +27,6 @@ pub use registry::LOCAL_REGISTRY_WORKSPACE_ID;
 pub(crate) use interaction::backdrop;
 use interaction::{ResizeDrag, pointer_capture};
 use motion::WorkbenchMotion;
-pub(crate) use page_footer::{show_sync_reset_toast, show_workspace_move_complete};
 pub(crate) use search_input::search_input_handler;
 pub(crate) use topbar::{APP_TABS_HEIGHT, HEADER_HEIGHT};
 use topbar::{
@@ -124,6 +123,7 @@ pub struct DesktopShellView {
     pub(crate) contributions: crate::contributions::Contributions,
     pub(crate) admin: crate::admin_modal::AdminState,
     pub(crate) notifications: notifications::DesktopNotificationHost,
+    pub(crate) hide_split_folder_warning: bool,
 }
 
 impl DesktopShellView {
@@ -143,6 +143,7 @@ impl DesktopShellView {
             Self::bind_recent_icon_file(cx, path.with_file_name("icon-recents"));
         }
         let saved_sidebar = preferences::SidebarPrefs::of(&state.sidebar, None);
+        crate::motion::ensure_epoch(cx);
         let clock = cx.background_executor().clone();
         let started = clock.now();
         let locale = state.locale();
@@ -200,6 +201,7 @@ impl DesktopShellView {
             contributions,
             admin: Default::default(),
             notifications: Default::default(),
+            hide_split_folder_warning: false,
         }
     }
 

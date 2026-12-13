@@ -17,7 +17,7 @@ use ui::{
 };
 use ui_i18n::Locale;
 
-use super::{DesktopShellView, page_header::KeyedPageSlot, search_input};
+use super::{DesktopShellView, page_header::KeyedPageSlot};
 use crate::{
     DesktopFlexExt, DesktopPalette,
     doc_store::{DatabaseBacklink, DatabaseBacklinks},
@@ -96,29 +96,7 @@ impl PageFooterCache {
     }
 }
 
-fn show_localized_toast(cx: &mut Context<DesktopShellView>, message: Key) {
-    let weak = cx.weak_entity();
-    cx.defer(move |app| {
-        let _ = weak.update(app, |shell, cx| {
-            let message = message.t(shell.state.locale());
-            search_input::show_shell_toast(message, cx);
-        });
-    });
-}
-
-pub(crate) fn show_sync_reset_toast(cx: &mut Context<DesktopShellView>) {
-    show_localized_toast(cx, Key::DocPageHeaderSyncResetToast);
-}
-
-pub(crate) fn show_workspace_move_complete(cx: &mut Context<DesktopShellView>) {
-    show_localized_toast(cx, Key::DocPageHeaderWorkspaceMoveCompleteToast);
-}
-
 impl DesktopShellView {
-    pub(crate) fn show_copied_link_toast(cx: &mut Context<Self>) {
-        show_localized_toast(cx, Key::DocPageHeaderCopiedLinkToast);
-    }
-
     pub(crate) fn set_modal_focus(
         &mut self,
         modal: Option<FocusHandle>,
@@ -1161,7 +1139,7 @@ mod tests {
             .expect("desktop window")
         });
         let window = platform.windows().into_iter().next().expect("window");
-        let check_toast =
+        let check_notice =
             |lang: &str,
              trigger: fn(&mut DesktopShellView, &mut ui::Context<DesktopShellView>),
              expected: &str| {
@@ -1175,29 +1153,27 @@ mod tests {
                 let text = app
                     .update(|cx| {
                         handle.update(cx, |_, window, _| {
-                            window.frame_snapshot().elements["desktop.workbench.toast"]
+                            window.frame_snapshot().elements["desktop.notify.card.0"]
                                 .text
                                 .clone()
                         })
                     })
-                    .expect("toast snapshot");
+                    .expect("notification snapshot");
                 assert_eq!(text.as_deref(), Some(expected), "{lang}");
             };
 
-        check_toast("en", |_, cx| show_sync_reset_toast(cx), "Sync status reset");
-        check_toast(
+        check_notice(
             "zh-Hans",
-            |_, cx| show_sync_reset_toast(cx),
-            "同步状态已重置",
-        );
-        check_toast(
-            "zh-Hans",
-            |_, cx| show_workspace_move_complete(cx),
+            |shell, cx| {
+                shell.notify_workspace_move_complete(cx);
+            },
             "工作区已迁移至 AFFiNE Cloud",
         );
-        check_toast(
+        check_notice(
             "fr",
-            |_, cx| DesktopShellView::show_copied_link_toast(cx),
+            |shell, cx| {
+                shell.notify_copied_link(cx);
+            },
             "Lien copié dans le presse-papier",
         );
     }
