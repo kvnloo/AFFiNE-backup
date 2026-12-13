@@ -115,6 +115,7 @@ pub fn database_authoring_hit_cursor(
         | DatabaseAuthoringHitKind::ColumnMenuHide { .. }
         | DatabaseAuthoringHitKind::ColumnMenuDelete { .. }
         | DatabaseAuthoringHitKind::SelectToggleOption { .. }
+        | DatabaseAuthoringHitKind::SelectRemoveTag { .. }
         | DatabaseAuthoringHitKind::SelectCreateOption { .. }
         | DatabaseAuthoringHitKind::SelectOptionMenu { .. }
         | DatabaseAuthoringHitKind::SelectSaveOption { .. }

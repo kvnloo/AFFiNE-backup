@@ -84,7 +84,7 @@ fn record_select_option_menu_preserves_cell_and_chip_removal_preserves_schema() 
     f.undo_once();
     assert_eq!(options(), original);
     f.click(
-        point_for(|k| matches!(k,Hit::SelectToggleOption{option_id,..} if option_id=="opt-todo")),
+        point_for(|k| matches!(k,Hit::SelectRemoveTag{option_id,..} if option_id=="opt-todo")),
         1,
     );
     assert!(selected().is_empty());

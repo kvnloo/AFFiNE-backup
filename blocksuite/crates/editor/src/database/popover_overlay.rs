@@ -24,6 +24,15 @@ use super::{
     view_tabs::tab_label_for,
 };
 
+/// Semantic snapshot entry for a child control inside a database popover.
+#[derive(Clone, Debug)]
+pub struct DatabasePopoverSnapshotNode {
+    pub suffix: String,
+    pub rect: FlowRect,
+    pub text: Option<String>,
+    pub focused: bool,
+}
+
 /// Screen-space geometry, paint primitives, and hit targets for an active database popover.
 #[derive(Clone)]
 pub struct DatabasePopoverOverlay {
@@ -34,10 +43,19 @@ pub struct DatabasePopoverOverlay {
     submenu_hit_start: usize,
     pub move_to_scroll_limit: f32,
     pub row_move_to_inline: bool,
+    /// Maximum vertical scroll offset of an open `Select` / `Multi-select` picker.
+    pub select_scroll_limit: f32,
+    /// Visible list viewport height of an open `Select` / `Multi-select` picker.
+    pub select_list_h: f32,
+    /// Number of filtered existing options in an open `Select` / `Multi-select` picker.
+    pub select_filtered_len: usize,
+    select_hit_nav_indices: Vec<(usize, usize)>,
     /// Paint primitives in screen space (absolute window coordinates).
     pub prims: Vec<DatabasePrim>,
     /// Interactive hit targets in screen space.
     pub hits: Vec<DatabaseAuthoringHit>,
+    /// Semantic snapshot nodes for child controls inside the popover.
+    pub snapshots: Vec<DatabasePopoverSnapshotNode>,
     /// Screen-space rect of the popover's active text field (column rename, select filter, or
     /// filter value input), used by `InlineBoxPaint` for live caret/selection/IME rendering.
     pub text_input_rect: Option<FlowRect>,
@@ -75,6 +93,13 @@ impl DatabasePopoverOverlay {
     pub fn contains(&self, x: f32, y: f32) -> bool {
         self.bounds.contains(x, y) || self.submenu_bounds.is_some_and(|r| r.contains(x, y))
     }
+
+    /// Navigation index in an open `Select` / `Multi-select` picker corresponding to `hit_index`.
+    pub fn select_nav_index_for_hit(&self, hit_index: usize) -> Option<usize> {
+        self.select_hit_nav_indices
+            .iter()
+            .find_map(|&(hit, nav)| (hit == hit_index).then_some(nav))
+    }
 }
 
 const POPOVER_GAP: f32 = 4.0;
@@ -94,21 +119,13 @@ impl DatabasePopoverGeometry {
         (self.viewport.h - 2.0 * POPOVER_MARGIN).max(0.0)
     }
 
-    /// Keep the picker beside its cell when there is room for the input and list.
+    /// Available height for the `Select` / `Multi-select` picker inside the viewport.
     pub fn select_height_limit(self) -> f32 {
         if !self.avoid_keyboard {
             return select_popover::SELECT_POPOVER_MAX_HEIGHT;
         }
-        let above = self.anchor.y - self.viewport.y;
-        let below = self.viewport.bottom() - self.anchor.bottom();
-        let side_height = above.max(below) - POPOVER_GAP - POPOVER_MARGIN;
-        let viewport_height = self.viewport_height();
-        let available = if side_height >= select_popover::SELECT_POPOVER_MIN_LIST_HEIGHT {
-            side_height.min(viewport_height)
-        } else {
-            viewport_height
-        };
-        available.min(select_popover::SELECT_POPOVER_MAX_HEIGHT)
+        self.viewport_height()
+            .min(select_popover::SELECT_POPOVER_MAX_HEIGHT)
     }
 }
 
@@ -193,6 +210,7 @@ pub fn layout_database_popover_overlay(
 
     let mut prims = Vec::new();
     let mut hits = Vec::new();
+    let mut snapshots = Vec::new();
     let place = |size: (f32, f32)| {
         place_popover(
             anchor_screen,
@@ -207,6 +225,10 @@ pub fn layout_database_popover_overlay(
 
     let mut move_to_scroll_limit = 0.0;
     let mut row_move_to_inline = false;
+    let mut select_scroll_limit = 0.0;
+    let mut select_list_h = 0.0;
+    let mut select_filtered_len = 0;
+    let mut select_hit_nav_indices = Vec::new();
     let touch = form_factor.is_touch_form_factor();
     let (bounds, submenu_bounds, text_input_rect) = if !mobile_readonly
         && let Some(menu) = &auth.view_menu
@@ -276,16 +298,36 @@ pub fn layout_database_popover_overlay(
         } else {
             geometry.select_height_limit()
         };
-        let (bounds, input_rect) = select_popover::layout_select_popover(
+        let max_width = (viewport.w - 2.0 * POPOVER_MARGIN).max(1.0);
+        let place_select = |size: (f32, f32)| {
+            if auth.option_menu.is_some() {
+                place(size)
+            } else {
+                place_select_popover_over_cell(
+                    anchor_screen,
+                    size,
+                    viewport,
+                    direction,
+                    POPOVER_MARGIN,
+                )
+            }
+        };
+        let out = select_popover::layout_select_popover(
             &ctx,
             ed,
+            max_width,
             height_limit,
             fit_option_menu,
-            place,
+            place_select,
             &mut prims,
             &mut hits,
+            &mut snapshots,
         )?;
-        (bounds, None, input_rect)
+        select_scroll_limit = out.max_scroll;
+        select_list_h = out.list_h;
+        select_filtered_len = out.filtered_len;
+        select_hit_nav_indices = out.hit_nav_indices;
+        (out.bounds, None, out.input_rect)
     } else if !mobile_readonly
         && let Some(ed) = auth.active_cell.as_ref().filter(|e| e.col_type == "date")
     {
@@ -357,10 +399,48 @@ pub fn layout_database_popover_overlay(
         submenu_hit_start: submenu_bounds.map_or(hits.len(), |(_, start)| start),
         move_to_scroll_limit,
         row_move_to_inline,
+        select_scroll_limit,
+        select_list_h,
+        select_filtered_len,
+        select_hit_nav_indices,
         prims,
         hits,
+        snapshots,
         text_input_rect,
     })
+}
+
+/// Place the `Select` / `Multi-select` tag picker directly over its anchor cell (aligned to cell
+/// start, mirroring BlockSuite `0.27.5` `offset({ mainAxis: -36 })` + `autoPlacement` + `shift`),
+/// flipping upward over the cell when it overflows the bottom edge and clamping inside `viewport`.
+fn place_select_popover_over_cell(
+    anchor: FlowRect,
+    size: (f32, f32),
+    viewport: FlowRect,
+    direction: Direction,
+    margin: f32,
+) -> FlowRect {
+    let w = size.0.min((viewport.w - 2.0 * margin).max(1.0));
+    let h = size.1;
+    let min_x = viewport.x + margin;
+    let max_x = (viewport.right() - margin - w).max(min_x);
+    let pref_x = if direction.is_rtl() {
+        anchor.right() - w
+    } else {
+        anchor.x
+    };
+    let x = pref_x.clamp(min_x, max_x);
+
+    let min_y = viewport.y + margin;
+    let max_y = (viewport.bottom() - margin - h).max(min_y);
+    let y = if anchor.y >= min_y && anchor.y + h <= viewport.bottom() - margin {
+        anchor.y
+    } else if anchor.bottom() - h >= min_y && anchor.bottom() <= viewport.bottom() - margin {
+        anchor.bottom() - h
+    } else {
+        anchor.y.clamp(min_y, max_y)
+    };
+    FlowRect::new(x.round(), y.round(), w, h)
 }
 
 fn measure_row_menu_size(menu: &RowMenuState, touch: bool) -> (f32, f32) {

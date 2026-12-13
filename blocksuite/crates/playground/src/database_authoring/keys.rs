@@ -114,7 +114,42 @@ impl PlaygroundView {
             key,
             "backspace" | "delete" | "left" | "right" | "home" | "end" | "up" | "down"
         ) {
-            if self.database_input.is_some() {
+            if let Some(session) = self.database_input.as_ref() {
+                let is_select_picker =
+                    matches!(session.target, DatabaseInlineTarget::SelectFilter { .. })
+                        && self
+                            .flow
+                            .database_state
+                            .state_for(&block_id)
+                            .authoring
+                            .option_menu
+                            .is_none();
+                if is_select_picker && !cmd && !m.alt && !m.shift && !m.control {
+                    if matches!(key, "up" | "down") {
+                        let nav_key = if key == "up" {
+                            DatabaseAuthoringKey::Up
+                        } else {
+                            DatabaseAuthoringKey::Down
+                        };
+                        let handled = self.dispatch_database_authoring_key(&block_id, nav_key, cx);
+                        if handled {
+                            self.keep_select_popover_active_visible(&block_id, window);
+                            cx.notify();
+                        }
+                        return handled;
+                    }
+                    if key == "backspace" && session.anchored.input.text().is_empty() {
+                        let handled = self.dispatch_database_authoring_key(
+                            &block_id,
+                            DatabaseAuthoringKey::Backspace,
+                            cx,
+                        );
+                        if handled {
+                            self.sync_database_authoring_input(Some(window), cx);
+                        }
+                        return handled;
+                    }
+                }
                 return self.database_authoring_input_edit(window, cx, |a| {
                     a.input.key_with_modifiers(key, &m, cmd).flatten()
                 });
@@ -253,6 +288,32 @@ impl PlaygroundView {
     pub(super) fn clear_database_search_hover(&mut self, cx: &mut Context<Self>) {
         self.database_hover.last_pointer = None;
         self.clear_database_hover(cx);
+    }
+
+    fn keep_select_popover_active_visible(&mut self, block_id: &str, window: &Window) {
+        let Some(layout) = self.flow_layout() else {
+            return;
+        };
+        let Some((bid, ov)) = self.database_popover_overlay(&layout, window) else {
+            return;
+        };
+        if bid != block_id || ov.select_scroll_limit <= 0.0 {
+            return;
+        }
+        let state = self.flow.database_state.state_for(block_id);
+        let active_index = state.authoring.select_active_index;
+        let scroll_y = state.authoring.select_scroll_y;
+        let next = database::keep_select_active_row_visible(
+            active_index,
+            ov.select_filtered_len,
+            ov.select_list_h,
+            ov.select_scroll_limit,
+            scroll_y,
+        );
+        self.flow
+            .database_state
+            .authoring_mut(block_id)
+            .select_scroll_y = next;
     }
 
     fn dispatch_database_authoring_key(

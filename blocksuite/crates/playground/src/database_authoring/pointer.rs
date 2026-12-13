@@ -356,7 +356,9 @@ impl PlaygroundView {
                 database::ViewMenuAction::MoveLeft
                     | database::ViewMenuAction::MoveRight
                     | database::ViewMenuAction::Duplicate
-            )
+            ) | DatabaseAuthoringHitKind::SelectToggleOption { .. }
+                | DatabaseAuthoringHitKind::SelectCreateOption { .. }
+                | DatabaseAuthoringHitKind::SelectOptionMenu { .. }
         ) {
             let _ = self.database_authoring_input_edit(window, cx, |a| a.input.unmark());
         }

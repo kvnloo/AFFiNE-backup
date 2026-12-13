@@ -378,6 +378,106 @@ pub(super) fn render_db_authoring_evidence(out_dir: &Path) -> Result<()> {
             )?;
         }
 
+        // 2b. Table + Single-select tag picker popover (empty filter, tips + option rows).
+        {
+            let (state, db_id) = build_database_evidence_doc(false)?;
+            let session = start_headless_session(
+                1280,
+                760,
+                PlaygroundOptions {
+                    theme,
+                    ..Default::default()
+                },
+            )?;
+            session.view(|v, cx| {
+                v.set_document(state, cx);
+                v.update_database_authoring(
+                    &db_id,
+                    |auth| {
+                        auth.active_cell = Some(ActiveCellEditor {
+                            row_id: "row-1".into(),
+                            column_id: "col-status".into(),
+                            col_type: "select".into(),
+                            draft: String::new(),
+                            error: None,
+                            select_filter: String::new(),
+                            calendar_day_index: None,
+                        });
+                    },
+                    cx,
+                );
+            })?;
+            session.settle(120);
+            save_session_png(
+                &session,
+                &out_dir.join(format!("db-select-single-{suffix}.png")),
+                &format!("db-select-single-{suffix}"),
+            )?;
+        }
+
+        // 2c. Table + Multi-select tag picker with many selected tags wrapping inline (Light).
+        if theme == PlaygroundTheme::Light {
+            let (mut state, db_id) = build_database_evidence_doc(false)?;
+            {
+                let page = state.workspace.page_mut(HOME_PAGE_ID).unwrap();
+                for (id, label, color) in [
+                    ("tag-perf", "Performance", "var(--affine-tag-yellow)"),
+                    ("tag-a11y", "Accessibility", "var(--affine-tag-pink)"),
+                    ("tag-sync", "Realtime Sync", "var(--affine-tag-blue)"),
+                    ("tag-mobile", "Mobile Shell", "var(--affine-tag-green)"),
+                ] {
+                    page.upsert_database_select_option(&db_id, "col-tags", id, label, color, 20)?;
+                }
+                page.set_database_cell_value(
+                    &db_id,
+                    "row-1",
+                    "col-tags",
+                    DatabaseCellSpec::MultiSelect(vec![
+                        "tag-ui".into(),
+                        "tag-rust".into(),
+                        "tag-core".into(),
+                        "tag-perf".into(),
+                        "tag-a11y".into(),
+                        "tag-sync".into(),
+                        "tag-mobile".into(),
+                    ]),
+                    21,
+                )?;
+            }
+            let session = start_headless_session(
+                1280,
+                760,
+                PlaygroundOptions {
+                    theme,
+                    ..Default::default()
+                },
+            )?;
+            session.view(|v, cx| {
+                v.set_document(state, cx);
+                v.update_database_authoring(
+                    &db_id,
+                    |auth| {
+                        auth.active_cell = Some(ActiveCellEditor {
+                            row_id: "row-1".into(),
+                            column_id: "col-tags".into(),
+                            col_type: "multi-select".into(),
+                            draft: String::new(),
+                            error: None,
+                            select_filter: String::new(),
+                            calendar_day_index: None,
+                        });
+                    },
+                    cx,
+                );
+            })?;
+            session.settle(120);
+            save_session_png(
+                &session,
+                &out_dir.join("db-select-wrap-light.png"),
+                "db-select-wrap-light",
+            )?;
+        }
+
         // 3. Table + Active Filter & Sort chips + open Filter rule panel.
         {
             let (state, db_id) = build_database_evidence_doc(true)?;

@@ -16,7 +16,7 @@ use ui::{
 
 use crate::PlaygroundView;
 
-use super::geometry::{POPOVER_FIELD_FONT, inline_cell_font};
+use super::geometry::inline_cell_font;
 
 pub(super) const INLINE_CARET_WIDTH_PX: f32 = 1.5;
 
@@ -505,7 +505,15 @@ impl PlaygroundView {
             Some(database::PopoverTarget::Item(index)) => overlay.hits.get(index),
             _ => None,
         };
-        let hovered_item_rect = hovered_item.map(|hit| hit.rect);
+        let hovered_item_rect = hovered_item
+            .filter(|hit| {
+                !matches!(
+                    hit.kind,
+                    database::DatabaseAuthoringHitKind::SelectToggleOption { .. }
+                        | database::DatabaseAuthoringHitKind::SelectCreateOption { .. }
+                )
+            })
+            .map(|hit| hit.rect);
         let cursor = match hover {
             Some(database::PopoverTarget::Input) => Some(ui::CursorStyle::IBeam),
             Some(database::PopoverTarget::Background) => Some(ui::CursorStyle::Arrow),
@@ -517,6 +525,7 @@ impl PlaygroundView {
             }),
         };
         let prims = overlay.prims;
+        let overlay_snapshots = overlay.snapshots;
         let palette = self.theme.palette();
         let (dx, dy) = self.view_window_offset();
         let mut out = Vec::new();
@@ -729,19 +738,44 @@ impl PlaygroundView {
             && let Some(session) = self.database_input.as_ref()
             && session.target.is_popover_field()
         {
+            let (font_size, font_weight) = self.popover_field_font(&session.target);
             let caret_alpha = self.caret_blink_alpha(self.now_ms(cx));
             out.extend(paint_inline_box_elements(
                 &session.anchored.input,
                 &session.scroll_x,
                 &session.laid_cache,
                 input_rect.translated(-dx, -dy),
-                POPOVER_FIELD_FONT.0,
-                POPOVER_FIELD_FONT.1,
+                font_size,
+                font_weight,
                 &palette,
                 caret_alpha,
                 None,
                 window,
             ));
+        }
+
+        if !overlay_snapshots.is_empty() {
+            out.extend(ui::harness::snapshot_children(|markers| {
+                for node in &overlay_snapshots {
+                    let mut el = div()
+                        .absolute()
+                        .left(px(node.rect.x - dx))
+                        .top(px(node.rect.y - dy))
+                        .w(px(node.rect.w))
+                        .h(px(node.rect.h))
+                        .snapshot(
+                            format_args!("overlay.database_popover.{}", node.suffix),
+                            Some("overlay.database_popover"),
+                        );
+                    if let Some(text) = &node.text {
+                        el = el.snapshot_text(text.as_str());
+                    }
+                    if node.focused {
+                        el = el.snapshot_focused(true);
+                    }
+                    markers.push(el.into_any_element());
+                }
+            }));
         }
 
         out

@@ -115,17 +115,13 @@ impl PlaygroundView {
     ) -> Option<f32> {
         let ui_state = self.flow.database_state.state_for(block_id);
         let auth = &ui_state.authoring;
-        let ed = auth.active_cell.as_ref().filter(|ed| {
+        let _ = auth.active_cell.as_ref().filter(|ed| {
             matches!(ed.col_type.as_str(), "select" | "multi-select") && auth.option_menu.is_none()
         })?;
-        let data = self.database_data(block_id)?;
         let layout = self.flow_layout()?;
-        let (_, geometry) = self.database_popover_geometry(&layout, block_id, window)?;
-        Some(database::select_popover_max_scroll(
-            data,
-            ed,
-            geometry.select_height_limit(),
-        ))
+        self.database_popover_overlay(&layout, window)
+            .filter(|(bid, _)| bid == block_id)
+            .map(|(_, ov)| ov.select_scroll_limit)
     }
 
     /// Lay out the active database popover in window coordinates.
@@ -168,6 +164,9 @@ impl PlaygroundView {
             overlay.text_input_rect = overlay.text_input_rect.map(to_window);
             for hit in &mut overlay.hits {
                 hit.rect = to_window(hit.rect);
+            }
+            for snap in &mut overlay.snapshots {
+                snap.rect = to_window(snap.rect);
             }
             for prim in &mut overlay.prims {
                 match prim {

@@ -106,6 +106,14 @@ impl PlaygroundView {
                     if !overlay.row_move_to_inline {
                         self.update_card_move_submenu(&pop_block, &hit.kind, cx);
                     }
+                    if let Some(nav_idx) = overlay.select_nav_index_for_hit(index)
+                        && self
+                            .flow
+                            .database_state
+                            .set_select_active_index_without_relayout(&pop_block, nav_idx)
+                    {
+                        cx.notify();
+                    }
                     (
                         HoverTargetRef::PopoverItem {
                             index,

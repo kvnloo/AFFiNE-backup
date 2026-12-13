@@ -207,25 +207,91 @@ pub fn handle_authoring_hit(
                 .iter()
                 .find(|c| c.id == *column_id)
                 .is_some_and(|c| c.column_type == "multi-select");
+            let current = data
+                .cells
+                .get(&(row_id.clone(), column_id.clone()))
+                .map(DatabaseCellValue::as_string_list)
+                .unwrap_or_default();
             let commit = if is_multi {
-                page.toggle_database_multi_select_option(
+                // Align with JS `TagManager.selectTag`: selecting an already-selected tag in
+                // multi-select is a no-op (zero CRDT writes; deselection goes through chip `x`
+                // or empty-input Backspace).
+                if current.iter().any(|id| id == option_id) {
+                    return Ok(AuthoringActionResult {
+                        handled: true,
+                        doc_mutated: false,
+                    });
+                }
+                let commit = page.toggle_database_multi_select_option(
                     block_id, row_id, column_id, option_id, now_ms,
-                )?
+                )?;
+                let auth = flow_state.authoring_mut(block_id);
+                if let Some(ed) = auth.active_cell.as_mut() {
+                    ed.select_filter.clear();
+                }
+                auth.select_scroll_y = 0.0;
+                auth.select_active_index = 0;
+                commit
             } else {
-                let current = data
-                    .cells
-                    .get(&(row_id.clone(), column_id.clone()))
-                    .map(DatabaseCellValue::as_string_list)
-                    .unwrap_or_default();
-                let next_spec = if current.first().is_some_and(|id| id == option_id) {
-                    DatabaseCellSpec::Null
+                // Align with JS `TagManager.selectTag`: single-select picking the already-selected
+                // value writes nothing and closes the popover.
+                let commit = if current.first().is_some_and(|id| id == option_id) {
+                    None
                 } else {
-                    DatabaseCellSpec::Text(option_id.clone())
+                    page.set_database_cell_value(
+                        block_id,
+                        row_id,
+                        column_id,
+                        DatabaseCellSpec::Text(option_id.clone()),
+                        now_ms,
+                    )?
                 };
-                let commit =
-                    page.set_database_cell_value(block_id, row_id, column_id, next_spec, now_ms)?;
                 flow_state.authoring_mut(block_id).clear_active_cell();
                 commit
+            };
+            Ok(AuthoringActionResult {
+                handled: true,
+                doc_mutated: commit.is_some(),
+            })
+        }
+        DatabaseAuthoringHitKind::SelectRemoveTag {
+            row_id,
+            column_id,
+            option_id,
+        } => {
+            let is_multi = data
+                .columns
+                .iter()
+                .find(|c| c.id == *column_id)
+                .is_some_and(|c| c.column_type == "multi-select");
+            let commit = if is_multi {
+                let is_present = data
+                    .cells
+                    .get(&(row_id.clone(), column_id.clone()))
+                    .is_some_and(|v| v.as_string_list().iter().any(|id| id == option_id));
+                if is_present {
+                    page.toggle_database_multi_select_option(
+                        block_id, row_id, column_id, option_id, now_ms,
+                    )?
+                } else {
+                    None
+                }
+            } else {
+                let is_present = data
+                    .cells
+                    .get(&(row_id.clone(), column_id.clone()))
+                    .is_some_and(|v| v.as_string_list().first().is_some_and(|id| id == option_id));
+                if is_present {
+                    page.set_database_cell_value(
+                        block_id,
+                        row_id,
+                        column_id,
+                        DatabaseCellSpec::Null,
+                        now_ms,
+                    )?
+                } else {
+                    None
+                }
             };
             Ok(AuthoringActionResult {
                 handled: true,
@@ -265,6 +331,7 @@ pub fn handle_authoring_hit(
                 if let Some(ed) = auth.active_cell.as_mut() {
                     ed.select_filter.clear();
                     auth.select_scroll_y = 0.0;
+                    auth.select_active_index = 0;
                 }
             } else {
                 auth.clear_active_cell();

@@ -285,8 +285,9 @@ fn database_keyboard_reveals_existing_cells_and_keeps_picker_scrollable() {
         "Tags {tags:?} is behind the keyboard"
     );
     assert!(
-        picker.bounds.bottom() <= tags.y,
-        "picker covers the active row"
+        picker.bounds.bottom() <= keyboard_top,
+        "picker {picker_bounds:?} must stay above the keyboard ({keyboard_top})",
+        picker_bounds = picker.bounds
     );
     assert!(picker.text_input_rect.unwrap().bottom() <= keyboard_top);
     assert!(option_rect(&picker, "option-0").is_some());
@@ -515,7 +516,7 @@ fn database_keyboard_keeps_fixed_option_menu_actions_visible_and_clickable() {
                         fit_option_menu_to_viewport: true,
                     };
                     if viewport_height == 280.0 {
-                        assert_eq!(geometry.select_height_limit(), 110.0);
+                        assert_eq!(geometry.select_height_limit(), 264.0);
                     }
                     let state = view.flow.database_state.state_for(DB);
                     layout_database_popover_overlay(

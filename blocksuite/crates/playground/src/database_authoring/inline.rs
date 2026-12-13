@@ -448,6 +448,7 @@ impl PlaygroundView {
                 {
                     ed.select_filter = display;
                     auth.select_scroll_y = 0.0;
+                    auth.select_active_index = 0;
                 }
             }
             DatabaseInlineTarget::FilterValue { block_id } => {

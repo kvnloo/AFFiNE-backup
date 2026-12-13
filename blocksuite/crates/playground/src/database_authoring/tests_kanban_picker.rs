@@ -81,7 +81,7 @@ fn kanban_multi_group_cell_picker_follows_the_source_card_lifetime() {
                         .find(|hit| {
                             matches!(
                                 &hit.kind,
-                                DatabaseAuthoringHitKind::SelectToggleOption { option_id, .. }
+                                DatabaseAuthoringHitKind::SelectRemoveTag { option_id, .. }
                                     if option_id == removed
                             )
                         })

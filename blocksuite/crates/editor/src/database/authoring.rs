@@ -127,6 +127,7 @@ pub struct DatabaseAuthoringState {
     /// Name of the option when its menu opened: a typed name differs from it.
     pub option_menu_name: String,
     pub select_scroll_y: f32,
+    pub select_active_index: usize,
     pub toolbar_scroll_y: f32,
     pub toolbar_from_settings: bool,
     pub toolbar_panel: Option<ActiveToolbarPanel>,
@@ -148,6 +149,7 @@ impl DatabaseAuthoringState {
     pub fn clear_active_cell(&mut self) {
         self.active_cell = None;
         self.kanban_cell_origin = None;
+        self.select_active_index = 0;
     }
 
     pub fn dismiss_popovers(&mut self) {
@@ -160,6 +162,7 @@ impl DatabaseAuthoringState {
         self.clear_active_cell();
         self.option_menu = None;
         self.select_scroll_y = 0.0;
+        self.select_active_index = 0;
         self.toolbar_scroll_y = 0.0;
         self.toolbar_panel = None;
         self.toolbar_from_settings = false;
@@ -178,6 +181,8 @@ pub enum DatabaseAuthoringKey {
     Escape,
     Tab,
     ShiftTab,
+    Up,
+    Down,
     Backspace,
     Text(String),
 }
@@ -281,7 +286,10 @@ pub fn handle_authoring_key(
                     doc_mutated: false,
                 });
             }
-            DatabaseAuthoringKey::Tab | DatabaseAuthoringKey::ShiftTab => {
+            DatabaseAuthoringKey::Tab
+            | DatabaseAuthoringKey::ShiftTab
+            | DatabaseAuthoringKey::Up
+            | DatabaseAuthoringKey::Down => {
                 return Ok(AuthoringActionResult {
                     handled: true,
                     doc_mutated: false,
@@ -300,12 +308,77 @@ pub fn handle_authoring_key(
                     doc_mutated: false,
                 });
             }
+            DatabaseAuthoringKey::Up | DatabaseAuthoringKey::Down => {
+                if !is_select {
+                    return Ok(AuthoringActionResult {
+                        handled: false,
+                        doc_mutated: false,
+                    });
+                }
+                let options = data
+                    .columns
+                    .iter()
+                    .find(|c| c.id == editor.column_id)
+                    .map(|c| c.select_options())
+                    .unwrap_or_default();
+                let query = editor.select_filter.trim();
+                let untitled = crate::i18n::Key::EditorCommonUntitled.t(crate::i18n::Locale::En);
+                let (filtered, create_requested) =
+                    super::select_popover::select_filtered_and_create(&options, query, untitled);
+                let total = filtered.len() + usize::from(create_requested);
+                let auth = flow_state.authoring_mut(block_id);
+                if total > 0 {
+                    let cur = auth.select_active_index.min(total - 1);
+                    auth.select_active_index = if key == DatabaseAuthoringKey::Up {
+                        (cur + total - 1) % total
+                    } else {
+                        (cur + 1) % total
+                    };
+                } else {
+                    auth.select_active_index = 0;
+                }
+                return Ok(AuthoringActionResult {
+                    handled: true,
+                    doc_mutated: false,
+                });
+            }
             DatabaseAuthoringKey::Backspace => {
+                if is_select && editor.select_filter.is_empty() {
+                    let last_id = data
+                        .cells
+                        .get(&(editor.row_id.clone(), editor.column_id.clone()))
+                        .and_then(|v| v.as_string_list().pop());
+                    if let Some(option_id) = last_id {
+                        let hit = DatabaseAuthoringHit {
+                            rect: FlowRect::new(0.0, 0.0, 1.0, 1.0),
+                            kind: DatabaseAuthoringHitKind::SelectRemoveTag {
+                                row_id: editor.row_id.clone(),
+                                column_id: editor.column_id.clone(),
+                                option_id,
+                            },
+                            scrolls_x: false,
+                        };
+                        return handle_authoring_hit(
+                            page,
+                            flow_state,
+                            block_id,
+                            data,
+                            &hit,
+                            offset_at_ms,
+                            now_ms,
+                        );
+                    }
+                    return Ok(AuthoringActionResult {
+                        handled: true,
+                        doc_mutated: false,
+                    });
+                }
                 let auth = flow_state.authoring_mut(block_id);
                 if let Some(ed) = auth.active_cell.as_mut() {
                     if is_select {
                         ed.select_filter.pop();
                         auth.select_scroll_y = 0.0;
+                        auth.select_active_index = 0;
                     } else {
                         ed.draft.pop();
                         ed.error = None;
@@ -322,6 +395,7 @@ pub fn handle_authoring_key(
                     if is_select {
                         ed.select_filter.push_str(&s);
                         auth.select_scroll_y = 0.0;
+                        auth.select_active_index = 0;
                     } else {
                         ed.draft.push_str(&s);
                         ed.error = None;
@@ -342,33 +416,55 @@ pub fn handle_authoring_key(
                 );
                 let mut mutated = false;
                 if is_select {
-                    let query = editor.select_filter.trim();
-                    if !query.is_empty() && key == DatabaseAuthoringKey::Enter {
-                        let existing_count = data
+                    if key == DatabaseAuthoringKey::Enter {
+                        let options = data
                             .columns
                             .iter()
                             .find(|c| c.id == editor.column_id)
-                            .map_or(0, |c| c.select_options().len());
-                        let color = next_tag_color(existing_count).to_string();
-                        let hit = DatabaseAuthoringHit {
-                            rect: FlowRect::new(0.0, 0.0, 1.0, 1.0),
-                            kind: DatabaseAuthoringHitKind::SelectCreateOption {
-                                row_id: editor.row_id.clone(),
-                                column_id: editor.column_id.clone(),
-                                label: query.to_string(),
-                                color,
-                            },
-                            scrolls_x: false,
-                        };
-                        return handle_authoring_hit(
-                            page,
-                            flow_state,
-                            block_id,
-                            data,
-                            &hit,
-                            offset_at_ms,
-                            now_ms,
-                        );
+                            .map(|c| c.select_options())
+                            .unwrap_or_default();
+                        let query = editor.select_filter.trim();
+                        let untitled =
+                            crate::i18n::Key::EditorCommonUntitled.t(crate::i18n::Locale::En);
+                        let (filtered, create_requested) =
+                            super::select_popover::select_filtered_and_create(
+                                &options, query, untitled,
+                            );
+                        let active_idx =
+                            flow_state.state_for(block_id).authoring.select_active_index;
+                        let total = filtered.len() + usize::from(create_requested);
+                        if total > 0 {
+                            let idx = active_idx.min(total - 1);
+                            let kind = if idx < filtered.len() {
+                                DatabaseAuthoringHitKind::SelectToggleOption {
+                                    row_id: editor.row_id.clone(),
+                                    column_id: editor.column_id.clone(),
+                                    option_id: filtered[idx].id.clone(),
+                                }
+                            } else {
+                                let color = next_tag_color(options.len()).to_string();
+                                DatabaseAuthoringHitKind::SelectCreateOption {
+                                    row_id: editor.row_id.clone(),
+                                    column_id: editor.column_id.clone(),
+                                    label: query.to_string(),
+                                    color,
+                                }
+                            };
+                            let hit = DatabaseAuthoringHit {
+                                rect: FlowRect::new(0.0, 0.0, 1.0, 1.0),
+                                kind,
+                                scrolls_x: false,
+                            };
+                            return handle_authoring_hit(
+                                page,
+                                flow_state,
+                                block_id,
+                                data,
+                                &hit,
+                                offset_at_ms,
+                                now_ms,
+                            );
+                        }
                     }
                 } else {
                     let initial = data
@@ -567,7 +663,10 @@ pub fn handle_authoring_key(
                     now_ms,
                 );
             }
-            DatabaseAuthoringKey::Tab | DatabaseAuthoringKey::ShiftTab => {
+            DatabaseAuthoringKey::Tab
+            | DatabaseAuthoringKey::ShiftTab
+            | DatabaseAuthoringKey::Up
+            | DatabaseAuthoringKey::Down => {
                 return Ok(AuthoringActionResult {
                     handled: true,
                     doc_mutated: false,
@@ -956,12 +1055,12 @@ mod tests {
             Hit::CreateView {
                 mode: DatabaseViewMode::Kanban,
             },
-            Hit::SelectToggleOption {
+            Hit::SelectRemoveTag {
                 row_id: "r1".into(),
                 column_id: "c-tags".into(),
                 option_id: "t-ui".into(),
             },
-            Hit::SelectToggleOption {
+            Hit::SelectRemoveTag {
                 row_id: "r1".into(),
                 column_id: "c-status".into(),
                 option_id: "s-todo".into(),
@@ -1026,7 +1125,7 @@ mod tests {
                         );
                     }
                 }
-                Hit::SelectToggleOption {
+                Hit::SelectRemoveTag {
                     row_id, column_id, ..
                 } => assert!(
                     after

@@ -366,6 +366,21 @@ impl PlaygroundView {
             .map(|hit| hit.rect)
     }
 
+    pub(super) fn popover_field_font(&self, target: &DatabaseInlineTarget) -> (f32, f32) {
+        if let DatabaseInlineTarget::SelectFilter { block_id, .. } = target
+            && self
+                .flow
+                .database_state
+                .state_for(block_id)
+                .authoring
+                .option_menu
+                .is_none()
+        {
+            return (TYPOGRAPHY.font_sm_px, 400.0);
+        }
+        POPOVER_FIELD_FONT
+    }
+
     /// Screen-space box `(rect, (font_size, font_weight))` of the active database inline input
     /// (cell or popover text box), accounting for horizontal table scroll and page vertical
     /// scroll.
@@ -402,7 +417,10 @@ impl PlaygroundView {
         let (_, layout, _) = self.active_overlay_target()?;
         if session.target.is_popover_field() {
             let (_, overlay) = self.database_popover_overlay(&layout, w)?;
-            return Some((overlay.text_input_rect?, POPOVER_FIELD_FONT));
+            return Some((
+                overlay.text_input_rect?,
+                self.popover_field_font(&session.target),
+            ));
         }
         let block_id = session.target.block_id();
         let block = layout.block(block_id)?;

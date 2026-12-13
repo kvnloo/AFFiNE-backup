@@ -58,6 +58,11 @@ pub enum DatabaseAuthoringHitKind {
         column_id: String,
         option_id: String,
     },
+    SelectRemoveTag {
+        row_id: String,
+        column_id: String,
+        option_id: String,
+    },
     SelectCreateOption {
         row_id: String,
         column_id: String,

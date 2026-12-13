@@ -117,7 +117,8 @@ pub use group::{DatabaseGroupBucket, group_database_rows_with_titles};
 pub use group_label::GroupLabel;
 use group_label::MONTH_SHORT;
 pub use popover_overlay::{
-    DatabasePopoverGeometry, DatabasePopoverOverlay, PopoverTarget, layout_database_popover_overlay,
+    DatabasePopoverGeometry, DatabasePopoverOverlay, DatabasePopoverSnapshotNode, PopoverTarget,
+    layout_database_popover_overlay,
 };
 pub use query::{eval_database_filter_with_titles, sort_database_rows_with_titles};
 pub(crate) use render::layout_database_block_cached;
@@ -127,7 +128,9 @@ pub use render_types::DatabaseActiveCellLayout;
 pub(crate) use row_icon::row_type_icon;
 pub use row_ops::{LaneMenuState, RowMenuState, resize_calendar_event_day};
 pub use search::row_matches_search;
-pub use select_popover::{SELECT_POPOVER_MAX_HEIGHT, select_popover_max_scroll};
+pub use select_popover::{
+    SELECT_POPOVER_MAX_HEIGHT, SELECT_POPOVER_WIDTH, keep_select_active_row_visible,
+};
 pub use table_selection::{
     CellRange, DatabaseNavKey, ROW_SELECT_GUTTER_W, delete_rows, handle_navigation_key,
 };

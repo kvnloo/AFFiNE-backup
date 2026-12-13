@@ -58,6 +58,8 @@ mod tests_row_selection_scope;
 #[cfg(test)]
 mod tests_scalar_edgeless_calendar;
 #[cfg(test)]
+mod tests_select_popover;
+#[cfg(test)]
 mod tests_sideways_scroll_controls;
 #[cfg(test)]
 mod tests_table_clipboard;
