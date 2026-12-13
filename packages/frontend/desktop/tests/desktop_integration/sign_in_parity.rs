@@ -1213,7 +1213,7 @@ fn sign_in_modal_switches_en_zh_hans_and_fr_while_keeping_english_snapshot_ids()
         ),
         (
             "fr",
-            "Sign in to AFFiNE",
+            "Se connecter à AFFiNE",
             "Email",
             "Rentrer votre adresse mail",
             "Se connecter avec une adresse mail",
@@ -1277,7 +1277,7 @@ fn sign_in_modal_switches_en_zh_hans_and_fr_while_keeping_english_snapshot_ids()
         (
             "fr",
             "Mot de passe",
-            "Sign in to AFFiNE",
+            "Se connecter à AFFiNE",
             "Mot de passe oublié",
             "Se connecter avec le lien magique",
             "Retour à l'accueil",
@@ -1403,7 +1403,7 @@ fn hot_language_switch_preserves_password_code_and_server_drafts_in_place() -> R
         session.label("desktop.shell.cloud_forgot_password")?,
         "Mot de passe oublié"
     );
-    assert_eq!(session.label("Sign in")?, "Sign in to AFFiNE");
+    assert_eq!(session.label("Sign in")?, "Se connecter à AFFiNE");
     assert!(session.frame()?.elements["Sign in"].interactive);
     assert_eq!(
         session

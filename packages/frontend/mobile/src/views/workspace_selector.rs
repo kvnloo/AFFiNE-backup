@@ -1,10 +1,10 @@
-//! Multi-server grouped `WorkspaceSelector` sheet (`Local Workspaces` + each `(Server, Account)`
-//! section with live sync badges, `+ New Cloud Workspace`, `Enable AFFiNE Cloud`, and
-//! native-only `+ Add Self-Hosted Server` per rule `F3`).
+//! Multi-server grouped `WorkspaceSelector` sheet (`AFFiNE Cloud` -> `Local storage` ->
+//! self-hosted `(Server, Account)` sections, borderless workspace rows, header `AddServer`
+//! icon button, and inline `Enable AFFiNE Cloud` action on the active local workspace).
 
 use std::{cell::RefCell, rc::Rc};
 
-use affine_client::{AccountAccess, WorkspaceSyncStatus};
+use affine_client::{AccountAccess, DEFAULT_CLOUD_SERVER_ID, WorkspaceSyncStatus};
 use affine_i18n::Key;
 use affine_store::AccountScope;
 use ui::{
@@ -37,6 +37,7 @@ enum CachedGroup {
     Local(Vec<WsRowCache>),
     Account(
         AccountScope,
+        bool,
         SharedString,
         AccountAccess,
         Option<SharedString>,
@@ -188,7 +189,8 @@ impl WorkspaceSelectorCache {
                     workspaces,
                 } => CachedGroup::Account(
                     scope,
-                    SharedString::from(format!("{server_label} ({email})")),
+                    server_id == DEFAULT_CLOUD_SERVER_ID,
+                    SharedString::from(format!("{server_label} - {email}")),
                     access,
                     (access == AccountAccess::Active).then(|| {
                         SharedString::from(format!("mobile.sheet.ws.new_cloud.{server_id}"))
@@ -218,24 +220,117 @@ pub(super) fn render_workspace_selector_content(
     cx: &mut Context<MobileShellView>,
 ) -> ui::Div {
     let groups = WORKSPACE_SELECTOR_CACHE.with(|cache| cache.borrow_mut().resolve(state));
+    let has_official_cloud_account = groups
+        .iter()
+        .any(|g| matches!(g, CachedGroup::Account(_, true, ..)));
     let mut sections: Vec<ui::Div> = Vec::new();
-    let sec_gap = 3.0;
+    let sec_gap = 4.0;
+
+    if !has_official_cloud_account {
+        let heading_label = format!(
+            "{} - {}",
+            Key::MobileShellOfficialCloudName.t(locale),
+            Key::ShellUserInfoNotSignedIn.t(locale),
+        );
+        let mut sign_in_row = row_dir(dir)
+            .id("mobile.sheet.ws.sign_in_btn")
+            .snapshot(
+                ui::snap_id!("mobile.sheet.ws.sign_in_btn"),
+                Some("mobile.sheet.panel"),
+            )
+            .relative()
+            .w_full()
+            .h(px(48.0))
+            .min_w(px(44.0))
+            .flex_shrink(0.0)
+            .ps(px(8.0), dir)
+            .pe(px(8.0), dir)
+            .rounded(px(8.0))
+            .gap(px(8.0))
+            .overflow_hidden()
+            .child(a11y_bounds_probe(
+                "mobile.sheet.ws.sign_in_btn",
+                a11y_bounds.clone(),
+            ))
+            .child(
+                div()
+                    .w(px(32.0))
+                    .h(px(32.0))
+                    .flex_shrink(0.0)
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(palette.border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        svg()
+                            .data(icons::ACCOUNT.svg.as_bytes())
+                            .size(px(20.0))
+                            .text_color(palette.icon_primary),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(14.0))
+                    .text_color(palette.text_primary)
+                    .align_start_for(dir)
+                    .child(Key::CloudSignInSignInTitle.t(locale)),
+            );
+        if accepts_input {
+            sign_in_row = sign_in_row.on_click(cx.listener(|this, _, _, cx| {
+                let t = this.now_ms(cx);
+                this.state.cloud.select_server(DEFAULT_CLOUD_SERVER_ID);
+                this.state.open_sign_in_sheet(
+                    None,
+                    Some(MobileSheet::WorkspaceSelector),
+                    Some("mobile.sheet.ws.sign_in_btn"),
+                    t,
+                );
+                cx.notify();
+            }));
+        }
+        sections.push(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(sec_gap))
+                .child(
+                    div()
+                        .w_full()
+                        .ps(px(4.0), dir)
+                        .pe(px(4.0), dir)
+                        .truncate()
+                        .text_size(px(12.0))
+                        .text_color(palette.text_secondary)
+                        .align_start_for(dir)
+                        .child(heading_label),
+                )
+                .child(sign_in_row),
+        );
+    }
 
     for group in groups.iter() {
-        let (header, workspaces, new_cloud) = match group {
+        let (is_cloud, header, workspaces, new_cloud) = match group {
             CachedGroup::Local(workspaces) if workspaces.is_empty() => continue,
             CachedGroup::Local(workspaces) => (
+                false,
                 div()
                     .w_full()
                     .ps(px(4.0), dir)
-                    .text_size(px(11.0))
+                    .pe(px(4.0), dir)
+                    .text_size(px(12.0))
                     .text_color(palette.text_secondary)
                     .align_start_for(dir)
-                    .child(Key::MobileShellLocalWorkspacesHeading.t(locale)),
+                    .child(Key::MobileShellLocalStorageHeading.t(locale)),
                 workspaces,
                 None,
             ),
-            CachedGroup::Account(scope, header_label, access, new_cloud_id, workspaces) => {
+            CachedGroup::Account(scope, _, header_label, access, new_cloud_id, workspaces) => {
                 let badge = match access {
                     AccountAccess::VaultLocked => Some(Key::MobileShellVaultLockedShort.t(locale)),
                     AccountAccess::ReauthRequired => {
@@ -254,7 +349,7 @@ pub(super) fn render_workspace_selector_content(
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate()
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .text_color(palette.text_secondary)
                             .align_start_for(dir)
                             .child(header_label.clone()),
@@ -271,21 +366,28 @@ pub(super) fn render_workspace_selector_content(
                             .child(text)
                     }));
                 (
+                    true,
                     header,
                     workspaces,
                     new_cloud_id.as_ref().map(|id| (id.clone(), scope.clone())),
                 )
             }
         };
+        let show_members = is_cloud
+            && workspaces
+                .iter()
+                .any(|row| row.0 == state.active_workspace_idx);
         let mut sec = div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(sec_gap))
             .child(header);
-        if !workspaces.is_empty() || new_cloud.is_some() {
-            sec = sec.child(render_workspace_group_box(
+        if !workspaces.is_empty() || new_cloud.is_some() || show_members {
+            sec = sec.child(render_workspace_group_rows(
                 state,
+                is_cloud,
+                show_members,
                 workspaces,
                 new_cloud,
                 accepts_input,
@@ -299,214 +401,6 @@ pub(super) fn render_workspace_selector_content(
         sections.push(sec);
     }
 
-    let ws = state.active_workspace();
-    let mut enable_opt = None;
-    if !ws.summary.is_cloud {
-        let ws_id = ws.summary.id.clone();
-        let mut enable_btn = row_dir(dir)
-            .id("mobile.sheet.ws.enable_cloud_btn")
-            .snapshot(
-                ui::snap_id!("mobile.sheet.ws.enable_cloud_btn"),
-                Some("mobile.sheet.panel"),
-            )
-            .relative()
-            .w_full()
-            .h(px(44.0))
-            .min_w(px(44.0))
-            .flex_shrink(0.0)
-            .px(px(10.0))
-            .rounded(px(10.0))
-            .bg(palette.accent_soft)
-            .justify_center()
-            .gap(px(6.0))
-            .overflow_hidden()
-            .child(a11y_bounds_probe(
-                "mobile.sheet.ws.enable_cloud_btn",
-                a11y_bounds.clone(),
-            ))
-            .child(
-                svg()
-                    .data(icons::PLUS.svg.as_bytes())
-                    .size(px(14.0))
-                    .flex_shrink(0.0)
-                    .text_color(palette.accent),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(13.0))
-                    .font_weight(ui::FontWeight::MEDIUM)
-                    .text_color(palette.accent)
-                    .align_start_for(dir)
-                    .child(Key::MobileShellEnableCloudStart.t(locale)),
-            );
-        if accepts_input {
-            enable_btn = enable_btn.on_click(cx.listener(move |this, _, _, cx| {
-                let t = this.now_ms(cx);
-                this.state.start_enable_cloud_for_workspace(
-                    &ws_id,
-                    Some("mobile.sheet.ws.enable_cloud_btn"),
-                    t,
-                );
-                cx.notify();
-            }));
-        }
-        enable_opt = Some(enable_btn);
-    }
-
-    let mut add_srv_opt = None;
-    if state.cloud.can_add_self_hosted() {
-        let mut add_srv = row_dir(dir)
-            .id("mobile.sheet.ws.add_server_btn")
-            .snapshot(
-                ui::snap_id!("mobile.sheet.ws.add_server_btn"),
-                Some("mobile.sheet.panel"),
-            )
-            .relative()
-            .flex_1()
-            .min_w(px(44.0))
-            .h(px(44.0))
-            .px(px(10.0))
-            .rounded(px(10.0))
-            .bg(palette.bg_canvas)
-            .border_1()
-            .border_color(palette.border)
-            .gap(px(6.0))
-            .overflow_hidden()
-            .child(a11y_bounds_probe(
-                "mobile.sheet.ws.add_server_btn",
-                a11y_bounds.clone(),
-            ))
-            .child(
-                svg()
-                    .data(icons::SELFHOST.svg.as_bytes())
-                    .size(px(16.0))
-                    .flex_shrink(0.0)
-                    .text_color(palette.icon_primary),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(palette.text_primary)
-                    .align_start_for(dir)
-                    .child(Key::MobileShellAddSelfHostedServer.t(locale)),
-            );
-        if accepts_input {
-            add_srv = add_srv.on_click(cx.listener(|this, _, window, cx| {
-                let t = this.now_ms(cx);
-                if this
-                    .state
-                    .open_add_server_sheet(Some("mobile.sheet.ws.add_server_btn"), t)
-                {
-                    window.focus(&this.search_focus, cx);
-                }
-                cx.notify();
-            }));
-        }
-        add_srv_opt = Some(add_srv);
-    }
-
-    let mut sign_in_btn = row_dir(dir)
-        .id("mobile.sheet.ws.sign_in_btn")
-        .snapshot(
-            ui::snap_id!("mobile.sheet.ws.sign_in_btn"),
-            Some("mobile.sheet.panel"),
-        )
-        .relative()
-        .min_w(px(44.0))
-        .h(px(44.0))
-        .px(px(10.0))
-        .rounded(px(10.0))
-        .bg(palette.bg_pill)
-        .border_1()
-        .border_color(palette.border)
-        .justify_center()
-        .gap(px(6.0))
-        .overflow_hidden()
-        .child(a11y_bounds_probe(
-            "mobile.sheet.ws.sign_in_btn",
-            a11y_bounds.clone(),
-        ))
-        .child(
-            svg()
-                .data(icons::ACCOUNT.svg.as_bytes())
-                .size(px(20.0))
-                .flex_shrink(0.0)
-                .text_color(palette.icon_primary),
-        )
-        .child(
-            div()
-                .min_w(px(0.0))
-                .truncate()
-                .text_size(px(13.0))
-                .font_weight(ui::FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .child(if state.cloud.active_account_info().is_some() {
-                    Key::MobileShellAccountTitle.t(locale)
-                } else {
-                    Key::MobileShellSignInLabel.t(locale)
-                }),
-        );
-    if accepts_input {
-        sign_in_btn = sign_in_btn.on_click(cx.listener(|this, _, _, cx| {
-            let t = this.now_ms(cx);
-            if this.state.cloud.active_account_info().is_some() {
-                this.state.open_sheet_from(
-                    MobileSheet::Account,
-                    Some("mobile.sheet.ws.sign_in_btn"),
-                    t,
-                );
-            } else {
-                this.state.open_sign_in_sheet(
-                    None,
-                    Some(MobileSheet::WorkspaceSelector),
-                    Some("mobile.sheet.ws.sign_in_btn"),
-                    t,
-                );
-            }
-            cx.notify();
-        }));
-    }
-
-    let members = ws.summary.is_cloud.then(|| {
-        super::collab_widgets::tappable(
-            div()
-                .w_full()
-                .h(px(44.0))
-                .px(px(12.0))
-                .rounded(px(10.0))
-                .bg(palette.bg_surface)
-                .flex()
-                .items_center()
-                .text_size(px(14.0))
-                .text_color(palette.text_primary)
-                .child(Key::MobileCollabMembersTitle.t(locale)),
-            "mobile.sheet.ws.members_btn",
-            accepts_input,
-            a11y_bounds,
-            cx,
-        )
-    });
-    let sign_in = if !compact && add_srv_opt.is_some() {
-        sign_in_btn.w(px(108.0)).flex_shrink(0.0)
-    } else {
-        sign_in_btn.flex_1()
-    };
-    let actions_row = row_dir(dir)
-        .w_full()
-        .gap(px(if compact { 6.0 } else { 8.0 }))
-        .children(add_srv_opt)
-        .child(sign_in);
-    let append_footer = |col: ui::Div| {
-        col.children(enable_opt)
-            .children(members)
-            .child(actions_row)
-    };
     if compact {
         let sec_count = sections.len();
         let mut cols: Vec<ui::Div> = (0..sec_count.clamp(2, 3))
@@ -517,9 +411,6 @@ pub(super) fn render_workspace_selector_content(
             let col = cols.remove(target).child(sec);
             cols.insert(target, col);
         }
-        let footer_col = usize::from(sec_count < 2);
-        let col = append_footer(cols.remove(footer_col));
-        cols.insert(footer_col, col);
         return row_dir(dir)
             .w_full()
             .gap(px(8.0))
@@ -527,19 +418,21 @@ pub(super) fn render_workspace_selector_content(
             .children(cols);
     }
 
-    append_footer(
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .children(sections),
-    )
+    let mut out = div().w_full().flex().flex_col().gap(px(4.0));
+    for (idx, sec) in sections.into_iter().enumerate() {
+        if idx > 0 {
+            out = out.child(div().w_full().h(px(1.0)).my(px(4.0)).bg(palette.border));
+        }
+        out = out.child(sec);
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_workspace_group_box(
+fn render_workspace_group_rows(
     state: &MobileAppState,
+    is_cloud: bool,
+    show_members: bool,
     workspaces: &[WsRowCache],
     new_cloud: Option<(SharedString, affine_store::AccountScope)>,
     accepts_input: bool,
@@ -549,26 +442,20 @@ fn render_workspace_group_box(
     a11y_bounds: &A11yBoundsMap,
     cx: &mut Context<MobileShellView>,
 ) -> ui::Div {
-    let mut ws_box = div()
-        .w_full()
-        .rounded(px(10.0))
-        .bg(palette.bg_canvas)
-        .border_1()
-        .border_color(palette.border)
-        .flex()
-        .flex_col()
-        .overflow_hidden();
-    for (pos, &(idx, ref row_id, ref name, sync_status)) in workspaces.iter().enumerate() {
+    let mut ws_list = div().w_full().flex().flex_col().gap(px(2.0));
+    for &(idx, ref row_id, ref name, sync_status) in workspaces {
         let selected = idx == state.active_workspace_idx;
-        let sync_label = locale_format::sync_status_label(locale, sync_status);
+        let show_sync_badge = is_cloud && sync_status != WorkspaceSyncStatus::Synced;
+        let show_enable_cloud = !is_cloud && selected;
         let mut row = row_dir(dir)
             .id(row_id.clone())
             .snapshot(ui::snap_id!("{row_id}"), Some("mobile.sheet.panel"))
             .relative()
-            .h(px(44.0))
+            .h(px(48.0))
             .flex_shrink(0.0)
-            .ps(px(12.0), dir)
-            .pe(px(12.0), dir)
+            .ps(px(8.0), dir)
+            .pe(px(8.0), dir)
+            .rounded(px(8.0))
             .justify_between()
             .gap(px(8.0))
             .overflow_hidden()
@@ -584,11 +471,11 @@ fn render_workspace_group_box(
                     .align_start_for(dir)
                     .child(name.clone()),
             )
-            .child(
+            .children((show_sync_badge || selected).then(|| {
                 row_dir(dir)
                     .flex_shrink(0.0)
                     .gap(px(6.0))
-                    .child(
+                    .children(show_sync_badge.then(|| {
                         div()
                             .px(px(7.0))
                             .py(px(2.0))
@@ -596,16 +483,16 @@ fn render_workspace_group_box(
                             .bg(palette.bg_pill)
                             .text_size(px(10.0))
                             .text_color(palette.text_secondary)
-                            .child(sync_label),
-                    )
+                            .child(locale_format::sync_status_label(locale, sync_status))
+                    }))
                     .children(selected.then(|| {
                         svg()
                             .data(icons::DONE.svg.as_bytes())
                             .size(px(16.0))
                             .flex_shrink(0.0)
                             .text_color(palette.accent)
-                    })),
-            );
+                    }))
+            }));
         if accepts_input {
             row = row.on_click(cx.listener(move |this, _, _, cx| {
                 let t = this.now_ms(cx);
@@ -615,10 +502,59 @@ fn render_workspace_group_box(
                 cx.notify();
             }));
         }
-        if pos > 0 {
-            row = row.border_t(px(1.0)).border_color(palette.border);
+        if show_enable_cloud {
+            let ws_id = state.workspace_store[idx].summary.id.clone();
+            let mut enable_btn = div()
+                .id("mobile.sheet.ws.enable_cloud_btn")
+                .snapshot(
+                    ui::snap_id!("mobile.sheet.ws.enable_cloud_btn"),
+                    Some("mobile.sheet.panel"),
+                )
+                .relative()
+                .h(px(44.0))
+                .min_w(px(44.0))
+                .flex_shrink(0.0)
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .child(a11y_bounds_probe(
+                    "mobile.sheet.ws.enable_cloud_btn",
+                    a11y_bounds.clone(),
+                ))
+                .child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(5.0))
+                        .rounded(px(6.0))
+                        .bg(palette.accent_soft)
+                        .truncate()
+                        .text_size(px(11.0))
+                        .font_weight(ui::FontWeight::MEDIUM)
+                        .text_color(palette.accent)
+                        .child(Key::MobileShellEnableCloudStart.t(locale)),
+                );
+            if accepts_input {
+                enable_btn = enable_btn.on_click(cx.listener(move |this, _, _, cx| {
+                    let t = this.now_ms(cx);
+                    this.state.start_enable_cloud_for_workspace(
+                        &ws_id,
+                        Some("mobile.sheet.ws.enable_cloud_btn"),
+                        t,
+                    );
+                    cx.notify();
+                }));
+            }
+            ws_list = ws_list.child(
+                row_dir(dir)
+                    .w_full()
+                    .gap(px(4.0))
+                    .child(row.flex_1().min_w(px(0.0)))
+                    .child(enable_btn),
+            );
+        } else {
+            ws_list = ws_list.child(row.w_full());
         }
-        ws_box = ws_box.child(row);
     }
     if let Some((btn_id, scope_clone)) = new_cloud {
         let mut new_cloud_btn = row_dir(dir)
@@ -628,8 +564,9 @@ fn render_workspace_group_box(
             .w_full()
             .h(px(44.0))
             .flex_shrink(0.0)
-            .ps(px(12.0), dir)
-            .pe(px(12.0), dir)
+            .ps(px(8.0), dir)
+            .pe(px(8.0), dir)
+            .rounded(px(8.0))
             .gap(px(8.0))
             .overflow_hidden()
             .child(a11y_bounds_probe(btn_id, a11y_bounds.clone()))
@@ -650,18 +587,47 @@ fn render_workspace_group_box(
                     .align_start_for(dir)
                     .child(Key::MobileShellNewCloudWorkspace.t(locale)),
             );
-        if !workspaces.is_empty() {
-            new_cloud_btn = new_cloud_btn.border_t(px(1.0)).border_color(palette.border);
-        }
         if accepts_input {
             new_cloud_btn = new_cloud_btn.on_click(cx.listener(move |this, _, _, cx| {
                 this.new_cloud_workspace_action(&scope_clone, cx);
                 cx.notify();
             }));
         }
-        ws_box = ws_box.child(new_cloud_btn);
+        ws_list = ws_list.child(new_cloud_btn);
     }
-    ws_box
+    if show_members {
+        ws_list = ws_list.child(super::collab_widgets::tappable(
+            row_dir(dir)
+                .w_full()
+                .h(px(44.0))
+                .ps(px(8.0), dir)
+                .pe(px(8.0), dir)
+                .rounded(px(8.0))
+                .gap(px(8.0))
+                .child(
+                    svg()
+                        .data(icons::COLLABORATION.svg.as_bytes())
+                        .size(px(16.0))
+                        .flex_shrink(0.0)
+                        .text_color(palette.icon_primary),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(13.0))
+                        .text_color(palette.text_primary)
+                        .align_start_for(dir)
+                        .child(Key::MobileCollabMembersTitle.t(locale)),
+                ),
+            "mobile.sheet.ws.members_btn",
+            accepts_input,
+            a11y_bounds,
+            cx,
+        ));
+    }
+    ws_list
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -821,7 +787,7 @@ mod tests {
                     let image = window.render_to_image().unwrap();
                     let colors = ["ws-mobile-rust", "ws-personal"].map(|id| {
                         let row = snapshot.elements[&format!("mobile.sheet.ws.{id}")].bounds;
-                        let x = (row.x + 12.0).round() as u32;
+                        let x = (row.x + 8.0).round() as u32;
                         let y = (row.center_y() - 16.0).round() as u32;
                         let center = image.get_pixel(x + 16, y + 16).0;
                         assert_eq!(image.get_pixel(x, y), image.get_pixel(x - 1, y));
@@ -835,7 +801,18 @@ mod tests {
                             .any(|(a, b)| a.abs_diff(b) > 20)
                     );
 
-                    let button = snapshot.elements["mobile.sheet.ws.sign_in_btn"].bounds;
+                    let add_srv = snapshot.elements["mobile.sheet.ws.add_server_btn"].bounds;
+                    let close = snapshot.elements["mobile.sheet.done_btn"].bounds;
+                    let sign_in = snapshot.elements["mobile.sheet.ws.sign_in_btn"].bounds;
+                    let active_local = snapshot.elements["mobile.sheet.ws.ws-mobile-rust"].bounds;
+                    let enable_cloud = snapshot.elements["mobile.sheet.ws.enable_cloud_btn"].bounds;
+                    assert!((add_srv.y - close.y).abs() < 1.0);
+                    assert!(add_srv.y + add_srv.height <= sign_in.y + 1.0);
+                    assert!(sign_in.y + sign_in.height < active_local.y);
+                    assert!((enable_cloud.center_y() - active_local.center_y()).abs() < 2.0);
+                    assert!(active_local.x + active_local.width <= enable_cloud.x + 1.0);
+
+                    let button = sign_in;
                     let y = (button.center_y() - 10.0).round() as u32;
                     let left = (button.x + 10.0).ceil() as u32;
                     let center = (button.x + button.width * 0.5).floor() as u32;
@@ -887,7 +864,7 @@ mod tests {
         assert_eq!(cache.builds, 3);
         assert!(groups.iter().any(|g| matches!(
             g,
-            CachedGroup::Account(_, _, access, _, _) if *access == AccountAccess::Active
+            CachedGroup::Account(_, true, _, access, _, _) if *access == AccountAccess::Active
         )));
 
         state.cloud.accounts.get_mut(&scope).unwrap().access = AccountAccess::ReauthRequired;
@@ -895,7 +872,7 @@ mod tests {
         assert_eq!(cache.builds, 4);
         assert!(groups.iter().any(|g| matches!(
             g,
-            CachedGroup::Account(_, _, access, _, _) if *access == AccountAccess::ReauthRequired
+            CachedGroup::Account(_, true, _, access, _, _) if *access == AccountAccess::ReauthRequired
         )));
 
         state.settings.locale = Locale::ZhHans;
@@ -939,7 +916,7 @@ mod tests {
         assert_eq!(cache.builds, 1);
         assert!(initial.iter().any(|g| matches!(
             g,
-            CachedGroup::Account(s, _, AccountAccess::Active, _, rows)
+            CachedGroup::Account(s, true, _, AccountAccess::Active, _, rows)
                 if s == &scope
                     && rows.iter().any(|r| r.2.as_ref() == "Cloud One")
                     && rows.iter().any(|r| r.2.as_ref() == "Cloud Two")
@@ -952,7 +929,7 @@ mod tests {
         assert_eq!(cache.builds, 2);
         assert!(after_revoke.iter().any(|g| matches!(
             g,
-            CachedGroup::Account(s, _, AccountAccess::Active, _, rows)
+            CachedGroup::Account(s, true, _, AccountAccess::Active, _, rows)
                 if s == &scope
                     && rows.iter().all(|r| r.2.as_ref() != "Cloud One")
                     && rows.iter().any(|r| r.2.as_ref() == "Cloud Two")
@@ -968,8 +945,196 @@ mod tests {
         assert_eq!(cache.builds, 3);
         assert!(after_auth_seal.iter().any(|g| matches!(
             g,
-            CachedGroup::Account(s, _, AccountAccess::Active, _, rows)
+            CachedGroup::Account(s, true, _, AccountAccess::Active, _, rows)
                 if s == &scope && rows.is_empty()
         )));
+    }
+
+    #[test]
+    fn workspace_selector_orders_official_local_selfhosted_and_gates_badges_and_members() {
+        use ui::{Application, HeadlessPlatform, WindowOptions, prelude::*};
+
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-11-25");
+        let scope = AccountScope {
+            origin: CanonicalOrigin::parse("https://app.affine.pro").unwrap(),
+            user_id: "u1".into(),
+        };
+        state.cloud.accounts.insert(
+            scope.clone(),
+            MobileAccountInfo {
+                scope: scope.clone(),
+                display_name: "Alice".into(),
+                email: "alice@example.com".into(),
+                server_id: "affine-cloud".into(),
+                plan_label: "Cloud".into(),
+                access: AccountAccess::Active,
+            },
+        );
+        let _ = state.cloud.registry.add_self_hosted_server(
+            "selfhosted-1",
+            "https://sync.example.com",
+            None,
+        );
+        let self_scope = AccountScope {
+            origin: CanonicalOrigin::parse("https://sync.example.com").unwrap(),
+            user_id: "u2".into(),
+        };
+        state.cloud.accounts.insert(
+            self_scope.clone(),
+            MobileAccountInfo {
+                scope: self_scope.clone(),
+                display_name: "Bob".into(),
+                email: "bob@example.com".into(),
+                server_id: "selfhosted-1".into(),
+                plan_label: "Self-Hosted".into(),
+                access: AccountAccess::Active,
+            },
+        );
+        let mut cloud_synced = WorkspaceData::empty(
+            Scope::new("u1", "https://app.affine.pro", "ws-cloud-synced"),
+            WorkspaceSummary {
+                id: "ws-cloud-synced".into(),
+                name: "Cloud Synced".into(),
+                doc_count: 1,
+                is_cloud: true,
+            },
+            Locale::En,
+        );
+        cloud_synced.sync_status = WorkspaceSyncStatus::Synced;
+        let mut sh_pending = WorkspaceData::empty(
+            Scope::new("u2", "https://sync.example.com", "ws-sh-pending"),
+            WorkspaceSummary {
+                id: "ws-sh-pending".into(),
+                name: "Self-Hosted Pending".into(),
+                doc_count: 1,
+                is_cloud: true,
+            },
+            Locale::En,
+        );
+        sh_pending.sync_status = WorkspaceSyncStatus::Syncing { pending_updates: 2 };
+        state.workspace_store.push(cloud_synced);
+        state.workspace_store.push(sh_pending);
+        let cloud_idx = state.workspace_store.len() - 2;
+        state.select_workspace(cloud_idx, 0.0);
+        state.open_sheet(MobileSheet::WorkspaceSelector, 0.0);
+        state.settle_animations(1_000.0);
+
+        let platform = HeadlessPlatform::new(390, 844, 1.0);
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let shell = app.update(|cx| {
+            crate::register_mobile_fonts(cx).unwrap();
+            cx.open_window(WindowOptions::default(), |_, cx| {
+                cx.new(|cx| MobileShellView::new(state, cx))
+            })
+            .unwrap()
+        });
+        platform.windows()[0].request_frame();
+        platform.run_until_parked();
+        app.update(|cx| {
+            shell
+                .update(cx, |view, window, _| {
+                    let snapshot = window.frame_snapshot();
+                    let cloud_row = snapshot.elements["mobile.sheet.ws.ws-cloud-synced"].bounds;
+                    let members_row = snapshot.elements["mobile.sheet.ws.members_btn"].bounds;
+                    let local_row = snapshot.elements["mobile.sheet.ws.ws-mobile-rust"].bounds;
+                    let sh_row = snapshot.elements["mobile.sheet.ws.ws-sh-pending"].bounds;
+                    assert!(cloud_row.y + cloud_row.height < members_row.y);
+                    assert!(members_row.y + members_row.height < local_row.y);
+                    assert!(local_row.y + local_row.height < sh_row.y);
+                    assert!(
+                        !snapshot
+                            .elements
+                            .contains_key("mobile.sheet.ws.sign_in_btn")
+                    );
+                    assert!(
+                        !snapshot
+                            .elements
+                            .contains_key("mobile.sheet.ws.enable_cloud_btn")
+                    );
+
+                    let nodes = &view.published_a11y_tree().nodes;
+                    assert_eq!(nodes["app.sheet.dialog"].name, "Workspace");
+                    assert_eq!(
+                        nodes["mobile.sheet.ws.ws-cloud-synced"].name,
+                        "Cloud Synced"
+                    );
+                    assert!(
+                        nodes["mobile.sheet.ws.ws-sh-pending"]
+                            .name
+                            .contains("Syncing")
+                    );
+                    assert_eq!(nodes["mobile.sheet.ws.ws-mobile-rust"].name, "AFFiNE Core");
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn workspace_selector_self_hosted_only_keeps_official_sign_in_for_click_and_a11y() {
+        use ui::{Application, HeadlessPlatform, WindowOptions, prelude::*};
+
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-11-25");
+        let _ = state.cloud.registry.add_self_hosted_server(
+            "selfhosted-1",
+            "https://sync.example.com",
+            None,
+        );
+        let self_scope = AccountScope {
+            origin: CanonicalOrigin::parse("https://sync.example.com").unwrap(),
+            user_id: "u2".into(),
+        };
+        state.register_signed_in_account(self_scope, "bob@example.com", "Self-Hosted", 0.0);
+        state.workspace_store.push(WorkspaceData::empty(
+            Scope::new("u2", "https://sync.example.com", "ws-sh-only"),
+            WorkspaceSummary {
+                id: "ws-sh-only".into(),
+                name: "Self-Hosted Only".into(),
+                doc_count: 1,
+                is_cloud: true,
+            },
+            Locale::En,
+        ));
+        state.open_sheet(MobileSheet::WorkspaceSelector, 0.0);
+        state.settle_animations(1_000.0);
+
+        let platform = HeadlessPlatform::new(390, 844, 1.0);
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let shell = app.update(|cx| {
+            crate::register_mobile_fonts(cx).unwrap();
+            cx.open_window(WindowOptions::default(), |_, cx| {
+                cx.new(|cx| MobileShellView::new(state, cx))
+            })
+            .unwrap()
+        });
+        platform.windows()[0].request_frame();
+        platform.run_until_parked();
+        app.update(|cx| {
+            shell
+                .update(cx, |view, window, cx| {
+                    let snapshot = window.frame_snapshot();
+                    let sign_in = snapshot.elements["mobile.sheet.ws.sign_in_btn"].bounds;
+                    let local_row = snapshot.elements["mobile.sheet.ws.ws-mobile-rust"].bounds;
+                    let sh_row = snapshot.elements["mobile.sheet.ws.ws-sh-only"].bounds;
+                    assert!(sign_in.y + sign_in.height < local_row.y);
+                    assert!(local_row.y + local_row.height < sh_row.y);
+                    assert!(
+                        view.published_a11y_tree()
+                            .nodes
+                            .contains_key("mobile.sheet.ws.sign_in_btn")
+                    );
+
+                    assert!(view.perform_a11y_action(
+                        "mobile.sheet.ws.sign_in_btn",
+                        crate::MobileA11yAction::Activate,
+                        cx,
+                    ));
+                    assert_eq!(view.state.active_sheet, MobileSheet::SignIn);
+                    assert_eq!(
+                        view.state.cloud.selected_server_id,
+                        affine_client::DEFAULT_CLOUD_SERVER_ID
+                    );
+                })
+                .unwrap();
+        });
     }
 }

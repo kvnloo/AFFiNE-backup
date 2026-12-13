@@ -3731,10 +3731,8 @@ fn home_workspace_menu_preserves_local_switch_sync_and_cloud_setup_entries() {
         let nodes = &view.published_a11y_tree().nodes;
         let active = &nodes["mobile.sheet.ws.ws-mobile-rust"];
         assert!(active.state.selected);
-        assert!(active.name.contains(&locale_format::sync_status_label(
-            Locale::En,
-            view.state.active_workspace().sync_status,
-        )));
+        assert_eq!(active.name, view.state.active_workspace().summary.name);
+        assert!(!active.name.contains("Offline"));
         assert!(nodes.contains_key("mobile.sheet.ws.ws-personal"));
         assert!(nodes.contains_key("mobile.sheet.ws.enable_cloud_btn"));
         assert!(!nodes.contains_key("mobile.sheet.ws.members_btn"));

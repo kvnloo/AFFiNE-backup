@@ -134,10 +134,26 @@ pub(super) fn insert_sheet_a11y_nodes(
         }
         MobileSheet::WorkspaceSelector => {
             let mut rows = Vec::new();
-            for group in state.workspace_groups() {
-                let (indices, scope_id_opt) = match group {
+            let groups = state.workspace_groups();
+            let has_official_cloud_account = groups.iter().any(|g| {
+                matches!(
+                    g,
+                    crate::state::WorkspaceSelectorGroup::Account { server_id, .. }
+                        if server_id == affine_client::DEFAULT_CLOUD_SERVER_ID
+                )
+            });
+            if !has_official_cloud_account {
+                rows.push((
+                    "mobile.sheet.ws.sign_in_btn".to_string(),
+                    Key::CloudSignInSignInTitle.t(locale).to_string(),
+                    false,
+                    48.0,
+                ));
+            }
+            for group in groups {
+                let (is_cloud_group, indices, scope_id_opt) = match group {
                     crate::state::WorkspaceSelectorGroup::Local { workspaces } => {
-                        (workspaces, None)
+                        (false, workspaces, None)
                     }
                     crate::state::WorkspaceSelectorGroup::Account {
                         server_id,
@@ -145,22 +161,41 @@ pub(super) fn insert_sheet_a11y_nodes(
                         workspaces,
                         ..
                     } => (
+                        true,
                         workspaces,
                         (access == affine_client::AccountAccess::Active).then_some(server_id),
                     ),
                 };
+                let contains_active =
+                    is_cloud_group && indices.contains(&state.active_workspace_idx);
                 for i in indices {
                     let ws = &state.workspace_store[i];
-                    rows.push((
-                        format!("mobile.sheet.ws.{}", ws.summary.id),
+                    let selected = i == state.active_workspace_idx;
+                    let label = if is_cloud_group
+                        && ws.sync_status != affine_client::WorkspaceSyncStatus::Synced
+                    {
                         format!(
                             "{} · {}",
                             ws.summary.name,
                             locale_format::sync_status_label(locale, ws.sync_status)
-                        ),
-                        i == state.active_workspace_idx,
+                        )
+                    } else {
+                        ws.summary.name.clone()
+                    };
+                    rows.push((
+                        format!("mobile.sheet.ws.{}", ws.summary.id),
+                        label,
+                        selected,
                         48.0,
                     ));
+                    if !is_cloud_group && selected {
+                        rows.push((
+                            "mobile.sheet.ws.enable_cloud_btn".to_string(),
+                            Key::MobileShellEnableCloudStart.t(locale).to_string(),
+                            false,
+                            44.0,
+                        ));
+                    }
                 }
                 if let Some(server_id) = scope_id_opt {
                     rows.push((
@@ -170,41 +205,15 @@ pub(super) fn insert_sheet_a11y_nodes(
                         44.0,
                     ));
                 }
-            }
-            if state.active_workspace_is_cloud() {
-                rows.push((
-                    "mobile.sheet.ws.members_btn".to_string(),
-                    Key::MobileCollabMembersTitle.t(locale).to_string(),
-                    false,
-                    44.0,
-                ));
-            } else {
-                rows.push((
-                    "mobile.sheet.ws.enable_cloud_btn".to_string(),
-                    Key::MobileShellEnableCloudStart.t(locale).to_string(),
-                    false,
-                    44.0,
-                ));
-            }
-            if state.cloud.can_add_self_hosted() {
-                rows.push((
-                    "mobile.sheet.ws.add_server_btn".to_string(),
-                    Key::MobileShellAddSelfHostedServer.t(locale).to_string(),
-                    false,
-                    44.0,
-                ));
-            }
-            rows.push((
-                "mobile.sheet.ws.sign_in_btn".to_string(),
-                if state.cloud.active_account_info().is_some() {
-                    Key::MobileShellAccountTitle.t(locale)
-                } else {
-                    Key::MobileShellSignInLabel.t(locale)
+                if contains_active {
+                    rows.push((
+                        "mobile.sheet.ws.members_btn".to_string(),
+                        Key::MobileCollabMembersTitle.t(locale).to_string(),
+                        false,
+                        44.0,
+                    ));
                 }
-                .to_string(),
-                false,
-                44.0,
-            ));
+            }
             cols.push(rows);
         }
         MobileSheet::ConfirmDeleteDoc | MobileSheet::ConfirmTrashDoc => {
@@ -475,12 +484,45 @@ pub(super) fn insert_sheet_a11y_nodes(
     ) && !(state.active_sheet == MobileSheet::Contributed
         && state.contrib_sheet_presentation != ContributedPresentation::BottomSheet);
     if has_done_btn {
-        let done_w = 56.0_f32;
+        let done_w = if state.active_sheet == MobileSheet::WorkspaceSelector {
+            44.0_f32
+        } else {
+            56.0_f32
+        };
         let done_x = if is_rtl {
             pad
         } else {
             (viewport_width - pad - done_w).max(0.0)
         };
+        let header_y = panel_y + pad + 4.0 + gap;
+        if state.active_sheet == MobileSheet::WorkspaceSelector && state.cloud.can_add_self_hosted()
+        {
+            let add_srv_x = if is_rtl {
+                done_x + done_w + 4.0
+            } else {
+                (done_x - 44.0 - 4.0).max(0.0)
+            };
+            let add_srv_id = "mobile.sheet.ws.add_server_btn".to_string();
+            nodes.insert(
+                add_srv_id.clone(),
+                AccessibilityNode {
+                    id: add_srv_id.clone(),
+                    role: AccessibilityRole::Button,
+                    name: Key::MobileShellAddSelfHostedServer.t(locale).to_string(),
+                    value: None,
+                    state: AccessibilityState::default(),
+                    focused: false,
+                    bounds: AccessibilityBounds {
+                        x: add_srv_x,
+                        y: header_y,
+                        width: 44.0,
+                        height: 44.0,
+                    },
+                    children: Vec::new(),
+                },
+            );
+            sheet_children.push(add_srv_id);
+        }
         let done_id = "mobile.sheet.done_btn".to_string();
         nodes.insert(
             done_id.clone(),
@@ -500,7 +542,7 @@ pub(super) fn insert_sheet_a11y_nodes(
                 focused: false,
                 bounds: AccessibilityBounds {
                     x: done_x,
-                    y: panel_y + pad + 4.0 + gap,
+                    y: header_y,
                     width: done_w,
                     height: 44.0,
                 },

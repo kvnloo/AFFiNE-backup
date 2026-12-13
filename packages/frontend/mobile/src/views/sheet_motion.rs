@@ -5,14 +5,15 @@ use std::{cell::Cell, rc::Rc};
 use affine_i18n::Key;
 use ui::{
     Context, Direction, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px, svg,
 };
 use ui_i18n::Locale;
 use ui_kit::{LogicalStyled, SwipeDialogState};
+use ui_tokens::icons;
 
 use super::{
     A11yBoundsMap, MobileFlexExt, MobilePalette, MobileShellView, a11y_bounds_probe,
-    cloud_sheets::REAUTH_BANNER_H, page::PAGE_HEADER_H,
+    cloud_sheets::REAUTH_BANNER_H, page::PAGE_HEADER_H, row_dir,
 };
 use crate::{
     contributions::ContributedPresentation,
@@ -140,64 +141,151 @@ pub(super) fn render_sheet_frame(
         ..palette.scrim
     };
 
-    let mut header_row = div()
-        .relative()
-        .w_full()
-        .h(px(44.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(60.0))
-        .child(
-            div()
-                .min_w(px(0.0))
-                .truncate()
-                .text_size(px(16.0))
-                .font_weight(ui::FontWeight::SEMIBOLD)
-                .text_color(palette.text_primary)
-                .child(title),
-        );
-
-    if !matches!(
-        sheet_kind,
-        MobileSheet::ConfirmDeleteDoc | MobileSheet::ConfirmTrashDoc | MobileSheet::AddServer
-    ) {
-        let done_label = if matches!(
-            sheet_kind,
-            MobileSheet::ConfirmSignOut | MobileSheet::Export
-        ) {
-            Key::MobileShellCancelLabel.t(locale)
-        } else {
-            Key::MobileShellCloseLabel.t(locale)
-        };
-        let mut done_btn = div()
+    let header_row = if sheet_kind == MobileSheet::WorkspaceSelector {
+        let mut actions = row_dir(dir).flex_shrink(0.0).gap(px(4.0));
+        if state.cloud.can_add_self_hosted() {
+            let mut add_srv = div()
+                .id("mobile.sheet.ws.add_server_btn")
+                .snapshot("mobile.sheet.ws.add_server_btn", Some("mobile.sheet.panel"))
+                .relative()
+                .w(px(44.0))
+                .h(px(44.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(a11y_bounds_probe(
+                    "mobile.sheet.ws.add_server_btn",
+                    a11y_bounds.clone(),
+                ))
+                .child(
+                    svg()
+                        .data(icons::SELFHOST.svg.as_bytes())
+                        .size(px(24.0))
+                        .text_color(palette.icon_primary),
+                );
+            if accepts_input {
+                add_srv = add_srv.on_click(cx.listener(|this, _, window, cx| {
+                    let t = this.now_ms(cx);
+                    if this
+                        .state
+                        .open_add_server_sheet(Some("mobile.sheet.ws.add_server_btn"), t)
+                    {
+                        window.focus(&this.search_focus, cx);
+                    }
+                    cx.notify();
+                }));
+            }
+            actions = actions.child(add_srv);
+        }
+        let mut close_btn = div()
             .id("mobile.sheet.done_btn")
             .snapshot("mobile.sheet.done_btn", Some("mobile.sheet.panel"))
-            .absolute()
-            .top(px(0.0))
-            .inset_e(px(0.0), dir)
+            .relative()
+            .w(px(44.0))
             .h(px(44.0))
-            .min_w(px(44.0))
-            .px(px(10.0))
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(14.0))
-            .text_color(palette.accent)
             .child(a11y_bounds_probe(
                 "mobile.sheet.done_btn",
                 a11y_bounds.clone(),
             ))
-            .child(done_label);
+            .child(
+                svg()
+                    .data(icons::CLOSE.svg.as_bytes())
+                    .size(px(24.0))
+                    .text_color(palette.icon_primary),
+            );
         if accepts_input {
-            done_btn = done_btn.on_click(cx.listener(|this, _, _, cx| {
+            close_btn = close_btn.on_click(cx.listener(|this, _, _, cx| {
                 let t = this.now_ms(cx);
                 this.state.close_sheet(t);
                 cx.notify();
             }));
         }
-        header_row = header_row.child(done_btn);
-    }
+        actions = actions.child(close_btn);
+        row_dir(dir)
+            .relative()
+            .w_full()
+            .h(px(44.0))
+            .justify_between()
+            .gap(px(4.0))
+            .pb(px(4.0))
+            .border_b(px(1.0))
+            .border_color(palette.border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(17.0))
+                    .font_weight(ui::FontWeight::SEMIBOLD)
+                    .text_color(palette.text_primary)
+                    .align_start_for(dir)
+                    .child(title),
+            )
+            .child(actions)
+    } else {
+        let mut header_row = div()
+            .relative()
+            .w_full()
+            .h(px(44.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(60.0))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(16.0))
+                    .font_weight(ui::FontWeight::SEMIBOLD)
+                    .text_color(palette.text_primary)
+                    .child(title),
+            );
+
+        if !matches!(
+            sheet_kind,
+            MobileSheet::ConfirmDeleteDoc | MobileSheet::ConfirmTrashDoc | MobileSheet::AddServer
+        ) {
+            let done_label = if matches!(
+                sheet_kind,
+                MobileSheet::ConfirmSignOut | MobileSheet::Export
+            ) {
+                Key::MobileShellCancelLabel.t(locale)
+            } else {
+                Key::MobileShellCloseLabel.t(locale)
+            };
+            let mut done_btn = div()
+                .id("mobile.sheet.done_btn")
+                .snapshot("mobile.sheet.done_btn", Some("mobile.sheet.panel"))
+                .absolute()
+                .top(px(0.0))
+                .inset_e(px(0.0), dir)
+                .h(px(44.0))
+                .min_w(px(44.0))
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(14.0))
+                .text_color(palette.accent)
+                .child(a11y_bounds_probe(
+                    "mobile.sheet.done_btn",
+                    a11y_bounds.clone(),
+                ))
+                .child(done_label);
+            if accepts_input {
+                done_btn = done_btn.on_click(cx.listener(|this, _, _, cx| {
+                    let t = this.now_ms(cx);
+                    this.state.close_sheet(t);
+                    cx.notify();
+                }));
+            }
+            header_row = header_row.child(done_btn);
+        }
+        header_row
+    };
 
     let sheet_scroll_y = state.sheet_scroll_y;
     // The field and the submit button of a sign-in step end its content, so while the keyboard

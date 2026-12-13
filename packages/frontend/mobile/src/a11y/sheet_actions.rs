@@ -44,20 +44,15 @@ pub(super) fn perform_sheet_a11y_action(
                 state.open_add_server_sheet(Some("mobile.sheet.ws.add_server_btn"), now_ms)
             }
             "mobile.sheet.ws.sign_in_btn" => {
-                if state.cloud.active_account_info().is_some() {
-                    state.open_sheet_from(
-                        MobileSheet::Account,
-                        Some("mobile.sheet.ws.sign_in_btn"),
-                        now_ms,
-                    );
-                } else {
-                    state.open_sign_in_sheet(
-                        None,
-                        Some(MobileSheet::WorkspaceSelector),
-                        Some("mobile.sheet.ws.sign_in_btn"),
-                        now_ms,
-                    );
-                }
+                state
+                    .cloud
+                    .select_server(affine_client::DEFAULT_CLOUD_SERVER_ID);
+                state.open_sign_in_sheet(
+                    None,
+                    Some(MobileSheet::WorkspaceSelector),
+                    Some("mobile.sheet.ws.sign_in_btn"),
+                    now_ms,
+                );
                 true
             }
             _ => {

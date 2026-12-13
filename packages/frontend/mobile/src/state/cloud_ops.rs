@@ -157,7 +157,8 @@ impl MobileAppState {
         }
     }
 
-    /// Group workspaces by `Local Workspaces` followed by each non-sealed `(Server, Account)`.
+    /// Group workspaces as official `AFFiNE Cloud`, then `Local storage`, then self-hosted
+    /// `(Server, Account)` sections (matching JS `0.27.5` `SelectorMenu`).
     pub fn workspace_groups(&self) -> Vec<WorkspaceSelectorGroup> {
         let locale = self.locale();
         let mut local_indices = Vec::new();
@@ -174,9 +175,8 @@ impl MobileAppState {
             per_account.entry(scope).or_default().push(idx);
         }
 
-        let mut groups = vec![WorkspaceSelectorGroup::Local {
-            workspaces: local_indices,
-        }];
+        let mut official_groups = Vec::new();
+        let mut selfhosted_groups = Vec::new();
         for (scope, info) in &self.cloud.accounts {
             let access = self.cloud.effective_access(scope);
             if access == AccountAccess::Sealed {
@@ -184,34 +184,49 @@ impl MobileAppState {
             }
             let workspaces = per_account.remove(scope).unwrap_or_default();
             let server_label = self.cloud.server_label(&scope.origin, locale);
-            groups.push(WorkspaceSelectorGroup::Account {
+            let group = WorkspaceSelectorGroup::Account {
                 scope: scope.clone(),
                 server_id: info.server_id.clone(),
                 server_label,
                 email: info.email.clone(),
                 access,
                 workspaces,
-            });
+            };
+            if info.server_id == DEFAULT_CLOUD_SERVER_ID {
+                official_groups.push(group);
+            } else {
+                selfhosted_groups.push(group);
+            }
         }
         for (scope, workspaces) in per_account {
             let server_label = self.cloud.server_label(&scope.origin, locale);
-            groups.push(WorkspaceSelectorGroup::Account {
-                server_id: self
-                    .cloud
-                    .registry
-                    .list()
-                    .iter()
-                    .find(|s| {
-                        CanonicalOrigin::parse(&s.base_url).ok().as_ref() == Some(&scope.origin)
-                    })
-                    .map_or_else(|| DEFAULT_CLOUD_SERVER_ID.to_string(), |s| s.id.clone()),
+            let server_id = self
+                .cloud
+                .registry
+                .list()
+                .iter()
+                .find(|s| CanonicalOrigin::parse(&s.base_url).ok().as_ref() == Some(&scope.origin))
+                .map_or_else(|| DEFAULT_CLOUD_SERVER_ID.to_string(), |s| s.id.clone());
+            let is_official = server_id == DEFAULT_CLOUD_SERVER_ID;
+            let group = WorkspaceSelectorGroup::Account {
+                server_id,
                 server_label,
                 email: scope.user_id.clone(),
                 access: self.cloud.effective_access(&scope),
                 scope,
                 workspaces,
-            });
+            };
+            if is_official {
+                official_groups.push(group);
+            } else {
+                selfhosted_groups.push(group);
+            }
         }
+        let mut groups = official_groups;
+        groups.push(WorkspaceSelectorGroup::Local {
+            workspaces: local_indices,
+        });
+        groups.extend(selfhosted_groups);
         groups
     }
 
