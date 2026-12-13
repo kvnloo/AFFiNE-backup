@@ -15,6 +15,7 @@ struct Hook {
 
 static WRITE_HOOK: OnceLock<Mutex<Option<Arc<Hook>>>> = OnceLock::new();
 static READ_HOOK: OnceLock<Mutex<Option<Arc<Hook>>>> = OnceLock::new();
+// Serializes all unit tests that touch the global ASSETPACK_{READ,WRITE}_SEM semaphores or hooks.
 static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 pub(super) struct Guard(Option<Arc<Hook>>);
@@ -284,6 +285,7 @@ fn encode_gradient_png(width: u32, height: u32) -> Vec<u8> {
 
 #[test]
 fn high_ratio_gradient_png_put_promote_get_roundtrip() {
+  let _serial = HOOK_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
   let rt = tokio::runtime::Builder::new_multi_thread()
     .worker_threads(2)
     .enable_all()
