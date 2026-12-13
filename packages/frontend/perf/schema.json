@@ -134,11 +134,16 @@
       "description": "Same-job report in perf-paired.json. It does not affect the rolling gate.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "candidate_commit", "parent_commit", "status", "reason", "mode", "stripped_sha256", "candidate_image", "parent_source", "image_version_changed", "runner", "parent_download_ms", "elapsed_ms", "blocks", "metrics"],
+      "required": ["schema_version", "candidate_commit", "parent_commit", "baseline_sha", "baseline_distance", "direct_parent_skip_reason", "status", "reason", "mode", "stripped_sha256", "candidate_image", "parent_source", "image_version_changed", "runner", "parent_download_ms", "elapsed_ms", "blocks", "metrics"],
       "properties": {
         "schema_version": { "const": 1 },
         "candidate_commit": { "$ref": "#/$defs/nullableCommit" },
         "parent_commit": { "$ref": "#/$defs/nullableCommit" },
+        "baseline_sha": { "$ref": "#/$defs/nullableCommit" },
+        "baseline_distance": { "type": ["integer", "null"], "minimum": 1, "maximum": 10 },
+        "direct_parent_skip_reason": {
+          "enum": [null, "no_integration_run", "no_artifact", "artifact_expired", "run_cancelled", "run_failed", "run_in_progress"]
+        },
         "status": { "enum": ["complete", "skipped"] },
         "reason": { "enum": [null, "candidate_binary_unavailable", "lineage_unavailable", "no_parent_binary", "parent_artifact_failed", "benchmark_failed", "paired_budget_exceeded"] },
         "mode": { "enum": [null, "parent_candidate", "parent_self"] },

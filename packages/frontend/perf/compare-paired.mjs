@@ -4,6 +4,10 @@ import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readFileSync
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { maxParentCommits } from './paired-lineage.mjs';
+
+export { maxParentCommits };
+
 const schema = JSON.parse(readFileSync(new URL('./schema.json', import.meta.url), 'utf8'));
 const timingKeys = Object.keys(schema.properties.benchmarks.properties)
   .filter(key => /_(ms|ns)$/.test(key));
@@ -14,6 +18,7 @@ const githubRequestTimeoutMs = 20_000;
 const binaryArtifact = 'harness-linux-x64-bs';
 const slowdownThresholdPct = 10;
 const roundingTolerancePct = 1e-9;
+const shaRe = /^[0-9a-f]{40}$/;
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -176,21 +181,70 @@ function stripCandidate(input, output) {
   return binaryHash(output);
 }
 
-export function findParentArtifact(commits, repo, branch, getJson) {
+function classifySkippedDirectParent(matchingRuns, sawExpired) {
+  if (matchingRuns.length === 0) return 'no_integration_run';
+  if (sawExpired) return 'artifact_expired';
+  const latest = matchingRuns[0];
+  if (latest.status && latest.status !== 'completed') return 'run_in_progress';
+  if (latest.conclusion === 'cancelled') return 'run_cancelled';
+  if (['failure', 'timed_out', 'startup_failure', 'action_required'].includes(latest.conclusion)) {
+    return 'run_failed';
+  }
+  return 'no_artifact';
+}
+
+export function findParentArtifact(
+  commits,
+  repo,
+  branch,
+  getJson,
+  { maxCommits = maxParentCommits, deadline, onDirectParentSkipped } = {}
+) {
   const actions = `repos/${repo}/actions`;
-  for (const commit of commits) {
+  const windowCommits = commits.slice(0, maxCommits);
+  let directParentSkipReason = null;
+  for (const [index, commit] of windowCommits.entries()) {
+    if (deadline !== undefined && performance.now() >= deadline) {
+      throw new Error('Same-job benchmark time limit reached.');
+    }
     const query = new URLSearchParams({ head_sha: commit, branch, event: 'push', per_page: 10 });
     const result = getJson(
       `${actions}/workflows/native-playground.yml/runs?${query}`
     );
-    for (const run of result.workflow_runs) {
-      if (run.head_sha !== commit || run.head_branch !== branch || run.event !== 'push') continue;
+    const matchingRuns = result.workflow_runs.filter(
+      run => run.head_sha === commit && run.head_branch === branch && run.event === 'push'
+    );
+    let sawExpired = false;
+    for (const run of matchingRuns) {
       const { artifacts } = getJson(`${actions}/runs/${run.id}/artifacts?name=${binaryArtifact}&per_page=10`);
       const artifact = artifacts.find(candidate => candidate.name === binaryArtifact && !candidate.expired);
-      if (artifact) return { commit, runId: run.id, attempt: run.run_attempt, artifact };
+      if (artifact) {
+        return {
+          commit,
+          distance: index + 1,
+          runId: run.id,
+          attempt: run.run_attempt,
+          artifact,
+          directParentSkipReason: index === 0 ? null : directParentSkipReason,
+        };
+      }
+      if (artifacts.some(candidate => candidate.name === binaryArtifact && candidate.expired)) {
+        sawExpired = true;
+      }
+    }
+    if (index === 0) {
+      directParentSkipReason = classifySkippedDirectParent(matchingRuns, sawExpired);
+      onDirectParentSkipped?.(directParentSkipReason);
     }
   }
-  return null;
+  return {
+    commit: null,
+    distance: null,
+    runId: null,
+    attempt: null,
+    artifact: null,
+    directParentSkipReason,
+  };
 }
 
 function withinDeadline(deadline, maxMs) {
@@ -282,7 +336,21 @@ function renderSummary(report) {
   );
   if (report.parent_source) {
     const source = report.parent_source;
-    lines.push(`Parent binary from run ${source.run_id}, commit ${source.commit}.`, '');
+    const origin = report.baseline_distance === 1 ? 'direct parent' : 'ancestor fallback';
+    lines.push(
+      `Baseline \`baseline_sha=${report.baseline_sha}\`, \`baseline_distance=${report.baseline_distance}\` (${origin}, run ${source.run_id}).`,
+      '',
+    );
+    if (report.baseline_distance > 1) {
+      const intermediate = report.baseline_distance - 1;
+      lines.push(
+        `The difference also includes the ${intermediate} ${intermediate === 1 ? 'commit' : 'commits'} between the baseline and the direct parent.`,
+        '',
+      );
+    }
+  }
+  if (report.direct_parent_skip_reason) {
+    lines.push(`Skipped direct parent (${report.direct_parent_skip_reason}).`, '');
   }
   if (report.image_version_changed) {
     lines.push(`Runner image versions differ. Parent ${report.parent_source.image.version}, candidate ${report.candidate_image.version}.`, '');
@@ -332,12 +400,17 @@ export function compare(directory, inputBinary, env) {
   const candidateBinary = join(directory, 'candidate-bs-harness');
   const parentBinary = join(directory, 'parent-bs-harness');
   const parents = tryRead(() => JSON.parse(env.PAIRED_PARENT_COMMITS));
+  const validParents = Array.isArray(parents)
+    && parents.every(commit => typeof commit === 'string' && shaRe.test(commit));
   const candidateHash = tryRead(() => stripCandidate(inputBinary, candidateBinary));
   const deadline = performance.now() + measurementBudgetMs;
   const report = {
     schema_version: 1,
     candidate_commit: env.GITHUB_SHA ?? null,
-    parent_commit: parents?.[0] ?? null,
+    parent_commit: validParents ? parents[0] ?? null : null,
+    baseline_sha: null,
+    baseline_distance: null,
+    direct_parent_skip_reason: null,
     status: 'skipped',
     reason: null,
     mode: null,
@@ -352,7 +425,7 @@ export function compare(directory, inputBinary, env) {
     metrics: [],
   };
   if (!candidateHash) report.reason = 'candidate_binary_unavailable';
-  else if (!Array.isArray(parents)) report.reason = 'lineage_unavailable';
+  else if (!validParents) report.reason = 'lineage_unavailable';
   else {
     const lookupStarted = performance.now();
     try {
@@ -360,10 +433,17 @@ export function compare(directory, inputBinary, env) {
       const getJson = endpoint => JSON.parse(execFileSync('gh', [
         'api', endpoint,
       ], { encoding: 'utf8', ...withinDeadline(deadline, githubRequestTimeoutMs) }));
-      const source = findParentArtifact(parents, repo, integrationBranch(env.GITHUB_REF_NAME), getJson);
-      if (source) {
+      const source = findParentArtifact(parents, repo, integrationBranch(env.GITHUB_REF_NAME), getJson, {
+        deadline,
+        onDirectParentSkipped: reason => {
+          report.direct_parent_skip_reason = reason;
+        },
+      });
+      if (source.artifact) {
         report.stripped_sha256.parent = downloadParent(source, directory, parentBinary, repo, deadline);
         const image = tryRead(() => parentImage(source, repo, getJson, deadline)) ?? { os: null, version: null };
+        report.baseline_sha = source.commit;
+        report.baseline_distance = source.distance;
         report.parent_source = { commit: source.commit, run_id: source.runId, artifact_id: source.artifact.id, image };
         if (image.version && report.candidate_image.version) {
           report.image_version_changed = image.version !== report.candidate_image.version;

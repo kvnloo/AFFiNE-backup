@@ -211,7 +211,7 @@ jobs:
               - 'scripts/ci/classify-web-host-only.mjs'
               - 'scripts/ci/classify-web-host-only.test.mjs'
 
-      - name: Read native UI paths and resolve perf parents
+      - name: Resolve perf parent commits
         id: perf-lineage
         continue-on-error: true
         if: steps.base.outputs.force_all == 'true' || steps.filter.outputs.native-ui == 'true'

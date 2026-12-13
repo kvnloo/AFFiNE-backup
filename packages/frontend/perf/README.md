@@ -43,7 +43,7 @@ Current commit metrics are compared against the completed push run from **3 dist
 
 The report uses the existing `harness-linux-x64-bs` artifact from integration branch pushes. The artifact expires after three days. The workflow skips the upload when Changed Paths reports `desktop-host-only` or `desktop-leaf-only`.
 
-If the first parent has no artifact, CI checks up to five earlier first-parent commits. It uses the native UI paths from the workflow. If CI finds no compatible binary, it records `no_parent_binary`.
+If the direct parent has no usable `harness-linux-x64-bs` artifact, CI walks up to ten first-parent commits in `perf-parent-commits` to find the nearest ancestor that published one. The JSON sentinel block and step summary record `baseline_sha`, `baseline_distance` (`1` for the direct parent, `2+` for an ancestor), and `direct_parent_skip_reason`. Only when the full ancestor window has no usable artifact does it record `no_parent_binary`.
 
 Each report uses one ABBA and one BAAB block. Each slot runs the same bench in a new process. When the stripped SHA-256 values match, both arms use the parent binary to measure noise.
 
@@ -65,7 +65,7 @@ gh run view --log --job "$JOB_ID" | awk '
 '
 ```
 
-The `readNativeUiPaths` test reads the workflow file directly. The test fails if the YAML path list no longer uses the format the report reads.
+The head of `perf-paired.json` follows the `pairedReport` definition in `perf/schema.json`.
 
 ## Lifecycle & Regression Acknowledgements (`accepted.json`)
 

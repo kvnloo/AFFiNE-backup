@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import childProcess, { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,8 +8,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { compare, compareBlocks, comparisonMode, findParentArtifact, measureBlocks, parseRunnerImage, signTest } from './compare-paired.mjs';
-import { compatibleParents, readNativeUiPaths } from './paired-lineage.mjs';
+import { compare, compareBlocks, comparisonMode, findParentArtifact, maxParentCommits, measureBlocks, parseRunnerImage, signTest } from './compare-paired.mjs';
+import { firstParentCommits } from './paired-lineage.mjs';
 
 const key = 'doc_1k_edits_ms';
 
@@ -144,7 +145,184 @@ test('uses a live integration-branch artifact when the parent has none or a topi
     return { artifacts: run === 2 ? [{ ...artifact, expired: true }] : [artifact] };
   });
   assert.deepEqual(lookedUp, [2, 3]);
-  assert.deepEqual(found, { commit: ancestor, runId: 3, attempt: 1, artifact });
+  assert.deepEqual(found, {
+    commit: ancestor,
+    distance: 2,
+    runId: 3,
+    attempt: 1,
+    artifact,
+    directParentSkipReason: 'artifact_expired',
+  });
+});
+
+test('falls back along the first-parent window, enforces the 10-commit cap, and classifies direct parent skips', () => {
+  const shas = Array.from({ length: 12 }, (_, index) => index.toString(16).repeat(40));
+  const artifact = { id: 99, name: 'harness-linux-x64-bs', expired: false };
+  const branch = 'darksky/np/nc';
+
+  const makeRuns = entries =>
+    entries.map((entry, idx) => ({
+      id: 100 + idx,
+      head_sha: entry.sha,
+      head_branch: entry.branch ?? branch,
+      event: 'push',
+      status: entry.status ?? 'completed',
+      conclusion: entry.conclusion ?? null,
+      run_attempt: 1,
+      artifacts: entry.artifacts ?? [],
+    }));
+
+  const cases = [
+    {
+      name: 'direct parent artifact returns distance 1 and null skip reason',
+      commits: shas.slice(0, 3),
+      runsBySha: {
+        [shas[0]]: makeRuns([{ sha: shas[0], conclusion: 'success', artifacts: [artifact] }]),
+      },
+      expected: {
+        commit: shas[0],
+        distance: 1,
+        runId: 100,
+        attempt: 1,
+        artifact,
+        directParentSkipReason: null,
+      },
+      expectedLookups: 1,
+    },
+    {
+      name: 'direct parent with no integration run falls back to distance 2',
+      commits: shas.slice(0, 3),
+      runsBySha: {
+        [shas[0]]: makeRuns([{ sha: shas[0], branch: 'darksky/np/nc-topic', artifacts: [artifact] }]),
+        [shas[1]]: makeRuns([{ sha: shas[1], conclusion: 'success', artifacts: [artifact] }]),
+      },
+      expected: {
+        commit: shas[1],
+        distance: 2,
+        runId: 100,
+        attempt: 1,
+        artifact,
+        directParentSkipReason: 'no_integration_run',
+      },
+      expectedLookups: 2,
+    },
+    {
+      name: 'cancelled direct parent falls back to distance 2',
+      commits: shas.slice(0, 3),
+      runsBySha: {
+        [shas[0]]: makeRuns([{ sha: shas[0], conclusion: 'cancelled' }]),
+        [shas[1]]: makeRuns([{ sha: shas[1], conclusion: 'success', artifacts: [artifact] }]),
+      },
+      expected: {
+        commit: shas[1],
+        distance: 2,
+        runId: 100,
+        attempt: 1,
+        artifact,
+        directParentSkipReason: 'run_cancelled',
+      },
+      expectedLookups: 2,
+    },
+    {
+      name: 'failed direct parent falls back to distance 2',
+      commits: shas.slice(0, 3),
+      runsBySha: {
+        [shas[0]]: makeRuns([{ sha: shas[0], conclusion: 'failure' }]),
+        [shas[1]]: makeRuns([{ sha: shas[1], conclusion: 'success', artifacts: [artifact] }]),
+      },
+      expected: {
+        commit: shas[1],
+        distance: 2,
+        runId: 100,
+        attempt: 1,
+        artifact,
+        directParentSkipReason: 'run_failed',
+      },
+      expectedLookups: 2,
+    },
+    {
+      name: 'in-progress direct parent without artifact falls back to distance 2',
+      commits: shas.slice(0, 3),
+      runsBySha: {
+        [shas[0]]: makeRuns([{ sha: shas[0], status: 'in_progress' }]),
+        [shas[1]]: makeRuns([{ sha: shas[1], conclusion: 'success', artifacts: [artifact] }]),
+      },
+      expected: {
+        commit: shas[1],
+        distance: 2,
+        runId: 100,
+        attempt: 1,
+        artifact,
+        directParentSkipReason: 'run_in_progress',
+      },
+      expectedLookups: 2,
+    },
+    {
+      name: 'completed direct parent without native-ui artifact falls back to distance 3',
+      commits: shas.slice(0, 4),
+      runsBySha: {
+        [shas[0]]: makeRuns([{ sha: shas[0], conclusion: 'success' }]),
+        [shas[1]]: makeRuns([{ sha: shas[1], conclusion: 'cancelled' }]),
+        [shas[2]]: makeRuns([{ sha: shas[2], conclusion: 'success', artifacts: [artifact] }]),
+      },
+      expected: {
+        commit: shas[2],
+        distance: 3,
+        runId: 100,
+        attempt: 1,
+        artifact,
+        directParentSkipReason: 'no_artifact',
+      },
+      expectedLookups: 3,
+    },
+    {
+      name: 'ignores commits beyond the 10-step window',
+      commits: shas,
+      runsBySha: {
+        [shas[0]]: makeRuns([{ sha: shas[0], conclusion: 'cancelled' }]),
+        [shas[10]]: makeRuns([{ sha: shas[10], conclusion: 'success', artifacts: [artifact] }]),
+      },
+      expected: {
+        commit: null,
+        distance: null,
+        runId: null,
+        attempt: null,
+        artifact: null,
+        directParentSkipReason: 'run_cancelled',
+      },
+      expectedLookups: maxParentCommits,
+    },
+  ];
+
+  for (const tc of cases) {
+    const queriedCommits = [];
+    const runMap = new Map();
+    const found = findParentArtifact(tc.commits, 'example/repo', branch, endpoint => {
+      const shaMatch = /head_sha=([0-9a-f]{40})/.exec(endpoint);
+      if (shaMatch) {
+        const sha = shaMatch[1];
+        queriedCommits.push(sha);
+        const runs = tc.runsBySha[sha] ?? [];
+        for (const run of runs) runMap.set(run.id, run);
+        return { workflow_runs: runs };
+      }
+      const runId = Number(/\/runs\/(\d+)\/artifacts/.exec(endpoint)[1]);
+      return { artifacts: runMap.get(runId)?.artifacts ?? [] };
+    });
+    assert.equal(queriedCommits.length, tc.expectedLookups, tc.name);
+    assert.deepEqual(found, tc.expected, tc.name);
+  }
+
+  let called = 0;
+  assert.throws(
+    () =>
+      findParentArtifact(shas.slice(0, 2), 'example/repo', branch, () => {
+        called++;
+        return { workflow_runs: [] };
+      }, { deadline: performance.now() - 1 }),
+    /Same-job benchmark time limit reached\./
+  );
+  assert.equal(called, 0);
 });
 
 test('reads the runner image after the provisioner group', () => {
@@ -161,34 +339,37 @@ test('reads the runner image after the provisioner group', () => {
   assert.equal(parseRunnerImage(log.split('\n').slice(0, 3).join('\n')), null);
 });
 
-test('compares only five first-parent ancestors and uses the native UI path filter', t => {
+test('collects up to 10 first-parent commits regardless of native UI edits and follows merges', t => {
   const directory = mkdtempSync(join(tmpdir(), 'paired-lineage-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const git = args => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
   const commit = (file, content) => {
+    mkdirSync(join(directory, file, '..'), { recursive: true });
     writeFileSync(join(directory, file), content);
     git(['add', file]);
     git(['-c', 'user.name=Perf Test', '-c', 'user.email=perf@example.com', 'commit', '--no-gpg-sign', '-qm', content]);
     return git(['rev-parse', 'HEAD']);
   };
   git(['init', '-q']);
-  commit('tsconfig.perf.json', 'old config');
-  const config = commit('tsconfig.perf.json', 'new config');
-  commit('readme.md', 'one');
-  const parent = commit('readme.md', 'two');
-  commit('readme.md', 'current');
-  assert.deepEqual(compatibleParents(directory), [parent, git(['rev-parse', 'HEAD~2']), config]);
+  git(['config', 'user.name', 'Perf Test']);
+  git(['config', 'user.email', 'perf@example.com']);
+  const root = commit('readme.md', 'root');
+  assert.deepEqual(firstParentCommits(directory), []);
 
-  for (let i = 0; i < 6; i++) commit('readme.md', `change ${i}`);
-  assert.deepEqual(compatibleParents(directory), git(['rev-list', '--first-parent', '-6', 'HEAD^1']).split('\n'));
-});
-
-test('reads the native UI paths directly from the workflow', () => {
-  const paths = readNativeUiPaths();
-  for (const path of ['blocksuite/**', 'packages/ui/**', 'packages/frontend/**', 'Cargo.lock']) {
-    assert.ok(paths.includes(path), path);
+  const branchPoint = commit('packages/ui/ui/src/lib.rs', 'ui 0');
+  git(['checkout', '-qb', 'side']);
+  commit('blocksuite/crates/editor/src/side.rs', 'side commit');
+  git(['checkout', '-q', '-']);
+  const mainline = [];
+  for (let i = 1; i <= 11; i++) {
+    const file = i % 2 === 0 ? 'blocksuite/crates/editor/src/lib.rs' : 'packages/ui/ui/src/lib.rs';
+    mainline.push(commit(file, `main ${i}`));
   }
-  assert.throws(() => readNativeUiPaths('  native-ui:\n    - packages/ui/**\n'), /Cannot read/);
+  git(['merge', '--no-ff', '-m', 'merge side', '--no-gpg-sign', 'side']);
+  const expected = [mainline[10], mainline[9], mainline[8], mainline[7], mainline[6], mainline[5], mainline[4], mainline[3], mainline[2], mainline[1]];
+  assert.deepEqual(firstParentCommits(directory), expected);
+  assert.ok(!firstParentCommits(directory).includes(root));
+  assert.ok(!firstParentCommits(directory).includes(branchPoint));
 });
 
 test('a job past the start limit writes a skip summary without starting subprocesses', t => {
@@ -244,8 +425,200 @@ copyFileSync(process.argv[5], process.argv[4]);
     assert.ok(json, result.stdout);
     const report = JSON.parse(json[1]);
     assert.equal(report.parent_source, null);
+    assert.equal(report.baseline_sha, null);
+    assert.equal(report.baseline_distance, null);
+    assert.equal(report.direct_parent_skip_reason, null);
     assert.equal(report.status, 'skipped');
     assert.equal(report.reason, reason);
     assert.deepEqual(report.blocks, []);
+  }
+});
+
+test('compare falls back to an ancestor binary, runs paired slots, detects A/A noise, and annotates summary', t => {
+  const cli = fileURLToPath(new URL('./compare-paired.mjs', import.meta.url));
+  const candidate = 'c'.repeat(40);
+  const directParent = '1'.repeat(40);
+  const ancestor = '2'.repeat(40);
+  const sha256 = text => createHash('sha256').update(text).digest('hex');
+
+  const harnessScript = (label, value) => `#!/usr/bin/env node
+const { writeFileSync } = require('node:fs');
+const outIdx = process.argv.indexOf('--json');
+const commitIdx = process.argv.indexOf('--commit');
+// ${label}
+writeFileSync(process.argv[outIdx + 1], JSON.stringify({
+  schema_version: 1,
+  commit: process.argv[commitIdx + 1],
+  benchmarks: { doc_1k_edits_ms: { median: ${value}, p95: ${value} } },
+}));
+`;
+
+  const cases = [
+    {
+      name: 'ancestor fallback runs parent_candidate and records baseline_distance 2',
+      candidateBody: harnessScript('candidate', 15),
+      ancestorBody: harnessScript('ancestor', 10),
+      directRun: { id: 10, head_sha: directParent, head_branch: 'darksky/np/nc', event: 'push', status: 'completed', conclusion: 'cancelled', run_attempt: 1 },
+      ancestorHasArtifact: true,
+      expectedStatus: 'complete',
+      expectedReason: null,
+      expectedMode: 'parent_candidate',
+      expectedBaselineSha: ancestor,
+      expectedDistance: 2,
+      expectedSkipReason: 'run_cancelled',
+      expectedConclusion: 'paired slowdown',
+    },
+    {
+      name: 'identical ancestor binary runs parent_self A/A mode at distance 2',
+      candidateBody: harnessScript('shared', 10),
+      ancestorBody: harnessScript('shared', 10),
+      directRun: { id: 11, head_sha: directParent, head_branch: 'darksky/np/nc', event: 'push', status: 'completed', conclusion: 'success', run_attempt: 1 },
+      ancestorHasArtifact: true,
+      expectedStatus: 'complete',
+      expectedReason: null,
+      expectedMode: 'parent_self',
+      expectedBaselineSha: ancestor,
+      expectedDistance: 2,
+      expectedSkipReason: 'no_artifact',
+      expectedConclusion: 'A/A noise',
+    },
+    {
+      name: 'distance 3 ancestor notes plural intermediate commits in summary',
+      parents: [directParent, '3'.repeat(40), ancestor],
+      candidateBody: harnessScript('candidate', 15),
+      ancestorBody: harnessScript('ancestor', 10),
+      directRun: { id: 13, head_sha: directParent, head_branch: 'darksky/np/nc', event: 'push', status: 'completed', conclusion: 'cancelled', run_attempt: 1 },
+      ancestorHasArtifact: true,
+      expectedStatus: 'complete',
+      expectedReason: null,
+      expectedMode: 'parent_candidate',
+      expectedBaselineSha: ancestor,
+      expectedDistance: 3,
+      expectedSkipReason: 'run_cancelled',
+      expectedConclusion: 'paired slowdown',
+    },
+    {
+      name: 'exhausted ancestor window skips with no_parent_binary and records direct parent skip',
+      candidateBody: harnessScript('candidate', 15),
+      ancestorBody: '',
+      directRun: { id: 12, head_sha: directParent, head_branch: 'darksky/np/nc', event: 'push', status: 'completed', conclusion: 'cancelled', run_attempt: 1 },
+      ancestorHasArtifact: false,
+      expectedStatus: 'skipped',
+      expectedReason: 'no_parent_binary',
+      expectedMode: null,
+      expectedBaselineSha: null,
+      expectedDistance: null,
+      expectedSkipReason: 'run_cancelled',
+      expectedConclusion: null,
+    },
+  ];
+
+  for (const tc of cases) {
+    const directory = mkdtempSync(join(tmpdir(), 'paired-e2e-'));
+    try {
+      const bin = join(directory, 'bin');
+      mkdirSync(bin);
+      const candidatePath = join(directory, 'input-bs-harness');
+      writeFileSync(candidatePath, tc.candidateBody, { mode: 0o755 });
+      const ancestorZipPayload = join(directory, 'ancestor-bin');
+      writeFileSync(ancestorZipPayload, tc.ancestorBody, { mode: 0o755 });
+      const stateFile = join(directory, 'mock-state.json');
+      writeFileSync(stateFile, JSON.stringify({
+        directParent,
+        ancestor,
+        directRun: tc.directRun,
+        ancestorHasArtifact: tc.ancestorHasArtifact,
+        ancestorSha256: sha256(tc.ancestorBody),
+        ancestorBinaryPath: ancestorZipPayload,
+      }));
+
+      writeFileSync(join(bin, 'strip'), `#!/usr/bin/env node
+const { copyFileSync } = require('node:fs');
+copyFileSync(process.argv[5], process.argv[4]);
+`, { mode: 0o755 });
+
+      writeFileSync(join(bin, 'unzip'), `#!/usr/bin/env node
+const { readFileSync } = require('node:fs');
+const state = JSON.parse(readFileSync(${JSON.stringify(stateFile)}, 'utf8'));
+const entry = process.argv[4];
+if (entry === 'sha.txt') process.stdout.write(state.ancestor + '\\n');
+else if (entry === 'sha256sums.txt') process.stdout.write(state.ancestorSha256 + '  bs-harness\\n');
+else if (entry === 'bs-harness') process.stdout.write(readFileSync(state.ancestorBinaryPath));
+else process.exit(1);
+`, { mode: 0o755 });
+
+      writeFileSync(join(bin, 'gh'), `#!/usr/bin/env node
+const { readFileSync } = require('node:fs');
+const state = JSON.parse(readFileSync(${JSON.stringify(stateFile)}, 'utf8'));
+const endpoint = process.argv[process.argv.length - 1];
+if (endpoint.includes('head_sha=' + state.directParent)) {
+  process.stdout.write(JSON.stringify({ workflow_runs: [state.directRun] }));
+} else if (endpoint.includes('head_sha=' + state.ancestor)) {
+  process.stdout.write(JSON.stringify({
+    workflow_runs: [{ id: 20, head_sha: state.ancestor, head_branch: 'darksky/np/nc', event: 'push', status: 'completed', conclusion: 'success', run_attempt: 1 }],
+  }));
+} else if (endpoint.includes('/runs/' + state.directRun.id + '/artifacts')) {
+  process.stdout.write(JSON.stringify({ artifacts: [] }));
+} else if (endpoint.includes('/runs/20/artifacts')) {
+  process.stdout.write(JSON.stringify({
+    artifacts: state.ancestorHasArtifact ? [{ id: 200, name: 'harness-linux-x64-bs', expired: false, created_at: '2026-12-13T00:00:00Z' }] : [],
+  }));
+} else if (endpoint.includes('/artifacts/200/zip')) {
+  process.stdout.write('fake-zip');
+} else if (endpoint.includes('/jobs')) {
+  process.stdout.write(JSON.stringify({ jobs: [] }));
+} else if (endpoint.includes('head_sha=')) {
+  process.stdout.write(JSON.stringify({ workflow_runs: [] }));
+} else {
+  process.exit(1);
+}
+`, { mode: 0o755 });
+
+      const summaryPath = join(directory, 'summary.md');
+      const result = spawnSync(process.execPath, [cli, join(directory, 'staging'), candidatePath], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          GITHUB_REPOSITORY: 'example/repo',
+          GITHUB_REF_NAME: 'darksky/np/nc',
+          GITHUB_SHA: candidate,
+          GITHUB_STEP_SUMMARY: summaryPath,
+          PAIRED_PARENT_COMMITS: JSON.stringify(tc.parents ?? [directParent, ancestor]),
+          PAIRED_JOB_STARTED_AT_MS: String(Date.now()),
+        },
+      });
+      assert.equal(result.status, 0, `${tc.name}: ${result.stderr}`);
+      const json = /^::group::perf-paired\.json\nPERF_PAIRED_JSON_BEGIN\n(\{[^\n]+\})\nPERF_PAIRED_JSON_END\n::endgroup::$/m.exec(result.stdout);
+      assert.ok(json, result.stdout);
+      const report = JSON.parse(json[1]);
+      assert.equal(report.status, tc.expectedStatus, tc.name);
+      assert.equal(report.reason, tc.expectedReason, tc.name);
+      assert.equal(report.mode, tc.expectedMode, tc.name);
+      assert.equal(report.parent_commit, directParent, tc.name);
+      assert.equal(report.baseline_sha, tc.expectedBaselineSha, tc.name);
+      assert.equal(report.baseline_distance, tc.expectedDistance, tc.name);
+      assert.equal(report.direct_parent_skip_reason, tc.expectedSkipReason, tc.name);
+
+      const summary = readFileSync(summaryPath, 'utf8');
+      assert.match(summary, new RegExp(`Skipped direct parent \\(${tc.expectedSkipReason}\\)\\.`), tc.name);
+      if (tc.expectedBaselineSha) {
+        assert.match(summary, new RegExp(`baseline_sha=${tc.expectedBaselineSha}`), tc.name);
+        assert.match(summary, new RegExp(`baseline_distance=${tc.expectedDistance}`), tc.name);
+        const intermediate = tc.expectedDistance - 1;
+        const unit = intermediate === 1 ? 'commit' : 'commits';
+        assert.match(
+          summary,
+          new RegExp(`The difference also includes the ${intermediate} ${unit} between the baseline and the direct parent\\.`),
+          tc.name
+        );
+        const metric = report.metrics.find(row => row.key === key);
+        assert.equal(metric.conclusion, tc.expectedConclusion, tc.name);
+      } else {
+        assert.match(summary, /Skipped \(no_parent_binary\)\./, tc.name);
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   }
 });
