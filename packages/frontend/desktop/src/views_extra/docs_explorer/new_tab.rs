@@ -2,7 +2,7 @@
 
 use crate::workbench::DesktopShellView;
 
-pub(in crate::views_extra) fn open_in_new_tab(shell: &mut DesktopShellView, id: &str) {
+pub(super) fn open_in_new_tab(shell: &mut DesktopShellView, id: &str) {
     // Web Desktop hides the app tab bar and leaves tabs to the browser.
     #[cfg(target_arch = "wasm32")]
     if shell.state.web_chrome {

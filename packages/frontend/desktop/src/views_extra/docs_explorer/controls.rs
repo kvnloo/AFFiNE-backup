@@ -21,6 +21,7 @@ use crate::{
         DesktopDocStore, DisplayPreference, ExplorerPrefsStore, ExplorerRouteScope,
         ExplorerViewMode, RouteExplorerState,
     },
+    open_mode::{OpenMode, is_middle_click, link_open_mode, open_route},
     split_view::DesktopRoute,
     workbench::DesktopShellView,
 };
@@ -106,7 +107,6 @@ impl ExplorerState {
 }
 
 pub(super) enum DocAction {
-    Open,
     NewTab,
     Peek,
     Split,
@@ -520,13 +520,9 @@ impl Controls {
                 {
                     continue;
                 }
-                if matches!(action, DocAction::NewTab) {
-                    open_in_new_tab(shell, id);
-                    continue;
-                }
                 let state = &mut shell.state;
                 match action {
-                    DocAction::Open | DocAction::NewTab => state.open_doc_in_active_pane(id),
+                    DocAction::NewTab => open_in_new_tab(shell, id),
                     DocAction::Peek => state.open_peek_view(id),
                     DocAction::Split => state.open_doc_in_split(id),
                     DocAction::Duplicate => {
@@ -591,7 +587,7 @@ impl Controls {
     }
 
     /// A primary click on a row: toggles the row while selecting, enters selection on
-    /// `Shift+Click`, opens a new tab on `Cmd/Ctrl+Click`, and opens the document otherwise.
+    /// `Shift+Click`, and otherwise opens the document as `link_open_mode` tells.
     pub(super) fn row_click(
         &self,
         id: SharedString,
@@ -619,25 +615,43 @@ impl Controls {
                     state.popup = None;
                     cx.notify();
                 });
-            } else if modifiers.platform || modifiers.control {
-                this.run(std::slice::from_ref(&id), &DocAction::NewTab, app);
             } else {
-                this.run(std::slice::from_ref(&id), &DocAction::Open, app);
+                this.open_doc(&id, link_open_mode(event, window), app);
             }
         }
     }
 
-    /// A secondary click: the middle button opens a new tab, and the right button or a long
-    /// press opens the row menu.
+    /// Opens a document of a row in `mode` from the pane of the list.
+    fn open_doc(&self, id: &str, mode: OpenMode, app: &mut App) {
+        self.shell.update(app, |shell, cx| {
+            let Some(index) = self.location.pane_index(shell) else {
+                return;
+            };
+            if shell
+                .state
+                .store
+                .get_doc(id)
+                .is_none_or(|doc| doc.meta.trashed)
+            {
+                return;
+            }
+            shell.state.split.focus_pane(index);
+            open_route(shell, &DesktopRoute::Doc(id.to_owned()), mode, cx);
+            cx.notify();
+        });
+    }
+
+    /// A secondary click: the middle button opens a background tab, and the right button or a
+    /// long press opens the row menu.
     pub(super) fn row_aux_click(
         &self,
         id: SharedString,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let this = self.clone();
         move |event, window, app| match event {
-            ClickEvent::Mouse(click) if click.down.button == ui::MouseButton::Middle => {
+            ClickEvent::Mouse(_) if is_middle_click(event) => {
                 app.stop_propagation();
-                this.run(std::slice::from_ref(&id), &DocAction::NewTab, app);
+                this.open_doc(&id, OpenMode::NewTab, app);
             }
             // The browser back and forward buttons keep their navigation meaning.
             ClickEvent::Mouse(click) if click.down.button != ui::MouseButton::Right => {}

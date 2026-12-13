@@ -6,9 +6,9 @@ use std::{cell::Cell, ops::Range, rc::Rc};
 use affine_i18n::Key;
 use blocksuite_editor::scroll::{ScrollAxis, wheel_delta};
 use ui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
-    div, prelude::FluentBuilder as _, px, svg,
+    AnyElement, App, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::FluentBuilder as _, px, svg,
 };
 use ui_tokens::ThemeMode;
 
@@ -16,11 +16,12 @@ use super::{DAY_MS, conflict::conflict_menu, iso_date, parse_day, tz::LocalZone}
 use crate::{
     DOC_ICON_SVG, DesktopFlexExt, DesktopPalette,
     doc_store::DesktopDocStore,
+    open_mode::{OpenMode, is_middle_click, link_open_mode, open_route},
     split_view::DesktopRoute,
     theme_color, theme_tokens_for,
     views_extra::{
         PaneLocation,
-        docs_explorer::{TrashPrompt, open_in_new_tab, render_trash_prompt},
+        docs_explorer::{TrashPrompt, render_trash_prompt},
         normalize_timestamp,
     },
     workbench::{DesktopShellView, page_header::doc_icon::DocFallbackIcon},
@@ -588,8 +589,8 @@ pub(super) fn journal_panel(
     root
 }
 
-/// The `PageItem` row of the web panel: opens the document in the active pane, or in a new tab
-/// with `Cmd/Ctrl`.
+/// The `PageItem` row of the web panel, a `WorkbenchLink`: a click opens the document as
+/// `link_open_mode` tells, and a middle click in a background tab.
 fn doc_item(
     id: &str,
     kind: &str,
@@ -606,30 +607,26 @@ fn doc_item(
     let open = {
         let shell = shell.clone();
         let location = location.clone();
-        let id = id.to_owned();
-        move |event: &ClickEvent, _: &mut Window, app: &mut App| {
-            let modifiers = event.modifiers();
+        let route = DesktopRoute::Doc(id.to_owned());
+        move |mode: OpenMode, app: &mut App| {
             shell.update(app, |shell, cx| {
                 let Some(pane) = location.pane_index(shell) else {
                     return;
                 };
-                shell.sync_editors(cx);
                 shell.state.split.focus_pane(pane);
-                if modifiers.platform || modifiers.control {
-                    open_in_new_tab(shell, &id);
-                } else {
-                    shell.state.open_doc_in_active_pane(&id);
-                }
+                open_route(shell, &route, mode, cx);
                 cx.notify();
             });
         }
     };
+    let open = Rc::new(open);
+    let aux_open = Rc::clone(&open);
     let label = if current {
         palette.accent
     } else {
         palette.text_primary
     };
-    div()
+    let mut row = div()
         .id(SharedString::from(format!("journal-{kind}-{id}")))
         .snapshot(
             ui::snap_id!("desktop.inspector.journal.{kind}.{id}"),
@@ -667,7 +664,14 @@ fn doc_item(
                 .text_color(label)
                 .child(title),
         )
-        .on_click(open)
+        .on_click(move |event, window, app| open(link_open_mode(event, window), app));
+    row.interactivity().on_aux_click(move |event, _, app| {
+        if is_middle_click(event) {
+            app.stop_propagation();
+            aux_open(OpenMode::NewTab, app);
+        }
+    });
+    row
 }
 
 /// The red `Duplicated` tag beside each journal of a date that has more than one.

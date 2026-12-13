@@ -10,6 +10,10 @@ use crate::sqlite_loader::SqliteLazyBacking;
 const ROW_TIME: i64 = 1_900_000_000_000;
 
 fn explorer(readonly: bool, route: DesktopRoute) -> (Shell, Vec<String>) {
+    explorer_at(1280, readonly, route)
+}
+
+fn explorer_at(width: u32, readonly: bool, route: DesktopRoute) -> (Shell, Vec<String>) {
     let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02");
     state.web_chrome = true;
     let docs = (0..5)
@@ -27,7 +31,7 @@ fn explorer(readonly: bool, route: DesktopRoute) -> (Shell, Vec<String>) {
         ));
     }
     state.navigate_active_pane(route);
-    (Shell::with_state(1280, state), docs)
+    (Shell::with_state(width, state), docs)
 }
 
 impl Shell {
@@ -53,7 +57,15 @@ impl Shell {
 }
 
 #[test]
-fn explorer_row_buttons_open_the_document_a_new_tab_or_the_row_menu() {
+fn explorer_row_clicks_open_in_place_a_background_tab_a_split_view_select_or_the_row_menu() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Outcome {
+        InPlace,
+        NewTab,
+        Split,
+        Select,
+        Menu,
+    }
     let platform = Modifiers {
         platform: true,
         ..Modifiers::default()
@@ -62,29 +74,85 @@ fn explorer_row_buttons_open_the_document_a_new_tab_or_the_row_menu() {
         control: true,
         ..Modifiers::default()
     };
-    // (button, modifiers, opens a new tab, opens the row menu)
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    let platform_alt = Modifiers {
+        alt: true,
+        ..platform
+    };
+    let control_alt = Modifiers {
+        alt: true,
+        ..control
+    };
+    // (width, button, modifiers, outcome)
     let cases = [
-        (MouseButton::Left, Modifiers::default(), false, false),
-        (MouseButton::Left, platform, true, false),
-        (MouseButton::Left, control, true, false),
-        (MouseButton::Middle, Modifiers::default(), true, false),
-        (MouseButton::Right, Modifiers::default(), false, true),
+        (
+            1280,
+            MouseButton::Left,
+            Modifiers::default(),
+            Outcome::InPlace,
+        ),
+        (1280, MouseButton::Left, platform, Outcome::NewTab),
+        (1280, MouseButton::Left, control, Outcome::NewTab),
+        (
+            1280,
+            MouseButton::Middle,
+            Modifiers::default(),
+            Outcome::NewTab,
+        ),
+        (1280, MouseButton::Left, platform_alt, Outcome::Split),
+        (1280, MouseButton::Left, control_alt, Outcome::Split),
+        (639, MouseButton::Left, platform_alt, Outcome::InPlace),
+        (1280, MouseButton::Left, shift, Outcome::Select),
+        (
+            1280,
+            MouseButton::Right,
+            Modifiers::default(),
+            Outcome::Menu,
+        ),
     ];
-    for (button, modifiers, new_tab, menu) in cases {
-        let case = format!("{button:?} {modifiers:?}");
-        let (app, docs) = explorer(false, DesktopRoute::AllDocs);
+    for (width, button, modifiers, outcome) in cases {
+        let case = format!("{width} {button:?} {modifiers:?}");
+        let (app, docs) = explorer_at(width, false, DesktopRoute::AllDocs);
         let tabs = app.tabs();
         app.press(&format!("desktop.list.doc.{}", docs[0]), button, modifiers);
-        assert_eq!(app.tabs(), tabs + usize::from(new_tab), "{case}");
-        assert_eq!(app.contains("desktop.explorer.menu"), menu, "{case}");
-        if menu {
-            assert_eq!(app.route(), DesktopRoute::AllDocs, "{case}");
+        let (panes, active_pane) = app
+            .update(|shell, _, _| (shell.state.split.panes.len(), shell.state.split.active_pane));
+        let opened = DesktopRoute::Doc(docs[0].clone());
+        let (tabs_after, route, split) = match outcome {
+            Outcome::InPlace => (tabs, opened, false),
+            Outcome::NewTab => (tabs + 1, DesktopRoute::AllDocs, false),
+            Outcome::Split => (tabs, opened, true),
+            Outcome::Select | Outcome::Menu => (tabs, DesktopRoute::AllDocs, false),
+        };
+        assert_eq!(app.tabs(), tabs_after, "{case}");
+        assert_eq!(app.route(), route, "{case}");
+        assert_eq!(
+            (panes, active_pane),
+            if split { (2, 1) } else { (1, 0) },
+            "{case}"
+        );
+        if outcome == Outcome::NewTab {
+            let tab = app.update(|shell, _, _| shell.state.split.panes[0].tabs[tabs].route.clone());
+            assert_eq!(tab, DesktopRoute::Doc(docs[0].clone()), "{case}");
+        }
+        assert_eq!(
+            app.contains("desktop.explorer.selected"),
+            outcome == Outcome::Select,
+            "{case}"
+        );
+        assert_eq!(
+            app.contains("desktop.explorer.menu"),
+            outcome == Outcome::Menu,
+            "{case}"
+        );
+        if outcome == Outcome::Menu {
             for item in ["favorite", "new_tab", "split", "peek", "duplicate", "trash"] {
                 let id = format!("desktop.explorer.menu.{item}");
                 assert!(app.interactive(&id), "{case}: {id}");
             }
-        } else {
-            assert_eq!(app.route(), DesktopRoute::Doc(docs[0].clone()), "{case}");
         }
     }
 }

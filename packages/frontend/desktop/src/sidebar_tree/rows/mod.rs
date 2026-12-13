@@ -10,7 +10,7 @@ use ui_i18n::Locale;
 use ui_tokens::icons;
 
 use super::{
-    DocPath, DocRoot, Expand, FavoriteExpansion, RowOpenMode, SPLIT_BREAKPOINT, SidebarRow,
+    DocPath, DocRoot, Expand, FavoriteExpansion, OpenMode, SPLIT_BREAKPOINT, SidebarRow,
     SidebarRowKey, TreeGroup, click_open_mode,
     linked::can_expand,
     open_sidebar_route,

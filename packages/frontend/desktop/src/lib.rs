@@ -18,6 +18,7 @@ pub mod editor_host;
 mod import_export;
 pub mod locale_format;
 pub(crate) mod motion;
+mod open_mode;
 pub mod pane_render;
 pub mod peek_view;
 pub mod quick_search;

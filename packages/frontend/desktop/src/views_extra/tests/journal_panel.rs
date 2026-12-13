@@ -98,15 +98,41 @@ fn journal_activity_tabs_list_created_and_updated_documents_and_open_them() {
 
     app.click("desktop.inspector.journal.day.2026-12-05");
     app.click("desktop.inspector.journal.tab.created");
-    let tabs_before = app.update(|shell, _, _| shell.state.split.panes[0].tabs.len());
-    let new_tab = Modifiers {
+    let platform = Modifiers {
         platform: true,
         ..Modifiers::default()
     };
-    app.press(&item(&created), MouseButton::Left, new_tab);
-    app.update(|shell, _, _| assert_eq!(shell.state.split.panes[0].tabs.len(), tabs_before + 1));
+    // `Cmd/Ctrl+Click` and a middle click open a background tab.
+    for (button, modifiers) in [
+        (MouseButton::Left, platform),
+        (MouseButton::Middle, Modifiers::default()),
+    ] {
+        let tabs_before = app.update(|shell, _, _| shell.state.split.panes[0].tabs.len());
+        let route_before = app.route();
+        app.press(&item(&created), button, modifiers);
+        app.update(|shell, _, _| {
+            let pane = &shell.state.split.panes[0];
+            assert_eq!(pane.tabs.len(), tabs_before + 1, "{button:?}");
+            assert_eq!(
+                pane.tabs[tabs_before].route,
+                DesktopRoute::Doc(created.clone())
+            );
+        });
+        assert_eq!(app.route(), route_before, "{button:?}");
+    }
+    // `Cmd/Ctrl+Alt+Click` opens a split view.
+    app.press(
+        &item(&created),
+        MouseButton::Left,
+        Modifiers {
+            alt: true,
+            ..platform
+        },
+    );
+    app.update(|shell, _, _| assert_eq!(shell.state.split.panes.len(), 2));
     assert_eq!(app.route(), DesktopRoute::Doc(created.clone()));
     app.update(|shell, _, cx| {
+        shell.state.split.close_pane(1);
         shell.state.navigate_active_pane(DesktopRoute::AllDocs);
         cx.notify();
     });

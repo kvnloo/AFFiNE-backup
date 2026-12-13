@@ -4,8 +4,9 @@ use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
 use affine_i18n::Key;
 use ui::{
-    App, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    StatefulInteractiveElement, Styled, ViewElement, Window, div, prelude::FluentBuilder as _, px,
+    App, Bounds, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, StatefulInteractiveElement, Styled, ViewElement, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use ui_i18n::Locale;
 use ui_tokens::FONT_SANS;
@@ -13,6 +14,7 @@ use ui_tokens::FONT_SANS;
 use crate::{
     DesktopFlexExt, DesktopPalette, JOURNAL_ICON_SVG, SETTINGS_ICON_SVG,
     doc_store::DesktopDocStore,
+    open_mode::{OpenMode, is_middle_click, link_open_mode, open_sidebar_route},
     sidebar_tree::{
         DocPath, FavoriteExpansion, SidebarRowIndex, SidebarRowKey, TreeGroup, nav_row,
         render_tree_rows,
@@ -188,6 +190,8 @@ pub(crate) fn close_drawer(sidebar: &mut SidebarState, window: &Window) {
     sidebar.dismiss_popups();
 }
 
+/// A fixed sidebar entry (`All docs`, `Journals`, or `Trash`), a `WorkbenchLink` in `0.27.5`:
+/// a click opens its route as `link_open_mode` tells, and a middle click in a new tab.
 pub(crate) fn route_row(
     id: &'static str,
     icon: &'static [u8],
@@ -197,12 +201,23 @@ pub(crate) fn route_row(
     palette: DesktopPalette,
     cx: &Context<DesktopShellView>,
 ) -> ui::Stateful<ui::Div> {
-    nav_row(id, icon, label, selected, palette).on_click(cx.listener(move |this, _, window, cx| {
-        this.cloud.notifications.close();
-        this.state.navigate_active_pane(route.clone());
-        close_drawer(&mut this.state.sidebar, window);
-        cx.notify();
-    }))
+    let aux_route = route.clone();
+    let mut row = nav_row(id, icon, label, selected, palette).on_click(cx.listener(
+        move |this, event: &ClickEvent, window, cx| {
+            this.cloud.notifications.close();
+            let mode = link_open_mode(event, window);
+            open_sidebar_route(this, &route, mode, window, cx);
+        },
+    ));
+    row.interactivity()
+        .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if is_middle_click(event) {
+                this.cloud.notifications.close();
+                open_sidebar_route(this, &aux_route, OpenMode::NewTab, window, cx);
+                cx.stop_propagation();
+            }
+        }));
+    row
 }
 
 impl DesktopShellView {
@@ -383,17 +398,16 @@ pub(crate) fn render_sidebar(
     }));
     let contributed_rows = contributed_nav.iter().map(|&(id, icon, label)| {
         let selected = matches!(active_route, DesktopRoute::Contributed(active) if active == id);
-        route_row(
-            id,
-            icon,
-            label,
-            DesktopRoute::Contributed(id.to_owned()),
-            selected,
-            palette,
-            cx,
-        )
-        .snapshot(id, Some("desktop.sidebar"))
-        .snapshot_text(label)
+        let route = DesktopRoute::Contributed(id.to_owned());
+        nav_row(id, icon, label, selected, palette)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.cloud.notifications.close();
+                this.state.navigate_active_pane(route.clone());
+                close_drawer(&mut this.state.sidebar, window);
+                cx.notify();
+            }))
+            .snapshot(id, Some("desktop.sidebar"))
+            .snapshot_text(label)
     });
     let nav_items = div()
         .flex()

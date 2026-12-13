@@ -5,7 +5,6 @@ use std::collections::{BTreeSet, HashSet};
 use affine_client::organize::LinkKind;
 use affine_store::workspace_db::{FavoriteKind, FavoriteRef};
 
-use ui::px;
 use ui_kit::{VirtualList, VirtualWindow};
 
 use crate::{
@@ -15,14 +14,13 @@ use crate::{
 
 mod favorites;
 mod linked;
-mod open;
 mod render;
 mod row_shell;
 mod rows;
+use crate::open_mode::{OpenMode, SPLIT_BREAKPOINT, click_open_mode, open_sidebar_route};
 use favorites::{FavoriteRows, push_favorite_rows};
 use linked::LinkedRows;
 pub(crate) use linked::{DocPath, DocRoot, can_expand};
-use open::{RowOpenMode, click_open_mode, open_sidebar_route};
 pub(crate) use render::{invite_members_available, render_tree_rows};
 pub(crate) use row_shell::nav_row;
 pub(crate) use rows::template::render_template_menu;
@@ -30,7 +28,6 @@ pub(crate) use rows::template::render_template_menu;
 const ROW_GAP: f32 = 2.0;
 const OVERSCAN_PX: f32 = 240.0;
 const TREE_BOTTOM: f32 = 8.0;
-pub(super) const SPLIT_BREAKPOINT: ui::Pixels = px(640.0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarRow {
@@ -758,6 +755,8 @@ fn build_rows(sidebar: &SidebarState, store: &DesktopDocStore) -> Vec<SidebarRow
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 mod tests {
+    use ui::px;
+
     use super::*;
     use crate::{split_view::DesktopRoute, workbench::DesktopShellView};
 

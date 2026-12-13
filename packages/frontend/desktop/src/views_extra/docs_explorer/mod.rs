@@ -48,7 +48,6 @@ use header::{
     tag_breadcrumb,
 };
 use menu::{render_menu, render_selection_controls};
-pub(super) use new_tab::open_in_new_tab;
 use pinned_collections::{render_add_pinned_menu, render_pinned_collections};
 use popup_anchor::{MenuAnchor, MenuPlacement};
 use rows::{doc_card, doc_row, empty};

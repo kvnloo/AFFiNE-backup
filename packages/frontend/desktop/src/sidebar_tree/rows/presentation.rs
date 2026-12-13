@@ -2,20 +2,21 @@
 
 use affine_i18n::Key;
 use ui::{
-    ClickEvent, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 
 use ui_tokens::icons;
 
 use super::{
-    DocPath, Expand, NodeIcon, RowOpenMode, RowPresentation, SPLIT_BREAKPOINT, SidebarRowKey,
+    DocPath, Expand, NodeIcon, OpenMode, RowPresentation, SPLIT_BREAKPOINT, SidebarRowKey,
     add_button_el, add_target_action, can_expand, chevron, click_open_mode, icon_view, indent,
     node_icon, open_sidebar_route, row_shell, title_label,
 };
 use crate::{
     COLLECTION_ICON_SVG, FOLDER_ICON_SVG, TAG_ICON_SVG,
     doc_store::{DocViews, ExplorerIconKind},
+    open_mode::is_middle_click,
     sidebar::{SidebarSection, TreeTarget},
     split_view::DesktopRoute,
     theme_color, theme_tokens_for,
@@ -350,13 +351,8 @@ impl RowPresentation<'_, '_> {
         ));
         row.interactivity().on_aux_click(self.cx.listener(
             move |this, event: &ClickEvent, window, cx| {
-                if matches!(
-                    event,
-                    ClickEvent::Mouse(click)
-                        if click.down.button == MouseButton::Middle
-                            && click.up.button == MouseButton::Middle
-                ) {
-                    open_sidebar_route(this, &aux_route, RowOpenMode::NewTab, window, cx);
+                if is_middle_click(event) {
+                    open_sidebar_route(this, &aux_route, OpenMode::NewTab, window, cx);
                     cx.stop_propagation();
                 }
             },

@@ -14,6 +14,8 @@ use crate::{
     register_desktop_fonts,
 };
 
+#[cfg(test)]
+mod fixed_entries;
 mod name_input;
 mod tree_menu;
 

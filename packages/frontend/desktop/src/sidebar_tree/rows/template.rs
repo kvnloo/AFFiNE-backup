@@ -8,7 +8,7 @@ use ui::{
 use ui_i18n::Locale;
 use ui_tokens::{ThemeMode, icons};
 
-use super::{RowOpenMode, nav_row, open_sidebar_route};
+use super::{OpenMode, nav_row, open_sidebar_route};
 use crate::{
     DesktopPalette,
     doc_store::DesktopDocStore,
@@ -136,7 +136,7 @@ pub(crate) fn render_template_menu(
                     open_sidebar_route(
                         view,
                         &DesktopRoute::Doc(id.clone()),
-                        RowOpenMode::ActiveView,
+                        OpenMode::ActiveView,
                         window,
                         cx,
                     );
