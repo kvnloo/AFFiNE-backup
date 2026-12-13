@@ -1,11 +1,9 @@
 use blocksuite_playground_doc::{
-    DocError, DocResult,
+    DocResult,
     read::TextAlign,
     schema::{BlockSpec, ParagraphType},
-    session::split_delta,
 };
 use ui::{EntityInputHandler, KeyDownEvent};
-use y_octo::{Any, TextAttributes, TextDeltaOp};
 
 use super::*;
 use crate::overlays::{LinkPopupAction, LinkPopupTarget, OverlayEvent};
@@ -99,7 +97,9 @@ impl PlaygroundView {
                         match injected_fault {
                             HistoryRejectFault::NoopRevert => Ok(None),
                             HistoryRejectFault::ErrRevert => {
-                                Err(DocError::InvalidState("injected revert error".into()))
+                                Err(blocksuite_playground_doc::DocError::InvalidState(
+                                    "injected revert error".into(),
+                                ))
                             }
                             _ => self
                                 .page_mut()
@@ -216,104 +216,6 @@ impl PlaygroundView {
         self.prune_dangling_selection(Some(w), cx);
         Ok(())
     }
-    pub(super) fn insertion_marks(&self, point: &DocPoint) -> DocResult<TextAttributes> {
-        let offset = point.offset();
-        if offset == 0 {
-            return Ok(TextAttributes::new());
-        }
-        let (rich, _) = self
-            .page()
-            .ok_or_else(|| DocError::InvalidState("missing page".into()))?
-            .read_editable_text(&point.block_id)?;
-        Ok(blocksuite_playground_doc::session::insertion_marks_at(
-            &rich.delta,
-            offset,
-        ))
-    }
-
-    pub(crate) fn format_mark(
-        &mut self,
-        key: &str,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> DocResult {
-        let Some(sel) = self.editor.selection.clone() else {
-            return Ok(());
-        };
-        if sel.empty() {
-            let inherited = self.insertion_marks(&sel.focus)?;
-            let on = self.editor.pending_marks.get(key).map_or_else(
-                || inherited.get(key) == Some(&Any::True),
-                |v| *v == Some(Any::True),
-            );
-            self.editor
-                .pending_marks
-                .insert(key.into(), (!on).then_some(Any::True));
-            return Ok(());
-        }
-        let Some(layout) = self.flow_layout() else {
-            return Ok(());
-        };
-        let Some((start, end, a, b, _)) = sel.ordered(&layout) else {
-            return Ok(());
-        };
-        let now = self.now_ms(cx) as u64;
-        let page = self.page_mut()?;
-        let mut ranges = Vec::new();
-        let mut marked = true;
-        for block in layout.blocks[a..=b].iter().filter(|b| b.editable()) {
-            let id = &block.block_id;
-            let from = if id == &start.block_id {
-                start.offset()
-            } else {
-                0
-            };
-            let to = if id == &end.block_id {
-                end.offset()
-            } else {
-                block.body.plain.encode_utf16().count() as u64
-            };
-            if to <= from {
-                continue;
-            }
-            let (rich, _) = page.read_editable_text(id)?;
-            let (_, tail) = split_delta(&rich.delta, from)?;
-            let (part, _) = split_delta(&tail, to - from)?;
-            marked &= part
-        .iter()
-        .all(|op| matches!(op,TextDeltaOp::Insert{format:Some(f),..} if f.get(key)==Some(&Any::True)));
-            let prop = if matches!(block.body.kind, block_flow::FlowKind::Title) {
-                "prop:title"
-            } else {
-                "prop:text"
-            };
-            ranges.push((id, prop, from, to - from));
-        }
-        let snap = sel.snapshot(page)?;
-        page.stop_capturing()?;
-        let commit = page.structural_edit(now, |page| {
-            for (id, prop, from, n) in ranges {
-                page.format_text(
-                    id,
-                    prop,
-                    from,
-                    n,
-                    TextAttributes::from([(
-                        key.to_owned(),
-                        if marked { Any::Null } else { Any::True },
-                    )]),
-                    now,
-                )?;
-            }
-            Ok(())
-        })?;
-        if commit.is_some() {
-            page.set_undo_selection_snapshot(snap)?;
-        }
-        self.editor.last_typing = None;
-        self.did_edit(commit, (a == b).then_some(&start.block_id), w, cx);
-        Ok(())
-    }
     pub(crate) fn edit_key(
         &mut self,
         key: &str,
@@ -323,6 +225,14 @@ impl PlaygroundView {
     ) -> DocResult {
         if self.mode == crate::PlaygroundMode::Page && self.page_readonly {
             return Ok(());
+        }
+        // BlockSuite resets the pending marks of a caret once typed text took them or the caret
+        // leaves the place where they were set (`clearMarksOnDiscontinuousInput`). A deletion at
+        // the caret keeps them until then. A split starts a new block without them.
+        if key == "enter"
+            || (matches!(key, "backspace" | "delete") && self.editor.pending_marks_used)
+        {
+            self.editor.pending_marks.clear();
         }
         let Some(sel) = self.editor.selection.clone() else {
             return Ok(());
@@ -604,6 +514,8 @@ impl PlaygroundView {
         if commit.is_some() {
             self.page_mut()?.set_undo_selection_snapshot(before)?;
         }
+        // A merge, a dedent, or a type change moves the caret out of its text.
+        self.editor.pending_marks.clear();
         self.editor.selection = Some(DocumentSelection::caret(focus));
         self.editor.last_typing = None;
         self.did_edit(commit, None, w, cx);

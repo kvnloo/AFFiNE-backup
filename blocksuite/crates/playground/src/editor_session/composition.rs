@@ -607,6 +607,9 @@ impl PlaygroundView {
         if commit.is_some() && !group {
             page.set_undo_selection_snapshot(snapshot)?;
         }
+        if !insert_text.is_empty() {
+            self.editor.pending_marks_used = true;
+        }
         self.editor.selection = Some(DocumentSelection::caret(DocPoint::new(
             &id,
             effective_start + insert_text.encode_utf16().count() as u64,

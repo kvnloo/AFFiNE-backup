@@ -1562,6 +1562,218 @@ mod tests {
         }
     }
 
+    /// Inline mark shortcuts on a caret, a text selection, and a block selection, with the
+    /// text runs that BlockSuite `0.27.5` writes for the same keys (`[text|marks]` per run,
+    /// one string per block). Native keeps a pending inline code mark for all the typed text,
+    /// where BlockSuite puts it on the first character only.
+    #[test]
+    fn inline_mark_key_sequences_match_blocksuite_runs() {
+        use y_octo::{Any, TextDeltaOp, TextInsert};
+        fn runs(view: &PlaygroundView) -> Vec<String> {
+            let page = view.page().unwrap();
+            let snap = view.page_snapshot().unwrap();
+            let note = snap.block("note").unwrap();
+            let run = |op: &TextDeltaOp| match op {
+                TextDeltaOp::Insert {
+                    insert: TextInsert::Text(t),
+                    format,
+                } => {
+                    let marks: Vec<&str> = (format.iter().flatten())
+                        .filter(|(_, v)| **v == Any::True)
+                        .map(|(k, _)| k.as_str())
+                        .collect();
+                    if marks.is_empty() {
+                        format!("[{t}]")
+                    } else {
+                        format!("[{t}|{}]", marks.join(","))
+                    }
+                }
+                other => format!("{other:?}"),
+            };
+            (note.children.iter())
+                .map(|c| {
+                    let (rich, _) = page.read_editable_text(&c.id).unwrap();
+                    rich.delta.iter().map(run).collect()
+                })
+                .collect()
+        }
+        let doc = || page_doc(&[("p", None, para(ParagraphType::Text, ""))]);
+        let cmd_shift = mods(true, true, false);
+        let t = Step::Type;
+        let cases: Vec<(&str, Vec<Step>, Vec<&str>)> = vec![
+            (
+                "enter after a pending bold starts plain",
+                vec![t("ab"), cmd("b"), t("cd"), key("enter"), t("ef")],
+                vec!["[ab][cd|bold]", "[ef]"],
+            ),
+            (
+                "enter after a pending italic starts plain",
+                vec![t("ab"), cmd("i"), t("cd"), key("enter"), t("ef")],
+                vec!["[ab][cd|italic]", "[ef]"],
+            ),
+            (
+                "enter after a pending inline code starts plain",
+                vec![t("ab"), cmd("e"), t("cd"), key("enter"), t("ef")],
+                vec!["[ab][cd|code]", "[ef]"],
+            ),
+            (
+                "backspace right after mod+b keeps the pending bold",
+                vec![t("ab"), cmd("b"), key("backspace"), t("x")],
+                vec!["[a][x|bold]"],
+            ),
+            (
+                "delete right after mod+b keeps the pending bold",
+                vec![t("ab"), key("left"), cmd("b"), key("delete"), t("x")],
+                vec!["[a][x|bold]"],
+            ),
+            (
+                "bold toggled off ends the run",
+                vec![t("ab"), cmd("b"), t("cd"), cmd("b"), t("ef")],
+                vec!["[ab][cd|bold][ef]"],
+            ),
+            (
+                "backspace into bold continues bold",
+                vec![
+                    t("ab"),
+                    cmd("b"),
+                    t("cd"),
+                    cmd("b"),
+                    t("e"),
+                    key("backspace"),
+                    key("backspace"),
+                    t("x"),
+                ],
+                vec!["[ab][cx|bold]"],
+            ),
+            (
+                "backspace into strike continues strike",
+                vec![
+                    t("ab"),
+                    Step::Key("s", cmd_shift),
+                    t("cd"),
+                    Step::Key("s", cmd_shift),
+                    t("e"),
+                    key("backspace"),
+                    key("backspace"),
+                    t("x"),
+                ],
+                vec!["[ab][cx|strike]"],
+            ),
+            (
+                "backspace into inline code ends the code",
+                vec![
+                    t("ab"),
+                    cmd("e"),
+                    t("cd"),
+                    cmd("e"),
+                    t("e"),
+                    key("backspace"),
+                    key("backspace"),
+                    t("x"),
+                ],
+                vec!["[ab][c|code][x]"],
+            ),
+            (
+                "pending inline code covers the typed text",
+                vec![t("ab"), cmd("e"), t("cd"), cmd("e"), t("ef")],
+                vec!["[ab][cd|code][ef]"],
+            ),
+            (
+                "mod+a then mod+b twice on the text",
+                vec![t("abcd"), cmd("a"), cmd("b"), cmd("b")],
+                vec!["[abcd]"],
+            ),
+            (
+                "mod+a mod+b, then mod+a mod+b on the block",
+                vec![t("abcd"), cmd("a"), cmd("b"), cmd("a"), cmd("b")],
+                vec!["[abcd]"],
+            ),
+            (
+                "mod+a twice selects the current block for bold",
+                vec![
+                    t("abc"),
+                    key("enter"),
+                    t("def"),
+                    cmd("a"),
+                    cmd("a"),
+                    cmd("b"),
+                ],
+                vec!["[abc]", "[def|bold]"],
+            ),
+            (
+                "italic on a block selection toggles back",
+                vec![
+                    t("abc"),
+                    key("enter"),
+                    t("def"),
+                    cmd("a"),
+                    cmd("a"),
+                    cmd("i"),
+                    cmd("i"),
+                ],
+                vec!["[abc]", "[def]"],
+            ),
+            (
+                "underline on every block",
+                vec![
+                    t("abc"),
+                    key("enter"),
+                    t("def"),
+                    cmd("a"),
+                    cmd("a"),
+                    cmd("a"),
+                    cmd("u"),
+                ],
+                vec!["[abc|underline]", "[def|underline]"],
+            ),
+            (
+                "bold on blocks where one is bold marks all",
+                vec![
+                    t("abc"),
+                    cmd("a"),
+                    cmd("b"),
+                    key("right"),
+                    key("enter"),
+                    t("def"),
+                    cmd("a"),
+                    cmd("a"),
+                    cmd("a"),
+                    cmd("b"),
+                ],
+                vec!["[abc|bold]", "[def|bold]"],
+            ),
+            (
+                "bold on blocks that are all bold clears all",
+                vec![
+                    t("abc"),
+                    key("enter"),
+                    t("def"),
+                    cmd("a"),
+                    cmd("a"),
+                    cmd("a"),
+                    cmd("b"),
+                    cmd("b"),
+                ],
+                vec!["[abc]", "[def]"],
+            ),
+            (
+                "undo of a block selection mark restores the text",
+                vec![t("abc"), cmd("a"), cmd("a"), cmd("b"), cmd("z")],
+                vec!["[abc]"],
+            ),
+            (
+                "inline code on a block selection",
+                vec![t("abc"), cmd("a"), cmd("a"), cmd("e")],
+                vec!["[abc|code]"],
+            ),
+        ];
+        for (name, steps, want) in cases {
+            run_steps(doc(), caret("p", 0), &steps, |v, _, _| {
+                assert_eq!(runs(v), want, "{name}");
+            });
+        }
+    }
+
     #[test]
     fn mod_enter_in_list_items_splits_like_enter() {
         let list = |kind, text: &str| BlockSpec::List {

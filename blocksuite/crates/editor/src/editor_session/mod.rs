@@ -215,6 +215,9 @@ pub struct EditorSession {
     pub preedit: Option<Preedit>,
     pub relative_selection: Option<SelectionSnapshot>,
     pub pending_marks: BTreeMap<String, Option<Any>>,
+    /// Typed text has taken `pending_marks` since they were last set. Until then a deletion
+    /// at the caret keeps them, as BlockSuite `clearMarksOnDiscontinuousInput` does.
+    pub pending_marks_used: bool,
     pub last_typing: Option<u64>,
     pub reveal: bool,
     /// The primary button is held and extends the selection.

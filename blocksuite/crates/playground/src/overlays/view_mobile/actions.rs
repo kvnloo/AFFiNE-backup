@@ -241,6 +241,7 @@ impl PlaygroundView {
             self.editor
                 .pending_marks
                 .insert(key.into(), value.map(|v| Any::String(v.to_owned())));
+            self.editor.pending_marks_used = false;
             return Ok(());
         }
         let Some(layout) = self.flow_layout() else {

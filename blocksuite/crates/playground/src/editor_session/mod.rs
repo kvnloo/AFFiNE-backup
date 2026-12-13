@@ -12,6 +12,7 @@ mod escape;
 mod input_geometry;
 mod input_handler;
 mod markdown;
+mod marks;
 mod navigation;
 mod page_edit;
 mod page_ops;
