@@ -69,9 +69,10 @@ impl Shell {
             let mut ids: Vec<String> = window
                 .frame_snapshot()
                 .elements
-                .keys()
+                .values()
+                .map(|el| el.local_id())
                 .filter(|id| id.starts_with(prefix))
-                .map(|id| id.to_string())
+                .map(str::to_owned)
                 .collect();
             ids.sort();
             ids

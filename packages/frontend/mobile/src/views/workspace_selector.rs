@@ -9,7 +9,7 @@ use affine_i18n::Key;
 use affine_store::AccountScope;
 use ui::{
     Context, Direction, FocusHandle, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px, svg,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, svg,
 };
 use ui_kit::LogicalStyled;
 use ui_tokens::icons;
@@ -315,7 +315,7 @@ pub(super) fn render_workspace_selector_content(
     }
 
     for group in groups.iter() {
-        let (is_cloud, header, workspaces, new_cloud) = match group {
+        let (is_cloud, header, workspaces, new_cloud, surface) = match group {
             CachedGroup::Local(workspaces) if workspaces.is_empty() => continue,
             CachedGroup::Local(workspaces) => (
                 false,
@@ -328,6 +328,7 @@ pub(super) fn render_workspace_selector_content(
                     .align_start_for(dir)
                     .child(Key::MobileShellLocalStorageHeading.t(locale)),
                 workspaces,
+                None,
                 None,
             ),
             CachedGroup::Account(scope, _, header_label, access, new_cloud_id, workspaces) => {
@@ -370,6 +371,8 @@ pub(super) fn render_workspace_selector_content(
                     header,
                     workspaces,
                     new_cloud_id.as_ref().map(|id| (id.clone(), scope.clone())),
+                    // One workspace or server can show under two accounts.
+                    Some(ui::snap_id!("account.{}", scope.user_id)),
                 )
             }
         };
@@ -378,6 +381,7 @@ pub(super) fn render_workspace_selector_content(
                 .iter()
                 .any(|row| row.0 == state.active_workspace_idx);
         let mut sec = div()
+            .when_some(surface, |sec, surface| sec.snapshot_surface(surface))
             .w_full()
             .flex()
             .flex_col()

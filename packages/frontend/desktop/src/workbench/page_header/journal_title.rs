@@ -207,7 +207,7 @@ mod tests {
             !find
                 .elements
                 .keys()
-                .any(|id| id.starts_with("page.find.current."))
+                .any(|id| ui::harness::local_id_of(id).starts_with("page.find.current."))
         );
         press("escape");
 

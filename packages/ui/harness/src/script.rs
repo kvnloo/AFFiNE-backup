@@ -19,7 +19,7 @@ use ui::{
     AnyWindowHandle, ApplicationHandle, FrameSnapshot, HeadlessPlatform, HeadlessWindow, Keystroke,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
     PlatformWindow as _, Point, ScrollDelta, ScrollEvent, ScrollSource, SnapshotRect, TouchPhase,
-    audit_frame_snapshot, point, px,
+    audit_frame_snapshot, harness::ResolveError, point, px,
 };
 
 use crate::script_steps::validate_pointer_steps;
@@ -78,8 +78,20 @@ impl ShotTarget<'_> {
         self.platform.run_until_parked();
     }
 
+    /// The last drawn frame. A key that the frame recorded more than once
+    /// fails the step, because the later element hid the earlier one.
     fn snapshot(&self) -> Result<FrameSnapshot> {
-        self.update(|window, _| window.frame_snapshot().clone())
+        let snapshot = self.update(|window, _| window.frame_snapshot().clone())?;
+        if !snapshot.repeated_ids().is_empty() {
+            let repeated = snapshot
+                .repeated_ids()
+                .iter()
+                .map(|(key, count)| format!("  {key} ({count} times)"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            bail!("DuplicateSnapshotId: the frame recorded these keys more than once:\n{repeated}");
+        }
+        Ok(snapshot)
     }
 
     fn input(&self, event: PlatformInput) {
@@ -133,9 +145,13 @@ pub fn crop_rect_physical(
     (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
 }
 
+/// The bounds of the element at frame key `id`, or of the one element whose
+/// local ID `id` is (see `FrameSnapshot::resolve`).
 fn element_bounds(snapshot: &FrameSnapshot, id: &str) -> Result<SnapshotRect> {
-    if let Some(element) = snapshot.elements.get(id) {
-        return Ok(element.bounds);
+    match snapshot.resolve(id) {
+        Ok(element) => return Ok(element.bounds),
+        Err(ResolveError::TargetNotFound { .. }) => {}
+        Err(error) => bail!(error),
     }
     let candidates = nearest_ids(snapshot, id, 15)
         .into_iter()
@@ -147,7 +163,7 @@ fn element_bounds(snapshot: &FrameSnapshot, id: &str) -> Result<SnapshotRect> {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    bail!("{id} is not in the current frame; nearest ids:\n{candidates}")
+    bail!("TargetNotFound: {id} is not in the current frame; nearest ids:\n{candidates}")
 }
 
 /// The `limit` frame ids nearest to `query`: the longest shared prefix first,
@@ -181,6 +197,10 @@ pub fn nearest_ids<'a>(
 #[derive(Serialize)]
 struct DumpedElement<'a> {
     id: &'a str,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    surface: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<&'a str>,
     bounds: SnapshotRect,
     text: Option<&'a str>,
     role: serde_json::Value,
@@ -194,10 +214,15 @@ fn dump_ids(snapshot: &FrameSnapshot, fields: &DumpFields, prefix: Option<&str>)
     let rows = snapshot
         .elements
         .values()
-        .filter(|el| prefix.is_none_or(|prefix| el.id.starts_with(prefix)))
+        .filter(|el| {
+            prefix
+                .is_none_or(|prefix| el.id.starts_with(prefix) || el.local_id().starts_with(prefix))
+        })
         .map(|el| {
             Ok(DumpedElement {
                 id: &el.id,
+                surface: &el.surface,
+                owner: el.owner.as_deref(),
                 bounds: el.bounds,
                 text: el.text.as_deref(),
                 role: serde_json::to_value(el.role)?,
@@ -1000,14 +1025,14 @@ mod tests {
             ));
         }
         for id in [
-            "overlay.slash_menu",
-            "overlay.slash_menu.item.text",
-            "overlay.format_toolbar",
-            "menu",
+            "overlay.picker",
+            "overlay.picker.item.text",
+            "overlay.toolbar",
+            "panel",
         ] {
             snapshot.record(ui::DebugElementSnapshot::new(id, rect, rect));
         }
-        let ids: Vec<_> = nearest_ids(&snapshot, "overlay.slash_menu.item", 15)
+        let ids: Vec<_> = nearest_ids(&snapshot, "overlay.picker.item", 15)
             .into_iter()
             .map(|(id, _)| id)
             .collect();
@@ -1015,18 +1040,18 @@ mod tests {
         assert_eq!(
             &ids[..5],
             [
-                "overlay.slash_menu.item.text",
-                "overlay.slash_menu",
-                "overlay.format_toolbar",
-                "menu",
+                "overlay.picker.item.text",
+                "overlay.picker",
+                "overlay.toolbar",
+                "panel",
                 "zz.00"
             ]
         );
-        let message = element_bounds(&snapshot, "overlay.slash_menu.item")
+        let message = element_bounds(&snapshot, "overlay.picker.item")
             .unwrap_err()
             .to_string();
         assert!(
-            message.contains("overlay.slash_menu.item.text [1.0, 2.0, 3.0 x 4.0]"),
+            message.contains("overlay.picker.item.text [1.0, 2.0, 3.0 x 4.0]"),
             "{message}"
         );
         assert_eq!(message.lines().count(), 16, "{message}");
@@ -1541,5 +1566,67 @@ mod tests {
         assert_eq!(crop.dimensions(), (88, 48));
         assert_eq!(crop.get_pixel(44, 24).0, [0xff, 0, 0, 0xff]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Two surfaces with an equal local ID, and a key recorded twice once
+    /// `repeat` is set.
+    struct Surfaces {
+        repeat: bool,
+    }
+
+    impl Render for Surfaces {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let twin = |surface: &'static str| {
+                div()
+                    .snapshot_surface(ui::snap_id!("{surface}"))
+                    .child(div().snapshot("twin", None).w(px(40.0)).h(px(20.0)))
+            };
+            div()
+                .size_full()
+                .child(twin("pane.0"))
+                .child(twin("pane.1"))
+                .children(
+                    (0..2 * usize::from(self.repeat))
+                        .map(|_| div().snapshot("again", None).size(px(30.0))),
+                )
+        }
+    }
+
+    #[test]
+    fn id_steps_resolve_local_ids_and_fail_on_ambiguity_misses_and_repeated_keys() {
+        let cases = [
+            // (repeat, target, error prefix and lines it lists)
+            (false, "pane.1/twin", None),
+            (
+                false,
+                "twin",
+                Some(&["AmbiguousTarget", "  pane.0/twin", "  pane.1/twin"][..]),
+            ),
+            (
+                false,
+                "pane.2/twin",
+                Some(&["TargetNotFound", "  pane.0/twin"][..]),
+            ),
+            (
+                true,
+                "pane.1/twin",
+                Some(&["DuplicateSnapshotId", "  again (2 times)"][..]),
+            ),
+        ];
+        for (repeat, target, expected) in cases {
+            let session = open_test_window(move |_, _| Surfaces { repeat });
+            let json = format!(r#"[{{"op":"click_id","id":"{target}"}}]"#);
+            let result = run_json(&session, &json, Path::new(""));
+            match (expected, result) {
+                (None, Ok(_)) => {}
+                (Some(lines), Err(error)) => {
+                    let message = format!("{error:#}");
+                    for line in lines {
+                        assert!(message.contains(line), "{target}: {line} in {message}");
+                    }
+                }
+                (expected, result) => panic!("{target}: {expected:?} but {result:?}"),
+            }
+        }
     }
 }

@@ -11,7 +11,13 @@
 
 ## Script steps
 
-`script.rs` runs a JSON `ShotBatch` with `config` and `steps`. Each step has an `op` tag. See `src/script_steps.rs` for the full list of steps and fields. Steps send platform input through the window. The runner refreshes a stale frame before sending input or reading the screen. The clock and frame steps draw their own frames. A missing element ID fails the step and lists the nearest IDs.
+`script.rs` runs a JSON `ShotBatch` with `config` and `steps`. Each step has an `op` tag. See `src/script_steps.rs` for the full list of steps and fields. Steps send platform input through the window. The runner refreshes a stale frame before sending input or reading the screen. The clock and frame steps draw their own frames.
+
+An element ID is a frame key: `<surface>/.../<local_id>` inside snapshot surfaces (panes, a peek, overlays), or the local ID alone outside them. A step can also give a local ID without its surfaces when exactly one element in the frame has it. These failures stop the step:
+
+- `TargetNotFound`: no element has the ID. The error lists the nearest keys.
+- `AmbiguousTarget`: the local ID is in more than one surface. The error lists every full key.
+- `DuplicateSnapshotId`: the frame recorded a key more than once. Any step that reads the frame fails, and the error lists each repeated key.
 
 ### Drag and capture frames
 
@@ -42,7 +48,7 @@ Optional `frames_dir` on `pointer_move` saves one full-window PNG per movement s
 `{"op":"dump_ids","prefix":"page.block.","out":"blocks.json"}` writes a JSON array
 in ID order. Omit `out` to write to stdout. Each row starts with `id`, `bounds`,
 `text`, `role`, `interactive`, and `focused`. Bounds use logical window pixels.
-The optional `prefix` applies to the full ID.
+The optional `prefix` matches the start of the full key or of the local ID.
 
 The BlockSuite hosts append these fields when the corresponding element is in the frame.
 
@@ -87,8 +93,9 @@ filtering, sorting, and scrolling. The export escapes `%` as `%25` and `.` as
 regions visible in the current frame. The dump adds model fields to existing
 block roots whose visible region intersects their editor viewport. Page
 registers a root when the entire block fits vertically in the viewport.
-A clipped database can still have visible child regions. In split views, the
-frame keeps the last element registered for each ID.
+A clipped database can still have visible child regions. A row inside a
+snapshot surface also carries `surface`, and a row inside an overlay carries
+`owner`.
 
 Expect new rows when filtering by `page.block.`. To count blocks, select rows
 with `flavour`. The host runs `with_database_snapshots` around window setup
@@ -115,7 +122,7 @@ such as `desktop.explorer.menu.favorite`.
 
 ## Comparison
 
-`compare.rs` puts two PNG files side by side with labels, size notes, and an optional pixel difference panel (`--diff`), or stacks pairs from a JSON grid. It runs on the CPU only, so it has no GPU texture size limit.
+`compare.rs` puts two PNG files side by side with labels and an optional pixel difference panel (`--diff`), or stacks pairs from a JSON grid. It copies the images unscaled. Two images of different sizes are an error, so a size regression cannot hide behind a scale. Only `--keep-2x` shows images of different sizes side by side, and `--diff` always needs two images of one size. It runs on the CPU only, so it has no GPU texture size limit.
 
 ## Verification
 

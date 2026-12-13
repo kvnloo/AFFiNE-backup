@@ -392,8 +392,8 @@ impl Shell {
                     window
                         .frame_snapshot()
                         .elements
-                        .iter()
-                        .map(|(id, e)| (id.clone(), e.bounds))
+                        .values()
+                        .map(|e| (e.local_id().to_owned(), e.bounds))
                         .collect()
                 })
             })

@@ -811,7 +811,7 @@ fn template_property_filter_uses_document_metadata_and_keeps_its_definition_id()
             .elements
             .iter()
             .find_map(|(id, element)| {
-                (id.starts_with("desktop.explorer.filters.menu.item.")
+                (ui::harness::local_id_of(id).starts_with("desktop.explorer.filters.menu.item.")
                     && element.text.as_deref() == Some("Project template"))
                 .then(|| id.clone())
             })

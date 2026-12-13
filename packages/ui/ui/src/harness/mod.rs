@@ -1,5 +1,6 @@
 //! Deterministic headless snapshot, `#[track_caller]` source tracing, and
-//! structural UI audit primitives.
+//! structural UI audit primitives. Snapshot surfaces (`Window::with_snapshot_surface`) key equal element IDs
+//! of different panes, peeks, and overlays in one frame apart.
 //!
 //! The snapshot schema and the audit rules live in the renderer-independent
 //! `frame-audit` crate (repository `tools/frame-audit`) and are re-exported
@@ -25,12 +26,23 @@ pub fn snapshot_children(
 }
 
 #[cfg(any(test, feature = "harness"))]
+mod paint;
+#[cfg(any(test, feature = "harness"))]
+mod surface;
+
+#[cfg(any(test, feature = "harness"))]
+pub(crate) use paint::paint_snapshot;
+#[cfg(any(test, feature = "harness"))]
+pub(crate) use surface::{SurfaceMark, SurfaceSlot, SurfaceStack, surface_slot};
+
+#[cfg(any(test, feature = "harness"))]
 mod active {
     use crate::SharedString;
     use std::panic::Location;
 
     pub use frame_audit::{
-        CursorStyle as SnapshotCursor, DebugElementSnapshot, FrameSnapshot, audit_frame_snapshot,
+        CursorStyle as SnapshotCursor, DebugElementSnapshot, FrameElements, FrameSnapshot,
+        PaintSnapshot, ResolveError, audit_frame_snapshot, local_id_of,
     };
 
     impl From<crate::Bounds<crate::Pixels>> for frame_audit::SnapshotRect {
@@ -92,6 +104,11 @@ mod active {
         path.strip_prefix(&marker[1..]).map(|rest| (0, rest))
     }
 }
+
+#[cfg(not(any(test, feature = "harness")))]
+mod no_surface;
+#[cfg(not(any(test, feature = "harness")))]
+pub(crate) use no_surface::{SurfaceSlot, SurfaceStack};
 
 #[cfg(not(any(test, feature = "harness")))]
 mod active {
@@ -180,6 +197,8 @@ mod active {
 }
 
 pub use active::{DebugElementSnapshot, FrameSnapshot, audit_frame_snapshot};
+#[cfg(any(test, feature = "harness"))]
+pub use active::{FrameElements, PaintSnapshot, ResolveError, local_id_of};
 #[cfg(any(test, feature = "harness"))]
 pub(crate) use active::{SnapshotCursor, SnapshotSpec, normalize_callsite_path};
 

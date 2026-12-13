@@ -56,6 +56,7 @@ pub(super) fn doc_row(
 
     doc_card(
         &key.id,
+        key.group.first().map(String::as_str),
         (grid, writable, can_split),
         cached,
         prefs,
@@ -69,6 +70,7 @@ pub(super) fn doc_row(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn doc_card(
     doc_id: &str,
+    group: Option<&str>,
     (grid, writable, can_split): (bool, bool, bool),
     cached: &CachedExplorerOrder,
     prefs: &DisplayPreference,
@@ -88,6 +90,7 @@ pub(super) fn doc_card(
     let doc = &entry.meta;
     doc_item(
         doc,
+        group,
         &cached.row_display(doc, store, theme, locale),
         (grid, writable, can_split),
         (selecting, state.selected.contains(&doc.id)),
@@ -122,6 +125,7 @@ pub(super) fn empty(label: &'static str, palette: DesktopPalette) -> Div {
 #[allow(clippy::too_many_arguments)]
 fn doc_item(
     doc: &DesktopDocMeta,
+    doc_group: Option<&str>,
     display: &CachedRowDisplay,
     (grid, writable, can_split): (bool, bool, bool),
     (selecting, selected): (bool, bool),
@@ -142,6 +146,9 @@ fn doc_item(
             ui::snap_id!("desktop.list.doc.{id}"),
             Some("desktop.workbench"),
         )
+        .when_some(doc_group, |row, key| {
+            row.snapshot_surface(ui::snap_id!("group.{key}"))
+        })
         .group(group)
         .min_w_0()
         .cursor_pointer();

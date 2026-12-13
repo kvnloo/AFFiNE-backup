@@ -224,10 +224,14 @@ pub(super) fn issue_lines(
 ) -> impl Iterator<Item = Div> {
     (issues.iter())
         .filter(move |issue| issue.field == field)
-        .map(move |issue| {
+        .enumerate()
+        .map(move |(i, issue)| {
             let text = issue_text(&issue.reason, locale);
             div()
-                .snapshot(ui::snap_id!("desktop.admin.issue"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("desktop.admin.issue.{field:?}.{i}"),
+                    Some(MODAL_ID),
+                )
                 .snapshot_text(text.clone())
                 .text_size(px(12.0))
                 .line_height(px(18.0))

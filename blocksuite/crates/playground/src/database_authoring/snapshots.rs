@@ -352,7 +352,7 @@ mod tests {
                                 check_rect("overlay.table_row_op_peek", peek);
                                 check_rect("overlay.table_row_op_menu", menu);
                                 for (id, anchor) in [
-                                    ("overlay.table_row_checkbox", target_rect),
+                                    ("overlay.table_row_checkbox.r1", target_rect),
                                     ("overlay.table_row_drag_handle", target_rect),
                                     ("overlay.table_select_all", db_bounds("header.title")),
                                 ] {

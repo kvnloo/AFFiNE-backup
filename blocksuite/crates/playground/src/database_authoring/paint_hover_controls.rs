@@ -74,7 +74,7 @@ fn paint_row_checkbox(
     partial: bool,
     scale: f32,
     palette: &Palette,
-    snapshot_id: &'static str,
+    snapshot_id: ui::SnapshotId,
 ) -> AnyElement {
     let icon = IconPaint::from_def(if checked {
         &icons::CHECKBOX_CHECKED_SOLID
@@ -165,7 +165,11 @@ impl PlaygroundView {
                         if !checked && !(hovered_here && hovered_row == Some(row_id.as_str())) {
                             continue;
                         }
-                        (checked, false, "overlay.table_row_checkbox")
+                        (
+                            checked,
+                            false,
+                            ui::snap_id!("overlay.table_row_checkbox.{row_id}"),
+                        )
                     }
                     DatabaseViewAction::ToggleAllRowsSelected { row_ids } => {
                         let count = row_ids.iter().filter(|id| selected.contains(*id)).count();
@@ -175,7 +179,7 @@ impl PlaygroundView {
                         (
                             count == row_ids.len(),
                             count > 0,
-                            "overlay.table_select_all",
+                            ui::snap_id!("overlay.table_select_all"),
                         )
                     }
                     _ => continue,

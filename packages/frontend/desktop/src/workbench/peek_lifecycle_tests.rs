@@ -1214,7 +1214,7 @@ mod controls_and_info {
                 .unwrap_or_else(|| {
                     let keys: Vec<&str> = elements
                         .keys()
-                        .filter(|key| key.starts_with("desktop.header"))
+                        .filter(|key| ui::harness::local_id_of(key).starts_with("desktop.header"))
                         .map(String::as_str)
                         .collect();
                     panic!("missing snapshot element {id:?}; header elements={keys:?}");
@@ -1254,9 +1254,9 @@ mod controls_and_info {
             window
                 .frame_snapshot()
                 .elements
-                .keys()
-                .find(|key| key.starts_with(prefix) && key.ends_with(suffix))
-                .cloned()
+                .values()
+                .find(|el| el.local_id().starts_with(prefix) && el.id.ends_with(suffix))
+                .map(|el| el.id.clone())
                 .unwrap_or_else(|| panic!("missing snapshot element {prefix}*{suffix}"))
         })
     }

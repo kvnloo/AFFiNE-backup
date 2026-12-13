@@ -171,6 +171,36 @@ mod tests {
     }
 
     #[test]
+    fn split_panes_of_one_document_key_their_snapshots_apart_and_a_bare_local_id_is_ambiguous() {
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-03");
+        state.open_doc_in_active_pane("doc-arch");
+        state.open_doc_in_split_with_mode("doc-arch".into(), DocViewMode::Page);
+        let desktop = Desktop::new_sized(state, 1440, 900);
+        desktop.inspect(|_, window, _| {
+            let frame = window.frame_snapshot();
+            assert!(
+                frame.repeated_ids().is_empty(),
+                "{:?}",
+                frame.repeated_ids()
+            );
+            let [left, right] = ["pane.0/page.title_block", "pane.1/page.title_block"]
+                .map(|key| frame.resolve(key).unwrap_or_else(|error| panic!("{error}")));
+            assert_eq!(
+                (left.local_id(), right.local_id()),
+                ("page.title_block", "page.title_block")
+            );
+            assert!(left.bounds.right() <= right.bounds.x, "{left:?} {right:?}");
+            assert_eq!(
+                frame.resolve("page.title_block").map(|el| el.id.clone()),
+                Err(ui::harness::ResolveError::AmbiguousTarget {
+                    target: "page.title_block".into(),
+                    candidates: vec![left.id.clone(), right.id.clone()],
+                })
+            );
+        });
+    }
+
+    #[test]
     fn split_pane_focus_change_takes_the_format_toolbar_from_the_unfocused_pane() {
         use blocksuite_playground_doc::read::BlockContent;
         use playground::editor_session::{DocPoint, DocumentSelection};

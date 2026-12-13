@@ -474,7 +474,7 @@ mod header_trash {
                 usize::from(!shared),
                 "{split_doc}"
             );
-            app.click("desktop.trash.footer.restore");
+            app.click("pane.0/desktop.trash.footer.restore");
             app.shell(|view, _, cx| {
                 assert!(!view.state.store.get_doc("doc-arch").unwrap().meta.trashed);
                 assert_eq!(routes(view), before, "{split_doc}");

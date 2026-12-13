@@ -486,7 +486,7 @@ impl Overlays {
                 };
                 panel = panel.child(choice_row(
                     format!("bm-view-{suffix}"),
-                    ui::snap_id!("overlay.bookmark_toolbar.{suffix}"),
+                    ui::snap_id!("overlay.bookmark_toolbar.view.{suffix}"),
                     "overlay.bookmark_toolbar.view_menu",
                     label,
                     selected,

@@ -522,7 +522,7 @@ fn author_rows_localize_and_filters_pick_named_members_only() {
                 .elements
                 .iter()
                 .find(|(id, node)| {
-                    id.starts_with("desktop.explorer.filters.menu.item.")
+                    ui::harness::local_id_of(id).starts_with("desktop.explorer.filters.menu.item.")
                         && node.text.as_deref() == Some(label)
                 })
                 .map(|(id, _)| id.clone())

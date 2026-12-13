@@ -81,7 +81,7 @@ impl Shell {
                 .elements
                 .iter()
                 .filter_map(|(id, el)| {
-                    let doc_id = id.strip_prefix("desktop.list.doc.")?;
+                    let doc_id = ui::harness::local_id_of(id).strip_prefix("desktop.list.doc.")?;
                     Some((el.bounds.y, el.bounds.x, doc_id.to_owned()))
                 })
                 .collect();

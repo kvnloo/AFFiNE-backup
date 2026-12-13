@@ -3447,7 +3447,9 @@ pub(crate) mod tests {
                     assert!(view.scroll_offset() > 0.0, "{source}");
                     let (origin, _) = view.canvas_rect(window);
                     let frame = window.frame_snapshot();
-                    let first = frame.elements["page.block.link-first"].bounds;
+                    let pane = shell.state.split.active_pane;
+                    let first =
+                        frame.elements[&format!("pane.{pane}/page.block.link-first")].bounds;
                     assert!(
                         (first.y - f32::from(origin.y) - 24.0).abs() <= 1.0,
                         "{source}: {first:?}"

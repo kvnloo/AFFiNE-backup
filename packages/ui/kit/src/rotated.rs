@@ -90,3 +90,171 @@ impl Element for Rotated {
         window.with_paint_transformation(transform, |window| self.child.paint(window, app));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use ui::{
+        AnyElement, App, AppContext, Application, Bounds, Context, Element, ElementId,
+        GlobalElementId, HeadlessPlatform, InspectorElementId, IntoElement, LayoutId, Pixels,
+        Render, ScaledPixels, TransformationMatrix, Window, WindowBounds, WindowOptions, div,
+        point, prelude::*, px, rgb, size,
+    };
+
+    use super::rotated;
+    use crate::TransformOpacityLayer;
+
+    /// Paints its child through a [`TransformOpacityLayer`].
+    struct Layer(TransformOpacityLayer, AnyElement);
+
+    impl Element for Layer {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            window: &mut Window,
+            app: &mut App,
+        ) -> (LayoutId, ()) {
+            (self.1.request_layout(window, app), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            window: &mut Window,
+            app: &mut App,
+        ) {
+            self.1.prepaint(window, app);
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            window: &mut Window,
+            app: &mut App,
+        ) {
+            let child = &mut self.1;
+            self.0.paint(window, |window| child.paint(window, app));
+        }
+    }
+
+    struct Painted;
+
+    impl Render for Painted {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let layer = TransformOpacityLayer {
+                transform: TransformationMatrix::unit()
+                    .translate(point(ScaledPixels(100.0), ScaledPixels(50.0))),
+                opacity: 0.5,
+                is_active: true,
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(rotated(
+                    div().w(px(40.0)).h(px(20.0)).snapshot("turned", None),
+                    std::f32::consts::FRAC_PI_2,
+                ))
+                .child(Layer(
+                    layer,
+                    div()
+                        .size(px(30.0))
+                        .bg(rgb(0x336699))
+                        .snapshot("layer", None)
+                        .into_any_element(),
+                ))
+        }
+    }
+
+    #[test]
+    fn rotated_and_transform_opacity_layer_snapshots_paint_through_the_transform() {
+        let platform = HeadlessPlatform::new(300, 200, 1.0);
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let window = app
+            .update(|cx| {
+                cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            point(px(0.0), px(0.0)),
+                            size(px(300.0), px(200.0)),
+                        ))),
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| Painted),
+                )
+            })
+            .expect("open window");
+        platform.run_until_parked();
+        platform.windows()[0].request_frame();
+        platform.run_until_parked();
+        let frame = app
+            .update(|cx| window.update(cx, |_, w, _| w.frame_snapshot().clone()))
+            .expect("snapshot");
+        // (id, layout box, paint box, opacity, transformed, solid background)
+        let cases = [
+            (
+                "turned",
+                [0.0, 0.0, 40.0, 20.0],
+                [10.0, -10.0, 20.0, 40.0],
+                1.0,
+                true,
+                None,
+            ),
+            (
+                "layer",
+                [0.0, 20.0, 30.0, 30.0],
+                [100.0, 70.0, 30.0, 30.0],
+                0.5,
+                true,
+                Some([0x33, 0x66, 0x99, 0xff]),
+            ),
+        ];
+        for (id, layout, painted, opacity, transformed, bg) in cases {
+            let el = &frame.elements[id];
+            let paint = el.paint.as_ref().expect("paint");
+            let close = |r: ui::SnapshotRect, e: [f32; 4]| {
+                [r.x - e[0], r.y - e[1], r.width - e[2], r.height - e[3]]
+                    .iter()
+                    .all(|d| d.abs() < 1e-3)
+            };
+            assert!(close(el.bounds, layout), "{id} layout {:?}", el.bounds);
+            assert!(
+                close(paint.bounds, painted),
+                "{id} paint {:?}",
+                paint.bounds
+            );
+            assert_eq!(
+                (paint.opacity, paint.transform.is_some(), paint.bg_rgba),
+                (opacity, transformed, bg),
+                "{id}"
+            );
+            assert_eq!(
+                (
+                    paint.padding,
+                    paint.corner_radii,
+                    paint.font_size,
+                    paint.has_shadow
+                ),
+                (None, None, None, None),
+                "{id}: unset style values stay None"
+            );
+        }
+    }
+}

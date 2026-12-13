@@ -233,7 +233,7 @@ fn has_page_header(harness: &ShellHarness) -> bool {
         .frame()
         .elements
         .keys()
-        .any(|id| id.starts_with("desktop.page_header."))
+        .any(|id| ui::harness::local_id_of(id).starts_with("desktop.page_header."))
 }
 
 #[test]

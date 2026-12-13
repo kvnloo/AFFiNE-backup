@@ -392,6 +392,8 @@ impl PaintIndex {
                 #[cfg(any(test, feature = "harness"))]
                 element_snapshots: self.fast.element_snapshots - from.fast.element_snapshots
                     + to.fast.element_snapshots,
+                #[cfg(any(test, feature = "harness"))]
+                snapshot_surfaces: self.fast.snapshot_surfaces.rebase(&from.fast, &to.fast),
             },
             mouse_listeners_index: self.mouse_listeners_index - from.mouse_listeners_index
                 + to.mouse_listeners_index,
@@ -1185,6 +1187,8 @@ pub(crate) struct FastPaintIndex {
     pub(crate) hover_watches: usize,
     #[cfg(any(test, feature = "harness"))]
     pub(crate) element_snapshots: usize,
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) snapshot_surfaces: crate::harness::SurfaceMark,
 }
 
 impl FastPaintIndex {
@@ -1195,6 +1199,8 @@ impl FastPaintIndex {
             hover_watches: window.next_frame.hover_watches.len(),
             #[cfg(any(test, feature = "harness"))]
             element_snapshots: window.next_frame.element_snapshot_log.len(),
+            #[cfg(any(test, feature = "harness"))]
+            snapshot_surfaces: crate::harness::SurfaceMark(window.snapshot_surfaces.clone()),
         }
     }
 }
@@ -1220,7 +1226,12 @@ pub(crate) fn reuse_paint_records(window: &mut Window, range: &Range<PaintIndex>
     for snapshot in &window.rendered_frame.element_snapshot_log
         [range.start.fast.element_snapshots..range.end.fast.element_snapshots]
     {
-        window.next_frame.record_element_snapshot(snapshot.clone());
+        let snapshot = range
+            .start
+            .fast
+            .snapshot_surfaces
+            .rekey(&window.snapshot_surfaces, snapshot);
+        window.next_frame.record_element_snapshot(snapshot);
     }
 }
 

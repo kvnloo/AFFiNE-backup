@@ -93,7 +93,7 @@ fn outline_rail_mounts_a_bounded_window_of_512_headings_while_it_scrolls_and_rev
                 .frame_snapshot()
                 .elements
                 .keys()
-                .filter(|id| id.starts_with(&prefix))
+                .filter(|id| ui::harness::local_id_of(id).starts_with(&prefix))
                 .count()
         })
     };
@@ -167,7 +167,7 @@ fn outline_rail_keeps_first_visible_heading_when_the_list_shrinks_and_grows() {
                 .elements
                 .iter()
                 .filter(|(id, row)| {
-                    id.starts_with(&prefix)
+                    ui::harness::local_id_of(id).starts_with(&prefix)
                         && row.bounds.y + row.bounds.height > row.content_mask.y
                         && row.bounds.y < row.content_mask.y + row.content_mask.height
                 })

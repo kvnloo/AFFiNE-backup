@@ -976,6 +976,7 @@ pub(crate) struct DeferredDraw {
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: crate::fast::text_style::TextStyleStack,
     pub(crate) layout_direction_stack: SmallVec<[crate::Direction; 8]>,
+    pub(crate) snapshot_surfaces: crate::harness::SurfaceStack,
     pub(crate) content_mask: Option<ContentMask<Pixels>>,
     pub(crate) rem_size: Pixels,
     pub(crate) element: Option<AnyElement>,
@@ -1214,6 +1215,7 @@ pub struct Window {
     pub(crate) reachable_mask_stack: Vec<Bounds<Pixels>>,
     pub(crate) paint_transformation_stack: Vec<TransformationMatrix>,
     pub(crate) local_content_mask_stack: Vec<ContentMask<Pixels>>,
+    pub(crate) snapshot_surfaces: crate::harness::SurfaceStack,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2187,6 +2189,7 @@ impl Window {
             reachable_mask_stack: Vec::new(),
             paint_transformation_stack: Vec::new(),
             local_content_mask_stack: Vec::new(),
+            snapshot_surfaces: Default::default(),
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -3699,6 +3702,8 @@ impl Window {
                         .clone_from(&deferred_draw.text_style_stack);
                     self.layout_direction_stack
                         .clone_from(&deferred_draw.layout_direction_stack);
+                    self.snapshot_surfaces
+                        .clone_from(&deferred_draw.snapshot_surfaces);
                     (
                         deferred_draw.element.take(),
                         deferred_draw.parent_node,
@@ -3744,6 +3749,7 @@ impl Window {
             self.element_id_stack.clear();
             self.text_style_stack.clear();
             self.layout_direction_stack.clear();
+            self.snapshot_surfaces.truncate(0);
             round_start = round_end;
         }
     }
@@ -3763,6 +3769,8 @@ impl Window {
             let deferred_draw = &mut deferred_draws[deferred_draw_ix];
             self.element_id_stack
                 .clone_from(&deferred_draw.element_id_stack);
+            self.snapshot_surfaces
+                .clone_from(&deferred_draw.snapshot_surfaces);
             self.next_frame
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
@@ -3791,6 +3799,7 @@ impl Window {
         }
         self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();
+        self.snapshot_surfaces.truncate(0);
     }
 
     fn deferred_draw_traversal_order(&mut self) -> SmallVec<[usize; 8]> {
@@ -3852,6 +3861,7 @@ impl Window {
                     element_id_stack: deferred_draw.element_id_stack.clone(),
                     text_style_stack: deferred_draw.text_style_stack.clone(),
                     layout_direction_stack: deferred_draw.layout_direction_stack.clone(),
+                    snapshot_surfaces: deferred_draw.snapshot_surfaces.clone(),
                     content_mask: deferred_draw.content_mask,
                     rem_size: deferred_draw.rem_size,
                     priority: deferred_draw.priority,
@@ -4118,6 +4128,31 @@ impl Window {
             .last()
             .map(|mask| mask.scale(self.scale_factor()))
             .unwrap_or_else(crate::scene::unbounded_scaled_content_mask)
+    }
+
+    /// Runs `f` inside the snapshot surface `segment`, which keys the element snapshots inside
+    /// `<surfaces>/<id>`. Surfaces nest. Without snapshot support this only runs `f`.
+    #[cfg(any(test, feature = "harness"))]
+    pub fn with_snapshot_surface<R>(
+        &mut self,
+        segment: crate::SnapshotId,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let depth = self.snapshot_surfaces.push(segment, None);
+        let result = f(self);
+        self.snapshot_surfaces.truncate(depth);
+        result
+    }
+
+    /// Runs `f`: builds without snapshot support have no surfaces.
+    #[cfg(not(any(test, feature = "harness")))]
+    #[inline(always)]
+    pub fn with_snapshot_surface<R>(
+        &mut self,
+        _segment: crate::SnapshotId,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        f(self)
     }
 
     /// Returns the structured element snapshot recorded during the most recent rendered frame.
@@ -4412,6 +4447,7 @@ impl Window {
             element_id_stack: self.element_id_stack.clone(),
             text_style_stack: self.text_style_stack.clone(),
             layout_direction_stack: self.layout_direction_stack.clone(),
+            snapshot_surfaces: self.snapshot_surfaces.clone(),
             content_mask,
             rem_size: self.rem_size(),
             priority,

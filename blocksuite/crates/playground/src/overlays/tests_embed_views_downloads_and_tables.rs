@@ -3400,7 +3400,7 @@ mod tests {
                 "bm",
                 "bookmark_toolbar.card",
                 "bookmark_toolbar.view_menu",
-                "bookmark_toolbar.inline",
+                "bookmark_toolbar.view.inline",
             ),
             (
                 "bm",

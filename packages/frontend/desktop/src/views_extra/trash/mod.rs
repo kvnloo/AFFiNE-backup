@@ -723,7 +723,10 @@ mod tests {
             let button = &snapshot.elements[SELECT_ALL];
             assert_eq!(button.bounds.height, 24.0);
             assert_eq!(button.text.as_deref(), Some(label));
-            assert_eq!(button.parent_id.as_deref(), Some(HEADER));
+            assert_eq!(
+                button.parent_id.as_deref().map(ui::harness::local_id_of),
+                Some(HEADER)
+            );
             let violations = audit_frame_snapshot(&snapshot);
             assert!(violations.is_empty(), "{violations:?}");
             click(SELECT_ALL);

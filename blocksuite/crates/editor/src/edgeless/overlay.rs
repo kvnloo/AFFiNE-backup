@@ -405,7 +405,7 @@ pub fn build_edgeless_authoring_overlay(
                 1.5 / camera.zoom.max(0.1),
             );
             let guide_color: Hsla = ui::rgba(0xf43f5eff).into();
-            for guide in snap.guides {
+            for (i, guide) in snap.guides.into_iter().enumerate() {
                 match guide {
                     SnapGuideLine::Vertical { x, y0, y1 } => {
                         let p0 = camera.world_to_screen(point(px(x), px(y0)), vp_origin);
@@ -420,7 +420,10 @@ pub fn build_edgeless_authoring_overlay(
                                 .w(px(1.0))
                                 .h(px(sh.round()))
                                 .bg(guide_color)
-                                .snapshot("edgeless.snap_guideline", Some(EDGELESS_VIEWPORT_ID))
+                                .snapshot(
+                                    ui::snap_id!("edgeless.snap_guideline.{i}"),
+                                    Some(EDGELESS_VIEWPORT_ID),
+                                )
                                 .into_any_element(),
                         );
                     }
@@ -437,7 +440,10 @@ pub fn build_edgeless_authoring_overlay(
                                 .w(px(sw.round()))
                                 .h(px(1.0))
                                 .bg(guide_color)
-                                .snapshot("edgeless.snap_guideline", Some(EDGELESS_VIEWPORT_ID))
+                                .snapshot(
+                                    ui::snap_id!("edgeless.snap_guideline.{i}"),
+                                    Some(EDGELESS_VIEWPORT_ID),
+                                )
                                 .into_any_element(),
                         );
                     }

@@ -803,7 +803,7 @@ mod tests {
         let mounted_cards: Vec<_> = frame
             .elements
             .iter()
-            .filter(|(id, _)| id.starts_with("desktop.list.doc."))
+            .filter(|(id, _)| ui::harness::local_id_of(id).starts_with("desktop.list.doc."))
             .collect();
         assert!(
             mounted_cards.len() >= 4 && mounted_cards.len() < 40,
@@ -833,7 +833,7 @@ mod tests {
         let scrolled_count = scrolled
             .elements
             .keys()
-            .filter(|id| id.starts_with("desktop.list.doc."))
+            .filter(|id| ui::harness::local_id_of(id).starts_with("desktop.list.doc."))
             .count();
         assert!(scrolled_count > 0 && scrolled_count < 40);
 

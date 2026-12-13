@@ -116,7 +116,7 @@ impl Shell {
                         .frame_snapshot()
                         .elements
                         .iter()
-                        .filter(|(id, _)| id.starts_with(prefix))
+                        .filter(|(id, _)| ui::harness::local_id_of(id).starts_with(prefix))
                         .map(|(_, element)| element.bounds)
                         .collect();
                     rects.sort_by(|a, b| a.y.total_cmp(&b.y));

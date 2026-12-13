@@ -181,8 +181,13 @@ fn edgeless_active_note_table_and_kanban_hover_controls_align_and_click() {
             "overlay.table_row_op_peek",
             "overlay.table_row_op_menu",
         ] {
+            // A row checkbox carries its row ID.
             assert!(
-                snap.elements.contains_key(key),
+                snap.elements.contains_key(key)
+                    || snap
+                        .elements
+                        .keys()
+                        .any(|k| k.starts_with(&format!("{key}."))),
                 "missing Table hover element {key} at zoom={zoom}"
             );
         }

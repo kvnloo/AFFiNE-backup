@@ -627,6 +627,7 @@ impl RenderOnce for PeekModal {
             .left(px(layout.card_left))
             .top(px(layout.card_top))
             .id("peek-modal")
+            .snapshot_surface(ui::snap_id!("peek.0"))
             .snapshot(
                 ui::snap_id!("desktop.peek.modal"),
                 Some("desktop.shell.root"),

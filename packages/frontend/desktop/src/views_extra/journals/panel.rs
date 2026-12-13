@@ -761,8 +761,8 @@ mod tests {
         let mounted = || {
             let frame = shell.frame();
             let count = |prefix: &str| {
-                (frame.elements.keys())
-                    .filter(|id| id.starts_with(prefix))
+                (frame.elements.values())
+                    .filter(|el| el.local_id().starts_with(prefix))
                     .count()
             };
             let rows: Vec<usize> = ids

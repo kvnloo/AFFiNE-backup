@@ -436,7 +436,7 @@ pub(super) fn build_grouped_row_keys(
         }
         for doc_id in group.doc_ids.iter() {
             if let Some(doc) = docs_by_id.get(doc_id.as_str()).copied() {
-                keys.push(DocRowKey::explorer(doc, views));
+                keys.push(DocRowKey::explorer(doc, views).in_group(&group.key));
             }
         }
     }

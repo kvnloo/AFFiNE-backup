@@ -704,7 +704,12 @@ fn calendar_multiday_drag_ghost_and_edgeless_snap_frame_hud() {
     let snap_align = app2
         .update(|cx| win2.update(cx, |_, w, _| w.frame_snapshot().clone()))
         .unwrap();
-    assert!(snap_align.elements.contains_key("edgeless.snap_guideline"));
+    assert!(
+        snap_align
+            .elements
+            .keys()
+            .any(|id| id.starts_with("edgeless.snap_guideline."))
+    );
 
     // Drag into Frame -> Frame highlight.
     mouse_move(&hw2, f.0, f.1, true);

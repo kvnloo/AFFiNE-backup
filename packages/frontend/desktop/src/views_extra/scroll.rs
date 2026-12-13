@@ -100,6 +100,9 @@ pub(super) fn doc_identity(id: &str) -> u64 {
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct DocRowKey {
     pub(super) id: String,
+    /// The key of the group that shows the document, for its snapshot surface. A document can
+    /// show in more than one group. Builds without snapshot support keep nothing.
+    pub(super) group: ui::harness::SnapshotStorage<String>,
     content: u64,
     /// The key fills a row of its own, as a group header does in a grid.
     full_width: bool,
@@ -109,6 +112,7 @@ impl DocRowKey {
     pub(super) fn overview(id: String, index: usize) -> Self {
         Self {
             id,
+            group: Default::default(),
             content: index as u64,
             full_width: false,
         }
@@ -149,11 +153,19 @@ impl DocRowKey {
         }
     }
 
+    pub(super) fn in_group(self, group: &str) -> Self {
+        Self {
+            group: std::array::from_fn(|_| group.to_string()),
+            ..self
+        }
+    }
+
     fn new(doc: &DesktopDocMeta, content: impl Hash) -> Self {
         let mut hasher = DefaultHasher::new();
         (&doc.title, doc.updated_at_ms, content).hash(&mut hasher);
         Self {
             id: doc.id.clone(),
+            group: Default::default(),
             content: hasher.finish(),
             full_width: false,
         }
@@ -769,6 +781,7 @@ mod tests {
     fn partition_gives_headers_full_rows_and_packs_cards_left_to_right() {
         let key = |id: &str| DocRowKey {
             id: id.into(),
+            group: Default::default(),
             content: 0,
             full_width: false,
         };
@@ -809,6 +822,7 @@ mod tests {
 
         let row = [DocRowKey {
             id: "doc-42".into(),
+            group: Default::default(),
             content: 99,
             full_width: false,
         }];

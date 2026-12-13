@@ -1,9 +1,11 @@
 //! Side-by-side comparison images, made on the CPU.
 //!
 //! Each pair becomes one row: a title bar, then the left and right images
-//! with a colored label badge each, and an optional difference panel. Images
-//! of one width are copied byte for byte; a wider image is scaled down to the
-//! narrower width unless `keep_2x` is set, and its label tells the sizes.
+//! with a colored label badge each, and an optional difference panel. The
+//! images are copied byte for byte and never scaled. Two images of different
+//! sizes are an error, so a size regression cannot hide behind a scale.
+//! Only `keep_2x` puts images of different sizes side by side, each at its
+//! own size, and a difference panel always needs two images of one size.
 //! Rows stack into one image of any size, with no GPU texture limit.
 
 use std::{
@@ -239,56 +241,42 @@ pub struct PairReport {
     pub diff: Option<DiffStats>,
 }
 
-/// Scales `image` to `width` keeping its aspect ratio.
-fn fit_width(image: &RgbaImage, width: u32) -> RgbaImage {
-    let height = (f64::from(image.height()) * f64::from(width) / f64::from(image.width()))
-        .round()
-        .max(1.0) as u32;
-    imageops::resize(image, width, height, imageops::FilterType::Lanczos3)
-}
-
-/// Brings both images to one width (unless `keep_2x`) and returns the label
-/// note of each scaled image.
-fn align<'a>(
-    left: &'a RgbaImage,
-    right: &'a RgbaImage,
-    keep_2x: bool,
-) -> [(Cow<'a, RgbaImage>, String); 2] {
-    let scale = |image: &'a RgbaImage, width: u32| {
-        let scaled = fit_width(image, width);
-        let note = format!(
-            " [{}×{} -> {}×{}]",
-            image.width(),
-            image.height(),
-            scaled.width(),
-            scaled.height()
-        );
-        (Cow::Owned(scaled), note)
-    };
-    let keep = |image: &'a RgbaImage| (Cow::Borrowed(image), String::new());
-    let (lw, rw) = (left.width(), right.width());
-    if keep_2x || lw == rw || lw == 0 || rw == 0 {
-        [keep(left), keep(right)]
-    } else if lw > rw {
-        [scale(left, rw), keep(right)]
-    } else {
-        [keep(left), scale(right, lw)]
-    }
-}
-
-/// Composes one comparison row.
+/// Composes one comparison row. Images of different sizes are an error,
+/// except side by side with `keep_2x` and no difference panel.
 pub fn compose_pair(
     fonts: &mut LabelFonts,
     left: &RgbaImage,
     right: &RgbaImage,
     options: &CompareOptions,
-) -> (RgbaImage, PairReport) {
-    let [(l, l_note), (r, r_note)] = align(left, right, options.keep_2x);
-    let diff = options.diff.then(|| diff_images(&l, &r, options.tolerance));
+) -> Result<(RgbaImage, PairReport)> {
+    let (ld, rd) = (left.dimensions(), right.dimensions());
+    if ld != rd && (options.diff || !options.keep_2x) {
+        bail!(
+            "{} is {}×{} and {} is {}×{}: compare needs images of one size{}",
+            options.left_label,
+            ld.0,
+            ld.1,
+            options.right_label,
+            rd.0,
+            rd.1,
+            if options.diff {
+                ""
+            } else {
+                " (--keep-2x shows them side by side at their own sizes)"
+            }
+        );
+    }
+    let diff = options
+        .diff
+        .then(|| diff_images(left, right, options.tolerance));
     let stats = diff.as_ref().map(|(_, stats)| *stats);
     let mut panels = vec![
-        (format!("{}{l_note}", options.left_label), LEFT_BADGE, l),
-        (format!("{}{r_note}", options.right_label), RIGHT_BADGE, r),
+        (options.left_label.clone(), LEFT_BADGE, Cow::Borrowed(left)),
+        (
+            options.right_label.clone(),
+            RIGHT_BADGE,
+            Cow::Borrowed(right),
+        ),
     ];
     let mut title = options
         .title
@@ -363,7 +351,7 @@ pub fn compose_pair(
         right: [right.width(), right.height()],
         diff: stats,
     };
-    (canvas, report)
+    Ok((canvas, report))
 }
 
 /// Stacks rows top to bottom on the canvas color.
@@ -478,7 +466,8 @@ pub fn run_compare_cli(args: &[String]) -> Result<()> {
             &open_png(&pair.left)?,
             &open_png(&pair.right)?,
             row_options,
-        );
+        )
+        .with_context(|| format!("{} and {}", pair.left.display(), pair.right.display()))?;
         rows.push(row);
         reports.push(report);
     }
@@ -525,7 +514,8 @@ mod tests {
     fn same_size_pair_copies_pixels_byte_for_byte_inside_borders() {
         let mut fonts = LabelFonts::for_texts([]);
         let (left, right) = (gradient(120, 80, 1), gradient(120, 80, 9));
-        let (row, report) = compose_pair(&mut fonts, &left, &right, &CompareOptions::default());
+        let (row, report) =
+            compose_pair(&mut fonts, &left, &right, &CompareOptions::default()).unwrap();
         let image_y = MARGIN + TITLE_H + BADGE_H + BADGE_GAP;
         let right_x = MARGIN + 122 + GAP;
         assert_eq!(region(&row, MARGIN + 1, image_y + 1, 120, 80), left);
@@ -551,34 +541,46 @@ mod tests {
     }
 
     #[test]
-    fn mixed_resolutions_align_to_the_narrower_width_unless_keep_2x() {
+    fn mixed_sizes_fail_unless_keep_2x_shows_them_unscaled_without_diff() {
+        let mut fonts = LabelFonts::for_texts([]);
         let (wide, narrow) = (gradient(200, 100, 1), gradient(100, 60, 2));
         let cases = [
-            // (left, right, keep_2x, sizes, notes)
-            (
-                &wide,
-                &narrow,
-                false,
-                [(100, 50), (100, 60)],
-                [" [200×100 -> 100×50]", ""],
-            ),
-            (
-                &narrow,
-                &wide,
-                false,
-                [(100, 60), (100, 50)],
-                ["", " [200×100 -> 100×50]"],
-            ),
-            (&wide, &narrow, true, [(200, 100), (100, 60)], ["", ""]),
+            // (keep_2x, diff, accepted)
+            (false, false, false),
+            (false, true, false),
+            (true, true, false),
+            (true, false, true),
         ];
-        for (left, right, keep_2x, sizes, notes) in cases {
-            let aligned = align(left, right, keep_2x);
-            for ((image, note), (size, expected)) in aligned.iter().zip(sizes.iter().zip(notes)) {
-                assert_eq!(
-                    (image.dimensions(), note.as_str()),
-                    (*size, expected),
-                    "keep_2x={keep_2x}"
-                );
+        for (keep_2x, diff, accepted) in cases {
+            let options = CompareOptions {
+                keep_2x,
+                diff,
+                ..CompareOptions::default()
+            };
+            for (left, right) in [(&wide, &narrow), (&narrow, &wide)] {
+                match compose_pair(&mut fonts, left, right, &options) {
+                    Ok((row, report)) => {
+                        assert!(accepted, "keep_2x={keep_2x} diff={diff}");
+                        assert_eq!(
+                            [report.left, report.right],
+                            [
+                                [left.width(), left.height()],
+                                [right.width(), right.height()]
+                            ]
+                        );
+                        let image_y = MARGIN + TITLE_H + BADGE_H + BADGE_GAP;
+                        let (w, h) = left.dimensions();
+                        assert_eq!(region(&row, MARGIN + 1, image_y + 1, w, h), *left);
+                    }
+                    Err(error) => {
+                        assert!(!accepted, "keep_2x={keep_2x} diff={diff}: {error}");
+                        let text = error.to_string();
+                        assert!(
+                            text.contains("200×100") && text.contains("100×60"),
+                            "{text}"
+                        );
+                    }
+                }
             }
         }
     }
@@ -613,7 +615,7 @@ mod tests {
             diff: true,
             ..CompareOptions::default()
         };
-        let (row, report) = compose_pair(&mut fonts, &left, &right, &options);
+        let (row, report) = compose_pair(&mut fonts, &left, &right, &options).unwrap();
         assert!(row.width() > 3 * 4600, "row width {}", row.width());
         assert_eq!(report.diff.map(|d| d.total_pixels), Some(4600 * 30));
         let grid = stack_rows(&[row.clone(), row.clone(), RgbaImage::new(10, 10)]);
@@ -634,7 +636,7 @@ mod tests {
         };
         let mut fonts = LabelFonts::for_texts(options.texts());
         let image = gradient(40, 20, 3);
-        let (row, report) = compose_pair(&mut fonts, &image, &image, &options);
+        let (row, report) = compose_pair(&mut fonts, &image, &image, &options).unwrap();
         assert_eq!(report.title, "斜杠菜单 · 中文标题");
         let has_cjk_font = CJK_FONTS.iter().any(|p| Path::new(p).exists());
         let ink = region(&row, MARGIN, MARGIN, row.width() - 2 * MARGIN, TITLE_H)
@@ -648,7 +650,8 @@ mod tests {
     fn compare_cli_writes_pair_and_grid_reports() {
         let dir = std::env::temp_dir().join(format!("ui-harness-compare-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        gradient(2560, 1600, 1).save(dir.join("js.png")).unwrap();
+        gradient(1280, 800, 1).save(dir.join("js.png")).unwrap();
+        gradient(2560, 1600, 3).save(dir.join("js@2x.png")).unwrap();
         gradient(1280, 800, 2).save(dir.join("native.png")).unwrap();
         std::fs::write(
             dir.join("pairs.json"),
@@ -682,6 +685,12 @@ mod tests {
             &pair[..2],
             &[arg("--out"), path("x.png")][..],
             &[arg("--bogus")][..],
+            &[
+                path("js@2x.png"),
+                path("native.png"),
+                arg("--out"),
+                path("mismatch.png"),
+            ][..],
         ] {
             assert!(run_compare_cli(bad).is_err(), "{bad:?}");
         }

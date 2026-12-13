@@ -815,6 +815,38 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Keys the snapshots of this element and its descendants inside the surface `segment` (see
+    /// [`Window::with_snapshot_surface`]). Compiles to a no-op otherwise.
+    #[cfg(any(test, feature = "harness"))]
+    fn snapshot_surface(mut self, segment: crate::SnapshotId) -> Self {
+        self.interactivity().snapshot_surface = crate::harness::surface_slot(segment, None);
+        self
+    }
+
+    #[cfg(not(any(test, feature = "harness")))]
+    #[inline(always)]
+    fn snapshot_surface(self, _segment: crate::SnapshotId) -> Self {
+        self
+    }
+
+    /// Like [`Self::snapshot_surface`] for an overlay that the surface key `owner` opened.
+    #[cfg(any(test, feature = "harness"))]
+    fn snapshot_overlay(
+        mut self,
+        kind: crate::SnapshotId,
+        owner: Option<crate::SnapshotId>,
+    ) -> Self {
+        self.interactivity().snapshot_surface =
+            crate::harness::surface_slot(kind, Some(owner.map(SharedString::from)));
+        self
+    }
+
+    #[cfg(not(any(test, feature = "harness")))]
+    #[inline(always)]
+    fn snapshot_overlay(self, _kind: crate::SnapshotId, _owner: Option<crate::SnapshotId>) -> Self {
+        self
+    }
+
     /// Records the current `offset` and the `max` offset of an `on_scroll`
     /// container under `harness`, so the frame audit can reach its content.
     /// An axis counts only while the element has scroll listeners and does
@@ -1610,7 +1642,10 @@ impl Element for Div {
             scroll_handle.scroll_to_active_item();
         }
 
-        self.interactivity.prepaint(
+        let surface_depth = window
+            .snapshot_surfaces
+            .enter(&self.interactivity.snapshot_surface);
+        let hitbox = self.interactivity.prepaint(
             global_id,
             inspector_id,
             bounds,
@@ -1643,7 +1678,9 @@ impl Element for Div {
 
                 hitbox
             },
-        )
+        );
+        window.snapshot_surfaces.truncate(surface_depth);
+        hitbox
     }
 
     fn paint(
@@ -1656,6 +1693,9 @@ impl Element for Div {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let surface_depth = window
+            .snapshot_surfaces
+            .enter(&self.interactivity.snapshot_surface);
         self.interactivity.paint(
             global_id,
             inspector_id,
@@ -1673,7 +1713,8 @@ impl Element for Div {
                     child.paint(window, cx);
                 }
             },
-        )
+        );
+        window.snapshot_surfaces.truncate(surface_depth);
     }
 }
 
@@ -1757,6 +1798,7 @@ pub struct Interactivity {
 
     #[cfg(any(test, feature = "harness"))]
     pub(crate) snapshot_spec: Option<Box<crate::harness::SnapshotSpec>>,
+    pub(crate) snapshot_surface: crate::harness::SurfaceSlot,
     #[cfg(any(test, feature = "harness"))]
     pub(crate) custom_scroll: Option<(Point<Pixels>, Point<Pixels>)>,
 }
@@ -2148,6 +2190,10 @@ impl Interactivity {
                         }
                         _ => None,
                     };
+                    snap.paint = Some(crate::harness::paint_snapshot(self, &style, bounds, window));
+                    let snap = window
+                        .snapshot_surfaces
+                        .place(snap, &window.next_frame.element_snapshots);
                     window.next_frame.record_element_snapshot(snap);
                 }
 

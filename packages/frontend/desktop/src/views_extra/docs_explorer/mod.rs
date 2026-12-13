@@ -588,18 +588,24 @@ impl RenderOnce for DocsExplorer {
                 let card_controls = render_controls.clone();
                 let card_prefs = prefs.clone();
                 let render_card = move |placed: super::masonry::PlacedCard, app: &App| {
-                    let doc_id = match placed.group_idx {
+                    let (group, doc_id) = match placed.group_idx {
                         Some(g) => card_cached
                             .groups
                             .get(g as usize)
-                            .and_then(|grp| grp.doc_ids.get(placed.item_idx as usize)),
-                        None => card_cached.order_ids.get(placed.item_idx as usize),
+                            .map_or((None, None), |grp| {
+                                (
+                                    Some(grp.key.as_str()),
+                                    grp.doc_ids.get(placed.item_idx as usize),
+                                )
+                            }),
+                        None => (None, card_cached.order_ids.get(placed.item_idx as usize)),
                     };
                     let Some(doc_id) = doc_id else {
                         return div().into_any_element();
                     };
                     doc_card(
                         doc_id,
+                        group,
                         (true, writable, can_split),
                         &card_cached,
                         &card_prefs,

@@ -49,8 +49,11 @@ pub mod rules {
   pub const OVERLAY_Z_ORDER: &str = "overlay-z-order";
   /// Text cut off without intended ellipsis.
   pub const TEXT_TRUNCATION: &str = "text-truncation";
+  /// The frame recorded one key more than once, so a later element hid an
+  /// earlier one.
+  pub const DUPLICATE_SNAPSHOT_ID: &str = "duplicate-snapshot-id";
 
-  pub const ALL: [&str; 12] = [
+  pub const ALL: [&str; 13] = [
     PARENT_CLIP_FAULT,
     ZERO_OPACITY_HIT_THROUGH,
     MIN_HIT_TARGET,
@@ -63,6 +66,7 @@ pub mod rules {
     STATIC_CURSOR,
     OVERLAY_Z_ORDER,
     TEXT_TRUNCATION,
+    DUPLICATE_SNAPSHOT_ID,
   ];
 }
 
@@ -78,7 +82,23 @@ pub fn audit_frame_snapshot(snapshot: &FrameSnapshot) -> Vec<AuditViolation> {
   footer_reverse_wrap(snapshot, &mut out);
   divider_placement(snapshot, &mut out);
   overlay_z_order(snapshot, &mut out);
+  duplicate_snapshot_ids(snapshot, &mut out);
   out
+}
+
+fn duplicate_snapshot_ids(snapshot: &FrameSnapshot, out: &mut Vec<AuditViolation>) {
+  for (key, count) in snapshot.repeated_ids() {
+    let callsite = snapshot
+      .elements
+      .get_key(key)
+      .map_or_else(String::new, |el| el.callsite.clone());
+    out.push(AuditViolation {
+      rule: rules::DUPLICATE_SNAPSHOT_ID.into(),
+      element_id: key.clone(),
+      callsite,
+      message: format!("the frame recorded {key} {count} times; give each element its own ID or surface"),
+    });
+  }
 }
 
 fn push(out: &mut Vec<AuditViolation>, rule: &str, el: &DebugElementSnapshot, message: String) {
@@ -91,9 +111,9 @@ fn push(out: &mut Vec<AuditViolation>, rule: &str, el: &DebugElementSnapshot, me
 }
 
 fn minimum_hit_target(snapshot: &FrameSnapshot, el: &DebugElementSnapshot) -> (f32, f32) {
-  if el.id == "desktop.topbar.split_indicator"
-    || el
-      .id
+  let local_id = el.local_id();
+  if local_id == "desktop.topbar.split_indicator"
+    || local_id
       .strip_prefix("desktop.pane.")
       .and_then(|id| id.strip_suffix(".topbar.split_indicator"))
       .is_some_and(|pane| !pane.is_empty() && pane.bytes().all(|byte| byte.is_ascii_digit()))
@@ -101,12 +121,12 @@ fn minimum_hit_target(snapshot: &FrameSnapshot, el: &DebugElementSnapshot) -> (f
     return (60.0, 15.0);
   }
 
-  if el.id.starts_with("edgeless.note.")
+  if local_id.starts_with("edgeless.note.")
     && let Some((_, part)) = el.id.rsplit_once(".header")
   {
     let header = match part {
       "" => Some(el),
-      ".toggle" | ".info" | ".view_in_page" | ".link" => snapshot.elements.get(&el.id[..el.id.len() - part.len()]),
+      ".toggle" | ".info" | ".view_in_page" | ".link" => snapshot.elements.get_key(&el.id[..el.id.len() - part.len()]),
       _ => None,
     };
     if let Some(header) = header.filter(|h| h.bounds.height > 0.0) {
@@ -174,7 +194,7 @@ fn element_rules(snapshot: &FrameSnapshot, el: &DebugElementSnapshot, out: &mut 
       el,
       format!("negative corner radius {}", el.corner_radius),
     );
-  } else if let Some(parent) = el.parent_id.as_ref().and_then(|p| snapshot.elements.get(p))
+  } else if let Some(parent) = snapshot.parent_of(el)
     && parent.corner_radius > 0.0
     && el.corner_radius > 0.0
     && parent.padding > 0.0
@@ -248,7 +268,7 @@ fn element_rules(snapshot: &FrameSnapshot, el: &DebugElementSnapshot, out: &mut 
 /// whether or not the element registered listeners.
 fn hit_through_probes(snapshot: &FrameSnapshot, out: &mut Vec<AuditViolation>) {
   for probe in &snapshot.hit_probes {
-    let Some(el) = probe.receiver.as_ref().and_then(|r| snapshot.elements.get(r)) else {
+    let Some(el) = probe.receiver.as_deref().and_then(|r| snapshot.elements.get_key(r)) else {
       continue;
     };
     let already = el.interactive && el.opacity <= 0.0;
@@ -271,9 +291,11 @@ fn groups<'a>(
   snapshot: &'a FrameSnapshot,
   key: impl Fn(&'a DebugElementSnapshot) -> Option<&'a str>,
 ) -> Vec<Vec<&'a DebugElementSnapshot>> {
-  let mut out: Vec<(&str, Vec<&DebugElementSnapshot>)> = Vec::new();
+  // A group lives in one surface: equal keys in two panes are two groups.
+  type Group<'a> = ((&'a [String], &'a str), Vec<&'a DebugElementSnapshot>);
+  let mut out: Vec<Group> = Vec::new();
   for el in snapshot.elements.values().filter(|e| e.is_visible()) {
-    if let Some(k) = key(el) {
+    if let Some(k) = key(el).map(|k| (&el.surface[..], k)) {
       match out.iter_mut().find(|(g, _)| *g == k) {
         Some((_, members)) => members.push(el),
         None => out.push((k, vec![el])),
@@ -444,11 +466,14 @@ fn divider_placement(snapshot: &FrameSnapshot, out: &mut Vec<AuditViolation>) {
 
 fn overlay_z_order(snapshot: &FrameSnapshot, out: &mut Vec<AuditViolation>) {
   let within = |id: &str, root: &str| {
-    let mut cur = Some(id);
+    if id == root {
+      return true;
+    }
+    let mut cur = snapshot.elements.get_key(id);
     for _ in 0..=snapshot.elements.len() {
-      match cur {
-        Some(c) if c == root => return true,
-        Some(c) => cur = snapshot.elements.get(c).and_then(|e| e.parent_id.as_deref()),
+      match cur.and_then(|el| snapshot.parent_of(el)) {
+        Some(parent) if parent.id == root => return true,
+        next @ Some(_) => cur = next,
         None => return false,
       }
     }

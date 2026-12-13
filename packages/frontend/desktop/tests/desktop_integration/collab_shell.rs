@@ -1993,7 +1993,7 @@ fn history_preview_paginates_and_restores_with_confirmation_and_retry() {
             ("page.title_block", "Title V1"),
             ("page.block.p-0", "First version body"),
         ] {
-            let block = &frame.elements[id];
+            let block = &frame.elements[&format!("overlay.history/{id}")];
             assert_eq!(block.text.as_deref(), Some(text));
             assert_eq!(block.content_mask, preview);
         }

@@ -1570,7 +1570,7 @@ mod menu_popups {
                 .elements
                 .iter()
                 .filter(|(id, item)| {
-                    id.starts_with("desktop.explorer.doc_menu.")
+                    ui::harness::local_id_of(id).starts_with("desktop.explorer.doc_menu.")
                         && item.bounds.y > 640.0
                         && item.bounds.y + item.bounds.height <= 792.0
                 })
@@ -1879,7 +1879,7 @@ mod explorer_interactions {
                     .iter()
                     .find_map(|(id, item)| {
                         let offset = item.bounds.y - item.content_mask.y;
-                        (id.starts_with("desktop.explorer.doc_menu.")
+                        (ui::harness::local_id_of(id).starts_with("desktop.explorer.doc_menu.")
                             && (245.0..305.0).contains(&offset))
                         .then(|| (id.clone(), item.bounds))
                     })
@@ -1979,7 +1979,9 @@ mod explorer_interactions {
                     .frame_snapshot()
                     .elements
                     .keys()
-                    .find(|id| id.starts_with("desktop.explorer.doc_menu."))
+                    .find(|id| {
+                        ui::harness::local_id_of(id).starts_with("desktop.explorer.doc_menu.")
+                    })
                     .expect("visible row menu button")
                     .clone()
             });
@@ -2210,7 +2212,8 @@ mod people_filters {
                 .elements
                 .iter()
                 .find(|(id, element)| {
-                    id.starts_with(&prefix) && element.text.as_deref() == Some(label)
+                    ui::harness::local_id_of(id).starts_with(&prefix)
+                        && element.text.as_deref() == Some(label)
                 })
                 .map(|(id, _)| id.clone())
         })
@@ -2305,7 +2308,7 @@ mod people_filters {
                 .elements
                 .iter()
                 .filter(|(id, element)| {
-                    id.starts_with(&format!("{MENU}.item."))
+                    ui::harness::local_id_of(id).starts_with(&format!("{MENU}.item."))
                         && element.text.as_deref() == Some("Lin Chen")
                 })
                 .map(|(id, _)| id.clone())

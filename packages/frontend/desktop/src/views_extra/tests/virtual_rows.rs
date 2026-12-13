@@ -243,7 +243,7 @@ fn explorer_grid_fills_responsive_columns_and_keeps_the_final_card_width() {
                 .frame_snapshot()
                 .elements
                 .iter()
-                .filter(|(id, _)| id.starts_with("desktop.list.doc."))
+                .filter(|(id, _)| ui::harness::local_id_of(id).starts_with("desktop.list.doc."))
                 .map(|(_, card)| card.bounds)
                 .collect();
             cards.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
@@ -314,7 +314,7 @@ fn virtual_rows_keep_pixel_scroll_independent_of_wheel_step_size() {
                 .elements
                 .iter()
                 .filter(|(id, row)| {
-                    id.starts_with(prefix)
+                    ui::harness::local_id_of(id).starts_with(prefix)
                         && row.bounds.y + row.bounds.height > row.content_mask.y
                         && row.bounds.y < row.content_mask.y + row.content_mask.height
                 })

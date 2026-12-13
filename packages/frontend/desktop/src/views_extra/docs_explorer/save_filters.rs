@@ -545,7 +545,7 @@ mod tests {
                 let mut rows: Vec<&String> = snapshot
                     .elements
                     .keys()
-                    .filter(|key| key.starts_with("desktop.list.doc."))
+                    .filter(|key| ui::harness::local_id_of(key).starts_with("desktop.list.doc."))
                     .collect();
                 rows.sort();
                 rows.first()

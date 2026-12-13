@@ -227,6 +227,10 @@ impl RenderOnce for Preview {
         if let Some(editor) = editor {
             content = content.child(
                 div()
+                    .snapshot_overlay(
+                        ui::snap_id!("overlay.history"),
+                        Some(ui::snap_id!("desktop.shell.root")),
+                    )
                     .snapshot(
                         ui::snap_id!("desktop.history.preview_body"),
                         Some("desktop.history.content"),

@@ -111,9 +111,9 @@ impl Shell {
             window
                 .frame_snapshot()
                 .elements
-                .iter()
-                .filter_map(|(id, element)| {
-                    let rest = id.strip_prefix(prefix)?.strip_prefix('.')?;
+                .values()
+                .filter_map(|element| {
+                    let rest = element.local_id().strip_prefix(prefix)?.strip_prefix('.')?;
                     (!rest.contains('.')).then(|| (element.bounds.y, rest.to_owned()))
                 })
                 .collect()

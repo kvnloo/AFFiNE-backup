@@ -1105,7 +1105,7 @@ mod tests {
                     frame
                         .elements
                         .keys()
-                        .filter(|id| id.starts_with("desktop.explorer"))
+                        .filter(|id| ui::harness::local_id_of(id).starts_with("desktop.explorer"))
                         .collect::<Vec<_>>(),
                 );
                 match command {

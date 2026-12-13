@@ -638,8 +638,10 @@ mod tests {
                     .frame_snapshot()
                     .elements
                     .iter()
-                    .filter(|(id, row)| row.focused && id.starts_with(&prefix))
-                    .map(|(id, _)| id[prefix.len()..].to_owned())
+                    .filter_map(|(_, row)| {
+                        let rest = row.local_id().strip_prefix(prefix.as_str())?;
+                        row.focused.then(|| rest.to_owned())
+                    })
                     .collect();
                 rows.sort();
                 rows
@@ -981,8 +983,10 @@ mod tests {
                 let mut shown: Vec<_> = snapshot
                     .elements
                     .iter()
-                    .filter(|(id, _)| id.starts_with(&prefix))
-                    .map(|(id, row)| (row.bounds.y, id[prefix.len()..].to_owned()))
+                    .filter_map(|(_, row)| {
+                        let rest = row.local_id().strip_prefix(prefix.as_str())?;
+                        Some((row.bounds.y, rest.to_owned()))
+                    })
                     .collect();
                 shown.sort_by(|a, b| a.0.total_cmp(&b.0));
                 shown.into_iter().map(|(_, id)| id).collect()

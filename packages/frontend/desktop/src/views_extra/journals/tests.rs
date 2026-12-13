@@ -444,7 +444,9 @@ fn journal_header_controls_fit_the_pane_and_keep_actions_available() {
                         assert_eq!((trigger.width, trigger.height), (60.0, 15.0), "{case}");
                         let scope = format!("{prefix}.");
                         for (id, element) in &frame.elements {
-                            let Some(name) = id.strip_prefix(scope.as_str()) else {
+                            let Some(name) =
+                                ui::harness::local_id_of(id).strip_prefix(scope.as_str())
+                            else {
                                 continue;
                             };
                             if name.starts_with("day.")
@@ -549,13 +551,13 @@ fn assert_journal_header(
     let mut controls = Vec::new();
     let mut days = 0;
     for el in elements.values() {
-        let name = if el.id == sidebar {
+        let name = if el.local_id() == sidebar {
             if !sidebar_toggle {
                 continue;
             }
             "sidebar_toggle"
         } else if let Some(name) = el
-            .id
+            .local_id()
             .strip_prefix(prefix)
             .and_then(|id| id.strip_prefix('.'))
         {
@@ -615,7 +617,7 @@ fn assert_week_picker_centered(frame: &FrameSnapshot, prefix: &str) {
     let day_prefix = format!("{prefix}.day.");
     for day in elements
         .values()
-        .filter(|element| element.id.starts_with(&day_prefix))
+        .filter(|element| ui::harness::local_id_of(&element.id).starts_with(&day_prefix))
     {
         assert_eq!(day.bounds.y, week.y);
         assert_eq!(day.bounds.height, week.height);

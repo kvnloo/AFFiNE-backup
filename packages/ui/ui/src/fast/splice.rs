@@ -970,6 +970,7 @@ impl Window {
                 element_id_stack: deferred_draw.element_id_stack.clone(),
                 text_style_stack: deferred_draw.text_style_stack.clone(),
                 layout_direction_stack: deferred_draw.layout_direction_stack.clone(),
+                snapshot_surfaces: deferred_draw.snapshot_surfaces.clone(),
                 content_mask: deferred_draw.content_mask,
                 rem_size: deferred_draw.rem_size,
                 priority: deferred_draw.priority,

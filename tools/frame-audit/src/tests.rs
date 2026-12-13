@@ -390,6 +390,19 @@ fn cases() -> Vec<Case> {
         (rules::MIN_HIT_TARGET, "button.small"),
       ],
     ),
+    (
+      "a key recorded twice in one frame",
+      frame(
+        vec![
+          el("twice", 0.0, 0.0, 40.0, 40.0),
+          el("twice", 50.0, 0.0, 40.0, 40.0),
+          el("once", 0.0, 50.0, 40.0, 40.0).with_surface(vec!["pane.0".into()]),
+          el("once", 50.0, 50.0, 40.0, 40.0).with_surface(vec!["pane.1".into()]),
+        ],
+        &[],
+      ),
+      vec![(rules::DUPLICATE_SNAPSHOT_ID, "twice")],
+    ),
   ]
 }
 
@@ -491,9 +504,168 @@ fn frame_snapshot_collection_sources_and_json_compatibility() {
   }"#;
   let old: FrameSnapshot = serde_json::from_str(legacy).unwrap();
   assert_eq!(old.elements["a"].role, ElementRole::Generic);
+  assert_eq!(old.elements["a"].local_id(), "a");
+  assert_eq!(old.resolve("a").map(|el| el.id.as_str()), Ok("a"));
   assert!(old.hit_probes.is_empty());
   assert!(audit_frame_snapshot(&old).is_empty());
 
   frame.reset(10.0, 10.0, 1.0);
   assert!(frame.elements.is_empty() && frame.hit_probes.is_empty());
+}
+
+#[test]
+fn surface_keys_resolve_local_ids_and_report_duplicates_ambiguity_and_misses() {
+  let scoped = |id: &str, surface: &[&str]| {
+    el(id, 0.0, 0.0, 40.0, 40.0).with_surface(surface.iter().map(|s| s.to_string()).collect())
+  };
+  let snapshot = frame(
+    vec![
+      el("chrome.top", 0.0, 0.0, 40.0, 40.0),
+      scoped("row.a", &["pane.0"]),
+      scoped("row.a", &["pane.1"]),
+      scoped("row.b", &["pane.1"]),
+      scoped("popup.item", &["pane.1", "overlay.popup"]).with_owner("pane.1"),
+      scoped("chrome.top", &["peek.0"]),
+      scoped("twice", &["pane.0"]),
+      scoped("twice", &["pane.0"]),
+    ],
+    &[],
+  );
+  let el = &snapshot.elements["pane.1/overlay.popup/popup.item"];
+  assert_eq!(
+    (el.local_id.as_str(), el.surface.as_slice(), el.owner.as_deref()),
+    (
+      "popup.item",
+      &["pane.1".to_string(), "overlay.popup".to_string()][..],
+      Some("pane.1")
+    )
+  );
+  let ambiguous = |target: &str, candidates: &[&str]| {
+    Err(ResolveError::AmbiguousTarget {
+      target: target.into(),
+      candidates: candidates.iter().map(|c| c.to_string()).collect(),
+    })
+  };
+  let cases: [(&str, Result<&str, ResolveError>); 9] = [
+    ("root", Ok("root")),
+    ("pane.1/row.a", Ok("pane.1/row.a")),
+    ("row.b", Ok("pane.1/row.b")),
+    ("popup.item", Ok("pane.1/overlay.popup/popup.item")),
+    ("row.a", ambiguous("row.a", &["pane.0/row.a", "pane.1/row.a"])),
+    (
+      "chrome.top",
+      ambiguous("chrome.top", &["chrome.top", "peek.0/chrome.top"]),
+    ),
+    (
+      "twice",
+      Err(ResolveError::DuplicateSnapshotId {
+        key: "pane.0/twice".into(),
+        count: 2,
+      }),
+    ),
+    ("row.c", Err(ResolveError::TargetNotFound { target: "row.c".into() })),
+    (
+      "pane.2/row.a",
+      Err(ResolveError::TargetNotFound {
+        target: "pane.2/row.a".into(),
+      }),
+    ),
+  ];
+  for (target, expected) in cases {
+    assert_eq!(snapshot.resolve(target).map(|el| el.id.as_str()), expected, "{target}");
+  }
+  let message = snapshot.resolve("row.a").unwrap_err().to_string();
+  assert!(
+    message.starts_with("AmbiguousTarget") && message.contains("\n  pane.0/row.a\n  pane.1/row.a"),
+    "{message}"
+  );
+
+  let json = serde_json::to_string(&snapshot).unwrap();
+  let back: FrameSnapshot = serde_json::from_str(&json).unwrap();
+  assert_eq!(back, snapshot);
+  assert_eq!(back.record_count("pane.0/twice"), 2);
+  // Lookups by target fail on a repeated key, also after a JSON round trip;
+  // exact reads and enumeration do not.
+  for frame in [&snapshot, &back] {
+    let index = std::panic::catch_unwind(|| frame.elements["twice"].id.clone());
+    let get = std::panic::catch_unwind(|| frame.elements.get("pane.0/twice").map(|el| el.id.clone()));
+    for result in [index.map(Some), get] {
+      let message = *result.unwrap_err().downcast::<String>().unwrap();
+      assert!(message.starts_with("DuplicateSnapshotId"), "{message}");
+    }
+    assert!(frame.elements.get_key("pane.0/twice").is_some());
+    assert!(frame.elements.contains_key("twice"));
+    assert_eq!(frame.elements.keys().filter(|key| key.ends_with("twice")).count(), 1);
+  }
+  assert!(
+    !serde_json::to_string(&frame(vec![], &[]))
+      .unwrap()
+      .contains("repeated_ids")
+  );
+}
+
+#[test]
+fn paint_bounds_follow_the_transform_and_missing_values_stay_none() {
+  let layout = SnapshotRect::new(10.0, 20.0, 40.0, 20.0);
+  let quarter = [0.0, 1.0, -1.0, 0.0, 100.0, 0.0];
+  let half = std::f32::consts::FRAC_1_SQRT_2;
+  let eighth = [half, half, -half, half, 0.0, 0.0];
+  let cases = [
+    // (transform, expected paint bounds)
+    (None, layout),
+    (
+      Some([2.0, 0.0, 0.0, 2.0, 5.0, -5.0]),
+      SnapshotRect::new(25.0, 35.0, 80.0, 40.0),
+    ),
+    (Some(quarter), SnapshotRect::new(60.0, 10.0, 20.0, 40.0)),
+    (
+      Some(eighth),
+      SnapshotRect::new(-30.0 * half, 30.0 * half, 60.0 * half, 60.0 * half),
+    ),
+  ];
+  for (transform, expected) in cases {
+    let paint = PaintSnapshot::new(layout, transform, 0.5);
+    let b = paint.bounds;
+    assert!(
+      [
+        b.x - expected.x,
+        b.y - expected.y,
+        b.width - expected.width,
+        b.height - expected.height
+      ]
+      .iter()
+      .all(|d| d.abs() < 1e-4),
+      "{transform:?}: {b:?} != {expected:?}"
+    );
+    assert_eq!((paint.transform, paint.opacity), (transform, 0.5));
+  }
+
+  let paint = PaintSnapshot {
+    padding: Some([0.0, 4.0, 0.0, 4.0]),
+    ..PaintSnapshot::new(layout, None, 1.0)
+  };
+  let element = DebugElementSnapshot::new("a", layout, VIEW).with_paint(paint.clone());
+  let json = serde_json::to_value(&element).unwrap();
+  assert_eq!(json["paint"]["padding"], serde_json::json!([0.0, 4.0, 0.0, 4.0]));
+  for unset in [
+    "transform",
+    "corner_radii",
+    "border_widths",
+    "bg_rgba",
+    "border_rgba",
+    "fg_rgba",
+    "font_size",
+    "font_weight",
+    "line_height",
+    "has_shadow",
+  ] {
+    assert!(
+      json["paint"].get(unset).is_none(),
+      "{unset} written as {}",
+      json["paint"][unset]
+    );
+  }
+  let back: DebugElementSnapshot = serde_json::from_value(json).unwrap();
+  assert_eq!(back.paint, Some(paint));
+  assert_eq!(back.paint.unwrap().font_size, None);
 }

@@ -557,6 +557,7 @@ impl Render for DesktopShellView {
             pane_origin_x += pane_w;
 
             let mut pane_el = div()
+                .snapshot_surface(ui::snap_id!("pane.{idx}"))
                 .id(ui::SharedString::from(format!("desktop.pane.{idx}")))
                 .snapshot(
                     format_args!("desktop.pane.{idx}"),
@@ -1362,18 +1363,22 @@ mod tests {
                                         );
                                     }
                                     JOURNAL_PREV | JOURNAL_NEXT => {
-                                        let days = |elements: &std::collections::BTreeMap<_, _>| {
+                                        let days = |elements: &ui::harness::FrameElements| {
                                             elements
-                                                .keys()
-                                                .filter_map(|id: &String| {
-                                                    id.strip_prefix(DAY_PREFIX).map(str::to_owned)
+                                                .values()
+                                                .filter_map(|el| {
+                                                    el.local_id()
+                                                        .strip_prefix(DAY_PREFIX)
+                                                        .map(str::to_owned)
                                                 })
                                                 .collect::<Vec<_>>()
                                         };
                                         assert_ne!(days(elements), days(&frame.elements));
                                     }
                                     _ => assert!(
-                                        elements.keys().any(|id| id.starts_with(effect)),
+                                        elements
+                                            .values()
+                                            .any(|el| el.local_id().starts_with(effect)),
                                         "{route:?}, {width}px, {control} should show {effect}"
                                     ),
                                 }
