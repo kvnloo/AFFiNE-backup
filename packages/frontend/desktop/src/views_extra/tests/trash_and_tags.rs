@@ -333,8 +333,9 @@ fn backlinks_collapse_and_open_in_the_pane_peek_or_tab_that_their_modifiers_choo
         let tabs = app.tab_count();
         let header = "desktop.inspector.links.backlink";
         let row = format!("desktop.inspector.backlink.{SOURCE}");
+        app.collapse_properties_section("desktop.inspector");
         app.click("desktop.inspector.links.outgoing");
-        app.key("tab");
+        app.key("shift-tab");
         assert!(app.is_highlighted(header));
         app.key("space");
         assert!(!app.contains(&row));
@@ -409,6 +410,7 @@ fn page_information_edits_tags_and_closes_on_escape_or_link_navigation() {
 
     for (kind, target) in [("backlink", "doc-arch"), ("outgoing", "doc-sync")] {
         app.open_page_information();
+        app.collapse_hidden_properties("desktop.header.info");
         let id = format!("desktop.header.info.{kind}.{target}");
         let header = format!("desktop.header.info.links.{kind}");
         app.click(&header);

@@ -91,9 +91,7 @@ pub(super) fn metadata_rows<'a>(
         });
     let defaults = SYSTEM_PROPERTIES
         .into_iter()
-        .filter(|(id, _, show)| {
-            *show != "always-hide" && definitions.iter().all(|(row, _)| row.id != *id)
-        })
+        .filter(|(id, _, _)| definitions.iter().all(|(row, _)| row.id != *id))
         .map(|(id, index, show)| (id, id, None, index, Some(show), None));
     stored
         .chain(defaults)

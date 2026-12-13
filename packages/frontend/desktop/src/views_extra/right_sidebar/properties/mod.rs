@@ -8,6 +8,7 @@ mod menu_scroll;
 mod page_header_date;
 mod page_header_edit;
 mod property_input;
+mod row_layout;
 mod row_order;
 mod tag_input;
 mod tag_list;
@@ -23,10 +24,10 @@ use affine_i18n::Key;
 use blocksuite_editor::scroll::{ScrollAxis, wheel_delta};
 use ui::{
     App, Div, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    RenderOnce, SharedString, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 
-use super::{button, created_at, resolve_tag_color, section_title, update_tag};
+use super::{button, created_at, resolve_tag_color, update_tag};
 use crate::{
     DesktopFlexExt, DesktopPalette,
     doc_store::{DatabaseBacklink, DatabaseBacklinks},
@@ -39,11 +40,12 @@ use crate::{
     },
 };
 use focus::{PropertyFocusStop, mount_properties_focus};
-use links::{LinkSection, backlinks_height};
+use links::{CollapsibleSection, Section, backlinks_height};
 pub(crate) use menu_scroll::PageHeaderMenuScroll;
 pub(crate) use page_header_date::render_page_header_journal_calendar;
 pub(crate) use page_header_edit::render_page_header_property_editor;
 pub(crate) use property_input::PropertyValueField;
+use row_layout::{CELL_PADDING, ROW_HEIGHT, icon_secondary, property, property_row};
 use tag_picker::{TagEdit, Tags, apply_tag_edit};
 
 #[derive(Clone)]
@@ -307,8 +309,9 @@ pub(super) struct PropertiesScrollState {
     content_y: Rc<Cell<f32>>,
     add_tag: PropertyFocusStop,
     reorder: PropertyReorderList,
-    outgoing: LinkSection,
-    backlinks: LinkSection,
+    properties: CollapsibleSection,
+    outgoing: CollapsibleSection,
+    backlinks: CollapsibleSection,
     pub(super) viewport_height: Rc<Cell<Option<f32>>>,
     pub(super) max_offset: Rc<Cell<Option<f32>>>,
     pub(super) tag_list_top: Rc<Cell<Option<f32>>>,
@@ -325,8 +328,9 @@ impl PropertiesScrollState {
             content_y: Rc::default(),
             add_tag: PropertyFocusStop::new(app),
             reorder: PropertyReorderList::new(app),
-            outgoing: LinkSection::new(app),
-            backlinks: LinkSection::new(app),
+            properties: CollapsibleSection::new(app),
+            outgoing: CollapsibleSection::new(app),
+            backlinks: CollapsibleSection::new(app),
             viewport_height: Rc::default(),
             max_offset: Rc::default(),
             tag_list_top: Rc::default(),
@@ -418,6 +422,11 @@ impl RenderOnce for Properties {
             window,
             app,
         );
+        let collapsed = scroll.read(app).properties.collapsed;
+        if collapsed {
+            stops.clear();
+        }
+        stops.insert(0, scroll.read(app).properties.focus.clone());
         let database_backlinks =
             self.database_backlinks(writable, &target, &mut stops, None, window, app);
         let state_ref = self.shell.read(app);
@@ -452,11 +461,11 @@ impl RenderOnce for Properties {
             .any(|r| matches!(r, row_order::RenderedRow::Metadata(b, _) if b.kind == "tags"));
         let state = picker.read(app);
         let input = state.input.as_ref().filter(|_| writable && tag_visible);
-        if !outgoing.is_empty() {
-            stops.push(scroll_read.outgoing.focus.clone());
-        }
         if !backlinks.is_empty() {
             stops.push(scroll_read.backlinks.focus.clone());
+        }
+        if !outgoing.is_empty() {
+            stops.push(scroll_read.outgoing.focus.clone());
         }
         let offset = scroll_read
             .viewport_height
@@ -480,15 +489,21 @@ impl RenderOnce for Properties {
         } else {
             offset
         };
-        let mut properties = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .w_full()
-            .child(section_title(
-                Key::DocPageHeaderWorkspaceProperties.t(locale),
-                palette,
-            ));
+        // Before the first measure, the content can scroll by its whole unknown height.
+        let max_offset = scroll_read.max_offset.get().unwrap_or(f32::MAX);
+        let mut properties =
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .w_full()
+                .child(self.section_header(
+                    Section::Properties,
+                    Key::DocPageHeaderWorkspaceProperties.t(locale),
+                    &scroll,
+                    window,
+                    app,
+                ));
         let mut tags = Some(tags);
         if input.is_none() {
             scroll_read.tag_list_top.set(None);
@@ -606,7 +621,7 @@ impl RenderOnce for Properties {
                 }
             }
         }
-        properties = properties.child(if writable {
+        let rows_list = if writable {
             let shell = self.shell.clone();
             let target = target.clone();
             reorder.container(rows_list, move |source, target_id, after, app| {
@@ -626,13 +641,13 @@ impl RenderOnce for Properties {
             })
         } else {
             rows_list
-        });
+        };
         let backlinks_vp = scroll_read
             .viewport_height
             .get()
             .unwrap_or_else(|| f32::from(window.viewport_size().height).max(800.0));
         properties = properties
-            .child(custom)
+            .when(!collapsed, |el| el.child(rows_list).child(custom))
             .when(writable, |el| {
                 guard_readonly(el, target.clone(), &self.shell)
             })
@@ -646,7 +661,6 @@ impl RenderOnce for Properties {
             })
             .when(self.location.is_inspector(), |el| el.p(px(16.0)))
             .children(database_backlinks)
-            .children(self.outgoing_section(outgoing, &scroll, window, app))
             .children(self.backlinks_section(
                 &backlinks,
                 offset,
@@ -655,7 +669,8 @@ impl RenderOnce for Properties {
                 &scroll,
                 window,
                 app,
-            ));
+            ))
+            .children(self.outgoing_section(outgoing, &scroll, window, app));
         let _ = scroll_read.add_tag.set_tab_stop(self.accepts_input);
         for stop in &stops {
             let _ = stop.set_tab_stop(self.accepts_input);
@@ -681,10 +696,10 @@ impl RenderOnce for Properties {
                     s.non_backlinks_height
                         .set(Some((content_height - backlinks_height).max(0.0)));
                     s.viewport_height.set(Some(visible_height));
-                    s.max_offset.set(Some(limit));
+                    let moved = s.max_offset.replace(Some(limit)) != Some(limit);
                     s.content_y.set(bounds.origin.y.into());
                     let target = offset.min(limit);
-                    if raw_offset != target {
+                    if raw_offset != target || moved {
                         let s = measure_scroll.clone();
                         window.defer(app, move |_, app| {
                             s.update(app, |state, cx| {
@@ -713,18 +728,21 @@ impl RenderOnce for Properties {
             .overflow_hidden()
             .when(self.accepts_input, move |el| {
                 let wheel_scroll = scroll.clone();
-                el.on_scroll(move |event, _, app| {
-                    wheel_scroll.update(app, |state, cx| {
-                        let (_, dy) = wheel_delta(event, 0.0);
-                        let mut axis =
-                            ScrollAxis::new(state.offset, state.max_offset.get().unwrap_or(0.0));
-                        if axis.apply(dy) {
-                            state.offset = axis.offset;
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
-                    });
-                })
+                el.snapshot_scroll_range(point(px(0.0), px(offset)), point(px(0.0), px(max_offset)))
+                    .on_scroll(move |event, _, app| {
+                        wheel_scroll.update(app, |state, cx| {
+                            let (_, dy) = wheel_delta(event, 0.0);
+                            let mut axis = ScrollAxis::new(
+                                state.offset,
+                                state.max_offset.get().unwrap_or(0.0),
+                            );
+                            if axis.apply(dy) {
+                                state.offset = axis.offset;
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        });
+                    })
             })
             .child(
                 div()
@@ -737,52 +755,4 @@ impl RenderOnce for Properties {
             )
             .into_any_element()
     }
-}
-
-const CELL_PADDING: f32 = 4.0;
-const ROW_HEIGHT: f32 = 30.0;
-
-/// Keep property names aligned in a shared column. Let oversized values wrap below it.
-fn property_row(name: Div, value: Div) -> Div {
-    let mut name = name.w(px(160.0)).flex_shrink(0.0).min_w_0();
-    name.style().max_size.width = Some(ui::relative(0.43).into());
-    div()
-        .flex()
-        .flex_wrap()
-        .items_start()
-        .gap(px(4.0))
-        .min_h(px(ROW_HEIGHT))
-        .w_full()
-        .text_size(px(13.0))
-        .line_height(px(22.0))
-        .child(name.overflow_hidden())
-        .child(value.flex_1())
-}
-
-pub(super) fn icon_secondary(palette: DesktopPalette) -> ui::Hsla {
-    let tokens = crate::theme_tokens_for(
-        [ui_tokens::ThemeMode::Dark, ui_tokens::ThemeMode::Light]
-            [usize::from(palette.bg_canvas.l >= 0.5)],
-    );
-    crate::theme_color(tokens, "--affine-v2-icon-secondary", tokens.text_secondary)
-}
-
-fn property(
-    glyph: ui_tokens::icons::IconDef,
-    label: &str,
-    value: Div,
-    palette: DesktopPalette,
-) -> Div {
-    property_row(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .min_h(px(ROW_HEIGHT))
-            .p(px(CELL_PADDING))
-            .text_color(palette.text_muted)
-            .child(custom_rows::icon(glyph, icon_secondary(palette)))
-            .child(div().flex_1().min_w_0().truncate().child(label.to_owned())),
-        value.p(px(CELL_PADDING)).text_color(palette.text_primary),
-    )
 }

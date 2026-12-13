@@ -35,6 +35,7 @@ fn database_backlink_option_picker_closes_with_page_information_by_pointer_and_e
         assert!(!app.contains("desktop.header.dialog"), "escape {escape}");
         assert!(!app.contains(&picker), "escape {escape}");
         app.open_page_information();
+        app.collapse_properties_section(prefix);
         app.click(&format!("{prefix}.database.{key}"));
         assert!(
             !app.contains(&picker),

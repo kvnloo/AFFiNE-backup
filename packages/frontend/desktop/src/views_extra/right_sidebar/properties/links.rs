@@ -2,16 +2,17 @@ use std::rc::Rc;
 
 use affine_i18n::Key;
 use ui::{
-    App, Div, ElementId, Entity, InteractiveElement, ParentElement, SharedString,
+    App, Div, ElementId, Entity, FontWeight, InteractiveElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
 };
 use ui_i18n::Locale;
 use ui_kit::{VirtualList, VirtualWindow};
-use ui_tokens::icons;
 
 use super::{Properties, PropertiesLocation, PropertiesScrollState, PropertyFocusStop};
 use crate::{
-    DesktopFlexExt, doc_store::DesktopDocMeta, workbench::page_header::doc_icon::DocFallbackIcon,
+    DesktopFlexExt,
+    doc_store::DesktopDocMeta,
+    workbench::page_header::{doc_icon::DocFallbackIcon, property_cells::toggle_icon},
 };
 
 const LINK_ROW_HEIGHT: f32 = 28.0;
@@ -40,7 +41,7 @@ fn backlinks_window(
 }
 
 #[derive(Clone, Copy)]
-enum LinkDirection {
+pub(super) enum LinkDirection {
     Outgoing,
     Backlinks,
 }
@@ -59,14 +60,61 @@ impl LinkDirection {
             Self::Backlinks => "backlink",
         }
     }
+
+    fn header_key(self) -> &'static str {
+        match self {
+            Self::Outgoing => "links.outgoing",
+            Self::Backlinks => "links.backlink",
+        }
+    }
 }
 
-pub(super) struct LinkSection {
+/// The `ToggleDownIcon` color of a `PropertyCollapsibleSection` header: `icon/primary` while open,
+/// `icon/secondary` while collapsed.
+fn toggle_color(theme: ui_tokens::ThemeMode, open: bool) -> ui::Hsla {
+    let tokens = crate::theme_tokens_for(theme);
+    let name = ["--affine-v2-icon-secondary", "--affine-v2-icon-primary"][usize::from(open)];
+    crate::theme_color(tokens, name, tokens.text_secondary)
+}
+
+/// The `PropertyCollapsibleSection` of the properties, the backlinks, or the outgoing links.
+#[derive(Clone, Copy)]
+pub(super) enum Section {
+    Properties,
+    Links(LinkDirection),
+}
+
+impl Section {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Properties => "properties.section",
+            Self::Links(direction) => direction.header_key(),
+        }
+    }
+
+    pub(super) fn state(self, scroll: &PropertiesScrollState) -> &CollapsibleSection {
+        match self {
+            Self::Properties => &scroll.properties,
+            Self::Links(LinkDirection::Outgoing) => &scroll.outgoing,
+            Self::Links(LinkDirection::Backlinks) => &scroll.backlinks,
+        }
+    }
+
+    fn state_mut(self, scroll: &mut PropertiesScrollState) -> &mut CollapsibleSection {
+        match self {
+            Self::Properties => &mut scroll.properties,
+            Self::Links(LinkDirection::Outgoing) => &mut scroll.outgoing,
+            Self::Links(LinkDirection::Backlinks) => &mut scroll.backlinks,
+        }
+    }
+}
+
+pub(super) struct CollapsibleSection {
     pub(super) collapsed: bool,
     pub(super) focus: PropertyFocusStop,
 }
 
-impl LinkSection {
+impl CollapsibleSection {
     pub(super) fn new(app: &App) -> Self {
         Self {
             collapsed: false,
@@ -179,8 +227,7 @@ impl Properties {
         }
         let direction = LinkDirection::Outgoing;
         let collapsed = scroll.read(app).outgoing.collapsed;
-        let mut section =
-            self.link_section_header(direction, docs.len(), collapsed, scroll, window, app);
+        let mut section = self.link_section_header(direction, docs.len(), scroll, window, app);
         if !collapsed {
             section = section.children(
                 docs.into_iter()
@@ -209,7 +256,7 @@ impl Properties {
         }
         let direction = LinkDirection::Backlinks;
         let collapsed = state.backlinks.collapsed;
-        let section = self.link_section_header(direction, count, collapsed, scroll, window, app);
+        let section = self.link_section_header(direction, count, scroll, window, app);
         if collapsed {
             state.backlinks_top.set(None);
             return Some(section);
@@ -270,45 +317,57 @@ impl Properties {
         &self,
         direction: LinkDirection,
         count: usize,
-        collapsed: bool,
         scroll: &Entity<PropertiesScrollState>,
         window: &Window,
         app: &App,
     ) -> Div {
-        let palette = self.palette;
-        let prefix = self.location.snapshot_prefix();
-        let key = direction.key();
         let locale = self.shell.read(app).state.locale();
         let label = format!("{} · {count}", direction.label(locale));
-        let state = scroll.read(app);
-        let focus = match direction {
-            LinkDirection::Outgoing => &state.outgoing.focus,
-            LinkDirection::Backlinks => &state.backlinks.focus,
-        };
+        let header = self.section_header(Section::Links(direction), label, scroll, window, app);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(LINK_ROW_GAP))
+            .pt(px(12.0))
+            .border_t_1()
+            .border_color(self.palette.border)
+            .child(header)
+    }
+
+    /// The trigger of a `PropertyCollapsibleSection`: its title and a `ToggleDownIcon` that turns
+    /// 90 degrees while the section is collapsed. A click, `Enter`, or `Space` toggles it.
+    pub(super) fn section_header(
+        &self,
+        section: Section,
+        label: impl Into<SharedString>,
+        scroll: &Entity<PropertiesScrollState>,
+        window: &Window,
+        app: &App,
+    ) -> ui::Stateful<Div> {
+        let palette = self.palette;
+        let prefix = self.location.snapshot_prefix();
+        let key = section.key();
+        let label = label.into();
+        let theme = self.shell.read(app).state.theme;
+        let state = section.state(scroll.read(app));
+        let open = !state.collapsed;
+        let focus = &state.focus;
         let toggle = {
             let scroll = scroll.clone();
             move |app: &mut App| {
                 scroll.update(app, |state, cx| {
-                    let section = match direction {
-                        LinkDirection::Outgoing => &mut state.outgoing,
-                        LinkDirection::Backlinks => &mut state.backlinks,
-                    };
+                    let section = section.state_mut(state);
                     section.collapsed = !section.collapsed;
                     cx.notify();
                 });
             }
         };
         let click = toggle.clone();
-        let icon = if collapsed {
-            icons::TOGGLE_RIGHT
-        } else {
-            icons::TOGGLE_DOWN
-        };
         let tab_stop = self.accepts_input;
-        let header = div()
+        div()
             .id(&focus.handle)
             .snapshot(
-                ui::snap_id!("{prefix}.links.{key}"),
+                ui::snap_id!("{prefix}.{key}"),
                 Some(self.location.parent_snapshot()),
             )
             .snapshot_text(label.clone())
@@ -319,24 +378,22 @@ impl Properties {
             .flex()
             .items_center()
             .gap(px(6.0))
-            .min_h(px(28.0))
-            .px(px(6.0))
-            .rounded(px(6.0))
+            .min_h(px(30.0))
+            .p(px(4.0))
+            .rounded(px(4.0))
             .border(px(PropertyFocusStop::BORDER_WIDTH))
             .border_color(ui::transparent_black())
-            .text_size(px(13.0))
-            .text_color(palette.text_primary)
+            .text_size(px(14.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if open {
+                palette.text_primary
+            } else {
+                palette.text_secondary
+            })
             .cursor_pointer()
-            .hover(move |style| style.bg(palette.hover_overlay))
             .focus_visible(move |style| style.border_color(palette.text_primary))
             .child(div().min_w_0().truncate().child(label))
-            .child(
-                svg()
-                    .data(icon.svg.as_bytes())
-                    .size(px(16.0))
-                    .flex_shrink(0.0)
-                    .text_color(palette.text_muted),
-            )
+            .child(toggle_icon(open, toggle_color(theme, open)))
             .child(focus.measure())
             .on_click(move |_, _, app| click(app))
             .on_key_down(move |event, window, app| {
@@ -349,14 +406,6 @@ impl Properties {
                 }
                 window.prevent_default();
                 app.stop_propagation();
-            });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(LINK_ROW_GAP))
-            .pt(px(12.0))
-            .border_t_1()
-            .border_color(palette.border)
-            .child(header)
+            })
     }
 }

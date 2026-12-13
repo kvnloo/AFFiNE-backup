@@ -574,7 +574,7 @@ impl<'a> Table<'a> {
     }
 }
 
-pub(super) fn toggle_icon(open: bool, color: Hsla) -> impl IntoElement {
+pub(crate) fn toggle_icon(open: bool, color: Hsla) -> impl IntoElement {
     svg()
         .data(if open {
             icons::TOGGLE_DOWN.svg.as_bytes()

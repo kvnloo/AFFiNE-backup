@@ -187,7 +187,8 @@ fn custom_property_menus_stay_within_narrow_viewports() -> Result<()> {
                 .store
                 .set_custom_property_value(DOC, &prop_id, "Ready")
         );
-        let shell = Shell::new_with_size(app_state, viewport_width, 800)?;
+        // The Info tab shows the rows that `0.27.5` hides by default, so the window is taller.
+        let shell = Shell::new_with_size(app_state, viewport_width, 1200)?;
         let vp = viewport_width as f32;
 
         shell.click("desktop.inspector.custom.add")?;

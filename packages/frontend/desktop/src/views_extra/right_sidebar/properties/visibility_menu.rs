@@ -235,6 +235,9 @@ impl Panel<'_> {
         for row in rows.iter().copied().filter(|row| row.hidden()) {
             let (id, label, icon) = match row {
                 OrderedRow::Custom(row) => (row.info.id.as_str(), row.label, row.icon),
+                // A built-in row without a stored definition is hidden by default, and the
+                // `more properties` toggle shows it.
+                OrderedRow::Metadata(row) if row.definition.is_none() => continue,
                 OrderedRow::Metadata(row) => (row.id, row.label, property_type_icon(row.kind)),
             };
             let (button, stop) = self.control(&format!("show.{id}"), label, Some(icon));

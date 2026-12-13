@@ -519,12 +519,14 @@ pub(super) fn backlink_shell(dialog: bool) -> (&'static str, Shell) {
     state.open_doc_in_active_pane(TARGET);
     state.inspector_tab = Some(DocInspectorTab::Info);
     let app = Shell::with_state(1280, state);
-    if dialog {
+    let prefix = if dialog {
         app.open_page_information();
-        ("desktop.header.info", app)
+        "desktop.header.info"
     } else {
-        ("desktop.inspector", app)
-    }
+        "desktop.inspector"
+    };
+    app.collapse_properties_section(prefix);
+    (prefix, app)
 }
 
 #[test]

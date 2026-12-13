@@ -6,7 +6,7 @@ use crate::{DesktopAppState, DocInspectorTab, DocViewMode};
 
 const DOC: &str = "doc-sync";
 
-fn properties(dialog: bool) -> (&'static str, Shell) {
+pub(super) fn properties(dialog: bool) -> (&'static str, Shell) {
     let app = inspector_shell(DOC);
     if dialog {
         app.open_page_information();
@@ -17,33 +17,37 @@ fn properties(dialog: bool) -> (&'static str, Shell) {
 }
 
 #[test]
-fn properties_focus_cycles_in_both_directions_from_each_entry() {
+fn properties_focus_cycles_in_both_directions_from_the_hidden_rows_toggle() {
     for dialog in [false, true] {
         for (key, order) in [
             (
                 "tab",
                 [
-                    Some("tag.add"),
-                    Some("custom.add"),
-                    Some("links.outgoing"),
                     Some("links.backlink"),
+                    Some("links.outgoing"),
                     None,
+                    Some("properties.section"),
+                    Some("tag.add"),
+                    Some("custom.more"),
                 ],
             ),
             (
                 "shift-tab",
                 [
-                    Some("links.backlink"),
-                    Some("links.outgoing"),
-                    Some("custom.add"),
                     Some("tag.add"),
+                    Some("properties.section"),
                     None,
+                    Some("links.outgoing"),
+                    Some("links.backlink"),
+                    Some("custom.more"),
                 ],
             ),
         ] {
             let (prefix, app) = properties(dialog);
+            app.collapse_hidden_properties(prefix);
             let mut anchor = None;
-            let steps = if dialog { 12 } else { 5 };
+            // The inspector leaves the cycle after its last stop, and the dialog keeps it.
+            let steps = if dialog { 12 } else { 3 };
             for expected in order.into_iter().cycle().take(steps) {
                 app.key(key);
                 for stop in order.into_iter().flatten() {
@@ -99,15 +103,23 @@ fn app_tabs_and_properties_share_the_workbench_focus_order() {
     }
     for index in (0..4).rev() {
         app.key("shift-tab");
-        assert!(!app.is_highlighted("desktop.inspector.links.backlink"));
+        assert!(!app.is_highlighted("desktop.inspector.links.outgoing"));
         app.key("shift-tab");
         assert!(app.is_highlighted(&tab(index)), "tab {index}");
     }
 
+    let order = [
+        "properties.section",
+        "tag.add",
+        "custom.add",
+        "custom.more",
+        "links.backlink",
+        "links.outgoing",
+    ];
     let mut stops = Vec::new();
-    for _ in 0..64 {
+    for _ in 0..96 {
         app.key("tab");
-        for suffix in ["tag.add", "custom.add", "links.outgoing", "links.backlink"] {
+        for suffix in order {
             if app.is_highlighted(&format!("desktop.inspector.{suffix}")) {
                 stops.push(suffix);
             }
@@ -116,10 +128,7 @@ fn app_tabs_and_properties_share_the_workbench_focus_order() {
             break;
         }
     }
-    assert_eq!(
-        stops,
-        ["tag.add", "custom.add", "links.outgoing", "links.backlink"]
-    );
+    assert_eq!(stops, order);
     assert!(app.is_highlighted(&tab(0)));
 }
 
@@ -127,27 +136,28 @@ fn app_tabs_and_properties_share_the_workbench_focus_order() {
 fn link_headers_toggle_by_pointer_and_keyboard_with_bidirectional_focus() {
     for dialog in [false, true] {
         let (prefix, app) = properties(dialog);
+        app.collapse_properties_section(prefix);
         let outgoing = format!("{prefix}.links.outgoing");
         let backlinks = format!("{prefix}.links.backlink");
-        app.click(&outgoing);
+        app.click(&backlinks);
         app.key("tab");
-        assert!(app.is_highlighted(&backlinks), "{prefix}");
+        assert!(app.is_highlighted(&outgoing), "{prefix}");
         app.key("space");
         assert!(
-            !app.contains(&format!("{prefix}.backlink.doc-arch")),
+            !app.contains(&format!("{prefix}.outgoing.doc-arch")),
             "{prefix}"
         );
         app.key("shift-tab");
-        assert!(app.is_highlighted(&outgoing), "{prefix}");
-        assert!(!app.is_highlighted(&backlinks), "{prefix}");
+        assert!(app.is_highlighted(&backlinks), "{prefix}");
+        assert!(!app.is_highlighted(&outgoing), "{prefix}");
         app.key("space");
         assert!(
-            app.contains(&format!("{prefix}.outgoing.doc-arch")),
+            app.contains(&format!("{prefix}.backlink.doc-arch")),
             "{prefix}"
         );
         app.key("enter");
         assert!(
-            !app.contains(&format!("{prefix}.outgoing.doc-arch")),
+            !app.contains(&format!("{prefix}.backlink.doc-arch")),
             "{prefix}"
         );
     }
@@ -181,6 +191,7 @@ fn short_page_information_scrolls_the_input_and_both_headers_into_view() {
     state.open_doc_in_active_pane(DOC);
     let app = Shell::with_size(640, 400, state);
     app.open_page_information();
+    app.collapse_hidden_properties("desktop.header.info");
     let assert_visible = |stop| {
         let id = format!("desktop.header.info.{stop}");
         assert!(app.is_highlighted(&id), "{id}");
@@ -195,17 +206,18 @@ fn short_page_information_scrolls_the_input_and_both_headers_into_view() {
             );
         });
     };
-    app.key("tab");
+    app.key("shift-tab");
     assert_visible("tag.add");
     app.key("enter");
     assert_visible("tag.input");
     for (key, stop) in [
-        ("tab", "custom.add"),
-        ("tab", "links.outgoing"),
+        ("tab", "custom.more"),
         ("tab", "links.backlink"),
-        ("shift-tab", "links.outgoing"),
-        ("shift-tab", "custom.add"),
+        ("tab", "links.outgoing"),
+        ("shift-tab", "links.backlink"),
+        ("shift-tab", "custom.more"),
         ("shift-tab", "tag.input"),
+        ("shift-tab", "properties.section"),
     ] {
         app.key(key);
         assert_visible(stop);
@@ -347,7 +359,7 @@ fn short_page_information_reveals_custom_property_focus_and_sqlite_keeps_it_read
                 );
             });
         } else {
-            for _ in 0..12 {
+            for _ in 0..64 {
                 if app.is_highlighted(&last) {
                     break;
                 }
@@ -385,7 +397,10 @@ fn property_menu_renames_reveals_and_deletes_a_checkbox_in_both_views() {
         app.key("enter");
         assert_eq!(row().0.name.as_deref(), Some("Reviewed"));
         app.click(&custom("visibility.always-hide"));
-        assert!(!app.contains(&name));
+        assert!(app.contains(&name), "{prefix}: the hidden rows start shown");
+        // The row stays, so its menu stays open too.
+        assert!(app.contains(&custom("visibility.always-show")), "{prefix}");
+        app.key("escape");
         app.click(&custom("add"));
         let reveal = custom(&format!("show.{id}"));
         app.update(|_, window, _| {
@@ -520,7 +535,7 @@ fn short_add_property_menu_reveals_the_last_hidden_item_by_tab_and_wheel() {
         }
         let app = Shell::with_size(640, 400, state);
         app.open_page_information();
-        for _ in 0..5 {
+        for _ in 0..128 {
             app.key("tab");
             if app.is_highlighted("desktop.header.info.custom.add") {
                 break;

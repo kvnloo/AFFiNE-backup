@@ -82,7 +82,7 @@ pub(super) enum Menu {
 
 #[derive(Default)]
 pub(super) struct Controls {
-    expanded: bool,
+    collapsed: bool,
     pub(super) menu: Option<(Menu, PropertyFocusStop)>,
     pub(super) menu_focus: Option<FocusHandle>,
     pub(super) rename: Option<WeakEntity<PropertyInput>>,
@@ -243,7 +243,8 @@ impl Panel<'_> {
         writable: bool,
         tag_stop: Option<PropertyFocusStop>,
     ) -> (Vec<RenderedRow<'a>>, Div) {
-        let expanded = self.controls.read(self.app).expanded;
+        let hidden = rows.iter().filter(|row| row.hidden()).count();
+        let expanded = hidden == 0 || !self.controls.read(self.app).collapsed;
         let locale = self.shell_state().locale();
         let visible = rows.iter().copied().filter(|row| expanded || !row.hidden());
         let ordered = visible
@@ -308,7 +309,7 @@ impl Panel<'_> {
             })
             .collect();
         let mut body = div().flex().flex_col().gap(px(2.0)).w_full();
-        if writable {
+        if writable && expanded {
             body = body.child(self.menu_trigger(
                 "add",
                 Key::DocPageHeaderAddProperty.t(locale),
@@ -317,19 +318,18 @@ impl Panel<'_> {
             ));
         }
         body = body.children(self.render_menu(rows, visible, writable));
-        let hidden = rows.iter().filter(|row| row.hidden()).count();
         if hidden != 0 {
-            let locale = self.shell_state().locale();
             let label = if expanded {
                 affine_i18n::doc_page_header_hide_properties(locale, hidden as u64)
             } else {
                 affine_i18n::doc_page_header_more_properties(locale, hidden as u64)
             };
-            let (button, stop) = self.control("more", label, Some(icons::ARROW_DOWN_SMALL));
+            let glyph = [icons::ARROW_DOWN_SMALL, icons::ARROW_UP_SMALL][usize::from(expanded)];
+            let (button, stop) = self.control("more", label, Some(glyph));
             let controls = self.controls.clone();
             body = body.child(activate(button, stop, move |_, app| {
                 controls.update(app, |state, cx| {
-                    state.expanded = !state.expanded;
+                    state.collapsed = !state.collapsed;
                     state.menu = None;
                     cx.notify();
                 });

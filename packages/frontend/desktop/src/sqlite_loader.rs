@@ -1005,11 +1005,8 @@ mod tests {
                         .to_owned();
                     let frame = window.frame_snapshot();
                     for width in ["standard", "full"] {
-                        assert!(
-                            !frame
-                                .elements
-                                .contains_key(&format!("desktop.header.info.page_width.{width}"))
-                        );
+                        let id = format!("desktop.header.info.page_width.{width}");
+                        assert!(frame.elements.get(&id).is_none_or(|row| !row.interactive));
                     }
                     assert!(
                         !shell

@@ -205,6 +205,7 @@ fn new_template_opens_its_editor_and_can_be_renamed_from_both_property_tables() 
     shell.key("escape");
 
     let sidebar_trigger = format!("desktop.inspector.custom.{id}.name");
+    shell.click("desktop.inspector.custom.more");
     shell.click(&sidebar_trigger);
     shell.click("desktop.inspector.custom.visibility.always-hide");
     assert!(shell.bounds(&sidebar_name).is_none());
@@ -287,6 +288,9 @@ fn property_rename_tracks_row_visibility_across_windows_without_reusing_a_hidden
             merge(&shell, &window_snapshot(&peer));
         };
 
+        if surface == "desktop.inspector" {
+            shell.click(more);
+        }
         shell.click(&trigger);
         shell.click(&format!("{surface}.custom.visibility.always-hide"));
         assert!(shell.bounds(&trigger).is_none(), "{surface}: local hide");

@@ -718,6 +718,8 @@ mod tests {
                 } else {
                     "desktop.inspector"
                 };
+                // The collapsed properties keep the database rows in the short window.
+                click_id(&format!("{prefix}.properties.section"));
                 click_id(&format!("{prefix}.database.{key}"));
                 if in_dialog {
                     let card = app.update(|cx| {

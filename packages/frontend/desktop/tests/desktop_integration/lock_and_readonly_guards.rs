@@ -727,7 +727,8 @@ fn right_sidebar_properties_guards_locked_pane_and_readonly_workspace() {
     state.split.active_pane = 0;
     state.inspector_tab = Some(DocInspectorTab::Info);
 
-    let harness = Harness::open(state, 1280, 800);
+    // The Info tab shows the rows that `0.27.5` hides by default, so the window is taller.
+    let harness = Harness::open(state, 1280, 1200);
     let custom_snap = format!("desktop.inspector.custom.{prop_id}.value");
     let prop_value = |harness: &Harness| -> Option<String> {
         harness.update(|shell, _, _| {
