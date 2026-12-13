@@ -648,6 +648,8 @@ impl DesktopEditorHost {
 #[cfg(test)]
 mod desktop_ui_tests;
 #[cfg(test)]
+mod record_peek_tests;
+#[cfg(test)]
 mod reference_open_tests;
 #[cfg(test)]
 mod workspace_data;

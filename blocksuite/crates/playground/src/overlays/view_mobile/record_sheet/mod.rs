@@ -1,33 +1,36 @@
-//! iOS 27 compliant `"Record"` bottom detail sheet, shown as a centered record peek on desktop.
+//! Database record detail sheet (iOS 27 bottom sheet on touch, centered `RecordPeek` on desktop).
 //!
-//! Geometry follows `mbui-ui-craft` iOS 27 sheet standards:
-//! - Outer top corners `38pt` (`pane_corner = 38pt`) with top grabber pill (`y = 6..11pt`).
-//! - Fixed centered Semibold short title `"Record"` + concentric circular close button
-//!   (`44x44pt` / `r = 22pt` on Phone, `36x36pt` / `r = 18pt` on Tablet/Desktop).
-//! - Full multi-line wrapped record title inside a top concentric card (`r = 22pt`),
-//!   followed by current view's visible columns, collapsible `"Hidden fields (N)"`,
-//!   and `http(s)://` validated clickable URL values.
-//! - On a writable page, clicking the title edits it in place and clicking a checkbox flips it,
-//!   each written as one undo step.
+//! Desktop `RecordPeek` follows BlockSuite `0.27.5` `CenterPeek` + `RecordDetail`:
+//! - Centered `min(760px, vp_w - 64px)` modal with minimum height so sparse records never collapse.
+//! - No `"Record"` header title on desktop; top-left `↑`/`↓` row switchers and outside-right close.
+//! - Below properties, plain-text rows show `"Click to create a linked doc in center peek."` which
+//!   creates a linked doc and replaces the row title with a `LinkedPage` reference in one undo step.
+//! - Legacy non-empty `row.children` blocks render read-only to prevent data loss (never written).
+//!
+//! Touch form factors keep the iOS 27 `"Record"` bottom sheet shell (`38pt` top corners, grabber
+//! pill, centered `"Record"` title, and concentric close button).
 
-use crate::database_authoring::RecordParagraph;
-use blocksuite_editor::i18n::{Key, Locale};
+use blocksuite_editor::i18n::Key;
 use std::rc::Rc;
 
-use blocksuite_playground_doc::read::{
-    BlockContent, DatabaseCellValue, DatabaseColumn, DatabaseData, DatabaseRow, DatabaseView,
-};
+use blocksuite_playground_doc::read::{BlockContent, DatabaseColumn};
 use ui::{AnyElement, Context, Window, prelude::*, px};
 
 use crate::{
     PlaygroundView,
     block_flow::{FlowRect, InlineAlign, InlineBaseline, InlineLayout, InlineStyle, layout_inline},
-    database::{
-        format_database_created_time, format_database_date, format_database_number,
-        format_database_progress, resolve_rich_text_plain, resolve_tag_color,
-    },
+    database::resolve_rich_text_plain,
     theme::{FONT_SANS, Palette, TYPOGRAPHY},
 };
+
+mod editing;
+mod fields;
+mod render;
+mod render_fields;
+
+use super::{OpenDocRequest, ReferenceOpenMode};
+pub(crate) use fields::single_linked_doc_id;
+use fields::{FieldEntry, format_field_entry, is_pure_text_title, partition_view_columns};
 
 /// Active database record detail sheet state.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,7 +39,6 @@ pub struct DatabaseRecordSheetState {
     pub row_id: String,
     /// Whether the title is edited in the sheet, keystroke by keystroke in its live `Y.Text`.
     pub title_editing: bool,
-    pub note_editing: Option<RecordParagraph>,
     pub hidden_expanded: bool,
     pub scroll_y: f32,
     pub grabber_drag_start_y: Option<f32>,
@@ -46,199 +48,6 @@ pub struct DatabaseRecordSheetState {
     /// scrolled since: the next press of that double click edits the event title in place.
     pub opened_from_calendar_first_click: bool,
 }
-
-struct FieldEntry {
-    editable: bool,
-    col_id: String,
-    label: String,
-    value: String,
-    pills: Vec<(String, ui::Hsla, ui::Hsla)>,
-    url: Option<String>,
-    checkbox: Option<bool>,
-    progress: Option<(f32, String)>,
-}
-
-fn validate_http_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        Some(trimmed.to_string())
-    } else {
-        None
-    }
-}
-
-fn format_field_entry(
-    col: &DatabaseColumn,
-    row: &DatabaseRow,
-    data: &DatabaseData,
-    theme: crate::PlaygroundTheme,
-    offset_at: &dyn Fn(i64) -> i32,
-    page_titles: &std::collections::BTreeMap<String, String>,
-    locale: Locale,
-) -> FieldEntry {
-    let val = data.cells.get(&(row.row_id.clone(), col.id.clone()));
-    let mut pills = Vec::new();
-    let mut url = None;
-    let mut checkbox = None;
-    let mut progress = None;
-    let value = match (col.column_type.as_str(), val) {
-        ("select" | "multi-select", Some(v)) => {
-            let opts = col.select_options();
-            for id in v.as_string_list() {
-                let (lbl, clr) = opts
-                    .iter()
-                    .find(|o| o.id == id || o.value == id)
-                    .map_or((id.clone(), "var(--affine-tag-gray)".to_string()), |o| {
-                        (o.value.clone(), o.color.clone())
-                    });
-                let (bg, ink) = resolve_tag_color(&clr, theme);
-                pills.push((lbl, bg, ink));
-            }
-            if pills.is_empty() {
-                "-".to_string()
-            } else {
-                String::new()
-            }
-        }
-        ("checkbox", val_opt) => {
-            let checked = val_opt
-                .and_then(DatabaseCellValue::as_bool)
-                .unwrap_or(false);
-            checkbox = Some(checked);
-            String::new()
-        }
-        ("progress", value) => {
-            let pct = value.and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 100);
-            let (ratio, lbl) = format_database_progress(pct);
-            progress = Some((ratio, lbl));
-            String::new()
-        }
-        ("number", Some(v)) => v
-            .as_f64()
-            .map(|n| {
-                let fmt = col
-                    .data
-                    .get("format")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("number");
-                let dec = col
-                    .data
-                    .get("decimal")
-                    .and_then(serde_json::Value::as_u64)
-                    .map(|d| d as usize);
-                format_database_number(n, fmt, dec)
-            })
-            .unwrap_or_else(|| "-".to_string()),
-        ("date", value) => value
-            .and_then(DatabaseCellValue::as_i64)
-            .map(|ts| format_database_date(ts, offset_at(ts)))
-            .unwrap_or_else(|| Key::EditorDatabaseCellEmpty.t(locale).to_string()),
-        ("created-time", value) => row
-            .created_at
-            .or_else(|| value.and_then(DatabaseCellValue::as_i64))
-            .map(|ts| format_database_created_time(ts, offset_at(ts)))
-            .unwrap_or_else(|| "-".to_string()),
-        ("last-edited-time", Some(v)) => v
-            .as_i64()
-            .map(|ts| format_database_created_time(ts, offset_at(ts)))
-            .unwrap_or_else(|| "-".to_string()),
-        ("link", Some(v)) => {
-            let s = v.as_str().unwrap_or("").trim().to_string();
-            url = validate_http_url(&s);
-            if s.is_empty() { "-".to_string() } else { s }
-        }
-        (_, Some(v)) => match v {
-            DatabaseCellValue::Null => "-".to_string(),
-            DatabaseCellValue::Bool(b) => if *b {
-                Key::EditorCommonYes
-            } else {
-                Key::EditorCommonNo
-            }
-            .t(locale)
-            .to_string(),
-            DatabaseCellValue::Integer(n) => n.to_string(),
-            DatabaseCellValue::Number(n) => format!("{n}"),
-            DatabaseCellValue::RichText(rt) => {
-                let resolved = resolve_rich_text_plain(rt, page_titles);
-                if resolved.trim().is_empty() {
-                    "-".to_string()
-                } else {
-                    url = validate_http_url(&resolved);
-                    resolved
-                }
-            }
-            DatabaseCellValue::Text(s) => {
-                if s.trim().is_empty() {
-                    "-".to_string()
-                } else {
-                    url = validate_http_url(s);
-                    s.clone()
-                }
-            }
-            DatabaseCellValue::MultiSelect(list) => {
-                if list.is_empty() {
-                    "-".to_string()
-                } else {
-                    list.join(", ")
-                }
-            }
-            DatabaseCellValue::Json(j) => j.to_string(),
-        },
-        (_, None) => "-".to_string(),
-    };
-    FieldEntry {
-        editable: !matches!(
-            col.column_type.as_str(),
-            "created-time" | "last-edited-time" | "image"
-        ),
-        col_id: col.id.clone(),
-        label: if col.name.is_empty() {
-            col.column_type.clone()
-        } else {
-            col.name.clone()
-        },
-        value,
-        pills,
-        url,
-        checkbox,
-        progress,
-    }
-}
-
-fn partition_view_columns<'a>(
-    view: Option<&DatabaseView>,
-    data: &'a DatabaseData,
-) -> (Vec<&'a DatabaseColumn>, Vec<&'a DatabaseColumn>) {
-    let mut visible = Vec::new();
-    let mut hidden = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-
-    if let Some(view) = view {
-        for vc in &view.columns {
-            if vc.id == "title" {
-                continue;
-            }
-            if let Some(col) = data.columns.iter().find(|c| c.id == vc.id) {
-                seen.insert(col.id.as_str());
-                if vc.hide.unwrap_or(false) {
-                    hidden.push(col);
-                } else {
-                    visible.push(col);
-                }
-            }
-        }
-    }
-    for col in &data.columns {
-        if col.id == "title" || col.column_type == "title" || seen.contains(col.id.as_str()) {
-            continue;
-        }
-        visible.push(col);
-    }
-    (visible, hidden)
-}
-
-mod editing;
-mod render;
 
 enum PreparedFieldValue {
     Pills {
@@ -275,6 +84,7 @@ struct PreparedRecordSheet {
     readonly: bool,
     is_phone: bool,
     is_desktop_peek: bool,
+    close_outside: bool,
     close_sz: f32,
     sheet_left: f32,
     sheet_top: f32,
@@ -289,7 +99,11 @@ struct PreparedRecordSheet {
     title_card_h: f32,
     title_layout: Rc<InlineLayout>,
     value_w: f32,
-    notes: Vec<(String, String, f32)>,
+    can_create_linked_doc: bool,
+    create_linked_doc_w: f32,
+    create_linked_doc_h: f32,
+    create_linked_doc_layout: Option<Rc<InlineLayout>>,
+    legacy_notes: Vec<(Rc<InlineLayout>, String, f32)>,
     visible_rows: Vec<PreparedFieldRow>,
     /// Rows of the hidden fields, laid out only while the hidden section is expanded.
     hidden_rows: Vec<PreparedFieldRow>,
@@ -324,7 +138,6 @@ impl PlaygroundView {
             block_id: block_id.into(),
             row_id: row_id.into(),
             title_editing: false,
-            note_editing: None,
             hidden_expanded: false,
             scroll_y: 0.0,
             grabber_drag_start_y: None,
@@ -396,17 +209,6 @@ impl PlaygroundView {
             self.database_record_sheet = None;
             return true;
         }
-        if let Some(note) = &sheet.note_editing
-            && self
-                .snapshot
-                .as_ref()
-                .and_then(|s| s.block(&sheet.row_id))
-                .and_then(|row| note.text(row))
-                .is_none()
-        {
-            sheet.note_editing = None;
-            return true;
-        }
         false
     }
 
@@ -472,11 +274,18 @@ impl PlaygroundView {
             win_w.min(480.0)
         };
         let sheet_left = ((win_w - sheet_w) * 0.5).max(0.0).round();
+        let close_outside =
+            is_desktop_peek && sheet_left + sheet_w + 12.0 + close_sz <= win_w - 8.0;
         let topbar_h = self.topbar_height();
         let max_sheet_h = if is_desktop_peek {
             ((win_h - topbar_h - 64.0) * 0.80).clamp(280.0, 620.0)
         } else {
             ((win_h - topbar_h - 24.0) * 0.78).clamp(240.0, 560.0)
+        };
+        let min_sheet_h = if is_desktop_peek {
+            360.0_f32.min(max_sheet_h)
+        } else {
+            0.0
         };
         let safe_bottom = if is_desktop_peek {
             0.0
@@ -486,7 +295,11 @@ impl PlaygroundView {
 
         let border_top_h = 1.0_f32;
         let grabber_h = if is_desktop_peek { 0.0_f32 } else { 15.0_f32 };
-        let header_h = close_sz + 8.0;
+        let header_h = if is_desktop_peek {
+            44.0
+        } else {
+            close_sz + 8.0
+        };
         let resolved_title = resolve_rich_text_plain(&row.title, &self.page_titles);
         let title_raw = if !resolved_title.trim().is_empty() {
             resolved_title
@@ -650,57 +463,86 @@ impl PlaygroundView {
         } else {
             0.0
         };
-        let mut notes = Vec::new();
-        if is_desktop_peek {
-            if let Some(node) = snapshot.block(&row.row_id) {
-                for child in &node.children {
-                    if let BlockContent::Paragraph { text, .. } | BlockContent::List { text, .. } =
-                        &child.content
-                    {
-                        let h = layout_inline(
-                            &text.plain,
-                            &val_style,
-                            (sheet_w - 64.0).max(1.0),
-                            20.0,
-                            InlineBaseline::At(15.0),
-                            InlineAlign::Left,
-                            window,
-                        )
-                        .height()
-                        .max(44.0)
-                            + 8.0;
-                        notes.push((child.id.clone(), text.plain.clone(), h));
+        let readonly = self.is_database_write_readonly();
+        let note_inner_w = (sheet_w - 48.0).max(40.0);
+        let can_create_linked_doc = is_desktop_peek && !readonly && is_pure_text_title(&row.title);
+        let (create_linked_doc_layout, create_linked_doc_h) = if can_create_linked_doc {
+            let prompt_style =
+                InlineStyle::new(FONT_SANS, TYPOGRAPHY.font_sm_px, 400.0, palette.placeholder);
+            let layout = Rc::new(layout_inline(
+                Key::EditorRecordSheetCreateLinkedDoc.t(locale),
+                &prompt_style,
+                note_inner_w,
+                22.0,
+                InlineBaseline::At(16.0),
+                InlineAlign::Left,
+                window,
+            ));
+            let h = layout.height().max(22.0).ceil();
+            (Some(layout), h)
+        } else {
+            (None, 0.0)
+        };
+        let mut legacy_notes = Vec::new();
+        if is_desktop_peek && let Some(node) = snapshot.block(&row.row_id) {
+            for child in &node.children {
+                let text = match &child.content {
+                    BlockContent::Paragraph { text, .. } | BlockContent::List { text, .. } => {
+                        resolve_rich_text_plain(text, &self.page_titles)
                     }
+                    BlockContent::Code { text, .. } => text.clone(),
+                    _ => continue,
+                };
+                if text.trim().is_empty() {
+                    continue;
                 }
-            }
-            if notes.is_empty() {
-                notes.push((
-                    sheet
-                        .note_editing
-                        .as_ref()
-                        .map_or("", RecordParagraph::id)
-                        .to_string(),
-                    String::new(),
-                    64.0,
+                let layout = Rc::new(layout_inline(
+                    &text,
+                    &val_style,
+                    (note_inner_w - 16.0).max(40.0),
+                    20.0,
+                    InlineBaseline::At(15.0),
+                    InlineAlign::Left,
+                    window,
                 ));
+                let h = layout.height().max(20.0).ceil();
+                legacy_notes.push((layout, text, h));
             }
         }
-        let extra_h = if is_desktop_peek {
-            44.0 + notes.iter().map(|n| n.2 + 10.0).sum::<f32>()
+        let add_property_h = if is_desktop_peek && !readonly {
+            10.0 + 34.0
         } else {
             0.0
         };
-        let body_total_h = extra_h
-            + title_card_h
+        let has_note_section =
+            is_desktop_peek && (can_create_linked_doc || !legacy_notes.is_empty());
+        let note_section_h = if has_note_section {
+            let mut h = 10.0 + 17.0; // gap + 1px divider + 16px margin-bottom
+            if can_create_linked_doc {
+                h += create_linked_doc_h + 8.0;
+            }
+            for (idx, (_, _, note_h)) in legacy_notes.iter().enumerate() {
+                if idx > 0 || can_create_linked_doc {
+                    h += 8.0;
+                }
+                h += note_h + 16.0;
+            }
+            h
+        } else {
+            0.0
+        };
+        let body_total_h = title_card_h
             + 10.0
             + visible_h
             + hidden_toggle_h
             + hidden_rows_h
+            + add_property_h
+            + note_section_h
             + 20.0
             + safe_bottom;
         let chrome_h = border_top_h + grabber_h + header_h;
         let total_h = chrome_h + body_total_h;
-        let sheet_h = total_h.min(max_sheet_h).round();
+        let sheet_h = total_h.clamp(min_sheet_h, max_sheet_h).round();
         let body_viewport_h = (sheet_h - chrome_h).max(0.0);
         let max_scroll = (body_total_h - body_viewport_h).max(0.0).ceil();
         let sheet_top = if is_desktop_peek {
@@ -714,9 +556,10 @@ impl PlaygroundView {
         Some(PreparedRecordSheet {
             block_id: sheet.block_id.clone(),
             row_id: sheet.row_id.clone(),
-            readonly: self.is_database_write_readonly(),
+            readonly,
             is_phone,
             is_desktop_peek,
+            close_outside,
             close_sz,
             sheet_left,
             sheet_top,
@@ -731,7 +574,11 @@ impl PlaygroundView {
             title_card_h,
             title_layout,
             value_w,
-            notes,
+            can_create_linked_doc,
+            create_linked_doc_w: note_inner_w,
+            create_linked_doc_h,
+            create_linked_doc_layout,
+            legacy_notes,
             visible_rows,
             hidden_rows,
             hidden_count,

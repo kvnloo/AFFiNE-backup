@@ -3,10 +3,13 @@
 mod actions;
 mod database;
 mod record_sheet;
-pub(super) use super::{InlineTargetEnd, block_is_empty_after_strip};
+pub(super) use super::{
+    InlineTargetEnd, OpenDocRequest, ReferenceOpenMode, block_is_empty_after_strip,
+};
 pub(crate) use actions::sha256_base64url;
 use blocksuite_editor::i18n::Key;
 pub use record_sheet::DatabaseRecordSheetState;
+pub(crate) use record_sheet::single_linked_doc_id;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

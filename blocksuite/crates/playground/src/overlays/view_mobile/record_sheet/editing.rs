@@ -1,15 +1,9 @@
-use crate::{
-    PlaygroundView,
-    database_authoring::{RecordParagraph, RecordSlot},
-};
+use crate::{PlaygroundView, database_authoring::RecordSlot};
 use blocksuite_editor::{
     block_flow::FlowRect,
     database::{self, DatabaseAuthoringHit, DatabaseAuthoringHitKind as Hit},
 };
-use blocksuite_playground_doc::{
-    read::BlockContent,
-    schema::{BlockSpec, ParagraphType},
-};
+use blocksuite_playground_doc::read::BlockContent;
 use ui::{Context, Pixels, Point, Window};
 
 impl PlaygroundView {
@@ -49,15 +43,6 @@ impl PlaygroundView {
                 p.sheet_w - 34.0,
                 34.0,
             ));
-        }
-        y += 54.0;
-        for (child, _, height) in p.notes {
-            if matches!(slot, RecordSlot::Note(id) if child == id) {
-                let rect = FlowRect::new(p.sheet_left + 17.0, y, p.sheet_w - 34.0, height);
-                return (rect.bottom() > body_top && rect.y < p.sheet_top + p.sheet_h)
-                    .then_some(rect);
-            }
-            y += height + 10.0;
         }
         None
     }
@@ -195,115 +180,107 @@ impl PlaygroundView {
             .map(|r| r.map(|r| r.row_id.clone()))
     }
 
-    pub(super) fn record_note_press(
-        &mut self,
-        child: &str,
-        pos: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Mirrors BlockSuite `0.27.5` `NoteRenderer.addNote`: creates a linked document titled after
+    /// the current plain-text row, replaces the row's `prop:text` with a `LinkedPage` reference
+    /// in a single undoable transaction, closes the record peek, and opens the new doc in CenterPeek
+    /// (falling back to standalone `open_linked_doc` when no host open-doc handler is registered).
+    pub(super) fn record_create_linked_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_database_write_readonly() {
             return;
         }
-        let note = if child.is_empty() {
-            RecordParagraph::Draft(self.fresh_block_id())
-        } else {
-            RecordParagraph::Existing(child.to_string())
-        };
-        if !self
+        self.finish_record_sheet_field_edit(Some(window), cx);
+        let Some((block_id, row_id)) = self
             .database_record_sheet
             .as_ref()
-            .is_some_and(|s| s.note_editing.as_ref().is_some_and(|n| n.id() == note.id()))
-        {
-            self.finish_record_sheet_field_edit(Some(window), cx);
-            if let Some(sheet) = self.database_record_sheet.as_mut() {
-                sheet.note_editing = Some(note);
+            .map(|s| (s.block_id.clone(), s.row_id.clone()))
+        else {
+            return;
+        };
+        let Some(row_title) = self.database_snapshot_data(&block_id).and_then(|db| {
+            db.rows
+                .into_iter()
+                .find(|r| r.row_id == row_id)
+                .map(|r| r.title)
+        }) else {
+            return;
+        };
+        if !super::is_pure_text_title(&row_title) {
+            return;
+        }
+        let text_len = {
+            let Some(page) = self.page() else {
+                return;
+            };
+            let block_target =
+                y_octo::TypeTarget::Path(y_octo::TypePath::root("blocks").key(&row_id));
+            let Ok(Some(y_octo::SessionReadValue::Text(id))) =
+                page.inner().get_map_value(&block_target, "prop:text")
+            else {
+                return;
+            };
+            let Ok(len) = page
+                .inner()
+                .read_text_len(&y_octo::TypeTarget::Identity(id))
+            else {
+                return;
+            };
+            len
+        };
+        let doc_title = row_title.plain.trim().to_string();
+        let Ok(summary) =
+            self.create_linked_doc(&doc_title, crate::directory::EditorDocMode::Page, None)
+        else {
+            return;
+        };
+        let now_ms = self.now_ms(cx) as u64;
+        let commit = self.page_mut().ok().and_then(|page| {
+            let _ = page.stop_capturing();
+            let attrs = y_octo::TextAttributes::from([(
+                "reference".to_string(),
+                y_octo::Any::Object(Box::new(
+                    [
+                        ("type".to_string(), y_octo::Any::String("LinkedPage".into())),
+                        (
+                            "pageId".to_string(),
+                            y_octo::Any::String(summary.id.to_string()),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )),
+            )]);
+            let mut delta = Vec::new();
+            if text_len > 0 {
+                delta.push(y_octo::TextDeltaOp::Delete { delete: text_len });
             }
-            if let Ok(page) = self.page_mut() {
+            delta.push(y_octo::TextDeltaOp::Insert {
+                insert: y_octo::TextInsert::Text(" ".into()),
+                format: Some(attrs),
+            });
+            let commit = page
+                .apply_text_delta(&row_id, "prop:text", &delta, now_ms)
+                .ok()
+                .flatten();
+            if commit.is_some() {
                 let _ = page.stop_capturing();
             }
-            self.sync_database_authoring_input(Some(window), cx);
+            commit
+        });
+        if commit.is_none() {
+            return;
         }
-        self.editor_focus.focus(window, cx);
-        if let Some(offset) = self.database_inline_character_index_for_point(pos, window) {
-            self.database_authoring_input_edit(window, cx, |a| {
-                a.input.select(offset..offset);
-                None
-            });
-        }
-    }
-
-    pub(crate) fn splice_record_note(
-        &mut self,
-        row: &str,
-        child: &str,
-        start: usize,
-        del: usize,
-        insert: &str,
-        now: u64,
-    ) -> bool {
-        let Some(sheet) = &self.database_record_sheet else {
-            return false;
-        };
-        let Some(note) = sheet
-            .note_editing
-            .as_ref()
-            .filter(|n| n.id() == child && sheet.row_id == row)
-        else {
-            return false;
-        };
-        let Some(snapshot) = &self.snapshot else {
-            return false;
-        };
-        let Some(parent) = snapshot.block(row) else {
-            return false;
-        };
-        let draft = matches!(note, RecordParagraph::Draft(_));
-        if note.text(parent).is_none()
-            || (draft && (insert.is_empty() || snapshot.block(child).is_some()))
-        {
-            return false;
-        }
-        let Ok(page) = self.page_mut() else {
-            return false;
-        };
-        let result = if !draft {
-            let mut delta = Vec::new();
-            if start > 0 {
-                delta.push(y_octo::TextDeltaOp::Retain {
-                    retain: start as u64,
-                    format: None,
-                });
-            }
-            if del > 0 {
-                delta.push(y_octo::TextDeltaOp::Delete { delete: del as u64 });
-            }
-            if !insert.is_empty() {
-                delta.push(y_octo::TextDeltaOp::Insert {
-                    insert: y_octo::TextInsert::Text(insert.to_string()),
-                    format: None,
-                });
-            }
-            page.apply_text_delta(child, "prop:text", &delta, now)
-        } else {
-            page.add_block(
-                child,
-                BlockSpec::Paragraph {
-                    paragraph_type: ParagraphType::Text,
-                    text: insert.to_string(),
-                },
-                Some(row),
-                None,
-                now,
-            )
-        };
-        let changed = result.ok().flatten().is_some();
-        if changed
-            && draft
-            && let Some(sheet) = &mut self.database_record_sheet
-        {
-            sheet.note_editing = Some(RecordParagraph::Existing(child.to_string()));
-        }
-        changed
+        self.apply_database_commit(commit, Some(window), cx);
+        self.close_record_sheet_panel(cx);
+        self.dispatch_open_doc_request(
+            super::OpenDocRequest {
+                doc_id: summary.id.to_string(),
+                mode: Some(crate::directory::EditorDocMode::Page),
+                block_ids: Vec::new(),
+                element_ids: Vec::new(),
+                open_mode: super::ReferenceOpenMode::CenterPeek,
+            },
+            window,
+            cx,
+        );
     }
 }

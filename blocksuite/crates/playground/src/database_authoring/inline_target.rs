@@ -28,11 +28,6 @@ pub(crate) enum DatabaseInlineTarget {
         col_type: String,
         initial: String,
     },
-    RecordBody {
-        block_id: String,
-        row_id: String,
-        child_id: String,
-    },
     ColumnRename {
         block_id: String,
         column_id: String,
@@ -72,7 +67,6 @@ impl DatabaseInlineTarget {
             Self::DatabaseTitle { block_id }
             | Self::ViewRename { block_id, .. }
             | Self::LiveRichCell { block_id, .. }
-            | Self::RecordBody { block_id, .. }
             | Self::ScalarCell { block_id, .. }
             | Self::ColumnRename { block_id, .. }
             | Self::SelectFilter { block_id, .. }
@@ -98,13 +92,11 @@ impl DatabaseInlineTarget {
     }
 
     pub(super) fn tracks_text(&self) -> bool {
-        matches!(self, Self::RecordBody { .. } | Self::DatabaseTitle { .. })
-            || self.live_text().is_some()
+        matches!(self, Self::DatabaseTitle { .. }) || self.live_text().is_some()
     }
 
     fn paragraph_text(&self, page: &PageDocSession) -> Option<TypeTarget> {
         let (block_id, prop) = match self {
-            Self::RecordBody { child_id, .. } => (child_id, "prop:text"),
             Self::DatabaseTitle { block_id } => (block_id, "prop:title"),
             _ => return None,
         };
@@ -156,7 +148,6 @@ impl DatabaseInlineTarget {
                 | Self::ColumnRename { .. }
                 | Self::SelectFilter { .. }
                 | Self::FilterValue { .. }
-                | Self::RecordBody { .. }
                 | Self::RecordTitle { .. }
                 | Self::ViewField { .. }
         )
@@ -242,7 +233,6 @@ impl DatabaseInlineTarget {
                 },
             ) => b1 == b2 && v1 == v2,
             (Self::DatabaseTitle { .. }, Self::DatabaseTitle { .. })
-            | (Self::RecordBody { .. }, Self::RecordBody { .. })
             | (Self::ViewField { .. }, Self::ViewField { .. }) => self == other,
             _ => false,
         }

@@ -124,11 +124,14 @@ impl Fixture {
         out
     }
 
-    fn snapshot_bounds(&self, id_prefix: &str) -> Option<ui::Bounds<ui::Pixels>> {
-        let snap = self
-            .app
+    fn snapshot(&self) -> ui::FrameSnapshot {
+        self.app
             .update(|cx| self.win.update(cx, |_, w, _| w.frame_snapshot().clone()))
-            .unwrap();
+            .unwrap()
+    }
+
+    fn snapshot_bounds(&self, id_prefix: &str) -> Option<ui::Bounds<ui::Pixels>> {
+        let snap = self.snapshot();
         snap.elements
             .iter()
             .find(|(id, _)| id.starts_with(id_prefix))
@@ -451,12 +454,23 @@ fn record_peek_title_edit_without_keystrokes_writes_nothing_and_keeps_a_peer_tit
         );
         let before = f.state_vector();
         match end {
-            "panel" => f.click(
-                f.snapshot_bounds("overlay.database_record_sheet.header")
-                    .expect("record peek header")
-                    .center(),
-                1,
-            ),
+            "panel" => {
+                assert!(
+                    f.snapshot_bounds("overlay.database_record_sheet.header")
+                        .is_none(),
+                    "desktop RecordPeek must omit the mobile Record header title"
+                );
+                let peek = f
+                    .snapshot_bounds("overlay.database_record_sheet")
+                    .expect("record peek");
+                f.click(
+                    point(
+                        peek.origin.x + peek.size.width * 0.5,
+                        peek.origin.y + px(12.0),
+                    ),
+                    1,
+                );
+            }
             "outside" => f.click(point(px(8.0), px(810.0)), 1),
             key => f.key(key),
         }
@@ -493,173 +507,6 @@ fn record_peek_title_typing_merges_with_a_peer_edit_and_undoes_only_the_local_ty
         "REMOTE Ship Wiring",
         "one undo removes only the local typing"
     );
-}
-
-impl Fixture {
-    fn edit_note(&self) {
-        self.click(
-            self.snapshot_bounds("overlay.database_record_sheet.note.0")
-                .unwrap()
-                .center(),
-            1,
-        );
-    }
-
-    fn receive_update(&self, update: &[u8]) {
-        self.update(|v, _, cx| {
-            v.page_mut()
-                .unwrap()
-                .apply_remote_update_v1(update)
-                .unwrap();
-            v.refresh_document();
-            cx.notify();
-        });
-    }
-
-    fn create_note(&self) -> String {
-        self.click(self.capsule, 1);
-        self.edit_note();
-        self.type_text("abcdef");
-        self.update(|v, _, _| {
-            v.snapshot.as_ref().unwrap().block("r1").unwrap().children[0]
-                .id
-                .clone()
-        })
-    }
-}
-
-#[test]
-fn record_note_selection_and_composition_follow_a_remote_prefix() {
-    for compose in [false, true] {
-        let f = Fixture::open();
-        let child = f.create_note();
-        f.key("enter");
-        f.edit_note();
-        f.update(|v, w, cx| {
-            assert!(v.database_authoring_input_edit(w, cx, |input| {
-                input.input.select(1..2);
-                None
-            }));
-            if compose {
-                v.replace_and_mark_text_in_range(None, "X", None, w, cx);
-            }
-        });
-        let mut peer = f.peer();
-        let sv = peer.encode_state_vector_v1().unwrap();
-        peer.apply_text_delta(
-            &child,
-            "prop:text",
-            &[y_octo::TextDeltaOp::Insert {
-                insert: y_octo::TextInsert::Text("PEER ".into()),
-                format: None,
-            }],
-            900,
-        )
-        .unwrap();
-        f.receive_update(&peer.encode_diff_v1(&sv).unwrap());
-        if compose {
-            f.update(|v, w, cx| v.unmark_text(w, cx));
-        } else {
-            f.type_text("X");
-        }
-        let reopened_text = || f.peer().read_editable_text(&child).unwrap().0.plain;
-        assert_eq!(reopened_text(), "PEER aXcdef");
-        f.undo_once();
-        assert_eq!(reopened_text(), "PEER abcdef");
-    }
-}
-
-#[test]
-fn remote_note_deletion_discards_typing_and_composition_on_both_replicas() {
-    for reopen in [false, true] {
-        for compose in [false, true] {
-            let f = Fixture::open();
-            let child = f.create_note();
-            if reopen {
-                f.key("enter");
-                f.edit_note();
-            }
-            if compose {
-                f.update(|v, w, cx| v.replace_and_mark_text_in_range(None, "L", None, w, cx));
-            }
-            let mut peer = f.peer();
-            let sv = peer.encode_state_vector_v1().unwrap();
-            peer.delete_block_subtree("r1", &child, 900).unwrap();
-            f.receive_update(&peer.encode_diff_v1(&sv).unwrap());
-            let before = f.peer().encode_update_v1().unwrap();
-            if compose {
-                f.update(|v, w, cx| v.unmark_text(w, cx));
-            } else {
-                f.type_text("L");
-            }
-            assert_eq!(f.peer().encode_update_v1().unwrap(), before);
-            f.update(|v, _, _| {
-                assert!(v.database_record_sheet().unwrap().note_editing.is_none());
-                assert!(v.database_input.is_none());
-            });
-            let local = f.peer();
-            peer.apply_remote_update_v1(&local.encode_update_v1().unwrap())
-                .unwrap();
-            for replica in [local, peer] {
-                let mut cold = PageDocSession::new(HOME_PAGE_ID, 91).unwrap();
-                cold.apply_remote_update_v1(&replica.encode_update_v1().unwrap())
-                    .unwrap();
-                assert!(
-                    cold.inner()
-                        .get_map_value(cold.blocks_target(), &child)
-                        .unwrap()
-                        .is_none()
-                );
-                assert!(
-                    cold.read_page_snapshot()
-                        .unwrap()
-                        .block("r1")
-                        .unwrap()
-                        .children
-                        .is_empty()
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn record_note_typing_and_navigation_use_the_selected_row() {
-    let f = Fixture::open();
-    f.click(f.capsule, 1);
-    let target = |id: &str| {
-        f.snapshot_bounds(&format!("overlay.database_record_sheet.{id}"))
-            .unwrap()
-            .center()
-    };
-    f.click(target("note.0"), 1);
-    f.type_text("Release ");
-    f.type_text("notes");
-    f.key("enter");
-    let notes = || {
-        f.update(|v, _, _| {
-            let row = v.snapshot.as_ref().unwrap().block("r1").unwrap();
-            row.children
-                .iter()
-                .filter_map(|n| match &n.content {
-                    blocksuite_playground_doc::read::BlockContent::Paragraph { text, .. } => {
-                        Some(text.plain.clone())
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        })
-    };
-    assert_eq!(notes(), ["Release notes"]);
-    f.undo_once();
-    assert!(notes().is_empty());
-    for (button, row) in [("next", "r2"), ("previous", "r1")] {
-        f.click(target(button), 1);
-        assert_eq!(
-            f.update(|v, _, _| v.database_record_sheet().unwrap().row_id.clone()),
-            row
-        );
-    }
 }
 
 #[test]
@@ -770,4 +617,5 @@ fn calendar_drag_and_resize_preview_matches_committed_week_segments_and_undo() {
     }
 }
 
+mod linked_doc;
 mod properties;

@@ -107,42 +107,8 @@ pub(super) fn snapshot_database<'a>(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RecordParagraph {
-    Draft(String),
-    Existing(String),
-}
-
-impl RecordParagraph {
-    pub(crate) fn id(&self) -> &str {
-        match self {
-            Self::Draft(id) | Self::Existing(id) => id,
-        }
-    }
-
-    pub(crate) fn text<'a>(
-        &self,
-        row: &'a blocksuite_playground_doc::read::BlockNode,
-    ) -> Option<&'a str> {
-        match self {
-            Self::Draft(_) => Some(""),
-            Self::Existing(id) => row
-                .children
-                .iter()
-                .find(|n| n.id == *id)
-                .and_then(|n| match &n.content {
-                    BlockContent::Paragraph { text, .. } | BlockContent::List { text, .. } => {
-                        Some(text.plain.as_str())
-                    }
-                    _ => None,
-                }),
-        }
-    }
-}
-
 pub(crate) enum RecordSlot<'a> {
     Field(&'a str),
-    Note(&'a str),
     AddProperty,
 }
 
@@ -665,6 +631,32 @@ impl PlaygroundView {
                 .database_state
                 .authoring_mut(block_id)
                 .dismiss_popovers();
+            let is_desktop_peek =
+                !self.form_factor.is_touch_form_factor() && self.window_size.0 >= 600.0;
+            let linked_doc = is_desktop_peek
+                .then(|| {
+                    self.snapshot
+                        .as_deref()
+                        .and_then(|s| snapshot_database(s, block_id))
+                        .and_then(|db| db.rows.iter().find(|r| r.row_id == *row_id))
+                        .and_then(|r| crate::overlays::single_linked_doc_id(&r.title))
+                })
+                .flatten();
+            if let (Some(doc_id), Some(w)) = (linked_doc, window) {
+                self.clear_database_hover(cx);
+                self.dispatch_open_doc_request(
+                    crate::overlays::OpenDocRequest {
+                        doc_id,
+                        mode: Some(crate::directory::EditorDocMode::Page),
+                        block_ids: Vec::new(),
+                        element_ids: Vec::new(),
+                        open_mode: crate::overlays::ReferenceOpenMode::CenterPeek,
+                    },
+                    w,
+                    cx,
+                );
+                return true;
+            }
             self.open_database_record_sheet(block_id, row_id, cx);
             self.clear_database_hover(cx);
             return true;

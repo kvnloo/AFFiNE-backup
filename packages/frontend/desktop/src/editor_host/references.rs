@@ -266,6 +266,7 @@ impl DesktopShellView {
         split_allowed: bool,
         cx: &mut Context<Self>,
     ) {
+        self.sync_editors(cx);
         if !self.state.is_openable_doc(&request.doc_id)
             || self.state.store.ensure_doc_hydrated(&request.doc_id) != Ok(true)
         {
@@ -300,7 +301,6 @@ impl DesktopShellView {
             None => None,
         });
 
-        self.sync_editors(cx);
         match request.open_mode {
             ReferenceOpenMode::ActiveView => {
                 self.state.peek_view.close();

@@ -17,12 +17,6 @@ impl PlaygroundView {
         (start, del, insert): (usize, usize, &str),
         now_ms: u64,
     ) -> bool {
-        if let DatabaseInlineTarget::RecordBody {
-            row_id, child_id, ..
-        } = target
-        {
-            return self.splice_record_note(row_id, child_id, start, del, insert, now_ms);
-        }
         if let DatabaseInlineTarget::DatabaseTitle { block_id } = target {
             return self.page_mut().is_ok_and(|page| {
                 splice_title(page, block_id, start as u64, del as u64, insert, now_ms)

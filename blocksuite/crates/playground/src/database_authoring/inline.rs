@@ -152,20 +152,6 @@ impl PlaygroundView {
                 false,
             ));
         }
-        if let Some(sheet) = &self.database_record_sheet
-            && let Some(note) = &sheet.note_editing
-        {
-            let text = note.text(self.snapshot.as_ref()?.block(&sheet.row_id)?)?;
-            return Some((
-                DatabaseInlineTarget::RecordBody {
-                    block_id: sheet.block_id.clone(),
-                    row_id: sheet.row_id.clone(),
-                    child_id: note.id().to_string(),
-                },
-                text.to_string(),
-                true,
-            ));
-        }
         for (block_id, st) in self.flow.database_state.states() {
             let a = &st.authoring;
             if a.title_editing {
@@ -483,7 +469,6 @@ impl PlaygroundView {
                 }
             }
             DatabaseInlineTarget::DatabaseTitle { .. }
-            | DatabaseInlineTarget::RecordBody { .. }
             | DatabaseInlineTarget::RecordTitle { .. } => {}
         }
 
@@ -634,7 +619,6 @@ impl PlaygroundView {
             match &session.target {
                 DatabaseInlineTarget::DatabaseTitle { .. }
                 | DatabaseInlineTarget::LiveRichCell { .. }
-                | DatabaseInlineTarget::RecordBody { .. }
                 | DatabaseInlineTarget::RecordTitle { .. } => {
                     if let Some((start, del, insert)) = unmark_splice {
                         let before_sv = self.page().and_then(|p| p.encode_state_vector_v1().ok());
@@ -730,7 +714,6 @@ impl PlaygroundView {
         }
         if let Some(sheet) = self.database_record_sheet.as_mut() {
             sheet.title_editing = false;
-            sheet.note_editing = None;
         }
         self.flow
             .database_state

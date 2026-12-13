@@ -1274,8 +1274,8 @@ pub enum Key {
     EditorPdfViewerTitle = 672,
     /// `editor.record_sheet.add_property`: + Add Property
     EditorRecordSheetAddProperty = 673,
-    /// `editor.record_sheet.note_placeholder`: Write a note…
-    EditorRecordSheetNotePlaceholder = 675,
+    /// `editor.record_sheet.create_linked_doc`: Click to create a linked doc in center peek.
+    EditorRecordSheetCreateLinkedDoc = 674,
     /// `editor.record_sheet.title`: Record
     EditorRecordSheetTitle = 676,
     /// `editor.reference.deleted_page`: Deleted page
@@ -1817,7 +1817,7 @@ pub fn editor_pdf_viewer_page_render_failed(locale: Locale, page: &dyn Display) 
 
 /// `editor.record_sheet.hidden_fields`: Hidden fields ({hidden})
 pub fn editor_record_sheet_hidden_fields(locale: Locale, hidden: &dyn Display) -> String {
-    fill(CATALOG.text(locale, 674), &[("hidden", hidden)])
+    fill(CATALOG.text(locale, 675), &[("hidden", hidden)])
 }
 
 /// `editor.room_status.connecting`: Connecting to room {room}
@@ -1888,7 +1888,7 @@ pub fn editor_find_bar_replace_report_skipped(locale: Locale, count: u64, replac
     fill(CATALOG.plural(locale, count, &SLOTS), &[("replaced", replaced), ("count", &count)])
 }
 
-static CATALOG: Catalog = Catalog::new(861, 0x43a798f68dc52e05, [
+static CATALOG: Catalog = Catalog::new(861, 0xa5254644e579ca5a, [
     Pool::new(TEXT_EN, &PRESENT_EN),
     Pool::new("", &[0; 108]),
     Pool::new("", &[0; 108]),
@@ -2594,8 +2594,8 @@ const TEXT_EN: &str = concat!(
     "Unable to render PDF preview\0",
     "PDF Preview\0",
     "+ Add Property\0",
+    "Click to create a linked doc in center peek.\0",
     "Hidden fields ({hidden})\0",
-    "Write a note…\0",
     "Record\0",
     "Deleted page\0",
     "Connecting to room {room}\0",

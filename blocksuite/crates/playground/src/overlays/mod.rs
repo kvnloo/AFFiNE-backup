@@ -17,6 +17,7 @@ mod view_mobile;
 mod view_pdf_viewer;
 pub use view_mobile::DatabaseRecordSheetState;
 pub(crate) use view_mobile::sha256_base64url;
+pub(crate) use view_mobile::single_linked_doc_id;
 pub(crate) use view_pdf_viewer::{
     GRABBER_DISMISS_THRESHOLD_PT, PDF_VIEWER_DESKTOP_HEADER_H, PDF_VIEWER_PHONE_GRABBER_H,
     PDF_VIEWER_PHONE_HEADER_H, PdfViewerOverlay,

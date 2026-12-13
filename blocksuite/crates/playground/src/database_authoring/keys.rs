@@ -170,7 +170,6 @@ impl PlaygroundView {
                 d.target,
                 DatabaseInlineTarget::DatabaseTitle { .. }
                     | DatabaseInlineTarget::LiveRichCell { .. }
-                    | DatabaseInlineTarget::RecordBody { .. }
                     | DatabaseInlineTarget::RecordTitle { .. }
                     | DatabaseInlineTarget::ViewRename { .. }
             )
@@ -247,7 +246,6 @@ impl PlaygroundView {
                 d.target,
                 DatabaseInlineTarget::DatabaseTitle { .. }
                     | DatabaseInlineTarget::LiveRichCell { .. }
-                    | DatabaseInlineTarget::RecordBody { .. }
                     | DatabaseInlineTarget::RecordTitle { .. }
                     | DatabaseInlineTarget::ViewRename { .. }
             )

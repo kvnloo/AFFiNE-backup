@@ -398,12 +398,6 @@ impl PlaygroundView {
         }
         if self.database_record_sheet.is_some() {
             match &session.target {
-                DatabaseInlineTarget::RecordBody { child_id, .. } => {
-                    return Some((
-                        self.record_value_rect(super::RecordSlot::Note(child_id), w)?,
-                        (14.0, 400.0),
-                    ));
-                }
                 DatabaseInlineTarget::ScalarCell { column_id, .. }
                 | DatabaseInlineTarget::LiveRichCell { column_id, .. } => {
                     return Some((

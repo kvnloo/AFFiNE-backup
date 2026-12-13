@@ -166,9 +166,6 @@ impl PlaygroundView {
                 DatabaseInlineTarget::RecordTitle { .. } => {
                     "overlay.database_record_sheet.title_caret"
                 }
-                DatabaseInlineTarget::RecordBody { .. } => {
-                    "overlay.database_record_sheet.note_caret"
-                }
                 _ => "overlay.database_record_sheet.property_caret",
             }),
             window,
