@@ -154,6 +154,7 @@ impl WorkspaceSession {
                     let update = update.into();
                     let digest = update_digest(&doc_id, &update);
                     let seq = self.doc_sync.next_push_sequence(&doc_id);
+                    let was_missing_on_server = self.doc_sync.is_missing_on_server(&doc_id);
                     peer.push(
                         crate::remote::PushUpdate {
                             address,
@@ -168,6 +169,9 @@ impl WorkspaceSession {
                     if ready {
                         self.doc_sync
                             .note_live_push(&doc_id, seq, Vec::new(), now_ms);
+                        if was_missing_on_server {
+                            self.ensure_loaded_doc_synced(&doc_id, now_ms);
+                        }
                     }
                     (RowProof::Pushed(seq), Some(digest))
                 } else {

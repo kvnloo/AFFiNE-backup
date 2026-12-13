@@ -469,6 +469,64 @@ impl MobileShellView {
         }
     }
 
+    /// Keep focus aligned between contributed overlays and the embedded editor.
+    pub(crate) fn sync_contributed_focus(
+        &mut self,
+        editor_entity: Option<&ui::Entity<playground::PlaygroundView>>,
+        now_ms: f64,
+        window: &mut ui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sync = std::mem::take(&mut self.contrib_focus_sync);
+        // The overlay wrapper takes the focus from the shell fields and the editor, so a page
+        // that stays in view under the overlay does not take it back. A field inside the overlay
+        // requests the focus for itself.
+        let mut overlay_captures_input = self.state.active_sheet == MobileSheet::Contributed
+            && self.state.active_sheet_captures_input();
+        if sync == ContribFocusSync::Claim && overlay_captures_input {
+            let origin = editor_entity.and_then(|editor| {
+                let view = editor.read(cx);
+                view.editor_input_is_focused(window)
+                    .then(|| (editor.entity_id(), view.page_generation()))
+            });
+            self.contrib_focus_origin.get_or_insert(origin);
+            if (editor_entity.is_some() || self.contributed_sheet_takes_text())
+                && !self.contrib_sheet_focus.contains_focused(window, cx)
+            {
+                window.focus(&self.contrib_sheet_focus, cx);
+            }
+        }
+        // An unmasked capturing bottom dock leaves the page above it interactive. When focus moves
+        // into the embedded editor, yield the dock so the editor keeps focus and input routing.
+        let capturing_dock_yielded = sync != ContribFocusSync::Claim
+            && overlay_captures_input
+            && matches!(
+                self.state.contrib_sheet_presentation,
+                ContributedPresentation::BottomDock {
+                    captures_input: true
+                }
+            )
+            && editor_entity.is_some_and(|editor| editor.read(cx).editor_input_is_focused(window));
+        if capturing_dock_yielded {
+            self.state.close_contributed_sheet(false, now_ms);
+            self.sync_contributed_sheet(cx);
+            self.contrib_focus_origin = None;
+            overlay_captures_input = false;
+        }
+        // When no overlay that captures input is open at the end of the update, the editor that had
+        // the focus before gets it back with its selection if it still shows the same page.
+        // Otherwise no element keeps the focus, so the keyboard goes down.
+        if !overlay_captures_input && let Some(origin) = self.contrib_focus_origin.take() {
+            match editor_entity.filter(|editor| {
+                origin == Some((editor.entity_id(), editor.read(cx).page_generation()))
+            }) {
+                Some(editor) => editor.update(cx, |view, cx| view.focus_editor(window, cx)),
+                None if !self.search_focus.is_focused(window) => window.blur(cx),
+                None => {}
+            }
+        }
+    }
+
     /// Whether a non-capturing bottom dock should yield because the keyboard rose on a rising
     /// edge (after entering passthrough mode) or the bound page editor received a local edit.
     pub(crate) fn passive_dock_should_yield(&mut self, keyboard: f32, cx: &App) -> bool {
@@ -1226,7 +1284,31 @@ mod tests {
         host.headless.set_insets(ime_insets.clone());
         host.update(|_, _, cx| cx.notify());
         host.pump();
-        select_tail(&host);
+        {
+            let tail_id = last_block_id.clone();
+            let tail_len = last_block_text.encode_utf16().count();
+            host.update(|shell, window, cx| {
+                let editor = shell
+                    .page_editor_entity()
+                    .expect("live page editor")
+                    .clone();
+                editor.update(cx, |pv, cx| {
+                    pv.dispatch_overlay(
+                        OverlayEvent::SetSelection(Some(ActiveSelection {
+                            block_id: tail_id,
+                            start_utf16: 0,
+                            end_utf16: tail_len,
+                        })),
+                        window,
+                        cx,
+                    );
+                });
+                // Keep focus on the capturing dock while verifying IME layout geometry.
+                window.focus(&shell.contrib_sheet_focus, cx);
+                cx.notify();
+            });
+            host.pump();
+        }
         let ime_dock_snap = host.frame_snapshot();
         let ime_dock = ime_dock_snap.elements["mobile.sheet.dock"].bounds;
         let ime_surface = ime_dock_snap.elements["page.editor_surface"].bounds;
@@ -1660,5 +1742,126 @@ mod tests {
         assert_ne!(new_generation, generation);
         assert_eq!(selection, None);
         assert!(!keyboard);
+    }
+
+    #[test]
+    fn capturing_bottom_dock_yields_to_editor_focus_and_keeps_dock_input_focus() {
+        use ui::{FocusHandle, InteractiveElement as _, Styled as _, div, px};
+
+        struct DockInputView {
+            input_focus: FocusHandle,
+        }
+
+        impl ui::Render for DockInputView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .id("contrib.dock.input")
+                    .track_focus(&self.input_focus)
+                    .h(px(48.0))
+            }
+        }
+
+        let (host, _, _, _) = open_page_with_focus_overlays();
+        let dock_input_focus: std::rc::Rc<std::cell::RefCell<Option<FocusHandle>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
+        let dock_input_slot = std::rc::Rc::clone(&dock_input_focus);
+        let sheets = host.update(|shell, _, cx| {
+            let mut slots = WindowContributions { shell };
+            slots.register_bottom_sheet(ContributedSheet {
+                id: "contrib.focus.capturing_dock_with_input",
+                title: "Dock Input",
+                title_in: None,
+                takes_text: true,
+                presentation: ContributedPresentation::BottomDock {
+                    captures_input: true,
+                },
+                visible: None,
+                build: Rc::new(move |_, _, cx| {
+                    let focus = cx.focus_handle();
+                    *dock_input_slot.borrow_mut() = Some(focus.clone());
+                    cx.new(|_| DockInputView { input_focus: focus }).into()
+                }),
+            });
+            let handle = slots.sheets();
+            cx.notify();
+            handle
+        });
+        host.pump();
+
+        for editor_focused_before_open in [true, false] {
+            if editor_focused_before_open {
+                host.update(|shell, window, cx| {
+                    let editor = shell.page_editor_entity().expect("page editor").clone();
+                    editor.update(cx, |view, cx| view.focus_first_text_block(window, cx));
+                });
+            } else {
+                host.update(|_, window, cx| window.blur(cx));
+            }
+            host.pump();
+
+            assert!(host.app.update(|cx| {
+                sheets.open_bottom_sheet("contrib.focus.capturing_dock_with_input", cx)
+            }));
+            host.pump();
+            assert!(host.update(|shell, window, cx| {
+                shell.state.active_sheet == MobileSheet::Contributed
+                    && shell.state.active_sheet_captures_input()
+                    && shell.contrib_focus_origin.is_some()
+                    && !shell
+                        .page_editor_entity()
+                        .expect("page editor")
+                        .read(cx)
+                        .editor_input_is_focused(window)
+            }));
+
+            // Focusing an input inside the capturing dock keeps the dock open.
+            let inner_focus = dock_input_focus
+                .borrow()
+                .clone()
+                .expect("dock input focus handle");
+            host.update(|_, window, cx| {
+                window.focus(&inner_focus, cx);
+                cx.notify();
+            });
+            host.pump();
+            assert!(host.update(|shell, window, cx| {
+                shell.state.active_sheet == MobileSheet::Contributed
+                    && shell.state.active_sheet_captures_input()
+                    && inner_focus.is_focused(window)
+                    && !shell
+                        .page_editor_entity()
+                        .expect("page editor")
+                        .read(cx)
+                        .editor_input_is_focused(window)
+            }));
+
+            // Moving focus into the embedded editor yields the dock and restores editor input.
+            host.update(|shell, window, cx| {
+                let editor = shell.page_editor_entity().expect("page editor").clone();
+                editor.update(cx, |view, cx| view.focus_first_text_block(window, cx));
+                cx.notify();
+            });
+            host.pump();
+            let (sheet, captures_input, origin_cleared, editor_focused, wants_kb) =
+                host.update(|shell, window, cx| {
+                    let editor = shell.page_editor_entity().expect("page editor").read(cx);
+                    (
+                        shell.state.active_sheet,
+                        shell.state.active_sheet_captures_input(),
+                        shell.contrib_focus_origin.is_none(),
+                        editor.editor_input_is_focused(window),
+                        editor.wants_software_keyboard(),
+                    )
+                });
+            assert_eq!(sheet, MobileSheet::None);
+            assert!(!captures_input);
+            assert!(origin_cleared);
+            assert!(editor_focused);
+            assert!(wants_kb);
+        }
     }
 }

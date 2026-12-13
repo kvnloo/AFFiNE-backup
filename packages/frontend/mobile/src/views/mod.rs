@@ -180,7 +180,7 @@ pub struct MobileShellView {
     pub(crate) contrib_focus_sync: ContribFocusSync,
     /// Set while an overlay that captures input holds the focus: the page editor that had the
     /// focus before the overlay took it, if any, and the page that it showed.
-    contrib_focus_origin: Option<Option<(ui::EntityId, u64)>>,
+    pub(crate) contrib_focus_origin: Option<Option<(ui::EntityId, u64)>>,
     a11y_bounds: A11yBoundsMap,
     search_filter_cache: search::SearchFilterCache,
 }
@@ -477,37 +477,7 @@ impl Render for MobileShellView {
             _ => None,
         };
         self.sync_contributions_for_frame(cx);
-        let sync = std::mem::take(&mut self.contrib_focus_sync);
-        // The overlay wrapper takes the focus from the shell fields and the editor, so a page
-        // that stays in view under the overlay does not take it back. A field inside the overlay
-        // requests the focus for itself.
-        let overlay_captures_input = self.state.active_sheet == MobileSheet::Contributed
-            && self.state.active_sheet_captures_input();
-        if sync == ContribFocusSync::Claim && overlay_captures_input {
-            let origin = editor_entity.as_ref().and_then(|editor| {
-                let view = editor.read(cx);
-                view.editor_input_is_focused(window)
-                    .then(|| (editor.entity_id(), view.page_generation()))
-            });
-            self.contrib_focus_origin.get_or_insert(origin);
-            if (editor_entity.is_some() || self.contributed_sheet_takes_text())
-                && !self.contrib_sheet_focus.contains_focused(window, cx)
-            {
-                window.focus(&self.contrib_sheet_focus, cx);
-            }
-        }
-        // When no overlay that captures input is open at the end of the update, the editor that had
-        // the focus before gets it back with its selection if it still shows the same page.
-        // Otherwise no element keeps the focus, so the keyboard goes down.
-        if !overlay_captures_input && let Some(origin) = self.contrib_focus_origin.take() {
-            match editor_entity.as_ref().filter(|editor| {
-                origin == Some((editor.entity_id(), editor.read(cx).page_generation()))
-            }) {
-                Some(editor) => editor.update(cx, |view, cx| view.focus_editor(window, cx)),
-                None if !self.search_focus.is_focused(window) => window.blur(cx),
-                None => {}
-            }
-        }
+        self.sync_contributed_focus(editor_entity.as_ref(), now_ms, window, cx);
         // A built-in overlay sheet over the page takes focus from the editor so its keyboard goes
         // down. Contributed overlays manage focus through `ContribFocusSync` so a child input
         // inside a contributed view keeps its own focus handle.

@@ -453,6 +453,10 @@ impl WorkspaceSession {
                 now_ms,
             )?;
         }
+        #[cfg(feature = "cloud-sync")]
+        if self.is_sync_ready() {
+            self.ensure_loaded_doc_synced(&doc_id, now_ms);
+        }
         Ok((summary, pending))
     }
 

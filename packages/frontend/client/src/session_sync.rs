@@ -589,6 +589,7 @@ mod tests {
         ready: bool,
         loads: Vec<DocAddress>,
         diffs: Vec<(DocAddress, Vec<u8>)>,
+        pushes: Vec<PushUpdate>,
         events: Vec<PeerSyncEvent>,
     }
 
@@ -611,7 +612,8 @@ mod tests {
             self.diffs.push((address, sv));
             Ok(())
         }
-        fn push(&mut self, _: PushUpdate, _: i64) -> RemoteResult<()> {
+        fn push(&mut self, update: PushUpdate, _: i64) -> RemoteResult<()> {
+            self.pushes.push(update);
             Ok(())
         }
         fn subscribe(&mut self, _: &[DocAddress], _: i64) -> RemoteResult<()> {
@@ -893,6 +895,64 @@ mod tests {
         );
     }
 
+    struct SharedPeer(std::sync::Arc<std::sync::Mutex<RecordingPeer>>);
+
+    impl DocumentPeer for SharedPeer {
+        fn state(&self) -> PeerSyncState {
+            self.0.lock().unwrap().state()
+        }
+        fn pending_pushes(&self) -> usize {
+            0
+        }
+        fn load(&mut self, address: DocAddress, now_ms: i64) -> RemoteResult<()> {
+            self.0.lock().unwrap().load(address, now_ms)
+        }
+        fn diff(&mut self, address: DocAddress, sv: Vec<u8>, now_ms: i64) -> RemoteResult<()> {
+            self.0.lock().unwrap().diff(address, sv, now_ms)
+        }
+        fn push(&mut self, update: PushUpdate, now_ms: i64) -> RemoteResult<()> {
+            self.0.lock().unwrap().push(update, now_ms)
+        }
+        fn subscribe(&mut self, addrs: &[DocAddress], now_ms: i64) -> RemoteResult<()> {
+            self.0.lock().unwrap().subscribe(addrs, now_ms)
+        }
+        fn unsubscribe(&mut self, addrs: &[DocAddress], now_ms: i64) -> RemoteResult<()> {
+            self.0.lock().unwrap().unsubscribe(addrs, now_ms)
+        }
+        fn delete(&mut self, address: DocAddress, now_ms: i64) -> RemoteResult<()> {
+            self.0.lock().unwrap().delete(address, now_ms)
+        }
+        fn discard(&mut self, address: &DocAddress) {
+            self.0.lock().unwrap().discard(address);
+        }
+        fn request_inventory(&mut self, now_ms: i64) -> RemoteResult<()> {
+            self.0.lock().unwrap().request_inventory(now_ms)
+        }
+        fn request_awareness(&mut self, address: DocAddress, now_ms: i64) -> RemoteResult<()> {
+            self.0.lock().unwrap().request_awareness(address, now_ms)
+        }
+        fn publish_awareness(
+            &mut self,
+            address: DocAddress,
+            payload: Vec<u8>,
+            now_ms: i64,
+        ) -> RemoteResult<()> {
+            self.0
+                .lock()
+                .unwrap()
+                .publish_awareness(address, payload, now_ms)
+        }
+        fn drain_events(&mut self) -> Vec<PeerSyncEvent> {
+            self.0.lock().unwrap().drain_events()
+        }
+        fn on_input(&mut self, input: PeerInput<'_>, now_ms: i64) -> RemoteResult<()> {
+            self.0.lock().unwrap().on_input(input, now_ms)
+        }
+        fn next_transport_action(&mut self) -> Option<PeerTransportAction> {
+            self.0.lock().unwrap().next_transport_action()
+        }
+    }
+
     #[test]
     fn is_doc_settled_on_server_covers_unopened_open_and_dirty_states() {
         use std::sync::{Arc, Mutex};
@@ -900,64 +960,6 @@ mod tests {
         use affine_store::{CommitReceipt, DocDiff};
         use blocksuite_editor::EditorDocMode;
         use blocksuite_playground_doc::session::PageDocSession;
-
-        struct SharedPeer(Arc<Mutex<RecordingPeer>>);
-
-        impl DocumentPeer for SharedPeer {
-            fn state(&self) -> PeerSyncState {
-                self.0.lock().unwrap().state()
-            }
-            fn pending_pushes(&self) -> usize {
-                0
-            }
-            fn load(&mut self, address: DocAddress, now_ms: i64) -> RemoteResult<()> {
-                self.0.lock().unwrap().load(address, now_ms)
-            }
-            fn diff(&mut self, address: DocAddress, sv: Vec<u8>, now_ms: i64) -> RemoteResult<()> {
-                self.0.lock().unwrap().diff(address, sv, now_ms)
-            }
-            fn push(&mut self, update: PushUpdate, now_ms: i64) -> RemoteResult<()> {
-                self.0.lock().unwrap().push(update, now_ms)
-            }
-            fn subscribe(&mut self, addrs: &[DocAddress], now_ms: i64) -> RemoteResult<()> {
-                self.0.lock().unwrap().subscribe(addrs, now_ms)
-            }
-            fn unsubscribe(&mut self, addrs: &[DocAddress], now_ms: i64) -> RemoteResult<()> {
-                self.0.lock().unwrap().unsubscribe(addrs, now_ms)
-            }
-            fn delete(&mut self, address: DocAddress, now_ms: i64) -> RemoteResult<()> {
-                self.0.lock().unwrap().delete(address, now_ms)
-            }
-            fn discard(&mut self, address: &DocAddress) {
-                self.0.lock().unwrap().discard(address);
-            }
-            fn request_inventory(&mut self, now_ms: i64) -> RemoteResult<()> {
-                self.0.lock().unwrap().request_inventory(now_ms)
-            }
-            fn request_awareness(&mut self, address: DocAddress, now_ms: i64) -> RemoteResult<()> {
-                self.0.lock().unwrap().request_awareness(address, now_ms)
-            }
-            fn publish_awareness(
-                &mut self,
-                address: DocAddress,
-                payload: Vec<u8>,
-                now_ms: i64,
-            ) -> RemoteResult<()> {
-                self.0
-                    .lock()
-                    .unwrap()
-                    .publish_awareness(address, payload, now_ms)
-            }
-            fn drain_events(&mut self) -> Vec<PeerSyncEvent> {
-                self.0.lock().unwrap().drain_events()
-            }
-            fn on_input(&mut self, input: PeerInput<'_>, now_ms: i64) -> RemoteResult<()> {
-                self.0.lock().unwrap().on_input(input, now_ms)
-            }
-            fn next_transport_action(&mut self) -> Option<PeerTransportAction> {
-                self.0.lock().unwrap().next_transport_action()
-            }
-        }
 
         let url = "wss://app.affine.pro/socket";
         let mut host = MemoryHostBridge::new(HostKind::Native, "device");
@@ -1078,5 +1080,187 @@ mod tests {
         shared.lock().unwrap().ready = false;
         assert!(!session.is_doc_settled_on_server(unopened_remote));
         assert!(!session.is_doc_settled_on_server(&open_doc));
+    }
+
+    #[test]
+    fn online_create_and_first_root_write_handshake_while_unloaded_idle_commit_stays_unsettled() {
+        use std::sync::{Arc, Mutex};
+
+        use affine_store::{CommitReceipt, DocDiff, LocalSeq, PushIntent};
+        use blocksuite_editor::EditorDocMode;
+        use blocksuite_playground_doc::session::PageDocSession;
+
+        let url = "wss://app.affine.pro/socket";
+        let mut host = MemoryHostBridge::new(HostKind::Native, "device");
+        let mut session = WorkspaceSession::new(
+            "ws-handshake",
+            "alice",
+            11,
+            HostKind::Native,
+            "affine-cloud",
+            "https://app.affine.pro",
+            1,
+        )
+        .unwrap();
+        let shared = Arc::new(Mutex::new(RecordingPeer::default()));
+        session
+            .bind_document_peer(Box::new(SharedPeer(Arc::clone(&shared))))
+            .unwrap();
+        session.on_ws_open(&mut host, url, 10).unwrap();
+
+        let root_addr = session.doc_address("ws-handshake").unwrap();
+        let props_addr = session.doc_address("db$docProperties").unwrap();
+        // Empty cloud workspace: root and db$docProperties both start MissingOnServer.
+        shared.lock().unwrap().events.extend([
+            PeerSyncEvent::Missing {
+                address: root_addr.clone(),
+            },
+            PeerSyncEvent::Missing {
+                address: props_addr,
+            },
+        ]);
+        session.on_tick(&mut host, url, 12).unwrap();
+        assert!(session.doc_sync.is_missing_on_server("ws-handshake"));
+        shared.lock().unwrap().diffs.clear();
+        shared.lock().unwrap().pushes.clear();
+
+        // First online create_document pushes root + page and dispatches diff handshakes for both.
+        let (created_a, _) = session
+            .create_document("Online A", EditorDocMode::Page, Some("online-a"), 13)
+            .unwrap();
+        let doc_a = created_a.id.0;
+        let addr_a = session.doc_address(&doc_a).unwrap();
+        {
+            let guard = shared.lock().unwrap();
+            assert!(guard.diffs.iter().any(|(addr, _)| addr == &root_addr));
+            assert!(guard.diffs.iter().any(|(addr, _)| addr == &addr_a));
+        }
+
+        // Order 1 (push handled before diff): Committed alone does not settle while diff is in flight;
+        // Loaded completes the handshake.
+        shared.lock().unwrap().events.extend([
+            PeerSyncEvent::Committed {
+                receipt: CommitReceipt {
+                    address: root_addr.clone(),
+                    seq: LocalSeq(1),
+                },
+                timestamp_ms: 14,
+            },
+            PeerSyncEvent::Committed {
+                receipt: CommitReceipt {
+                    address: addr_a.clone(),
+                    seq: LocalSeq(1),
+                },
+                timestamp_ms: 14,
+            },
+        ]);
+        session.on_tick(&mut host, url, 14).unwrap();
+        assert!(!session.is_doc_settled_on_server(&doc_a));
+        shared.lock().unwrap().events.extend([
+            PeerSyncEvent::Loaded {
+                address: root_addr.clone(),
+                diff: DocDiff {
+                    update_v1: vec![0, 0],
+                    state_vector_v1: vec![0],
+                },
+                timestamp_ms: 15,
+            },
+            PeerSyncEvent::Loaded {
+                address: addr_a,
+                diff: DocDiff {
+                    update_v1: vec![0, 0],
+                    state_vector_v1: vec![0],
+                },
+                timestamp_ms: 15,
+            },
+        ]);
+        session.on_tick(&mut host, url, 15).unwrap();
+        assert!(session.doc_sync.is_synced("ws-handshake"));
+        assert!(session.doc_sync.is_synced(&doc_a));
+        assert!(session.is_doc_settled_on_server(&doc_a));
+
+        // Order 2 (diff handled before push): Missing sees the in-flight push, transitions to Synced
+        // without a duplicate create push, and Committed settles the doc.
+        shared.lock().unwrap().diffs.clear();
+        shared.lock().unwrap().pushes.clear();
+        let (created_b, _) = session
+            .create_document("Online B", EditorDocMode::Page, Some("online-b"), 16)
+            .unwrap();
+        let doc_b = created_b.id.0;
+        let addr_b = session.doc_address(&doc_b).unwrap();
+        {
+            let guard = shared.lock().unwrap();
+            assert!(guard.diffs.iter().any(|(addr, _)| addr == &addr_b));
+            assert_eq!(
+                guard
+                    .pushes
+                    .iter()
+                    .filter(|push| push.address == addr_b)
+                    .count(),
+                1
+            );
+        }
+        shared.lock().unwrap().events.push(PeerSyncEvent::Missing {
+            address: addr_b.clone(),
+        });
+        session.on_tick(&mut host, url, 17).unwrap();
+        assert!(session.doc_sync.is_synced(&doc_b));
+        assert!(!session.is_doc_settled_on_server(&doc_b));
+        assert_eq!(
+            shared
+                .lock()
+                .unwrap()
+                .pushes
+                .iter()
+                .filter(|push| push.address == addr_b)
+                .count(),
+            1
+        );
+        shared
+            .lock()
+            .unwrap()
+            .events
+            .push(PeerSyncEvent::Committed {
+                receipt: CommitReceipt {
+                    address: addr_b,
+                    seq: LocalSeq(1),
+                },
+                timestamp_ms: 18,
+            });
+        session.on_tick(&mut host, url, 18).unwrap();
+        assert!(session.is_doc_settled_on_server(&doc_b));
+
+        // Counterexample: an existing Idle doc that has never been loaded in this connection must
+        // stay unsettled after a local write commits, and ensure_loaded_doc_synced must still load it.
+        let idle_doc = "unloaded-idle-doc";
+        session.register_loaded_doc(idle_doc, PageDocSession::new(idle_doc, 11).unwrap());
+        let idle_addr = session.doc_address(idle_doc).unwrap();
+        session
+            .push_local_doc_update(idle_doc, &[1, 2, 3], PushIntent::Update, 19)
+            .unwrap();
+        shared
+            .lock()
+            .unwrap()
+            .events
+            .push(PeerSyncEvent::Committed {
+                receipt: CommitReceipt {
+                    address: idle_addr.clone(),
+                    seq: LocalSeq(1),
+                },
+                timestamp_ms: 20,
+            });
+        session.on_tick(&mut host, url, 20).unwrap();
+        assert!(!session.doc_sync.is_synced(idle_doc));
+        assert!(!session.is_doc_settled_on_server(idle_doc));
+
+        shared.lock().unwrap().diffs.clear();
+        shared.lock().unwrap().loads.clear();
+        session.ensure_loaded_doc_synced(idle_doc, 21);
+        let guard = shared.lock().unwrap();
+        assert!(
+            guard.diffs.iter().any(|(addr, _)| addr == &idle_addr)
+                || guard.loads.iter().any(|addr| addr == &idle_addr)
+        );
+        assert!(session.doc_sync.is_load_in_flight(idle_doc));
     }
 }
