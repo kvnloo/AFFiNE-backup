@@ -9,11 +9,11 @@ export const ZERO_SHA = '0000000000000000000000000000000000000000';
 
 export const TRUNK_REFS = Object.freeze(
   new Set([
-    'darksky/np/mobile',
+    'darksky/np/nc',
     'canary',
     'darksky/native-playground',
     'main',
-    'refs/heads/darksky/np/mobile',
+    'refs/heads/darksky/np/nc',
     'refs/heads/canary',
     'refs/heads/darksky/native-playground',
     'refs/heads/main',

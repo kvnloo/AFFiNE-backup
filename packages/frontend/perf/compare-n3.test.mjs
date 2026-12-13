@@ -1082,7 +1082,7 @@ test('fetchGithubHistory retries transient 5xx on run list and artifact zip with
   const recovered = fetchGithubHistory(
     {
       repo: 'toeverything/AFFiNE',
-      branch: 'darksky/np/mobile',
+      branch: 'darksky/np/nc',
       workflow: 'np-mobile.yml',
       currentCommit: s(4),
       currentCreatedAt: '2026-11-21T04:00:00Z',
@@ -1130,7 +1130,7 @@ test('fetchGithubHistory retries transient 5xx on run list and artifact zip with
       fetchGithubHistory(
         {
           repo: 'toeverything/AFFiNE',
-          branch: 'darksky/np/mobile',
+          branch: 'darksky/np/nc',
           workflow: 'np-mobile.yml',
           currentCommit: s(4),
           currentCreatedAt: '2026-11-21T04:00:00Z',
@@ -1223,7 +1223,7 @@ test('fetchGithubHistory with currentCommit only recovers anchor after 502->502-
   const recovered = fetchGithubHistory(
     {
       repo: 'toeverything/AFFiNE',
-      branch: 'darksky/np/mobile',
+      branch: 'darksky/np/nc',
       workflow: 'np-mobile.yml',
       currentCommit: s(4),
     },
@@ -1266,7 +1266,7 @@ test('fetchGithubHistory with currentCommit only recovers anchor after 502->502-
       fetchGithubHistory(
         {
           repo: 'toeverything/AFFiNE',
-          branch: 'darksky/np/mobile',
+          branch: 'darksky/np/nc',
           workflow: 'np-mobile.yml',
           currentCommit: s(4),
         },

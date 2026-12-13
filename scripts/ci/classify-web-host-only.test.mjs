@@ -170,7 +170,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'single allowlisted file modification',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-web-fix',
+        ref: 'refs/heads/darksky/np/nc-web-fix',
         nameStatusLines: ['M\tpackages/frontend/hosts/web/src/idb-storage.js'],
       },
       expected: true,
@@ -179,7 +179,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'multi-file allowlist modification matching e7236462b016',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-wave-h2-idb-quota',
+        ref: 'refs/heads/darksky/np/nc-wave-h2-idb-quota',
         nameStatusLines: [
           'M\tpackages/frontend/hosts/web/desktop/start.js',
           'M\tpackages/frontend/hosts/web/src/idb-storage.js',
@@ -193,7 +193,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'allowlist files mixed with Rust source or Cargo.toml',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-mixed',
+        ref: 'refs/heads/darksky/np/nc-mixed',
         nameStatusLines: [
           'M\tpackages/frontend/hosts/web/src/idb-storage.js',
           'M\tpackages/frontend/Cargo.toml',
@@ -205,7 +205,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'allowlist files mixed with .rs file',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-mixed-rs',
+        ref: 'refs/heads/darksky/np/nc-mixed-rs',
         nameStatusLines: [
           'M\tpackages/frontend/hosts/web/desktop/start.js',
           'M\tpackages/frontend/mobile/src/lib.rs',
@@ -217,7 +217,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'preview-workers.js included by Rust tests must be false',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-preview-worker',
+        ref: 'refs/heads/darksky/np/nc-preview-worker',
         nameStatusLines: [
           'M\tblocksuite/crates/playground/web/preview-workers.js',
         ],
@@ -228,7 +228,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'R100 rename inside allowlist is true',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-rename-in',
+        ref: 'refs/heads/darksky/np/nc-rename-in',
         nameStatusLines: [
           [
             'R100',
@@ -243,7 +243,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'R100 rename from outside allowlist into allowlist is false',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-rename-into',
+        ref: 'refs/heads/darksky/np/nc-rename-into',
         nameStatusLines: [
           [
             'R100',
@@ -258,7 +258,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'R100 rename from allowlist to outside allowlist is false',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-rename-out',
+        ref: 'refs/heads/darksky/np/nc-rename-out',
         nameStatusLines: [
           [
             'R100',
@@ -273,7 +273,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'C100 copy from outside allowlist into allowlist is false',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-copy-into',
+        ref: 'refs/heads/darksky/np/nc-copy-into',
         nameStatusLines: [
           [
             'C100',
@@ -288,7 +288,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'web host helper script verify-idb-real-browser.mjs must be false',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-script',
+        ref: 'refs/heads/darksky/np/nc-script',
         nameStatusLines: [
           'M\tpackages/frontend/hosts/web/scripts/verify-idb-real-browser.mjs',
         ],
@@ -299,7 +299,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'empty diff must be false',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-empty',
+        ref: 'refs/heads/darksky/np/nc-empty',
         nameStatusLines: [],
       },
       expected: false,
@@ -309,16 +309,16 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       input: {
         baseSha: SAMPLE_BASE,
         forceAll: true,
-        ref: 'refs/heads/darksky/np/mobile-force',
+        ref: 'refs/heads/darksky/np/nc-force',
         nameStatusLines: ['M\tpackages/frontend/hosts/web/src/idb-storage.js'],
       },
       expected: false,
     },
     {
-      name: 'trunk push to refs/heads/darksky/np/mobile must be false',
+      name: 'trunk push to refs/heads/darksky/np/nc must be false',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile',
+        ref: 'refs/heads/darksky/np/nc',
         nameStatusLines: ['M\tpackages/frontend/hosts/web/src/idb-storage.js'],
       },
       expected: false,
@@ -336,7 +336,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'zero SHA base must be false',
       input: {
         baseSha: ZERO_SHA,
-        ref: 'refs/heads/darksky/np/mobile-zero',
+        ref: 'refs/heads/darksky/np/nc-zero',
         nameStatusLines: ['M\tpackages/frontend/hosts/web/src/idb-storage.js'],
       },
       expected: false,
@@ -345,7 +345,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'missing base SHA must be false',
       input: {
         baseSha: '',
-        ref: 'refs/heads/darksky/np/mobile-missing-base',
+        ref: 'refs/heads/darksky/np/nc-missing-base',
         nameStatusLines: ['M\tpackages/frontend/hosts/web/src/idb-storage.js'],
       },
       expected: false,
@@ -354,7 +354,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'NUL-delimited -z output works for allowlist and rejects invalid status',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-z',
+        ref: 'refs/heads/darksky/np/nc-z',
         nameStatus:
           'M\0packages/frontend/hosts/web/desktop/index.html\0' +
           'M\0packages/frontend/hosts/web/tests/dual-shell-save.browser.mjs\0',
@@ -365,7 +365,7 @@ await test('classifyWebHostOnly handles allowlist, rename, and guards', () => {
       name: 'unknown git status code fails closed',
       input: {
         baseSha: SAMPLE_BASE,
-        ref: 'refs/heads/darksky/np/mobile-unknown',
+        ref: 'refs/heads/darksky/np/nc-unknown',
         nameStatus: 'U\0packages/frontend/hosts/web/src/idb-storage.js\0',
       },
       expected: false,
@@ -478,7 +478,7 @@ await test('Desktop lanes classify Desktop, native host, and mixed web host chan
 
   for (const guard of [
     { forceAll: true },
-    { ref: 'refs/heads/darksky/np/mobile' },
+    { ref: 'refs/heads/darksky/np/nc' },
     { baseSha: ZERO_SHA },
   ]) {
     const result = classifyWebHostOnly({ nameStatusLines: [source], ...guard });
@@ -561,7 +561,7 @@ await test('classifyGitDiff handles Git commits, lane guards, and CLI outputs', 
     assert.equal(
       classifyGitDiff({
         baseSha,
-        ref: 'refs/heads/darksky/np/mobile-test',
+        ref: 'refs/heads/darksky/np/nc-test',
         cwd: tmpRepo,
       }).webHostOnly,
       false
@@ -579,7 +579,7 @@ await test('classifyGitDiff handles Git commits, lane guards, and CLI outputs', 
         '--base',
         baseSha,
         '--ref',
-        'refs/heads/darksky/np/mobile-test',
+        'refs/heads/darksky/np/nc-test',
         '--github-output',
         outputFile,
       ],
@@ -622,7 +622,7 @@ await test('classifyGitDiff handles Git commits, lane guards, and CLI outputs', 
     assert.equal(
       classifyGitDiff({
         baseSha: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
-        ref: 'refs/heads/darksky/np/mobile-test',
+        ref: 'refs/heads/darksky/np/nc-test',
         cwd: tmpRepo,
       }).webHostOnly,
       false
@@ -638,7 +638,7 @@ await test('classifyGitDiff handles Git commits, lane guards, and CLI outputs', 
     assert.equal(
       classifyGitDiff({
         baseSha,
-        ref: 'refs/heads/darksky/np/mobile-test',
+        ref: 'refs/heads/darksky/np/nc-test',
         cwd: tmpRepo,
       }).webHostOnly,
       true
@@ -651,7 +651,7 @@ await test('classifyGitDiff handles Git commits, lane guards, and CLI outputs', 
     git('commit', '-m', 'copy non-allowlisted file into allowlisted path');
     const copyResult = classifyGitDiff({
       baseSha,
-      ref: 'refs/heads/darksky/np/mobile-test',
+      ref: 'refs/heads/darksky/np/nc-test',
       cwd: tmpRepo,
     });
     assert.equal(copyResult.webHostOnly, false);
@@ -664,7 +664,7 @@ await test('classifyGitDiff handles Git commits, lane guards, and CLI outputs', 
     assert.equal(
       classifyGitDiff({
         baseSha,
-        ref: 'refs/heads/darksky/np/mobile-test',
+        ref: 'refs/heads/darksky/np/nc-test',
         cwd: tmpRepo,
       }).webHostOnly,
       false
@@ -745,7 +745,7 @@ await test('classifyGitDiff handles Git commits, lane guards, and CLI outputs', 
       if (backendOnly || webWrapperOnly) {
         for (const guard of [
           { forceAll: 'true' },
-          { ref: 'refs/heads/darksky/np/mobile' },
+          { ref: 'refs/heads/darksky/np/nc' },
           { baseSha: ZERO_SHA },
           { baseSha: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' },
           { baseSha: git('rev-parse', 'HEAD') },
@@ -762,14 +762,14 @@ await test('classifyGitDiff handles Git commits, lane guards, and CLI outputs', 
 });
 
 await test('classifyWebHostOnly flags Apple jobs for full runs and Apple paths', () => {
-  const slice = 'refs/heads/darksky/np/mobile-r29-foo';
+  const slice = 'refs/heads/darksky/np/nc-r29-foo';
   const crossPlatform = [
     'M\tpackages/frontend/desktop/src/sidebar/mod.rs',
     'M\tblocksuite/crates/editor/src/directory.rs',
     'M\tpackages/frontend/mobile/src/state/derived.rs',
   ];
   const cases = [
-    ['trunk darksky/np/mobile', { ref: 'refs/heads/darksky/np/mobile' }, true],
+    ['trunk darksky/np/nc', { ref: 'refs/heads/darksky/np/nc' }, true],
     ['trunk canary', { ref: 'refs/heads/canary' }, true],
     ['trunk main', { ref: 'refs/heads/main' }, true],
     ['pull request ref', { ref: 'refs/pull/123/merge' }, true],
@@ -868,7 +868,7 @@ await test('classifyWebHostOnly skips non-Apple desktop topic branches and runs 
     [
       'non-Apple desktop topic branch',
       {
-        ref: 'refs/heads/darksky/np/mobile-test',
+        ref: 'refs/heads/darksky/np/nc-test',
         event: 'push',
         nameStatusLines: [`M\t${desktopLeaf}`],
         contentTouchesApple: false,
@@ -878,7 +878,7 @@ await test('classifyWebHostOnly skips non-Apple desktop topic branches and runs 
     [
       'same desktop change on trunk',
       {
-        ref: 'refs/heads/darksky/np/mobile',
+        ref: 'refs/heads/darksky/np/nc',
         event: 'push',
         nameStatusLines: [`M\t${desktopLeaf}`],
         contentTouchesApple: false,
@@ -888,7 +888,7 @@ await test('classifyWebHostOnly skips non-Apple desktop topic branches and runs 
     [
       'Apple-cfg desktop topic branch',
       {
-        ref: 'refs/heads/darksky/np/mobile-test',
+        ref: 'refs/heads/darksky/np/nc-test',
         event: 'push',
         nameStatusLines: [`M\t${desktopLeaf}`],
         contentTouchesApple: true,
@@ -1293,7 +1293,7 @@ await test('classifyGitDiff flags Apple jobs from Apple target cfg text', () => 
       git('commit', '-m', label);
       const result = classifyGitDiff({
         baseSha,
-        ref: 'refs/heads/darksky/np/mobile-r29-foo',
+        ref: 'refs/heads/darksky/np/nc-r29-foo',
         cwd: tmpRepo,
       });
       assert.equal(result.appleSpecific, expected, label);

@@ -11,7 +11,7 @@ Usage: fetch-harness.sh --bin <desktop-harness|bs-harness|mobile-harness> [optio
   --sha <rev>               Target commit/rev (default: HEAD)
   --repo-dir <path>         Git repository path (default: current git root)
   --gh-repo <owner/name>    GitHub repository override (default: toeverything/AFFiNE)
-  --branch <name>           Trunk branch for CI lookup (default: darksky/np/mobile)
+  --branch <name>           Trunk branch for CI lookup (default: darksky/np/nc)
   --workflow <file>         Workflow filename override
   --artifact <name>         Artifact name override
   --fallback-latest-green   Fallback to latest green trunk run if exact SHA missing
@@ -20,7 +20,7 @@ Usage: fetch-harness.sh --bin <desktop-harness|bs-harness|mobile-harness> [optio
 EOF
 }
 
-BIN="" SHA="HEAD" REPO_DIR="" GH_REPO="toeverything/AFFiNE" BRANCH="darksky/np/mobile" WF="" ARTIFACT="" FALLBACK_LATEST=0 NO_BUILD=0 CHECK_ENV=0
+BIN="" SHA="HEAD" REPO_DIR="" GH_REPO="toeverything/AFFiNE" BRANCH="darksky/np/nc" WF="" ARTIFACT="" FALLBACK_LATEST=0 NO_BUILD=0 CHECK_ENV=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --bin|--sha|--repo-dir|--gh-repo|--branch|--workflow|--artifact)

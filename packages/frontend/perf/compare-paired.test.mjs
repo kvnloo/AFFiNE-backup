@@ -124,18 +124,18 @@ test('uses a live integration-branch artifact when the parent has none or a topi
   const ancestor = '2'.repeat(40);
   const lookedUp = [];
   const artifact = { id: 4, name: 'harness-linux-x64-bs', expired: false };
-  const found = findParentArtifact([parent, ancestor], 'example/repo', 'darksky/np/mobile', endpoint => {
+  const found = findParentArtifact([parent, ancestor], 'example/repo', 'darksky/np/nc', endpoint => {
     if (endpoint.includes(`head_sha=${parent}`)) {
-      assert.match(endpoint, /branch=darksky%2Fnp%2Fmobile/);
+      assert.match(endpoint, /branch=darksky%2Fnp%2Fnc/);
       assert.doesNotMatch(endpoint, /status=success/);
       return { workflow_runs: [
-        { id: 1, head_sha: parent, event: 'push', head_branch: 'darksky/np/mobile-topic' },
-        { id: 2, head_sha: parent, event: 'push', head_branch: 'darksky/np/mobile' },
+        { id: 1, head_sha: parent, event: 'push', head_branch: 'darksky/np/nc-topic' },
+        { id: 2, head_sha: parent, event: 'push', head_branch: 'darksky/np/nc' },
       ] };
     }
     if (endpoint.includes(`head_sha=${ancestor}`)) {
       return { workflow_runs: [{
-        id: 3, head_sha: ancestor, head_branch: 'darksky/np/mobile', event: 'push',
+        id: 3, head_sha: ancestor, head_branch: 'darksky/np/nc', event: 'push',
         status: 'in_progress', run_attempt: 1,
       }] };
     }

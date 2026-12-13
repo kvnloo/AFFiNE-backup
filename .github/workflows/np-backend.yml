@@ -29,7 +29,7 @@ jobs:
           electron-install: false
           playwright-install: false
           full-cache: true
-          full-cache-save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/darksky/np/mobile') }}
+          full-cache-save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/darksky/np/nc') }}
 
       - name: Frozen v0.27.5 server contracts
         run: |
@@ -50,7 +50,7 @@ jobs:
             tools/parity-harness -> target
           shared-key: np-cargo-registry
           cache-targets: false
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/darksky/np/mobile') }}
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/darksky/np/nc') }}
 
       - name: Setup sccache (R2)
         uses: ./.github/actions/setup-sccache-r2
@@ -164,7 +164,7 @@ jobs:
           electron-install: false
           playwright-install: true
           full-cache: true
-          full-cache-save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/darksky/np/mobile') }}
+          full-cache-save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/darksky/np/nc') }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@1.98.1
@@ -175,7 +175,7 @@ jobs:
           workspaces: packages/backend -> target
           shared-key: np-cargo-registry
           cache-targets: false
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/darksky/np/mobile') }}
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/darksky/np/nc') }}
 
       - name: Setup sccache (R2)
         uses: ./.github/actions/setup-sccache-r2

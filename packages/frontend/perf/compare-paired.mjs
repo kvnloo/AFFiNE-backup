@@ -164,7 +164,7 @@ function artifactImage(env) {
 }
 
 function integrationBranch(ref) {
-  return /^darksky\/np\/mobile(?:-|$)/.test(ref) ? 'darksky/np/mobile' : 'darksky/native-playground';
+  return /^darksky\/np\/(?:nc|mobile)(?:-|$)/.test(ref) ? 'darksky/np/nc' : 'darksky/native-playground';
 }
 
 function stripCandidate(input, output) {

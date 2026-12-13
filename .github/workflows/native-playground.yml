@@ -8,7 +8,7 @@ on:
 
 concurrency:
   group: native-playground-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/darksky/np/mobile' && github.ref != 'refs/heads/darksky/native-playground' && github.ref != 'refs/heads/canary' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/darksky/np/nc' && github.ref != 'refs/heads/darksky/native-playground' && github.ref != 'refs/heads/canary' }}
 
 env:
   CARGO_ENCODED_RUSTFLAGS: ''
@@ -48,7 +48,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         # Topic branches compare with their merge base on the parent integration
-        # branch (`darksky/np/mobile` for `darksky/np/mobile-*`, otherwise
+        # branch (`darksky/np/nc` for `darksky/np/nc-*` and legacy `darksky/np/mobile-*`, otherwise
         # `darksky/native-playground`); integration branches compare with the
         # commit before this push, or conservatively force all lanes when that
         # commit is unknown (branch creation or force-push).
@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           force_all=false
           case "$GITHUB_REF_NAME" in
-            darksky/native-playground|darksky/np/mobile)
+            darksky/native-playground|darksky/np/nc)
               if [ -n "${BEFORE//0/}" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
                 sha=$BEFORE
               else
@@ -64,12 +64,12 @@ jobs:
                 sha=$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)
               fi
               ;;
-            darksky/np/mobile-*)
-              if ! git rev-parse --verify origin/darksky/np/mobile >/dev/null 2>&1; then
-                git fetch --no-tags --depth=50 origin darksky/np/mobile:refs/remotes/origin/darksky/np/mobile >/dev/null 2>&1 || true
+            darksky/np/nc-*|darksky/np/mobile-*)
+              if ! git rev-parse --verify origin/darksky/np/nc >/dev/null 2>&1; then
+                git fetch --no-tags --depth=50 origin darksky/np/nc:refs/remotes/origin/darksky/np/nc >/dev/null 2>&1 || true
               fi
-              if git rev-parse --verify origin/darksky/np/mobile >/dev/null 2>&1; then
-                sha=$(git merge-base origin/darksky/np/mobile HEAD 2>/dev/null || true)
+              if git rev-parse --verify origin/darksky/np/nc >/dev/null 2>&1; then
+                sha=$(git merge-base origin/darksky/np/nc HEAD 2>/dev/null || true)
               elif git rev-parse --verify origin/darksky/native-playground >/dev/null 2>&1; then
                 sha=$(git merge-base origin/darksky/native-playground HEAD 2>/dev/null || true)
               else
@@ -1245,7 +1245,7 @@ jobs:
           t0=$(date +%s)
           EXCLUDE_ARGS=()
           case "$GITHUB_REF_NAME" in
-            darksky/np/mobile|darksky/np/mobile-*)
+            darksky/np/nc|darksky/np/nc-*|darksky/np/mobile-*)
               EXCLUDE_ARGS=(--exclude affine-mobile --exclude affine-android-host --exclude affine-ios-host --exclude blocksuite-preview)
               ;;
           esac
@@ -1259,7 +1259,7 @@ jobs:
           EXCLUDE_ARGS=()
           MOBILE_HARNESS_ARGS=(--bin mobile-harness)
           case "$GITHUB_REF_NAME" in
-            darksky/np/mobile|darksky/np/mobile-*)
+            darksky/np/nc|darksky/np/nc-*|darksky/np/mobile-*)
               EXCLUDE_ARGS=(--exclude affine-mobile --exclude affine-android-host --exclude affine-ios-host --exclude blocksuite-preview)
               MOBILE_HARNESS_ARGS=()
               ;;
@@ -1274,7 +1274,7 @@ jobs:
           t0=$(date +%s)
           EXCLUDE_ARGS=()
           case "$GITHUB_REF_NAME" in
-            darksky/np/mobile|darksky/np/mobile-*)
+            darksky/np/nc|darksky/np/nc-*|darksky/np/mobile-*)
               EXCLUDE_ARGS=(--exclude affine-mobile --exclude affine-android-host --exclude affine-ios-host --exclude blocksuite-preview)
               ;;
           esac
@@ -1338,7 +1338,7 @@ jobs:
           fi
 
       - name: Stage stripped Linux desktop harness binary
-        if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/darksky/np/mobile' || github.ref == 'refs/heads/darksky/native-playground') && needs.changes.outputs.desktop-host-only != 'true'
+        if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/darksky/np/nc' || github.ref == 'refs/heads/darksky/native-playground') && needs.changes.outputs.desktop-host-only != 'true'
         run: |
           rm -rf artifacts/harness-stage-desktop
           mkdir -p artifacts/harness-stage-desktop
@@ -1348,7 +1348,7 @@ jobs:
           (cd artifacts/harness-stage-desktop && sha256sum desktop-harness > sha256sums.txt)
 
       - name: Upload Linux desktop harness binary
-        if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/darksky/np/mobile' || github.ref == 'refs/heads/darksky/native-playground') && needs.changes.outputs.desktop-host-only != 'true'
+        if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/darksky/np/nc' || github.ref == 'refs/heads/darksky/native-playground') && needs.changes.outputs.desktop-host-only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: harness-linux-x64-desktop
@@ -1357,7 +1357,7 @@ jobs:
           if-no-files-found: error
 
       - name: Stage stripped Linux bs-harness binary
-        if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/darksky/np/mobile' || github.ref == 'refs/heads/darksky/native-playground') && needs.changes.outputs.desktop-host-only != 'true' && needs.changes.outputs.desktop-leaf-only != 'true'
+        if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/darksky/np/nc' || github.ref == 'refs/heads/darksky/native-playground') && needs.changes.outputs.desktop-host-only != 'true' && needs.changes.outputs.desktop-leaf-only != 'true'
         run: |
           rm -rf artifacts/harness-stage-bs
           mkdir -p artifacts/harness-stage-bs
@@ -1367,7 +1367,7 @@ jobs:
           (cd artifacts/harness-stage-bs && sha256sum bs-harness > sha256sums.txt)
 
       - name: Upload Linux bs-harness binary
-        if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/darksky/np/mobile' || github.ref == 'refs/heads/darksky/native-playground') && needs.changes.outputs.desktop-host-only != 'true' && needs.changes.outputs.desktop-leaf-only != 'true'
+        if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/darksky/np/nc' || github.ref == 'refs/heads/darksky/native-playground') && needs.changes.outputs.desktop-host-only != 'true' && needs.changes.outputs.desktop-leaf-only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: harness-linux-x64-bs
@@ -1438,8 +1438,23 @@ jobs:
           fi
           PERF_BASELINE_BRANCH="darksky/native-playground"
           case "${GITHUB_BASE_REF:-$GITHUB_REF_NAME}" in
-            darksky/np/mobile|darksky/np/mobile-*)
-              PERF_BASELINE_BRANCH="darksky/np/mobile"
+            darksky/np/nc|darksky/np/nc-*|darksky/np/mobile-*)
+              PERF_BASELINE_BRANCH="darksky/np/nc"
+              if [ -n "$STRICT_PERF_FLAG" ]; then
+                node perf/compare-n3.mjs \
+                  --fetch-github \
+                  --repo "${{ github.repository }}" \
+                  --branch darksky/np/nc \
+                  --workflow native-playground.yml \
+                  --run-id "${{ github.run_id }}" \
+                  --current artifacts/perf-metrics.json \
+                  --json-out "$RUNNER_TEMP/nc-n3-probe.json" >/dev/null
+                nc_depth=$(node -e 'const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); console.log(v.baseline_depth || "");' "$RUNNER_TEMP/nc-n3-probe.json")
+                if [ "$nc_depth" != "N-3" ]; then
+                  echo "::notice::darksky/np/nc perf baseline depth is ${nc_depth:-none}; falling back to darksky/np/mobile history until three N-3 baselines exist."
+                  PERF_BASELINE_BRANCH="darksky/np/mobile"
+                fi
+              fi
               ;;
           esac
           node perf/compare-n3.mjs \
@@ -1514,7 +1529,7 @@ jobs:
           workspaces: packages/frontend -> target
           shared-key: np-cargo-registry
           cache-targets: false
-          save-if: ${{ github.ref == 'refs/heads/darksky/np/mobile' || github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/canary' }}
+          save-if: ${{ github.ref == 'refs/heads/darksky/np/nc' || github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/canary' }}
 
       - name: Setup sccache (R2)
         uses: ./.github/actions/setup-sccache-r2
@@ -1665,7 +1680,7 @@ jobs:
         run: yarn install --immutable
 
       - name: Save Yarn cache
-        if: steps.yarn-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/darksky/np/mobile' || github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/canary')
+        if: steps.yarn-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/darksky/np/nc' || github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/canary')
         uses: actions/cache/save@v4
         with:
           path: |
