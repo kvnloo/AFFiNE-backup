@@ -37,11 +37,16 @@ const WEEKDAYS: [Key; 7] = [
 pub(crate) use super::calendar_edit::format_calendar_month_title;
 use super::calendar_edit::push_calendar_event_chip;
 pub use super::calendar_edit::resolve_calendar_display_month;
+use super::calendar_empty::{
+    calendar_empty_hint_dismissed, calendar_month_is_empty, finish_calendar_setup,
+    push_calendar_empty_hint, setup_palette,
+};
 
 pub(super) fn render_calendar_view(
     ctx: &DbRenderCtx<'_>,
     top_y: f32,
     phone_calendar_can_add: bool,
+    writable: bool,
 ) -> (
     f32,
     f32,
@@ -57,30 +62,17 @@ pub(super) fn render_calendar_view(
     let (start_col_id, end_col_id) =
         super::calendar_edit::resolve_calendar_date_columns(ctx.view, ctx.data);
 
-    let Some(start_col_id) = start_col_id else {
-        let empty_rect = FlowRect::new(PAD_X, top_y, (ctx.width - 2.0 * PAD_X).max(1.0), 76.0);
-        prims.push(DatabasePrim::Quad {
-            rect: empty_rect,
-            fill: Some(ctx.palette.background_secondary),
-            border: Some(ctx.palette.border),
-            radius: 6.0,
-            dashed: false,
-        });
-        prims.push(ctx.single_line_clipped(
-            Key::EditorDatabaseCalendarNoDateProperty.t(ctx.locale),
-            InlineStyle::new(
-                FONT_SANS,
-                TYPOGRAPHY.font_sm_px,
-                400.0,
-                ctx.palette.text_secondary,
-            ),
-            empty_rect.x + 12.0,
-            empty_rect.y,
-            (empty_rect.w - 24.0).max(1.0),
-            76.0,
-            InlineAlign::Center,
-        ));
-        return (76.0, 0.0, prims, hits, authoring_hits, None);
+    // A view without a date property shows the current month as a gray skeleton under the
+    // setup button (`calendar/pc/view.ts` `renderCalendar(setup)`).
+    let setup_ctx;
+    let ctx = if start_col_id.is_none() {
+        setup_ctx = DbRenderCtx {
+            palette: setup_palette(ctx.palette),
+            ..*ctx
+        };
+        &setup_ctx
+    } else {
+        ctx
     };
 
     // Determine displayed month via the single authoritative resolver.
@@ -96,13 +88,17 @@ pub(super) fn render_calendar_view(
         ctx.offset_at_ms,
     );
     let visible_range = super::get_calendar_visible_month_range(year, month, 0);
-    let mut entries = super::calendar_edit::collect_calendar_entries(
-        ctx,
-        start_col_id,
-        end_col_id,
-        visible_range,
-        is_phone,
-    );
+    let mut entries = start_col_id
+        .map(|start_col_id| {
+            super::calendar_edit::collect_calendar_entries(
+                ctx,
+                start_col_id,
+                end_col_id,
+                visible_range,
+                is_phone,
+            )
+        })
+        .unwrap_or_default();
 
     let preview_range = ctx
         .ui_state
@@ -378,6 +374,18 @@ pub(super) fn render_calendar_view(
             }
             y += phone_cell_h;
         }
+        if start_col_id.is_none() {
+            let area = FlowRect::new(PAD_X, top_y, actual_grid_w, y - top_y);
+            finish_calendar_setup(
+                ctx,
+                writable,
+                area,
+                &mut prims,
+                &mut hits,
+                &mut authoring_hits,
+            );
+            return (y - top_y, 0.0, prims, hits, authoring_hits, None);
+        }
 
         // Selected-day agenda card list below the calendar grid.
         y += 12.0;
@@ -608,6 +616,7 @@ pub(super) fn render_calendar_view(
                 grid_border,
             ));
             let show_plus = day.in_month
+                && writable
                 && day_plus_allowed
                 && ctx.form_factor.is_touch_form_factor()
                 && ctx.ui_state.calendar_selected_day == Some(day.day_index);
@@ -736,41 +745,31 @@ pub(super) fn render_calendar_view(
         grid_border,
     ));
 
-    if layout.segments.is_empty()
-        && layout
-            .weeks
-            .iter()
-            .flatten()
-            .all(|day| day.entries.is_empty())
-    {
-        prims.push(ctx.single_line_clipped(
-            Key::EditorDatabaseCalendarEmptyTitle.t(ctx.locale),
-            InlineStyle::new(
-                FONT_SANS,
-                TYPOGRAPHY.font_sm_px,
-                500.0,
-                ctx.palette.text_secondary,
-            ),
-            PAD_X,
-            grid_top_y + (y - grid_top_y) * 0.5 - 14.0,
-            actual_grid_w,
-            24.0,
-            InlineAlign::Center,
-        ));
-        prims.push(ctx.single_line_clipped(
-            Key::EditorDatabaseCalendarEmptyDescription.t(ctx.locale),
-            InlineStyle::new(
-                FONT_SANS,
-                TYPOGRAPHY.font_xs_px + 1.0,
-                400.0,
-                ctx.palette.text_secondary,
-            ),
-            PAD_X,
-            grid_top_y + (y - grid_top_y) * 0.5 + 10.0,
-            actual_grid_w,
-            20.0,
-            InlineAlign::Center,
-        ));
+    let calendar_area = FlowRect::new(PAD_X, top_y, actual_grid_w, y - top_y);
+    if start_col_id.is_none() {
+        finish_calendar_setup(
+            ctx,
+            writable,
+            calendar_area,
+            &mut prims,
+            &mut hits,
+            &mut authoring_hits,
+        );
+    } else if calendar_month_is_empty(&layout) && !calendar_empty_hint_dismissed(ctx) {
+        // `getDefaultCreateDate`: today in the current month, else the first of the month.
+        let create_day = if in_today_month {
+            today_day
+        } else {
+            days_from_civil(year, month, 1)
+        };
+        push_calendar_empty_hint(
+            ctx,
+            writable,
+            calendar_area,
+            create_day,
+            &mut prims,
+            &mut hits,
+        );
     }
     let max_scroll_x = (actual_grid_w + 2.0 * PAD_X - ctx.width).max(0.0).ceil();
     (y - top_y, max_scroll_x, prims, hits, authoring_hits, None)

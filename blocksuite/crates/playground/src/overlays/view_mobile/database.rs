@@ -580,8 +580,19 @@ impl PlaygroundView {
                 true
             }
             database::DatabaseHitKind::CalendarNewRow { view_id, day_index } => {
-                self.add_phone_calendar_row(block_id, view_id, *day_index, window, cx)
+                self.add_database_calendar_row(block_id, Some(view_id), *day_index, window, cx)
             }
+            database::DatabaseHitKind::CalendarEmptyHintNewRow { day_index } => {
+                self.add_database_calendar_row(block_id, None, *day_index, window, cx)
+            }
+            database::DatabaseHitKind::CalendarEmptyHintDismiss { view_id } => {
+                self.flow
+                    .database_state
+                    .dismiss_calendar_empty_hint(block_id, view_id);
+                cx.notify();
+                true
+            }
+            database::DatabaseHitKind::CalendarEmptyHint => true,
             database::DatabaseHitKind::OpenRecord { row_id } => {
                 self.show_database_readonly_toast_once(cx);
                 self.open_database_record_sheet(block_id, row_id, cx);
@@ -653,83 +664,6 @@ impl PlaygroundView {
                 true
             }
         }
-    }
-
-    fn add_phone_calendar_row(
-        &mut self,
-        block_id: &str,
-        view_id: &str,
-        day_index: i64,
-        window: Option<&mut ui::Window>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.mode != crate::PlaygroundMode::Page
-            || self.form_factor != crate::FormFactor::Phone
-            || self.is_database_write_readonly()
-            || self.database_record_sheet.is_some()
-            || self.has_active_ime_composition(cx)
-        {
-            return false;
-        }
-        let ui_state = self.flow.database_state.state_for(block_id);
-        let (year, month, _) = block_flow::civil_from_days(day_index);
-        if !ui_state.calendar_can_create_row()
-            || ui_state
-                .calendar_selected_day
-                .is_some_and(|day| day != day_index)
-            || ui_state
-                .calendar_month
-                .is_some_and(|m| m != (year as i32, month))
-        {
-            return false;
-        }
-        let Some(snapshot) = self
-            .page()
-            .and_then(|page| page.read_page_snapshot_arc().ok())
-        else {
-            return false;
-        };
-        let Some(blocksuite_playground_doc::read::BlockContent::Database(data)) =
-            snapshot.block(block_id).map(|node| &node.content)
-        else {
-            return false;
-        };
-        let Some(view) = ui_state
-            .active_view_id
-            .as_deref()
-            .and_then(|id| data.views.iter().find(|view| view.id == id))
-            .or_else(|| data.views.first())
-            .filter(|view| view.id == view_id)
-        else {
-            return false;
-        };
-        let before = self.selection_snapshot();
-        let now_ms = self.now_ms(cx) as u64;
-        let offset_at = self.utc_offset_resolver();
-        let row_id = self.fresh_block_id();
-        let Ok(page) = self.page_mut() else {
-            return false;
-        };
-        let Ok(Some(commit)) = database::create_calendar_row_on_day(
-            page,
-            block_id,
-            view,
-            data,
-            &row_id,
-            view.filter.as_ref(),
-            day_index,
-            &offset_at,
-            now_ms,
-        ) else {
-            return false;
-        };
-        if let Some(before) = before {
-            let _ = page.set_undo_selection_snapshot(before);
-        }
-        let _ = page.stop_capturing();
-        self.apply_database_commit(Some(commit), window, cx);
-        self.open_database_record_sheet(block_id, row_id, cx);
-        true
     }
 
     pub(crate) fn resolve_database_calendar_month(

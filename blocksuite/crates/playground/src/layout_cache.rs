@@ -621,6 +621,7 @@ impl PlaygroundView {
         };
         let snapshot = patched.unwrap_or(snapshot);
         self.flow.database_state.mobile_readonly = self.database_readonly;
+        self.flow.database_state.write_readonly = self.is_database_write_readonly();
         self.flow.database_state.clock_ms = now_ms;
         let offset_at = self.utc_offset_resolver();
         let doc_dir = self

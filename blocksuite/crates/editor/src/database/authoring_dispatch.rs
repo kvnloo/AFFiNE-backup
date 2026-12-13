@@ -14,7 +14,7 @@ use super::{
         DatabaseAuthoringHit, DatabaseAuthoringHitKind, resolve_active_view,
     },
     authoring_id::fresh_database_id,
-    calendar_edit::{create_calendar_row_on_day, reschedule_calendar_row_to_day},
+    calendar_edit::reschedule_calendar_row_to_day,
     cell_editor::is_editable_column_type,
     filter_sort_bar::{
         build_group_by_for_column, default_operator_for_column_type, operators_for_column_type,
@@ -529,48 +529,13 @@ pub fn handle_authoring_hit(
                 doc_mutated: commit.is_some(),
             })
         }
+        // The host creates the row and opens it in the record peek (`createRowOnDate`).
         DatabaseAuthoringHitKind::KanbanCardDragRegion { .. }
-        | DatabaseAuthoringHitKind::KanbanLaneDropTarget { .. } => Ok(AuthoringActionResult {
+        | DatabaseAuthoringHitKind::KanbanLaneDropTarget { .. }
+        | DatabaseAuthoringHitKind::CalendarAddRowOnDay { .. } => Ok(AuthoringActionResult {
             handled: false,
             doc_mutated: false,
         }),
-        DatabaseAuthoringHitKind::CalendarAddRowOnDay { day_index } => {
-            let row_id = fresh_database_id(page, data, "row");
-            let mutated = create_calendar_row_on_day(
-                page,
-                block_id,
-                &view,
-                data,
-                &row_id,
-                None,
-                *day_index,
-                offset_at_ms,
-                now_ms,
-            )?
-            .is_some();
-            if mutated {
-                let title_col_id = data
-                    .columns
-                    .iter()
-                    .find(|c| c.column_type == "title")
-                    .map_or_else(|| "title".to_string(), |c| c.id.clone());
-                let auth = flow_state.authoring_mut(block_id);
-                auth.dismiss_popovers();
-                auth.active_cell = Some(ActiveCellEditor {
-                    row_id,
-                    column_id: title_col_id,
-                    col_type: "title".to_string(),
-                    draft: String::new(),
-                    error: None,
-                    select_filter: String::new(),
-                    calendar_day_index: Some(*day_index),
-                });
-            }
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: mutated,
-            })
-        }
         DatabaseAuthoringHitKind::SwitchView { view_id } => {
             flow_state.set_active_view(block_id, view_id.clone());
             flow_state.authoring_mut(block_id).dismiss_popovers();

@@ -14,9 +14,11 @@ pub fn database_hit_cursor(kind: &DatabaseHitKind, readonly: bool) -> CursorStyl
         | DatabaseHitKind::CalendarToday
         | DatabaseHitKind::CalendarNextMonth
         | DatabaseHitKind::OpenRecord { .. }
-        | DatabaseHitKind::ToggleGroup { .. } => CursorStyle::PointingHand,
+        | DatabaseHitKind::ToggleGroup { .. }
+        | DatabaseHitKind::CalendarEmptyHintDismiss { .. } => CursorStyle::PointingHand,
         DatabaseHitKind::ToggleCheckbox { .. }
         | DatabaseHitKind::CalendarNewRow { .. }
+        | DatabaseHitKind::CalendarEmptyHintNewRow { .. }
         | DatabaseHitKind::AddRow => {
             if readonly {
                 CursorStyle::Arrow
@@ -24,9 +26,9 @@ pub fn database_hit_cursor(kind: &DatabaseHitKind, readonly: bool) -> CursorStyl
                 CursorStyle::PointingHand
             }
         }
-        DatabaseHitKind::CalendarSelectDay { .. } | DatabaseHitKind::CellReadOnly => {
-            CursorStyle::Arrow
-        }
+        DatabaseHitKind::CalendarSelectDay { .. }
+        | DatabaseHitKind::CellReadOnly
+        | DatabaseHitKind::CalendarEmptyHint => CursorStyle::Arrow,
     }
 }
 

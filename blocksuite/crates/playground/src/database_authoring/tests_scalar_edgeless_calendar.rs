@@ -11,7 +11,7 @@ use ui::{
 use crate::{PlaygroundMode, PlaygroundOptions, PlaygroundTheme};
 
 use super::{
-    tests::build_e2e_database_doc,
+    tests::{build_e2e_database_doc, read_db},
     tests_inline_and_popovers::{open_authoring_window, seed_authoring_doc},
 };
 
@@ -445,7 +445,7 @@ fn database_three_view_visual_layout_toolbar_kanban_hover_pills_and_table_header
 }
 
 #[test]
-fn title_first_click_places_mid_caret_and_calendar_add_event_opens_empty_draft() {
+fn title_first_click_places_mid_caret_and_calendar_add_event_opens_record_peek() {
     let (state, db_id) = seed_authoring_doc(false);
     let (platform, app, win, headless) = open_authoring_window(
         1024,
@@ -589,15 +589,18 @@ fn title_first_click_places_mid_caret_and_calendar_add_event_opens_empty_draft()
     tick();
     app.update(|cx| {
         win.update(cx, |v, _, _| {
-            let sess = v
-                .database_input
-                .as_ref()
-                .expect("active calendar title input");
-            assert_eq!(
-                sess.anchored.input.display_text(),
-                "",
-                "Calendar + must open with empty draft rather than prepending 'New Event'"
+            // `createRowOnDate` opens the new row in the record peek, not an inline title editor.
+            assert!(
+                v.database_input.is_none(),
+                "Calendar + must not edit a title in place"
             );
+            let sheet = v
+                .database_record_sheet
+                .as_ref()
+                .expect("Calendar + opens the record peek");
+            let db = read_db(v, &cal_db_id);
+            assert_eq!(db.rows.last().map(|row| &row.row_id), Some(&sheet.row_id));
+            assert_eq!(sheet.block_id, cal_db_id);
         })
         .unwrap();
     });

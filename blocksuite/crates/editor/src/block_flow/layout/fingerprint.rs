@@ -131,7 +131,13 @@ impl FlowPass<'_> {
                 .clock_ms
                 .saturating_add(off * 60_000)
                 .div_euclid(86_400_000);
-            (1u8, self.database_state.mobile_readonly, day).hash(&mut h);
+            (
+                1u8,
+                self.database_state.mobile_readonly,
+                self.database_state.write_readonly,
+                day,
+            )
+                .hash(&mut h);
             for row in &node.children {
                 let icon = crate::database::row_type_icon(row);
                 if icon.name != ui_tokens::icons::TEXT.name {
@@ -467,7 +473,8 @@ impl_shash_struct! {
     };
     doc::DatabaseData { title, columns, rows, cells, views };
     DatabaseUiState {
-        active_view_id, calendar_month, calendar_selected_day, view_tabs_scroll_px,
+        active_view_id, calendar_month, calendar_selected_day, calendar_empty_hint_dismissed_views,
+        view_tabs_scroll_px,
         reveal_active_tab, more_views_open, mobile_readonly_notice, collapsed_groups,
         selected_rows, focused_cell, focused_group, cell_range, search_query, authoring,
     };

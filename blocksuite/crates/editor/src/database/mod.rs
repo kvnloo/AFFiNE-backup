@@ -11,6 +11,7 @@ mod authoring_id;
 mod calculate;
 mod calendar;
 mod calendar_edit;
+mod calendar_empty;
 mod calendar_settings;
 mod cell_editor;
 mod column_actions;
@@ -207,6 +208,8 @@ pub struct DatabaseUiState {
     pub calendar_month: Option<(i32, u32)>,
     /// Selected local day index in Phone Calendar agenda or Desktop month view.
     pub calendar_selected_day: Option<i64>,
+    /// Calendar views whose empty month hint was closed. Zero CRDT writeback.
+    pub calendar_empty_hint_dismissed_views: BTreeSet<String>,
     /// Horizontal scroll offset (subpixel logical px) for the touch database view tab strip.
     pub view_tabs_scroll_px: f32,
     /// One-shot hint set when switching `active_view_id` so the next layout pass brings the newly
@@ -256,6 +259,10 @@ pub struct DatabaseFlowState {
     row_selection_order: HashMap<String, Vec<table_selection::RowSlot>>,
     pub clock_ms: i64,
     pub mobile_readonly: bool,
+    /// Whether the host refuses database writes for another reason too (a read-only page or
+    /// Edgeless canvas). Controls that only write, such as the Calendar setup target and the
+    /// empty month `+ New row`, are left out.
+    pub write_readonly: bool,
     revision: u64,
     /// Blocks whose view state changed since the host last took them for a layout pass.
     dirty_blocks: BTreeSet<String>,
@@ -270,6 +277,7 @@ impl Clone for DatabaseFlowState {
             row_selection_order: self.row_selection_order.clone(),
             clock_ms: self.clock_ms,
             mobile_readonly: self.mobile_readonly,
+            write_readonly: self.write_readonly,
             revision: self.revision,
             dirty_blocks: self.dirty_blocks.clone(),
             cell_caches: RefCell::default(),
@@ -376,6 +384,17 @@ impl DatabaseFlowState {
             .or_default()
             .calendar_selected_day = day_index;
         self.mark_dirty(block_id);
+    }
+
+    /// Closes the empty month hint of the Calendar view `view_id` in this view state.
+    pub fn dismiss_calendar_empty_hint(&mut self, block_id: &str, view_id: &str) {
+        let entry = self.ui_states.entry(block_id.to_string()).or_default();
+        if entry
+            .calendar_empty_hint_dismissed_views
+            .insert(view_id.to_string())
+        {
+            self.mark_dirty(block_id);
+        }
     }
 
     pub fn toggle_more_views(&mut self, block_id: &str) {
@@ -542,6 +561,16 @@ pub enum DatabaseHitKind {
     CalendarNewRow {
         view_id: String,
         day_index: i64,
+    },
+    /// The empty month hint itself: it takes presses so that they do not reach the days under it.
+    CalendarEmptyHint,
+    /// `+ New row` of the empty month hint, on the day `getDefaultCreateDate` picks.
+    CalendarEmptyHintNewRow {
+        day_index: i64,
+    },
+    /// The close button of the empty month hint of the Calendar view `view_id`.
+    CalendarEmptyHintDismiss {
+        view_id: String,
     },
     OpenRecord {
         row_id: String,

@@ -1284,25 +1284,16 @@ mod tests {
         flow_state.set_active_view(&db_id, "v-cal");
         let db = snap_db(&page, &db_id);
         let target_day = 20525_i64; // 2026-03-13
-        handle_authoring_hit(
-            &mut page,
-            &mut flow_state,
-            &db_id,
-            &db,
-            &DatabaseAuthoringHit {
-                rect: dummy_rect,
-                kind: DatabaseAuthoringHitKind::CalendarAddRowOnDay {
-                    day_index: target_day,
-                },
-                scrolls_x: false,
-            },
-            &utc,
-            120,
+        let cal_view = db.views.iter().find(|view| view.id == "v-cal").unwrap();
+        crate::database::create_calendar_row_on_day(
+            &mut page, &db_id, cal_view, &db, "r-cal", None, target_day, &utc, 120,
         )
-        .unwrap();
+        .unwrap()
+        .expect("calendar row");
         let db_after_add = snap_db(&page, &db_id);
         assert_eq!(db_after_add.rows.len(), 3);
         let added_id = db_after_add.rows.last().unwrap().row_id.clone();
+        assert_eq!(added_id, "r-cal");
         assert_eq!(
             db_after_add.cells[&(added_id.clone(), "c-date".into())].as_i64(),
             Some(target_day * 86_400_000)

@@ -439,6 +439,29 @@ impl PlaygroundView {
             return;
         }
 
+        // 6a. The Calendar empty month hint lies over the first week: it takes the hover, so no
+        //     day under it lights up, and its buttons keep the pointing hand.
+        if let Some(hit) = base_hits.iter().rev().find(|h| {
+            matches!(
+                h.kind,
+                DatabaseHitKind::CalendarEmptyHint
+                    | DatabaseHitKind::CalendarEmptyHintNewRow { .. }
+                    | DatabaseHitKind::CalendarEmptyHintDismiss { .. }
+            ) && h.rect.contains(lx, ly)
+        }) {
+            let cursor = database_hit_cursor(&hit.kind, readonly);
+            if self.database_hover.store(
+                Some(block_id),
+                None,
+                Some(cursor),
+                self.doc_rev,
+                camera_key,
+            ) {
+                cx.notify();
+            }
+            return;
+        }
+
         // 6. Calendar event capsules (hover tint + left/right 6px resize handles on dual-date views).
         if let Some(hit) = auth_hits.iter().rev().find(|h| {
             matches!(

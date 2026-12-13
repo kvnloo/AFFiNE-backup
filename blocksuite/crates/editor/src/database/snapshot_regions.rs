@@ -12,7 +12,7 @@ use ui::harness::SnapshotStorage;
 
 use super::{
     DatabaseAccessibility, DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabaseHitKind,
-    DatabaseHitTarget, DatabaseTableCell,
+    DatabaseHitTarget, DatabaseTableCell, DatabaseViewAction,
     accessibility::TableAccessibility,
     days_from_civil, desktop_view_tools_hover_only, local_day_index,
     render_kanban::{KanbanLaneLayout, LANE_GAP, LANE_HEADER_HEIGHT, LANE_WIDTH},
@@ -196,6 +196,14 @@ impl DatabaseSnapshotLayout {
                     format!("calendar.day.{}.new_record", date_id(*day_index)),
                     DatabaseAccessibility::new_record_name(&hit.kind, locale).into(),
                 ),
+                DatabaseHitKind::CalendarEmptyHintNewRow { .. } => (
+                    "calendar.empty_hint.new_record".into(),
+                    DatabaseAccessibility::new_record_name(&hit.kind, locale).into(),
+                ),
+                DatabaseHitKind::CalendarEmptyHintDismiss { .. } => (
+                    "calendar.empty_hint.dismiss".into(),
+                    Key::EditorDatabaseCalendarDismiss.t(locale).into(),
+                ),
                 DatabaseHitKind::AddRow => (
                     "new_record".into(),
                     DatabaseAccessibility::new_record_name(&hit.kind, locale).into(),
@@ -249,6 +257,10 @@ impl DatabaseSnapshotLayout {
             } else {
                 match &hit.kind {
                     Hit::AddView => ("views.add".into(), Key::EditorDatabaseNewView),
+                    Hit::View(DatabaseViewAction::OpenCalendarSetup) => (
+                        "calendar.setup".into(),
+                        Key::EditorDatabaseCalendarSelectOrCreateDateProperty,
+                    ),
                     Hit::CalendarAddRowOnDay { day_index } => (
                         format!("calendar.day.{}.new_record", date_id(*day_index)),
                         Key::EditorDatabaseCalendarNewRow,

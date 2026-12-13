@@ -54,6 +54,8 @@ pub enum DatabaseViewAction {
     OpenCalendarDate {
         end: bool,
     },
+    /// `Select or create date property` of a Calendar view without a date property.
+    OpenCalendarSetup,
     SetCalendarDateColumn {
         end: bool,
         column_id: Option<String>,
@@ -303,12 +305,24 @@ pub(super) fn handle_view_action(
             });
             Ok(done(changed))
         }
+        DatabaseViewAction::OpenCalendarSetup => {
+            toggle_panel(flow_state, block_id, ActiveToolbarPanel::CalendarStart);
+            Ok(done(false))
+        }
         DatabaseViewAction::SetCalendarDateColumn { end, .. }
         | DatabaseViewAction::CreateCalendarDateColumn { end } => {
+            let from_settings = flow_state
+                .ui_state(block_id)
+                .is_some_and(|state| state.authoring.toolbar_from_settings);
             let changed = super::calendar_settings::set_column(
                 page, block_id, data, view, *end, action, now_ms,
             )?;
-            super::view_tabs::open_view_settings(flow_state, block_id, view);
+            // The setup menu closes on a pick, as `popFilterableSimpleMenu` does.
+            if from_settings {
+                super::view_tabs::open_view_settings(flow_state, block_id, view);
+            } else {
+                flow_state.authoring_mut(block_id).dismiss_popovers();
+            }
             Ok(done(changed))
         }
         DatabaseViewAction::ToggleViewOptions => {

@@ -18,6 +18,8 @@ mod tests_batch3_unified;
 #[cfg(test)]
 mod tests_calendar_agenda;
 #[cfg(test)]
+mod tests_calendar_empty_states;
+#[cfg(test)]
 mod tests_database;
 #[cfg(test)]
 mod tests_database_interactions;

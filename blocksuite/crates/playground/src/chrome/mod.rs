@@ -421,6 +421,7 @@ impl PlaygroundView {
         self.step_edgeless_camera_transition(now_ms, vp_size, window);
 
         self.flow.database_state.mobile_readonly = self.database_readonly;
+        self.flow.database_state.write_readonly = self.is_database_write_readonly();
         self.flow.database_state.clock_ms = self.local_calendar_now(cx).0;
         self.edgeless
             .caption_draft

@@ -1,6 +1,7 @@
 //! Desktop interactive mouse, drag, keyboard, and IME wiring between [`PlaygroundView`]
 //! and `blocksuite_editor::database` authoring controllers.
 
+mod calendar_rows;
 mod clipboard;
 mod date_cell;
 mod dnd;
@@ -654,6 +655,9 @@ impl PlaygroundView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let DatabaseAuthoringHitKind::CalendarAddRowOnDay { day_index } = &hit.kind {
+            return self.add_database_calendar_row(block_id, None, *day_index, window, cx);
+        }
         if let DatabaseAuthoringHitKind::OpenRowPeek { row_id } = &hit.kind {
             self.flow
                 .database_state
@@ -672,7 +676,6 @@ impl PlaygroundView {
             DatabaseAuthoringHitKind::KanbanAddRowInGroup { .. }
                 | DatabaseAuthoringHitKind::KanbanAddRowAtStart { .. }
                 | DatabaseAuthoringHitKind::KanbanLaneMenuAddCard { .. }
-                | DatabaseAuthoringHitKind::CalendarAddRowOnDay { .. }
         );
         let before_sel = keep_capturing.then(|| self.selection_snapshot()).flatten();
         let now_ms = self.now_ms(cx) as u64;

@@ -115,6 +115,8 @@ impl PlaygroundView {
         if self.edgeless_readonly == readonly {
             return false;
         }
+        // Database blocks in an edited Note lay out their write controls again.
+        self.env_rev = self.env_rev.wrapping_add(1);
         if readonly {
             if self.mode == PlaygroundMode::Edgeless {
                 self.cancel_media_pick();

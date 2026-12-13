@@ -419,6 +419,7 @@ impl FlowPass<'_> {
             self.input.locale,
             self.input.form_factor,
             self.database_state.mobile_readonly,
+            self.database_state.write_readonly,
             phone_calendar_can_add,
             self.database_state.clock_ms,
             &offset_at,

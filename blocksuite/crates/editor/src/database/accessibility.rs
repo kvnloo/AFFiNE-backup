@@ -97,7 +97,8 @@ impl DatabaseAccessibility {
     pub fn new_record_name(kind: &DatabaseHitKind, locale: ui_i18n::Locale) -> &'static str {
         use crate::i18n::Key;
         let label = match kind {
-            DatabaseHitKind::CalendarNewRow { .. } => Key::EditorDatabaseCalendarNewRow,
+            DatabaseHitKind::CalendarNewRow { .. }
+            | DatabaseHitKind::CalendarEmptyHintNewRow { .. } => Key::EditorDatabaseCalendarNewRow,
             _ => Key::EditorDatabaseTableNewRecord,
         }
         .t(locale);

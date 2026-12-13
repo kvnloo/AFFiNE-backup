@@ -53,6 +53,7 @@ pub fn layout_database_block(
         locale,
         form_factor,
         mobile_readonly,
+        mobile_readonly,
         false,
         now_ms,
         offset_at_ms,
@@ -73,6 +74,7 @@ pub(crate) fn layout_database_block_cached(
     locale: crate::i18n::Locale,
     form_factor: crate::block_flow::FormFactor,
     mobile_readonly: bool,
+    write_readonly: bool,
     phone_calendar_can_add: bool,
     now_ms: i64,
     offset_at_ms: &dyn Fn(i64) -> i32,
@@ -432,8 +434,12 @@ pub(crate) fn layout_database_block_cached(
             render_kanban::render_kanban_view(&ctx, &row_icons, content_top, kanban.as_ref())
         }
         DatabaseViewMode::Calendar => {
-            let (h, mx, vp, vh, vah, pa) =
-                render_calendar::render_calendar_view(&ctx, content_top, phone_calendar_can_add);
+            let (h, mx, vp, vh, vah, pa) = render_calendar::render_calendar_view(
+                &ctx,
+                content_top,
+                phone_calendar_can_add,
+                !(mobile_readonly || write_readonly),
+            );
             let cal_active = ui_state
                 .authoring
                 .active_cell
@@ -524,14 +530,21 @@ pub(crate) fn layout_database_block_cached(
             .is_some_and(|e| matches!(e.col_type.as_str(), "select" | "multi-select" | "date"))
     {
         view_popover_anchor
-    } else if let Some(
-        panel @ (super::ActiveToolbarPanel::NewView | super::ActiveToolbarPanel::AddGroup),
-    ) = ui_state.authoring.toolbar_panel
-    {
-        let trigger = match panel {
-            super::ActiveToolbarPanel::NewView => super::DatabaseAuthoringHitKind::AddView,
-            _ => super::DatabaseAuthoringHitKind::View(super::DatabaseViewAction::OpenAddGroup),
-        };
+    } else if let Some(trigger) = match ui_state.authoring.toolbar_panel {
+        Some(super::ActiveToolbarPanel::NewView) => Some(super::DatabaseAuthoringHitKind::AddView),
+        Some(super::ActiveToolbarPanel::AddGroup) => Some(super::DatabaseAuthoringHitKind::View(
+            super::DatabaseViewAction::OpenAddGroup,
+        )),
+        // The setup menu of a Calendar without a date property opens at its button.
+        Some(super::ActiveToolbarPanel::CalendarStart)
+            if !ui_state.authoring.toolbar_from_settings =>
+        {
+            Some(super::DatabaseAuthoringHitKind::View(
+                super::DatabaseViewAction::OpenCalendarSetup,
+            ))
+        }
+        _ => None,
+    } {
         authoring_hits
             .iter()
             .find(|h| h.kind == trigger)

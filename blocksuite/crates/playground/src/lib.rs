@@ -651,6 +651,8 @@ impl PlaygroundView {
     pub fn set_page_readonly(&mut self, readonly: bool, cx: &mut Context<Self>) {
         if self.page_readonly != readonly {
             self.page_readonly = readonly;
+            // Database blocks lay out their write controls again.
+            self.env_rev = self.env_rev.wrapping_add(1);
             self.last_link_popup_caret = None;
             if readonly {
                 self.pending_media_pick = None;

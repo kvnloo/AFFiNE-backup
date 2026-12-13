@@ -17,16 +17,16 @@ use crate::{
 
 use super::{tests::MobileSession, tests_touch_ux::encode_page_bytes};
 
-const CALENDAR_DB: &str = "calendar-db";
+pub(super) const CALENDAR_DB: &str = "calendar-db";
 const NOV_1_2026: i64 = 20_758;
-const DEC_12_2026: i64 = 20_799;
-const DEC_15_2026: i64 = 20_802;
+pub(super) const DEC_12_2026: i64 = 20_799;
+pub(super) const DEC_15_2026: i64 = 20_802;
 const JAN_1_2027: i64 = 20_819;
 const JAN_5_2027: i64 = 20_823;
-const TOKYO_OFFSET: i32 = 540;
-const DAY_MS: i64 = 86_400_000;
+pub(super) const TOKYO_OFFSET: i32 = 540;
+pub(super) const DAY_MS: i64 = 86_400_000;
 
-fn open_calendar_agenda(
+pub(super) fn open_calendar_agenda(
     form_factor: FormFactor,
     mapping: Option<&str>,
     existing_row: bool,
@@ -186,7 +186,7 @@ fn tap_calendar_agenda(s: &MobileSession, predicate: impl Fn(&DatabaseHitKind) -
     s.frame();
 }
 
-fn save_calendar_agenda_evidence(s: &MobileSession, name: &str) {
+pub(super) fn save_calendar_agenda_evidence(s: &MobileSession, name: &str) {
     if let Ok(out_dir) = std::env::var("CALENDAR_AGENDA_EVIDENCE_DIR") {
         let out = std::path::Path::new(&out_dir);
         std::fs::create_dir_all(out).unwrap();
