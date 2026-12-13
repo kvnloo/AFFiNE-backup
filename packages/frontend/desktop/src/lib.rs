@@ -12,6 +12,7 @@ pub mod cloud;
 mod collection_prompt;
 mod confirm_modal;
 pub mod contributions;
+mod create_workspace_modal;
 mod dnd;
 pub mod doc_store;
 pub use affine_client::draft_store;

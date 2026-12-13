@@ -1630,12 +1630,24 @@ mod tests {
             shell.state.store.set_workspace_frozen(None);
         });
 
-        // A new workspace becomes the active one.
+        // `New workspace` asks for the name, and the named workspace becomes the active one.
         let workspaces = app.shell(|shell, _, _| shell.state.store.workspaces.len());
         run(QuickCommandId::NewWorkspace);
         app.shell(|shell, _, _| {
+            assert_eq!(
+                shell.state.modal,
+                Some(crate::DesktopModal::CreateWorkspace)
+            );
+            assert_eq!(shell.state.store.workspaces.len(), workspaces);
+        });
+        app.input(|input| input.replace_text_in_range(None, "Research"));
+        app.frame();
+        app.click("desktop.create_workspace_modal.create");
+        app.shell(|shell, _, _| {
+            assert_eq!(shell.state.modal, None);
             assert_eq!(shell.state.store.workspaces.len(), workspaces + 1);
             assert_eq!(shell.state.store.active_workspace_idx, workspaces);
+            assert_eq!(shell.state.store.active_workspace().name, "Research");
         });
     }
 }

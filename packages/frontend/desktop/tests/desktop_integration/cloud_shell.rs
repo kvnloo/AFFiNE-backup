@@ -1161,6 +1161,15 @@ mod tests {
             let other_id = if leave_source {
                 click("desktop.sidebar.workspace_switcher")?;
                 click("desktop.sidebar.create_workspace")?;
+                window.request_frame();
+                let mut platform_window = window.clone();
+                let mut input = platform_window
+                    .take_input_handler()
+                    .ok_or_else(|| anyhow::anyhow!("No input handler for the workspace name"))?;
+                input.replace_text_in_range(None, "Other");
+                platform_window.set_input_handler(input);
+                platform.run_until_parked();
+                click("desktop.create_workspace_modal.create")?;
                 assert!(!data.borrow().finished);
                 let workspace = app.update(|app| {
                     shell.update(app, |shell, _, _| {

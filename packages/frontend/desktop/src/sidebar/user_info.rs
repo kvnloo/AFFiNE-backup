@@ -712,9 +712,8 @@ pub(super) fn workspace_list(
                 Some("desktop.sidebar.workspace_menu"),
             )
             .on_click(cx.listener(|this, _, window, cx| {
-                this.create_local_workspace(cx);
                 close_drawer(&mut this.state.sidebar, window);
-                cx.notify();
+                this.open_create_workspace(cx);
             })),
         )
         .children(cloud.native.then(|| {
@@ -739,17 +738,6 @@ pub(super) fn workspace_list(
             }))
         }));
     list.child(footer)
-}
-
-impl DesktopShellView {
-    /// Create a local workspace and switch to it, from the workspace menu or Quick Search.
-    pub(crate) fn create_local_workspace(&mut self, cx: &mut Context<Self>) {
-        let index = self
-            .state
-            .store
-            .append_local_workspace("Local Workspace".to_owned());
-        self.select_local_workspace(index, true, cx);
-    }
 }
 
 #[cfg(test)]

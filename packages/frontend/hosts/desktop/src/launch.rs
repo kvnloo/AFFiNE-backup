@@ -774,6 +774,16 @@ mod tests {
         };
         click("desktop.sidebar.workspace_switcher");
         click("desktop.sidebar.create_workspace");
+        // The dialog mounts its name input in one frame and focuses it for the next one.
+        for _ in 0..2 {
+            window.request_frame();
+            platform.run_until_parked();
+        }
+        let mut input_window = window.clone();
+        let mut input = ui::PlatformWindow::take_input_handler(&mut input_window).unwrap();
+        input.replace_text_in_range(None, "Linked");
+        ui::PlatformWindow::set_input_handler(&mut input_window, input);
+        click("desktop.create_workspace_modal.create");
         let (workspace, id) =
             app.update(|cx| a.update(cx, |shell, _, _| edit_new_page(shell)).unwrap());
         pool.save_window(first.window).unwrap();

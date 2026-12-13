@@ -22,6 +22,20 @@
 - Tags show only in the table. `Add property` opens the menu of the property types (`create_property_menu.rs`). Adding any workspace property appends it at the end and opens its edit menu. Built-in and custom rows share the visibility menu and drag-reorder logic with the properties sidebar. A writable page uses the text and number field of the properties sidebar (`views_extra::PropertyValueField`) and its date picker (`render_page_header_date_value`). The database backlinks of the properties sidebar follow the table (`render_page_header_database_backlinks`). The `Use this template` banner stays above the editor.
   Property ordering extends the JavaScript suffix guard to every upper bound so a drop before the first built-in index `a0000001` stays before that row.
 - The `More` menu of a document header (`workbench/topbar/menu/`) follows the rows of the `0.27.5` page menu. A header under 300 px wide hides the lock button of an unlocked page, so the menu then shows `Lock page` (`detail_header::shows_lock_button` decides both). `View history version` opens the timeline in a cloud workspace. It opens `HistoryTipsModal` (`menu/history_tips.rs`) in a writable local workspace and is absent from read-only SQLite previews. The confirm button starts the move to the cloud.
+- `New workspace` opens the `0.27.5` `CreateWorkspaceDialog` (`create_workspace_modal.rs`, `DesktopModal::CreateWorkspace`).
+  The workspace menu and Quick Search both open it.
+  It shows a title, a description, the name input, the type menu, `Cancel`, and `Create`.
+  The name input takes the focus at open and keeps at most 64 UTF-16 units.
+  `Enter` in the name input does nothing, as in `0.27.5`.
+- In the dialog, `Create` stays disabled and out of the `Tab` order while the name is empty.
+  It adds a local workspace with the name and opens it.
+  `Escape`, `Cancel`, the close button, and a press beside the card close an open type menu first.
+  Else they close the dialog.
+- The type menu lists only `Local storage`, which is also the default.
+  This is an intended difference from `0.27.5`.
+  There the menu also lists `AFFiNE Cloud` (the default) and the self-hosted servers.
+  There `Create` opens the sign-in dialog for a server without a session.
+  No host creates a cloud workspace yet, because both hosts refuse `prepare_migration`.
 - The journal week bar (`views_extra/journals/week_picker.rs`) shows weekday labels in the shell language (`locale_format::journal_week_weekday_label`); `0.27.5` shows a fixed English array. These narrow-header rules are intended differences from `0.27.5`, which has none: a bar under 160 px uses 2 px gaps, a `tight_journal` header drops the divider after `Today` and uses the compact `Today` padding, and a split pane uses 36 px day cells to clear the split indicator. On the Journals placeholder, `Today` floats at the right edge when the header has room for the 800 px bar and `Today` on both sides, so the bar stays centered as in `0.27.5`; a narrower header puts `Today` beside the bar.
 - The shared footer of the settings dialog (`settings_modal/pages.rs`) opens the GitHub repository and new-issue URLs through `open_external` (the `0.27.5` `StarAFFiNEModal` and `IssueFeedbackModal` video confirmation dialogs are not ported yet) and adds keyboard `Tab` focus stops for both links.
 - Motion defaults to `MotionPolicy::INSTANT` for headless tests and `desktop-harness` audits. Production hosts, including Web Desktop, set `MotionPolicy::LIVE` through `set_desktop_motion_policy`. On Web Desktop, `WebPlatform` reads and tracks `prefers-reduced-motion`. When `ui::App::reduce_motion()` is true, `motion::policy` returns `MotionPolicy::REDUCED`.

@@ -196,7 +196,7 @@ fn click(action: &ConfirmAction) -> impl Fn(&ui::ClickEvent, &mut Window, &mut A
 impl ConfirmModal<'_> {
     /// Renders the card. `window` marks the focused button in snapshots when it is given.
     pub(crate) fn render(self, window: Option<&Window>) -> Stateful<Div> {
-        self.render_with_fill(None, None, window)
+        self.render_with_fill(None, None, None, window)
     }
 
     /// Renders the card with separate harness snapshot IDs for its runtime-keyed controls.
@@ -205,7 +205,7 @@ impl ConfirmModal<'_> {
         snaps: ConfirmSnapshots,
         window: Option<&Window>,
     ) -> Stateful<Div> {
-        self.render_with_fill(None, Some(snaps), window)
+        self.render_with_fill(None, Some(snaps), None, window)
     }
 
     /// Renders the card with the primary button fill.
@@ -214,7 +214,20 @@ impl ConfirmModal<'_> {
         cancel_label: &'static str,
         window: Option<&Window>,
     ) -> Stateful<Div> {
-        self.render_with_fill(Some(cancel_label), None, window)
+        self.render_with_fill(Some(cancel_label), None, None, window)
+    }
+
+    /// Renders the card with the primary button fill, separate harness snapshot IDs, and
+    /// `content` between the description and the footer, as the `children` of the Web
+    /// `ConfirmModal`.
+    pub(crate) fn render_primary_with_content(
+        self,
+        cancel_label: &'static str,
+        snaps: ConfirmSnapshots,
+        content: AnyElement,
+        window: Option<&Window>,
+    ) -> Stateful<Div> {
+        self.render_with_fill(Some(cancel_label), Some(snaps), Some(content), window)
     }
 
     /// Renders the card with the primary button fill and separate harness snapshot IDs.
@@ -224,13 +237,14 @@ impl ConfirmModal<'_> {
         snaps: ConfirmSnapshots,
         window: Option<&Window>,
     ) -> Stateful<Div> {
-        self.render_with_fill(Some(cancel_label), Some(snaps), window)
+        self.render_with_fill(Some(cancel_label), Some(snaps), None, window)
     }
 
     fn render_with_fill(
         self,
         primary_cancel: Option<&'static str>,
         snaps: Option<ConfirmSnapshots>,
+        extra: Option<AnyElement>,
         window: Option<&Window>,
     ) -> Stateful<Div> {
         let Self {
@@ -392,7 +406,7 @@ impl ConfirmModal<'_> {
             .flex()
             .flex_wrap()
             .flex_shrink(0.0)
-            .pt(px(40.0))
+            .pt(px(if extra.is_some() { 20.0 } else { 40.0 }))
             .gap(px(20.0))
             .child(cancel)
             .child(confirm);
@@ -421,6 +435,7 @@ impl ConfirmModal<'_> {
             .child(close)
             .child(heading)
             .child(body)
+            .children(extra)
             .child(footer);
         card.style().max_size.height = Some(px(max_height).into());
         card

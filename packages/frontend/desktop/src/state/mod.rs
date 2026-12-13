@@ -47,6 +47,8 @@ pub enum DesktopModal {
     Settings,
     /// The server administration dialog (`admin_modal`).
     Admin,
+    /// The dialog that names a new workspace (`create_workspace_modal`).
+    CreateWorkspace,
 }
 
 /// The open `EditCollection` dialog and the collection that it edits.

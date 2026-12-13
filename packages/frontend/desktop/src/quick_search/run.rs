@@ -54,7 +54,7 @@ impl DesktopShellView {
             }
             QuickCommandId::NewWorkspace => {
                 self.finish_search(true, window, cx);
-                self.create_local_workspace(cx);
+                self.open_create_workspace(cx);
                 return;
             }
             QuickCommandId::FontStyle(style) => {

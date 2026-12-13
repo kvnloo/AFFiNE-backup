@@ -4,6 +4,7 @@
 mod calendar_clock;
 #[cfg(not(target_family = "wasm"))]
 mod connected_workspace;
+mod dialogs;
 pub(crate) mod editor_prefs;
 mod interaction;
 mod keys;
@@ -689,11 +690,8 @@ impl Render for DesktopShellView {
         if !quick_search_open {
             if peek_open {
                 root = root.child(self.render_peek_layer((vp_w, vp_h), palette, window, cx));
-            } else if self.state.modal == Some(DesktopModal::Admin) {
-                root = root.child(crate::admin_modal::render_admin_modal(
-                    &self.settings_focus,
-                    cx,
-                ));
+            } else if let Some(dialog) = self.render_dialog_modal(window, cx) {
+                root = root.child(dialog);
             } else if settings_open {
                 let inputs = SettingsTabInputs::default();
                 self.settings_tab_inputs = Some(inputs.clone());
@@ -770,7 +768,7 @@ impl DesktopShellView {
             return self.collection_prompt.is_some() || self.search_input.composing();
         }
         match self.state.modal {
-            Some(DesktopModal::Admin) => true,
+            Some(DesktopModal::Admin | DesktopModal::CreateWorkspace) => true,
             Some(DesktopModal::Settings) => self
                 .settings_tab_inputs
                 .as_ref()
