@@ -1,6 +1,10 @@
 //! Load and edit the active mobile page in `PlaygroundView` and write its CRDT updates back.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 
 use affine_client::{
     InsertedMediaBlock, PickedMediaInput, PickedMediaKind, Scope, prepare_ingested_blob,
@@ -74,32 +78,27 @@ pub(super) fn load_doc_into_playground_state(
                 None,
                 now_ms,
             );
+            let mut add = |id: &str, spec| {
+                let _ = page.add_block(id, spec, Some("note-root"), None, now_ms);
+            };
             if doc.blocks.is_empty() {
-                let _ = page.add_block(
+                add(
                     "body-p-0",
                     BlockSpec::Paragraph {
                         paragraph_type: ParagraphType::Text,
                         text: doc.body_preview.clone(),
                     },
-                    Some("note-root"),
-                    None,
-                    now_ms,
                 );
             } else {
                 for block in &doc.blocks {
                     match block {
-                        MobileDocBlock::Paragraph { id, text } => {
-                            let _ = page.add_block(
-                                id,
-                                BlockSpec::Paragraph {
-                                    paragraph_type: ParagraphType::Text,
-                                    text: text.clone(),
-                                },
-                                Some("note-root"),
-                                None,
-                                now_ms,
-                            );
-                        }
+                        MobileDocBlock::Paragraph { id, text } => add(
+                            id,
+                            BlockSpec::Paragraph {
+                                paragraph_type: ParagraphType::Text,
+                                text: text.clone(),
+                            },
+                        ),
                         MobileDocBlock::Image {
                             id,
                             blob_key,
@@ -108,22 +107,17 @@ pub(super) fn load_doc_into_playground_state(
                             height,
                             byte_size,
                             ..
-                        } => {
-                            let _ = page.add_block(
-                                id,
-                                BlockSpec::SizedImage {
-                                    source_id: blob_key.clone(),
-                                    caption: caption.clone(),
-                                    width: f64::from(*width),
-                                    height: f64::from(*height),
-                                    xywh: None,
-                                    size: i64::try_from(*byte_size).unwrap_or(i64::MAX),
-                                },
-                                Some("note-root"),
-                                None,
-                                now_ms,
-                            );
-                        }
+                        } => add(
+                            id,
+                            BlockSpec::SizedImage {
+                                source_id: blob_key.clone(),
+                                caption: caption.clone(),
+                                width: f64::from(*width),
+                                height: f64::from(*height),
+                                xywh: None,
+                                size: i64::try_from(*byte_size).unwrap_or(i64::MAX),
+                            },
+                        ),
                         MobileDocBlock::Attachment {
                             id,
                             blob_key,
@@ -131,22 +125,17 @@ pub(super) fn load_doc_into_playground_state(
                             mime_type,
                             byte_size,
                             ..
-                        } => {
-                            let _ = page.add_block(
-                                id,
-                                BlockSpec::Attachment {
-                                    name: name.clone(),
-                                    size: *byte_size as i64,
-                                    mime_type: mime_type.clone(),
-                                    source_id: blob_key.clone(),
-                                    caption: String::new(),
-                                    embed: false,
-                                },
-                                Some("note-root"),
-                                None,
-                                now_ms,
-                            );
-                        }
+                        } => add(
+                            id,
+                            BlockSpec::Attachment {
+                                name: name.clone(),
+                                size: *byte_size as i64,
+                                mime_type: mime_type.clone(),
+                                source_id: blob_key.clone(),
+                                caption: String::new(),
+                                embed: false,
+                            },
+                        ),
                     }
                 }
             }
@@ -373,7 +362,8 @@ pub(super) struct EmbeddedPageEditor {
     /// Gates last applied to the editor; `None` until the first sync of a new editor.
     applied_gates: Option<EditorGates>,
     selection_ui: NativeSelectionUi,
-    syncing: Rc<std::cell::Cell<bool>>,
+    syncing: Rc<Cell<bool>>,
+    last_synced_mode: Rc<Cell<Option<PlaygroundMode>>>,
     _observer: Option<ui::Subscription>,
     awareness: PageAwareness,
 }
@@ -427,6 +417,7 @@ impl EmbeddedPageEditor {
         self.loaded_doc = None;
         self.applied_gates = None;
         self.last_seen_view_sv.clear();
+        self.last_synced_mode.set(None);
         self.awareness.doc_id = None;
     }
 
@@ -516,6 +507,7 @@ impl EmbeddedPageEditor {
                 cx,
             );
             let syncing_obs = self.syncing.clone();
+            let last_mode_obs = self.last_synced_mode.clone();
             let sub = cx.observe(
                 &created,
                 move |shell: &mut super::MobileShellView, editor, cx| {
@@ -527,12 +519,31 @@ impl EmbeddedPageEditor {
                     else {
                         return;
                     };
-                    let pv = editor.read(cx);
-                    if pv.active_page_id() != Some(active_doc_id.as_str())
-                        || shell.state.page_readonly(&active_doc_id)
-                    {
+                    let (matches_active, view_mode) = {
+                        let pv = editor.read(cx);
+                        (
+                            pv.active_page_id() == Some(active_doc_id.as_str()),
+                            pv.mode(),
+                        )
+                    };
+                    if !matches_active {
                         return;
                     }
+                    if last_mode_obs.replace(Some(view_mode)) != Some(view_mode) {
+                        let next = match view_mode {
+                            PlaygroundMode::Page => DocMode::Page,
+                            PlaygroundMode::Edgeless => DocMode::Edgeless,
+                        };
+                        if shell.state.page_view_mode(&active_doc_id) != next {
+                            let now_ms = shell.now_ms(cx);
+                            shell.state.set_page_view_mode(&active_doc_id, next, now_ms);
+                            cx.notify();
+                        }
+                    }
+                    if shell.state.page_readonly(&active_doc_id) {
+                        return;
+                    }
+                    let pv = editor.read(cx);
                     let rev = pv.doc_rev();
                     if rev == shell.page_editor.last_doc_rev {
                         return;
@@ -600,6 +611,7 @@ impl EmbeddedPageEditor {
         let directory_only = display_changed && entity.read(cx).doc_rev() == self.last_doc_rev;
 
         self.syncing.set(true);
+        self.last_synced_mode.set(Some(mode));
         let editor_font_style = state.settings.editor_font_style;
         let (doc_rev, next_sv) = entity.update(cx, |pv, cx| {
             pv.set_theme(pg_theme, cx);
@@ -1223,6 +1235,221 @@ mod tests {
             eprintln!(
                 "{serif}: title and body widths in Sans, Serif, Mono, Serif, Sans: {widths:?}"
             );
+        }
+    }
+
+    #[test]
+    fn edgeless_note_view_in_page_syncs_mobile_mode_across_click_touch_readonly_and_immersive() {
+        use playground::PlaygroundMode;
+        use ui::{PlatformInput, TouchEvent, TouchId, TouchPhase};
+
+        use crate::state::{DocMode, MobileDocBlock, MobileRoute};
+
+        let cases = [
+            (
+                "click_default_edgeless_readonly",
+                false,
+                false,
+                false,
+                false,
+            ),
+            ("touch_default_edgeless_readonly", true, false, false, false),
+            ("touch_page_readonly", true, true, false, false),
+            (
+                "click_writable_landscape_immersive",
+                false,
+                false,
+                true,
+                true,
+            ),
+        ];
+
+        for (name, use_touch, page_readonly, edgeless_editing, landscape) in cases {
+            let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-10");
+            state.settings.enable_mobile_edgeless_editing = edgeless_editing;
+            {
+                let ws = state.active_workspace_mut();
+                if page_readonly {
+                    ws.catalog_read_only = true;
+                }
+                let doc = ws.doc_mut("doc-arch").expect("fixture doc");
+                doc.primary_mode = DocMode::Edgeless;
+                doc.blocks = vec![MobileDocBlock::Paragraph {
+                    id: "note-jump-p1".into(),
+                    text: "Jump into page body".into(),
+                }];
+            }
+            state.open_doc("doc-arch", Origin::Direct(DirectKind::Home));
+            assert_eq!(state.page_readonly("doc-arch"), page_readonly, "{name}");
+
+            let (width, height) = if landscape { (844, 390) } else { (390, 844) };
+            let platform = HeadlessPlatform::new(width, height, 1.0);
+            let handle: Rc<RefCell<Option<WindowHandle<MobileShellView>>>> = Rc::default();
+            let handle_out = handle.clone();
+            let app = Application::with_platform(platform.clone()).run_embedded(move |cx| {
+                crate::register_mobile_fonts(cx).expect("register mobile fonts");
+                let bounds = Bounds::new(
+                    point(px(0.0), px(0.0)),
+                    size(px(width as f32), px(height as f32)),
+                );
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..WindowOptions::default()
+                };
+                let win = cx
+                    .open_window(options, move |_, cx| {
+                        cx.new(|cx| MobileShellView::new(state, cx))
+                    })
+                    .expect("open headless window");
+                *handle_out.borrow_mut() = Some(win);
+            });
+            let window = handle.borrow_mut().take().expect("window handle");
+            let headless = platform
+                .windows()
+                .into_iter()
+                .next()
+                .expect("headless window");
+            let pump = || {
+                platform.run_until_parked();
+                headless.request_frame();
+                platform.run_until_parked();
+                headless.request_frame();
+            };
+            pump();
+
+            let trigger_view_in_page = || {
+                let target = app
+                    .update(|cx| {
+                        window.update(cx, |_, window, _| {
+                            let b = window.frame_snapshot().elements
+                                ["edgeless.note.note-root.header.view_in_page"]
+                                .bounds;
+                            point(px(b.x + b.width * 0.5), px(b.y + b.height * 0.5))
+                        })
+                    })
+                    .expect("read view_in_page button bounds");
+                if use_touch {
+                    for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                        headless.dispatch_input(PlatformInput::Touch(TouchEvent {
+                            id: TouchId(1),
+                            position: target,
+                            phase,
+                            ..TouchEvent::default()
+                        }));
+                    }
+                } else {
+                    headless.simulate_click(target);
+                }
+                pump();
+            };
+
+            app.update(|cx| {
+                window.update(cx, |shell, _, cx| {
+                    assert_eq!(
+                        shell.state.route,
+                        MobileRoute::Page("doc-arch".into()),
+                        "{name}"
+                    );
+                    assert_eq!(
+                        shell.state.page_view_mode("doc-arch"),
+                        DocMode::Edgeless,
+                        "{name}"
+                    );
+                    assert_eq!(
+                        shell.page_editor.entity().unwrap().read(cx).mode(),
+                        PlaygroundMode::Edgeless,
+                        "{name}"
+                    );
+                    if landscape {
+                        assert!(
+                            shell.state.page_chrome_hidden(width as f32, height as f32),
+                            "{name}: landscape edgeless should start immersive"
+                        );
+                    }
+                })
+            })
+            .expect("verify initial edgeless state");
+
+            trigger_view_in_page();
+
+            app.update(|cx| {
+                window.update(cx, |shell, window, cx| {
+                    assert_eq!(
+                        shell.state.route,
+                        MobileRoute::Page("doc-arch".into()),
+                        "{name}"
+                    );
+                    assert_eq!(
+                        shell.state.page_view_mode("doc-arch"),
+                        DocMode::Page,
+                        "{name}: shell view_mode must sync to Page"
+                    );
+                    assert_eq!(
+                        shell.state.doc_by_id("doc-arch").unwrap().primary_mode,
+                        DocMode::Edgeless,
+                        "{name}: view_in_page must keep doc primary_mode unchanged"
+                    );
+                    assert_eq!(
+                        shell.page_editor.entity().unwrap().read(cx).mode(),
+                        PlaygroundMode::Page,
+                        "{name}: PlaygroundView must stay in Page across shell redraws"
+                    );
+                    assert!(
+                        window
+                            .frame_snapshot()
+                            .elements
+                            .contains_key("page.block.note-jump-p1"),
+                        "{name}: Page mode must show the first block of the note"
+                    );
+                    if landscape {
+                        assert!(
+                            !shell.state.page_chrome_hidden(width as f32, height as f32),
+                            "{name}: switching to Page must exit immersive chrome"
+                        );
+                    }
+                    // Switch back to Edgeless from the shell and verify a second view_in_page works.
+                    shell
+                        .state
+                        .set_page_view_mode("doc-arch", DocMode::Edgeless, 100.0);
+                    cx.notify();
+                })
+            })
+            .expect("verify switched page state");
+            pump();
+
+            app.update(|cx| {
+                window.update(cx, |shell, _, cx| {
+                    assert_eq!(
+                        shell.state.page_view_mode("doc-arch"),
+                        DocMode::Edgeless,
+                        "{name}"
+                    );
+                    assert_eq!(
+                        shell.page_editor.entity().unwrap().read(cx).mode(),
+                        PlaygroundMode::Edgeless,
+                        "{name}"
+                    );
+                })
+            })
+            .expect("verify switch back to edgeless");
+
+            trigger_view_in_page();
+
+            app.update(|cx| {
+                window.update(cx, |shell, _, cx| {
+                    assert_eq!(
+                        shell.state.page_view_mode("doc-arch"),
+                        DocMode::Page,
+                        "{name}"
+                    );
+                    assert_eq!(
+                        shell.page_editor.entity().unwrap().read(cx).mode(),
+                        PlaygroundMode::Page,
+                        "{name}"
+                    );
+                })
+            })
+            .expect("verify second view_in_page switch");
         }
     }
 }
