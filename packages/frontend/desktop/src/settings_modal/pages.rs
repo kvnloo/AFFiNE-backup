@@ -1,26 +1,34 @@
 //! Settings category pages rendered inside `SettingsModal`.
 
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 
 use affine_i18n::Key;
 use ui::{
-    App, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, px,
+    App, Div, Entity, FontWeight, HighlightStyle, InteractiveElement, InteractiveText,
+    ParentElement, SharedString, Stateful, Styled, StyledText, UnderlineStyle, Window, div, px,
+    svg,
 };
 use ui_i18n::Locale;
-use ui_tokens::icons;
+use ui_tokens::{ThemeMode, icons};
 
 use super::{
     MODAL_ID, SettingsModal,
+    billing_page::open_external,
     controls::{
-        FocusStops, control_row, control_section, description_text, picker, section,
-        settings_menu_state, settings_text_menu, update_editor_setting,
+        FocusStops, control_row, control_section, focus_stop, picker, section, settings_menu_state,
+        settings_text_menu, update_editor_setting,
     },
 };
 use crate::{
-    DesktopPalette,
+    DesktopFlexExt, DesktopPalette,
     state::{OpenLinkMode, ThemePreference},
 };
+
+const FOOTER_ID: &str = "desktop.settings.footer";
+const FOOTER_STAR_ID: &str = "desktop.settings.footer.star";
+const FOOTER_ISSUES_ID: &str = "desktop.settings.footer.issues";
+const GITHUB_URL: &str = "https://github.com/toeverything/AFFiNE";
+const GITHUB_ISSUES_URL: &str = "https://github.com/toeverything/AFFiNE/issues/new/choose";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Page {
@@ -46,15 +54,16 @@ pub(super) enum Page {
 }
 
 impl Page {
+    #[cfg(test)]
     pub(super) const ALL: [Self; 8] = [
         Self::Appearance,
         Self::Editor,
         Self::Shortcuts,
+        Self::About,
         Self::Preference,
         Self::Properties,
         Self::Members,
         Self::Storage,
-        Self::About,
     ];
     pub(super) const GENERAL: [Self; 3] = [Self::Appearance, Self::Editor, Self::Shortcuts];
     /// The general pages of a signed-in account, in the order of the web `0.27.5` sidebar.
@@ -143,32 +152,51 @@ impl SettingsModal {
         &self,
         page: Page,
         stacked: bool,
+        min_height: f32,
         stops: &mut FocusStops,
         font_catalog: &Entity<Option<super::editor_page::FontCatalog>>,
         window: &mut Window,
         app: &mut App,
-    ) -> impl IntoElement + use<> {
+    ) -> Div {
         let palette = self.palette;
-        let locale = self.shell.read(app).state().locale();
-        let (title, description, sections) = match page {
+        let state = self.shell.read(app).state();
+        let locale = state.locale();
+        let workspace_name = {
+            let name = state.store.active_workspace().name.trim();
+            if name.is_empty() {
+                Key::SettingsWorkspaceUnnamed.t(locale).to_owned()
+            } else {
+                name.to_owned()
+            }
+        };
+        let (title, description, bold_span, sections): (
+            SharedString,
+            SharedString,
+            Option<Range<usize>>,
+            Vec<Div>,
+        ) = match page {
             Page::Account => (
-                Key::SettingsGeneralAccountTitle.t(locale),
-                Key::SettingsGeneralAccountDescription.t(locale),
+                Key::SettingsGeneralAccountTitle.t(locale).into(),
+                Key::SettingsGeneralAccountDescription.t(locale).into(),
+                None,
                 self.account_sections(locale, stops, window, app),
             ),
             Page::Appearance => (
-                Key::SettingsGeneralAppearanceTitle.t(locale),
-                Key::SettingsGeneralAppearanceDesc.t(locale),
+                Key::SettingsGeneralAppearanceTitle.t(locale).into(),
+                Key::SettingsGeneralAppearanceDesc.t(locale).into(),
+                None,
                 self.appearance(locale, stacked, stops, window, app),
             ),
             Page::Editor => (
-                Key::SettingsGeneralEditorTitle.t(locale),
-                Key::SettingsGeneralEditorDesc.t(locale),
+                Key::SettingsGeneralEditorTitle.t(locale).into(),
+                Key::SettingsGeneralEditorDesc.t(locale).into(),
+                None,
                 self.editor_sections(locale, stacked, stops, font_catalog, window, app),
             ),
             Page::Shortcuts => (
-                Key::SettingsGeneralShortcutsTitle.t(locale),
-                Key::SettingsGeneralShortcutsDesc.t(locale),
+                Key::SettingsGeneralShortcutsTitle.t(locale).into(),
+                Key::SettingsGeneralShortcutsDesc.t(locale).into(),
+                None,
                 super::shortcuts_page::shortcuts(
                     app.platform_info().is_mac(),
                     locale,
@@ -178,33 +206,43 @@ impl SettingsModal {
             ),
             #[cfg(not(target_arch = "wasm32"))]
             Page::Backup => (
-                Key::SettingsBackupTitle.t(locale),
-                Key::SettingsBackupSubtitle.t(locale),
+                Key::SettingsBackupTitle.t(locale).into(),
+                Key::SettingsBackupSubtitle.t(locale).into(),
+                None,
                 self.backup_sections(stops, window, app),
             ),
             Page::Notifications => (
-                Key::SettingsCloudNavNotifications.t(locale),
-                Key::SettingsCloudNotificationsDesc.t(locale),
+                Key::SettingsCloudNavNotifications.t(locale).into(),
+                Key::SettingsCloudNotificationsDesc.t(locale).into(),
+                None,
                 self.notification_sections(locale, stacked, stops, window, app),
             ),
             Page::Preference => (
-                Key::SettingsGeneralPreferenceTitle.t(locale),
-                Key::SettingsGeneralPreferenceDesc.t(locale),
+                affine_i18n::settings_general_preference_title_with_name(locale, &workspace_name)
+                    .into(),
+                Key::SettingsGeneralPreferenceDesc.t(locale).into(),
+                None,
                 self.preference_sections(stacked, stops, window, app),
             ),
-            Page::Properties => (
-                Key::SettingsGeneralPropertiesTitle.t(locale),
-                Key::SettingsGeneralPropertiesDesc.t(locale),
-                self.workspace_properties_sections(stops, window, app),
-            ),
+            Page::Properties => {
+                let (plain, bold) = format_properties_desc(locale, &workspace_name);
+                (
+                    Key::SettingsGeneralPropertiesTitle.t(locale).into(),
+                    plain.into(),
+                    bold,
+                    self.workspace_properties_sections(stops, window, app),
+                )
+            }
             Page::Members => (
-                Key::SettingsWorkspaceMembersTitle.t(locale),
-                Key::SettingsWorkspaceMembersDesc.t(locale),
+                Key::SettingsWorkspaceMembersTitle.t(locale).into(),
+                Key::SettingsWorkspaceMembersDesc.t(locale).into(),
+                None,
                 self.workspace_members_sections(locale, stops, window, app),
             ),
             Page::Storage => (
-                Key::SettingsGeneralStorageTitle.t(locale),
-                self.storage_description(locale, app),
+                Key::SettingsGeneralStorageTitle.t(locale).into(),
+                self.storage_description(locale, app).into(),
+                None,
                 self.workspace_storage_sections(stacked, stops, window, app),
             ),
             Page::Billing | Page::WorkspaceBilling | Page::License => {
@@ -223,26 +261,44 @@ impl SettingsModal {
                     ),
                 };
                 (
-                    title,
-                    description,
+                    title.into(),
+                    description.into(),
+                    None,
                     self.billing_sections(page, locale, stops, window, app),
                 )
             }
             Page::About => (
-                Key::SettingsGeneralAboutTitle.t(locale),
-                Key::SettingsGeneralAboutDesc.t(locale),
+                Key::SettingsGeneralAboutTitle.t(locale).into(),
+                Key::SettingsGeneralAboutDesc.t(locale).into(),
+                None,
                 self.about_sections(locale, stops, window, app),
             ),
         };
-        let mut content = div().w_full();
+        let mut content = div().w_full().min_h(px(min_height));
         content.style().max_size.width = Some(px(560.0).into());
         let title = div()
             .snapshot(ui::snap_id!("{}.title", page.id()), Some(MODAL_ID))
-            .snapshot_text(title)
+            .snapshot_text(title.clone())
             .text_size(px(16.0))
             .line_height(px(24.0))
             .font_weight(FontWeight::SEMIBOLD)
             .child(title);
+        let description_el = div()
+            .text_size(px(12.0))
+            .line_height(px(20.0))
+            .text_color(palette.text_secondary);
+        let description_el = if let Some(range) = bold_span {
+            let styled = StyledText::new(description.clone()).with_highlights([(
+                range,
+                HighlightStyle {
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..HighlightStyle::default()
+                },
+            )]);
+            description_el.child(styled)
+        } else {
+            description_el.child(description.clone())
+        };
         // Web `SettingHeader`: a bottom rule `16px` under the description.
         let header = div()
             .flex()
@@ -253,7 +309,7 @@ impl SettingsModal {
             .border_color(palette.border)
             .child(title)
             .child(
-                description_text(description, palette)
+                description_el
                     .snapshot(ui::snap_id!("{}.description", page.id()), Some(MODAL_ID))
                     .snapshot_text(description),
             );
@@ -274,6 +330,123 @@ impl SettingsModal {
             .gap(px(24.0))
             .child(header)
             .children(sections)
+    }
+
+    pub(super) fn render_footer(
+        &self,
+        locale: Locale,
+        mode: ThemeMode,
+        stops: &mut FocusStops,
+        window: &mut Window,
+        app: &mut App,
+    ) -> Stateful<Div> {
+        let palette = self.palette;
+        let tokens = crate::theme_tokens_for(mode);
+        let link_color = crate::theme_color(tokens, "--affine-link-color", tokens.link);
+        let (plain, star_range, issues_range) =
+            parse_footer_suggestion(Key::SettingsGeneralFooterSuggestion.t(locale));
+        let star_stop = focus_stop(FOOTER_STAR_ID, stops, window, app);
+        let issues_stop = focus_stop(FOOTER_ISSUES_ID, stops, window, app);
+        let star_focused = star_stop.handle.is_focused(window);
+        let issues_focused = issues_stop.handle.is_focused(window);
+        let link_style = HighlightStyle {
+            color: Some(link_color),
+            ..HighlightStyle::default()
+        };
+        let focus_style = HighlightStyle {
+            color: Some(link_color),
+            underline: Some(UnderlineStyle {
+                thickness: px(1.5),
+                color: Some(palette.accent),
+                wavy: false,
+            }),
+            background_color: Some(palette.accent.opacity(0.12)),
+            ..HighlightStyle::default()
+        };
+        let mut highlights = Vec::with_capacity(2);
+        let mut click_ranges = Vec::with_capacity(2);
+        let mut click_urls: Vec<&'static str> = Vec::with_capacity(2);
+        if let Some(range) = star_range {
+            highlights.push((
+                range.clone(),
+                if star_focused {
+                    focus_style
+                } else {
+                    link_style
+                },
+            ));
+            click_ranges.push(range);
+            click_urls.push(GITHUB_URL);
+        }
+        if let Some(range) = issues_range {
+            highlights.push((
+                range.clone(),
+                if issues_focused {
+                    focus_style
+                } else {
+                    link_style
+                },
+            ));
+            click_ranges.push(range);
+            click_urls.push(GITHUB_ISSUES_URL);
+        }
+        let styled = StyledText::new(plain.clone()).with_highlights(highlights);
+        let interactive = InteractiveText::new("desktop.settings.footer.text", styled).on_click(
+            click_ranges,
+            move |index, _, app| {
+                if let Some(url) = click_urls.get(index) {
+                    open_external(url, app);
+                    app.stop_propagation();
+                }
+            },
+        );
+        let key_anchor = |id: &'static str, stop: super::controls::FocusStop, url: &'static str| {
+            let reveal_stop = stop.clone();
+            div()
+                .id(id)
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .w(px(1.0))
+                .track_focus(&stop.handle)
+                .on_key_down(move |event, window, app| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        && !event.keystroke.modifiers.modified()
+                    {
+                        reveal_stop.reveal(window);
+                        open_external(url, app);
+                        window.prevent_default();
+                        app.stop_propagation();
+                    }
+                })
+                .child(stop.probe())
+        };
+        let mut footer = div()
+            .id(FOOTER_ID)
+            .snapshot(ui::snap_id!("{FOOTER_ID}"), Some("desktop.settings.scroll"))
+            .snapshot_text(plain)
+            .relative()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(4.0))
+            .text_size(px(12.0))
+            .line_height(px(20.0))
+            .text_color(palette.text_secondary)
+            .child(key_anchor(FOOTER_STAR_ID, star_stop, GITHUB_URL))
+            .child(key_anchor(FOOTER_ISSUES_ID, issues_stop, GITHUB_ISSUES_URL))
+            .child(
+                svg()
+                    .data(icons::COMMENT.svg.as_bytes())
+                    .size(px(16.0))
+                    .flex_shrink(0.0)
+                    .text_color(palette.icon_secondary),
+            )
+            .child(div().min_w_0().child(interactive));
+        footer.style().max_size.width = Some(px(560.0).into());
+        footer
     }
 
     fn preference_sections(
@@ -532,13 +705,59 @@ pub(super) fn setting_row(
         )
 }
 
+fn format_properties_desc(locale: Locale, workspace_name: &str) -> (String, Option<Range<usize>>) {
+    let template = affine_i18n::settings_general_properties_desc_with_name(locale, &"{name}");
+    if let Some((prefix, suffix)) = template.split_once("<1>{name}</1>") {
+        let mut out = String::with_capacity(prefix.len() + workspace_name.len() + suffix.len());
+        out.push_str(prefix);
+        let start = out.len();
+        out.push_str(workspace_name);
+        let end = out.len();
+        out.push_str(suffix);
+        return (out, Some(start..end));
+    }
+    let raw = affine_i18n::settings_general_properties_desc_with_name(locale, &workspace_name);
+    parse_tagged_span(&raw, "<1>", "</1>")
+}
+
+fn parse_tagged_span(raw: &str, open: &str, close: &str) -> (String, Option<Range<usize>>) {
+    let Some(start) = raw.find(open) else {
+        return (raw.to_owned(), None);
+    };
+    let inner_start = start + open.len();
+    let Some(rel_end) = raw[inner_start..].rfind(close) else {
+        return (raw.to_owned(), None);
+    };
+    let inner_end = inner_start + rel_end;
+    let mut out = String::with_capacity(raw.len() - open.len() - close.len());
+    out.push_str(&raw[..start]);
+    out.push_str(&raw[inner_start..inner_end]);
+    out.push_str(&raw[inner_end + close.len()..]);
+    (out, Some(start..(start + rel_end)))
+}
+
+fn parse_footer_suggestion(raw: &str) -> (String, Option<Range<usize>>, Option<Range<usize>>) {
+    let (after_first, first) = parse_tagged_span(raw, "<1>", "</1>");
+    let (plain, second) = parse_tagged_span(&after_first, "<2>", "</2>");
+    let first = match (first, &second) {
+        (Some(f), Some(s)) if s.start < f.start => {
+            let shift = "<2>".len() + "</2>".len();
+            Some((f.start.saturating_sub(shift))..(f.end.saturating_sub(shift)))
+        }
+        (f, _) => f,
+    };
+    (plain, first, second)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
     use ui::px;
     use ui_tokens::ThemeMode;
 
     use super::*;
-    use crate::settings_modal::tests::Session;
+    use crate::{cloud::ExternalUrlObserver, settings_modal::tests::Session};
 
     #[test]
     fn settings_pages_share_bottom_padding_after_scroll() {
@@ -556,12 +775,213 @@ mod tests {
             app.scroll_page(-4000.0);
             let pane = app.bounds("desktop.settings.scroll");
             let row = app.bounds(last_row);
+            let footer = app.bounds(FOOTER_ID);
             assert!(row.top() >= pane.top(), "{last_row}");
+            assert!(footer.top() >= row.bottom(), "{last_row}");
             assert!(
-                (pane.bottom() - row.bottom() - px(20.0)).abs() <= px(0.5),
+                (pane.bottom() - footer.bottom() - px(20.0)).abs() <= px(0.5),
                 "{last_row}"
             );
         }
+    }
+
+    #[test]
+    fn settings_navigation_places_about_at_end_of_general_in_wide_and_compact() {
+        for (width, height) in [(1280, 800), (600, 680)] {
+            let app = Session::new(width, height, ThemeMode::Light);
+            let about = app.bounds(Page::About.id());
+            let shortcuts = app.bounds(Page::Shortcuts.id());
+            let pref = app.bounds(Page::Preference.id());
+            if width >= 720 {
+                assert!(
+                    shortcuts.bottom() <= about.top(),
+                    "wide: About after Shortcuts"
+                );
+                assert!(
+                    about.bottom() <= pref.top(),
+                    "wide: About before Preference"
+                );
+            } else {
+                let about_after_shortcuts =
+                    about.top() > shortcuts.top() || about.left() > shortcuts.left();
+                let pref_after_about = pref.top() > about.top() || pref.left() > about.left();
+                assert!(about_after_shortcuts, "compact: About after Shortcuts");
+                assert!(pref_after_about, "compact: Preference after About");
+            }
+        }
+    }
+
+    #[test]
+    fn settings_copy_and_dynamic_workspace_headers_match_web() {
+        assert_eq!(Key::SettingsGeneralColorScheme.t(Locale::En), "Colour mode");
+        assert_eq!(Key::SettingsGeneralFontStyle.t(Locale::En), "Font style");
+        assert_eq!(Key::SettingsGeneralFontSize.t(Locale::En), "Font size");
+        assert_eq!(
+            Key::SettingsGeneralNewDocDefaultMode.t(Locale::En),
+            "New doc default mode"
+        );
+        assert_eq!(
+            Key::SettingsGeneralPreferenceDesc.t(Locale::En),
+            "You can view current workspace's information here."
+        );
+
+        let app = Session::new(1280, 800, ThemeMode::Light);
+        let ws_name = app.shell(|view, _, _| view.state().store.active_workspace().name.clone());
+
+        app.click(Page::Preference.id());
+        app.shell(|_, window, _| {
+            let snap = window.frame_snapshot();
+            assert_eq!(
+                snap.elements["desktop.settings.preference.title"]
+                    .text
+                    .as_deref(),
+                Some(format!("{ws_name}'s settings").as_str())
+            );
+            assert_eq!(
+                snap.elements["desktop.settings.preference.description"]
+                    .text
+                    .as_deref(),
+                Some("You can view current workspace's information here.")
+            );
+            assert!(snap.elements.contains_key(FOOTER_ID));
+        });
+
+        app.click(Page::Properties.id());
+        app.shell(|_, window, _| {
+            let snap = window.frame_snapshot();
+            assert_eq!(
+                snap.elements["desktop.settings.properties.title"]
+                    .text
+                    .as_deref(),
+                Some("Properties")
+            );
+            assert_eq!(
+                snap.elements["desktop.settings.properties.description"]
+                    .text
+                    .as_deref(),
+                Some(format!("Manage workspace {ws_name} properties").as_str())
+            );
+            assert!(snap.elements.contains_key(FOOTER_ID));
+        });
+    }
+
+    #[test]
+    fn properties_subtitle_keeps_workspace_name_with_tag_markers_intact() {
+        for ws_name in ["A</1>B", "<1>Demo</1>", "Team & Co."] {
+            let (plain, bold) = format_properties_desc(Locale::En, ws_name);
+            assert_eq!(plain, format!("Manage workspace {ws_name} properties"));
+            let range = bold.expect("bold workspace name range");
+            assert_eq!(&plain[range], ws_name);
+        }
+    }
+
+    #[test]
+    fn settings_compact_short_page_does_not_overflow_and_keeps_footer_in_view() {
+        let app = Session::new(600, 680, ThemeMode::Light);
+        app.click(Page::Members.id());
+        app.shell(|_, _, cx| cx.notify());
+        app.window.request_frame();
+        let pane = app.bounds("desktop.settings.scroll");
+        let before = app.bounds(FOOTER_ID);
+        assert!(
+            before.bottom() <= pane.bottom(),
+            "compact short page footer {before:?} should fit inside {pane:?}"
+        );
+        app.scroll_page(-4000.0);
+        let after = app.bounds(FOOTER_ID);
+        assert_eq!(
+            after, before,
+            "compact short page should have zero scroll overflow"
+        );
+    }
+
+    #[test]
+    fn settings_footer_renders_all_tier1_locales_and_opens_github_urls_by_click_and_keyboard() {
+        for locale in [
+            Locale::En,
+            Locale::Ja,
+            Locale::ZhHans,
+            Locale::ZhHk,
+            Locale::ZhTw,
+            Locale::Fr,
+            Locale::De,
+        ] {
+            let (plain, star, issues) =
+                parse_footer_suggestion(Key::SettingsGeneralFooterSuggestion.t(locale));
+            assert!(
+                !plain.contains("<1>") && !plain.contains("<2>"),
+                "{locale:?}"
+            );
+            let star = star.expect("star link range");
+            let issues = issues.expect("issues link range");
+            assert!(!plain[star].is_empty(), "{locale:?}");
+            assert!(!plain[issues].is_empty(), "{locale:?}");
+        }
+
+        // Click test on Appearance page.
+        let app = Session::new(1280, 800, ThemeMode::Light);
+        let urls: Rc<RefCell<Vec<String>>> = Rc::default();
+        let observed = urls.clone();
+        app.shell(move |_, _, cx| {
+            cx.set_global(ExternalUrlObserver(Box::new(move |url| {
+                observed.borrow_mut().push(url.to_owned());
+            })));
+        });
+        app.click(Page::Appearance.id());
+        app.scroll_page(-4000.0);
+        let footer = app.bounds(FOOTER_ID);
+        let y = footer.center().y;
+        let mut x = f32::from(footer.left()) + 20.0;
+        while x < f32::from(footer.right()) {
+            let pt = ui::point(px(x), y);
+            app.click_point(pt);
+            app.click_point(pt);
+            x += 16.0;
+        }
+        let opened = urls.borrow().clone();
+        assert!(
+            opened.iter().any(|u| u == GITHUB_URL),
+            "expected {GITHUB_URL} in {opened:?}"
+        );
+        assert!(
+            opened.iter().any(|u| u == GITHUB_ISSUES_URL),
+            "expected {GITHUB_ISSUES_URL} in {opened:?}"
+        );
+
+        // Keyboard Tab reveal + Enter test on a long scrollable page (About on 1280x600).
+        let tall = Session::new(1280, 600, ThemeMode::Light);
+        let kb_urls: Rc<RefCell<Vec<String>>> = Rc::default();
+        let kb_observed = kb_urls.clone();
+        tall.shell(move |_, _, cx| {
+            cx.set_global(ExternalUrlObserver(Box::new(move |url| {
+                kb_observed.borrow_mut().push(url.to_owned());
+            })));
+        });
+        tall.click(Page::About.id());
+        tall.shell(|_, _, cx| cx.notify());
+        tall.window.request_frame();
+        let pane = tall.bounds("desktop.settings.scroll");
+        assert!(
+            tall.bounds(FOOTER_ID).bottom() > pane.bottom(),
+            "footer should start below the scroll viewport on About 1280x600"
+        );
+        // Tab through the About page controls until the offscreen footer reveals into view.
+        let mut revealed = false;
+        for _ in 0..40 {
+            assert!(tall.press_key("tab"));
+            if tall.bounds(FOOTER_ID).bottom() <= pane.bottom() {
+                revealed = true;
+                break;
+            }
+        }
+        assert!(
+            revealed,
+            "Tab onto footer star link must reveal footer in scroll viewport"
+        );
+        assert!(tall.press_key("enter"));
+        assert!(tall.press_key("tab"));
+        assert!(tall.press_key("enter"));
+        assert_eq!(kb_urls.borrow().as_slice(), [GITHUB_URL, GITHUB_ISSUES_URL]);
     }
 
     #[test]

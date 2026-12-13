@@ -153,6 +153,32 @@ impl SettingsModal {
             .gap(px(if compact { 6.0 } else { 16.0 }))
             .child(title)
             .children(card);
+        let general: &[Page] = if notifications {
+            &Page::GENERAL_SIGNED_IN
+        } else {
+            &Page::GENERAL
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let general: Vec<Page> = general
+            .iter()
+            .copied()
+            .chain(billing.account.then_some(Page::Billing))
+            .chain(backup_visible.then_some(Page::Backup))
+            .chain([Page::About])
+            .collect();
+        #[cfg(target_arch = "wasm32")]
+        let general: Vec<Page> = general
+            .iter()
+            .copied()
+            .chain(billing.account.then_some(Page::Billing))
+            .chain([Page::About])
+            .collect();
+        let workspace: Vec<Page> = Page::WORKSPACE
+            .iter()
+            .copied()
+            .chain(billing.workspace.then_some(Page::WorkspaceBilling))
+            .chain(billing.license.then_some(Page::License))
+            .collect();
         if let Some(scroll) = scroll {
             let general_header = div()
                 .px(px(8.0))
@@ -173,32 +199,6 @@ impl SettingsModal {
                     )
                     .children(tabs.iter().copied().map(&mut item))
             };
-            let general: &[Page] = if notifications {
-                &Page::GENERAL_SIGNED_IN
-            } else {
-                &Page::GENERAL
-            };
-            #[cfg(not(target_arch = "wasm32"))]
-            let general: Vec<Page> = general
-                .iter()
-                .copied()
-                .chain(billing.account.then_some(Page::Billing))
-                .chain(backup_visible.then_some(Page::Backup))
-                .chain([Page::About])
-                .collect();
-            #[cfg(target_arch = "wasm32")]
-            let general: Vec<Page> = general
-                .iter()
-                .copied()
-                .chain(billing.account.then_some(Page::Billing))
-                .chain([Page::About])
-                .collect();
-            let tabs: Vec<Page> = Page::WORKSPACE
-                .iter()
-                .copied()
-                .chain(billing.workspace.then_some(Page::WorkspaceBilling))
-                .chain(billing.license.then_some(Page::License))
-                .collect();
             let body = div()
                 .flex()
                 .flex_col()
@@ -207,7 +207,7 @@ impl SettingsModal {
                 .gap(px(16.0))
                 .pb(px(12.0))
                 .child(group(general_header, &general))
-                .child(group(workspace_header, &tabs));
+                .child(group(workspace_header, &workspace));
             nav.w(px(width))
                 .pt(px(20.0))
                 .on_scroll(scroll.scroll_handler())
@@ -221,29 +221,7 @@ impl SettingsModal {
                     .flex_1(),
                 )
         } else {
-            let tabs = Page::ALL.into_iter().flat_map(|tab| {
-                #[cfg(not(target_arch = "wasm32"))]
-                let extra: &[Page] = match tab {
-                    Page::Shortcuts => &[Page::Notifications, Page::Billing, Page::Backup],
-                    Page::Storage => &[Page::WorkspaceBilling, Page::License],
-                    _ => &[],
-                };
-                #[cfg(target_arch = "wasm32")]
-                let extra: &[Page] = match tab {
-                    Page::Shortcuts => &[Page::Notifications, Page::Billing],
-                    Page::Storage => &[Page::WorkspaceBilling, Page::License],
-                    _ => &[],
-                };
-                let shown = extra.iter().copied().filter(|page| match page {
-                    Page::Notifications => notifications,
-                    Page::Billing => billing.account,
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Page::Backup => backup_visible,
-                    Page::WorkspaceBilling => billing.workspace,
-                    _ => billing.license,
-                });
-                std::iter::once(tab).chain(shown)
-            });
+            let tabs = general.into_iter().chain(workspace);
             nav.pt(px(12.0)).pb(px(6.0)).child(
                 div()
                     .flex()

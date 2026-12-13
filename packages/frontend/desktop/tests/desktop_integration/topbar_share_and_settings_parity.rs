@@ -61,6 +61,8 @@ fn storage_and_about_pages_pass_the_frame_audit() -> Result<()> {
         let desktop = Desktop::open(theme, true)?;
         for page in PAGES {
             desktop.click(page)?;
+            // `ScrollBody::prepaint` requests a follow-up frame when the page's scroll range changes.
+            desktop.frame();
             let title = desktop.bounds(&format!("{page}.title"))?;
             let modal = desktop.bounds("desktop.settings.modal")?;
             assert!(title.x >= modal.x && title.x + title.width <= modal.x + modal.width);

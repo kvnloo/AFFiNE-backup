@@ -63,6 +63,7 @@ use ui::{
 use ui_i18n::Locale;
 use ui_tokens::FONT_SANS;
 
+pub(crate) use billing_page::open_external;
 use controls::button;
 pub(crate) use controls::page_width_picker;
 pub(crate) use controls::{FocusStops, ScrollRegion, focus_stop, scroll_area};
@@ -235,6 +236,12 @@ impl RenderOnce for SettingsModal {
         } else {
             (15.0, CLOSE_CLEARANCE)
         };
+        let content_min_h = if compact {
+            0.0
+        } else {
+            (height - 124.0).max(0.0)
+        };
+        let locale = self.shell.read(app).state().locale();
         let body = div()
             .flex()
             .flex_col()
@@ -245,7 +252,19 @@ impl RenderOnce for SettingsModal {
             .pb(px(20.0))
             .pl(px(side))
             .pr(px(right))
-            .child(self.render_page(page, width < 800.0, &mut stops, &font_catalog, window, app));
+            .child(
+                self.render_page(
+                    page,
+                    width < 800.0,
+                    content_min_h,
+                    &mut stops,
+                    &font_catalog,
+                    window,
+                    app,
+                )
+                .mb(px(24.0)),
+            )
+            .child(self.render_footer(locale, mode, &mut stops, window, app));
         let pane = scroll_area("desktop.settings.scroll", &page_scroll, body)
             .flex_1()
             .min_w_0();
@@ -1273,6 +1292,9 @@ mod tests {
         assert!((language.right() - (dark.right() + px(2.0))).abs() <= px(0.5));
 
         app.click(Page::Storage.id());
+        // `ScrollBody::prepaint` requests a follow-up frame when the page's scroll range changes.
+        app.shell(|_, _, cx| cx.notify());
+        app.window.request_frame();
         app.shell(|_, window, _| {
             let snap = window.frame_snapshot();
             let settings_violations: Vec<_> = ui::audit_frame_snapshot(snap)
@@ -1799,6 +1821,9 @@ mod tests {
         });
         app.window.request_frame();
         app.click(Page::Storage.id());
+        // `ScrollBody::prepaint` requests a follow-up frame when the page's scroll range changes.
+        app.shell(|_, _, cx| cx.notify());
+        app.window.request_frame();
         app.shell(|_, window, _| {
             assert!(
                 !window

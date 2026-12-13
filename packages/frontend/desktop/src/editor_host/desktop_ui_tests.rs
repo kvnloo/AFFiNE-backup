@@ -483,7 +483,7 @@ fn settings_modal_keyboard_tab_scrolls_offscreen_controls_into_view_on_short_win
 
         desktop.tab_to("desktop.settings.editor");
         desktop.key("enter");
-        desktop.tab_to("desktop.settings.about");
+        desktop.tab_to("desktop.settings.storage");
         let assert_stop = |label: &str, id: &str, top_strip: Option<f32>, accent_ring: bool| {
             desktop.inspect(|_, window, _| {
                 let image = window.render_to_image().unwrap();
