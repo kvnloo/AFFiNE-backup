@@ -410,7 +410,11 @@ impl DesktopEditorHost {
         let stale = entry.revision > mounted.last_synced_store_rev;
         let pg_theme = playground_theme_for(theme);
         let entity = mounted.entity.clone();
-        let base_sv = &mounted.last_synced_store_sv;
+        let base_sv = if !mounted.last_seen_view_sv.is_empty() {
+            &mounted.last_seen_view_sv
+        } else {
+            &mounted.last_synced_store_sv
+        };
         mounted.last_synced_mode.set(pg_mode);
         let synced = entity.update(cx, |view, cx| {
             view.set_block_link_origin(origin);

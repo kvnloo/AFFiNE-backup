@@ -529,6 +529,13 @@ impl PlaygroundView {
         (self.env_rev, preview_rev)
     }
 
+    /// Monotonic revision of the active document snapshot inside this view.
+    /// Each local text edit increments it by one, and each full document refresh
+    /// increments it by one.
+    pub fn doc_revision(&self) -> u64 {
+        self.doc_rev
+    }
+
     pub(crate) fn doc_directory(&self) -> &dyn directory::WorkspaceDocDirectory {
         self.custom_doc_directory
             .as_deref()

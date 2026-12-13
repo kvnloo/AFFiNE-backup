@@ -699,7 +699,7 @@ impl PlaygroundView {
 
     pub(crate) fn open_link_bar_shortcut(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let width = self
-            .current_page_geometry(f32::from(w.viewport_size().width))
+            .current_page_geometry(f32::from(self.canvas_rect(w).1.width))
             .column_width;
         let Some(layout) = self.ensure_layout(width, w) else {
             return;

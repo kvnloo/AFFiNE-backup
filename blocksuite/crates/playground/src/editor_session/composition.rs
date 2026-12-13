@@ -85,7 +85,7 @@ impl PlaygroundView {
             self.doc_rev += 1;
             self.advance_math_cache(prev_rev, false, false);
             self.ensure_layout(
-                self.current_page_geometry(f32::from(w.viewport_size().width))
+                self.current_page_geometry(f32::from(self.canvas_rect(w).1.width))
                     .column_width,
                 w,
             );
@@ -366,7 +366,7 @@ impl PlaygroundView {
             return Ok(());
         }
         self.ensure_layout(
-            self.current_page_geometry(f32::from(w.viewport_size().width))
+            self.current_page_geometry(f32::from(self.canvas_rect(w).1.width))
                 .column_width,
             w,
         );

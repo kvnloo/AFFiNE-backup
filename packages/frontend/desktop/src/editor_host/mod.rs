@@ -239,11 +239,15 @@ impl DesktopEditorHost {
         let workspace_id = &store.active_workspace().id;
 
         // 1. Collect incremental view-originated edits (`O(delta)` via `encode_diff_v1`).
-        let mut dirty_updates: Vec<(String, Vec<u8>)> = Vec::new();
-        for mounted in self
+        // Track the originating slot (`Some(pane_id)` for panes, `None` for peek) so step 3
+        // can skip echoing a sole writer's own edit (including DeleteSets that `encode_diff_v1`
+        // re-emits) back into itself.
+        let mut dirty_updates: Vec<(Option<PaneId>, String, Vec<u8>)> = Vec::new();
+        for (slot, mounted) in self
             .pane_editors
-            .values_mut()
-            .chain(self.peek_editor.iter_mut())
+            .iter_mut()
+            .map(|(&pane_id, mounted)| (Some(pane_id), mounted))
+            .chain(self.peek_editor.iter_mut().map(|mounted| (None, mounted)))
         {
             if &mounted.workspace_id != workspace_id {
                 continue;
@@ -273,15 +277,30 @@ impl DesktopEditorHost {
                     mounted.last_seen_view_sv = sv;
                 }
                 if !bytes.is_empty() && bytes.as_slice() != [0, 0] {
-                    dirty_updates.push((mounted.doc_id.clone(), bytes));
+                    dirty_updates.push((slot, mounted.doc_id.clone(), bytes));
                 }
             }
         }
 
         // 2. Apply view-originated incremental edits into `DesktopDocStore`.
-        for (doc_id, bytes) in dirty_updates {
+        // Keep each touched doc's pre-apply revision, post-apply revision, and sole writer
+        // (`None` once more than one mounted editor writes to the same doc).
+        let mut applied_sources: HashMap<String, (u64, u64, Option<Option<PaneId>>)> =
+            HashMap::new();
+        for (slot, doc_id, bytes) in dirty_updates {
+            let pre_rev = store.get_doc(&doc_id).map_or(0, |entry| entry.revision);
             if store.apply_remote_doc_update(&doc_id, &bytes) {
                 changed = true;
+                let post_rev = store.get_doc(&doc_id).map_or(0, |entry| entry.revision);
+                applied_sources
+                    .entry(doc_id)
+                    .and_modify(|(_, recorded_post, sole)| {
+                        *recorded_post = post_rev;
+                        if *sole != Some(slot) {
+                            *sole = None;
+                        }
+                    })
+                    .or_insert((pre_rev, post_rev, Some(slot)));
             }
         }
 
@@ -297,11 +316,12 @@ impl DesktopEditorHost {
 
         // 3. Fan out the store changes to the mounted editors.
         let workspace_id = &store.active_workspace().id;
-        for mounted in self
+        for (slot, mounted) in self
             .pane_editors
-            .values_mut()
-            .chain(self.peek_editor.iter_mut())
-            .filter(|mounted| &mounted.workspace_id == workspace_id)
+            .iter_mut()
+            .map(|(&pane_id, mounted)| (Some(pane_id), mounted))
+            .chain(self.peek_editor.iter_mut().map(|mounted| (None, mounted)))
+            .filter(|(_, mounted)| &mounted.workspace_id == workspace_id)
         {
             if directory.shows_any_with_display(
                 store,
@@ -314,29 +334,51 @@ impl DesktopEditorHost {
                     .entity
                     .update(cx, |view, cx| view.edit_document(cx, |_| ()));
             }
-            let entry = store
+            let Some(entry) = store
                 .get_doc(&mounted.doc_id)
-                .filter(|entry| entry.revision > mounted.last_synced_store_rev);
-            let update = entry.and_then(|entry| {
-                if mounted.last_synced_store_sv.is_empty() {
-                    entry.session.encode_update_v1().ok()
-                } else {
-                    entry
-                        .session
-                        .encode_diff_v1(&mounted.last_synced_store_sv)
-                        .ok()
-                }
-            });
-            if let (Some(entry), Some(update)) = (entry, update) {
-                let (new_view_rev, new_view_sv) = mounted.entity.update(cx, |view, cx| {
-                    apply_update_to_playground(view, &mounted.doc_id, &update, cx)
-                });
-                mounted.last_seen_view_rev = new_view_rev;
-                mounted.last_seen_view_sv = new_view_sv;
+                .filter(|entry| entry.revision > mounted.last_synced_store_rev)
+            else {
+                continue;
+            };
+            // Skip echoing a sole writer's own edit back into itself so incremental text edits
+            // keep `dirty_text` and run `relayout_in_place`.
+            let sole_self_edit =
+                applied_sources
+                    .get(&mounted.doc_id)
+                    .is_some_and(|&(pre_rev, post_rev, sole)| {
+                        sole == Some(slot)
+                            && pre_rev <= mounted.last_synced_store_rev
+                            && entry.revision == post_rev
+                    });
+            if sole_self_edit {
                 mounted.last_synced_store_rev = entry.revision;
                 mounted.last_synced_store_sv =
                     entry.session.encode_state_vector_v1().unwrap_or_default();
-                changed |= !update.is_empty() && update.as_slice() != [0, 0];
+                continue;
+            }
+            let base_sv = if !mounted.last_seen_view_sv.is_empty() {
+                &mounted.last_seen_view_sv
+            } else {
+                &mounted.last_synced_store_sv
+            };
+            let update = if base_sv.is_empty() {
+                entry.session.encode_update_v1().ok()
+            } else {
+                entry.session.encode_diff_v1(base_sv).ok()
+            };
+            if let Some(update) = update {
+                let has_update = !update.is_empty() && update.as_slice() != [0, 0];
+                if has_update {
+                    let (new_view_rev, new_view_sv) = mounted.entity.update(cx, |view, cx| {
+                        apply_update_to_playground(view, &mounted.doc_id, &update, cx)
+                    });
+                    mounted.last_seen_view_rev = new_view_rev;
+                    mounted.last_seen_view_sv = new_view_sv;
+                    changed = true;
+                }
+                mounted.last_synced_store_rev = entry.revision;
+                mounted.last_synced_store_sv =
+                    entry.session.encode_state_vector_v1().unwrap_or_default();
             }
         }
 

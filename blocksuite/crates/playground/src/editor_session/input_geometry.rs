@@ -130,7 +130,7 @@ impl PlaygroundView {
         }
         if self.table_cell.is_some() {
             if let Some(layout) = self.ensure_layout(
-                self.current_page_geometry(f32::from(w.viewport_size().width))
+                self.current_page_geometry(f32::from(self.canvas_rect(w).1.width))
                     .column_width,
                 w,
             ) {
@@ -141,7 +141,7 @@ impl PlaygroundView {
         if self.caption_editor.is_some() {
             if self.mode == crate::PlaygroundMode::Page {
                 let col_w = self
-                    .current_page_geometry(f32::from(w.viewport_size().width))
+                    .current_page_geometry(f32::from(self.canvas_rect(w).1.width))
                     .column_width;
                 let _ = self.ensure_layout(col_w, w);
             }
@@ -176,7 +176,7 @@ impl PlaygroundView {
             .map(|(id, _)| id)
             .unwrap_or_else(|| sel.focus.block_id.clone());
         let Some(layout) = self.ensure_layout(
-            self.current_page_geometry(f32::from(w.viewport_size().width))
+            self.current_page_geometry(f32::from(self.canvas_rect(w).1.width))
                 .column_width,
             w,
         ) else {
