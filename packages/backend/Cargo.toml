@@ -104,6 +104,9 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
+[profile.test.package."*"]
+opt-level = 2
+
 [profile.release]
 codegen-units = 1
 lto           = "thin"
