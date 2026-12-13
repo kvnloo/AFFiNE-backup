@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -297,13 +297,34 @@ impl PreferencesDataStore {
 
 static DATASTORE_FILE_LOCKS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
 
+/// Returns the lock key of `path`: each existing directory in its canonical
+/// form, then the missing directories and the file name as written.
+///
+/// The key does not change when `save_to_file` creates the missing
+/// directories, and two paths that go through a directory symlink get the same
+/// key. A `..` component removes the last directory of the key, so it agrees
+/// with the physical parent of an existing directory.
 fn canonical_lock_key(path: &Path) -> PathBuf {
-    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
-        && let Ok(canon_parent) = std::fs::canonicalize(parent)
-    {
-        return canon_parent.join(name);
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return path;
+    };
+    let mut key = PathBuf::new();
+    for component in parent.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                key.pop();
+            }
+            other => {
+                key.push(other);
+                if let Ok(canonical) = std::fs::canonicalize(&key) {
+                    key = canonical;
+                }
+            }
+        }
     }
-    path.to_path_buf()
+    key.join(name)
 }
 
 /// Runs `f` while holding a process-wide mutex keyed by the canonical file path,
@@ -678,40 +699,92 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn get_or_create_file_string_is_atomic_under_cold_start_race() {
-        let dir = std::env::temp_dir().join(format!(
-            "affine-android-datastore-race-{}",
+    /// Makes `<tmp>/<label>-<pid>/real` and the directory symlink `link` beside it.
+    #[cfg(unix)]
+    fn symlinked_root(label: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "affine-android-datastore-{label}-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = auth_datastore_path(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+        let real = root.join("real");
+        let link = root.join("link");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        (root, real, link)
+    }
 
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-        let p1 = path.clone();
-        let b1 = barrier.clone();
-        let t1 = std::thread::spawn(move || {
-            b1.wait();
-            get_or_create_file_string(&p1, AUTH_INSTALLATION_ID_KEY, "uuid-a").unwrap()
-        });
-        let p2 = path.clone();
-        let b2 = barrier;
-        let t2 = std::thread::spawn(move || {
-            b2.wait();
-            get_or_create_file_string(&p2, AUTH_INSTALLATION_ID_KEY, "uuid-b").unwrap()
-        });
-        let r1 = t1.join().unwrap();
-        let r2 = t2.join().unwrap();
-        assert_eq!(r1, r2);
-        assert!(r1 == "uuid-a" || r1 == "uuid-b");
-        assert_eq!(
-            read_file_string(&path, AUTH_INSTALLATION_ID_KEY)
-                .unwrap()
-                .as_deref(),
-            Some(r1.as_str())
-        );
+    #[cfg(unix)]
+    #[test]
+    fn canonical_lock_key_is_stable_across_missing_directories_and_symlinks() {
+        let (root, real, link) = symlinked_root("lock-key");
+        let expected = std::fs::canonicalize(&real)
+            .unwrap()
+            .join("a/b/datastore/auth.pb");
+        let cases = [
+            real.join("a/b/datastore/auth.pb"),
+            link.join("a/b/datastore/auth.pb"),
+            link.join("./a//b/datastore/auth.pb"),
+            link.join("a/x/../b/datastore/auth.pb"),
+            link.join("../link/a/b/datastore/auth.pb"),
+        ];
+        for created in ["", "a", "a/b", "a/b/datastore", "a/x"] {
+            std::fs::create_dir_all(real.join(created)).unwrap();
+            for path in &cases {
+                assert_eq!(
+                    canonical_lock_key(path),
+                    expected,
+                    "path={} created={created:?}",
+                    path.display()
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
-        let _ = std::fs::remove_dir_all(&dir);
+    #[cfg(unix)]
+    #[test]
+    fn get_or_create_file_string_is_atomic_across_symlinked_paths_under_cold_start_race() {
+        const THREADS: usize = 4;
+        let (root, real, link) = symlinked_root("race");
+        for round in 0..200usize {
+            let suffix = format!("round-{round}/files");
+            let paths = [
+                auth_datastore_path(&real.join(&suffix)),
+                auth_datastore_path(&link.join(&suffix)),
+            ];
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
+            let handles: Vec<_> = (0..THREADS)
+                .map(|idx| {
+                    let path = paths[idx % paths.len()].clone();
+                    let barrier = barrier.clone();
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        get_or_create_file_string(
+                            &path,
+                            AUTH_INSTALLATION_ID_KEY,
+                            &format!("uuid-{idx}"),
+                        )
+                        .unwrap()
+                    })
+                })
+                .collect();
+            let values: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+            assert!(
+                values.iter().all(|value| value == &values[0]),
+                "round={round} values={values:?}"
+            );
+            for path in &paths {
+                assert_eq!(
+                    read_file_string(path, AUTH_INSTALLATION_ID_KEY)
+                        .unwrap()
+                        .as_deref(),
+                    Some(values[0].as_str()),
+                    "round={round}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
