@@ -4,8 +4,8 @@ use std::{rc::Rc, time::Duration};
 
 use affine_client::search::{BlockSearchHit, SnippetPart};
 use affine_desktop::{
-    DesktopAppState, DesktopShellView, DocViewMode, Locale, QuickCommandId, QuickSearchItem,
-    register_desktop_fonts,
+    DesktopAppState, DesktopShellView, DocViewMode, LabelContext, Locale, QuickCommandId,
+    QuickSearchItem, register_desktop_fonts,
 };
 use affine_store::directory::DocMode;
 use anyhow::{Context as _, Result};
@@ -282,12 +282,14 @@ fn quick_search_23_locale_creation_group_and_sidebar_toggle_copy() -> Result<()>
 
     for (code, creation_label, collapse_label, expand_label, page, edgeless) in locales {
         let locale = Locale::parse_exact(code).context("valid locale")?;
-        for (command, is_edgeless, expected) in [
-            (QuickCommandId::NewPage, false, page),
-            (QuickCommandId::NewEdgeless, true, edgeless),
+        for (mode, is_edgeless, expected) in [
+            (DocMode::Page, false, page),
+            (DocMode::Edgeless, true, edgeless),
         ] {
             assert_eq!(
-                QuickSearchItem::Command(command).localized_group_for_query(locale, true),
+                QuickSearchItem::Create(mode)
+                    .group()
+                    .label(locale, "quasar", false),
                 creation_label,
                 "{code}: Creation group"
             );
@@ -297,14 +299,13 @@ fn quick_search_23_locale_creation_group_and_sidebar_toggle_copy() -> Result<()>
                 "{code}: Creation title"
             );
         }
-        assert_eq!(
-            QuickCommandId::ToggleSidebar.label_for_sidebar(locale, true),
-            collapse_label
-        );
-        assert_eq!(
-            QuickCommandId::ToggleSidebar.label_for_sidebar(locale, false),
-            expand_label
-        );
+        for (sidebar_open, label) in [(true, collapse_label), (false, expand_label)] {
+            let labels = LabelContext {
+                sidebar_open,
+                today_journal_exists: true,
+            };
+            assert_eq!(QuickCommandId::ToggleSidebar.label(locale, labels), label);
+        }
 
         let host = ParityHost::open(ThemeMode::Light, code)?;
         host.app.update(|cx| {
@@ -322,8 +323,8 @@ fn quick_search_23_locale_creation_group_and_sidebar_toggle_copy() -> Result<()>
                 let state = shell.state();
                 let items = state.quick_search.items(&state.store);
                 items.contains(&QuickSearchItem::Command(QuickCommandId::ToggleSidebar))
-                    && items.contains(&QuickSearchItem::Command(QuickCommandId::NewPage))
-                    && items.contains(&QuickSearchItem::Command(QuickCommandId::NewEdgeless))
+                    && items.contains(&QuickSearchItem::Create(DocMode::Page))
+                    && items.contains(&QuickSearchItem::Create(DocMode::Edgeless))
             })
         })?;
         assert!(

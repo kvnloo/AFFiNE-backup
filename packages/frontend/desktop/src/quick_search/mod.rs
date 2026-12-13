@@ -1,143 +1,44 @@
 //! Quick Search results, commands, and keyboard selection.
 
-use std::{cell::Cell, ops::Deref, rc::Rc};
+use std::{borrow::Cow, cell::Cell, ops::Deref, rc::Rc};
 
 use affine_client::Scope;
 use affine_client::search::BlockSearchHit;
 use affine_i18n::Key;
 use affine_store::directory::DocMode;
+use playground::EditorFontStyle;
 use ui::{Bounds, Context, Pixels, Point, Window};
 use ui_i18n::Locale;
 
 use crate::{
     DesktopAppState, ThemePreference,
-    doc_store::{DesktopDocStore, PageWidth},
+    doc_store::DesktopDocStore,
     split_view::{DesktopRoute, DocViewMode, SplitLayout},
     state::NavigationScope,
     workbench::DesktopShellView,
 };
 
+mod commands;
 mod modal;
 mod modal_helpers;
 mod query;
+mod run;
 
+pub use commands::{
+    CommandGroup, DocCommand, DocExport, LabelContext, QuickCommandId, ShellCommand,
+};
 pub(crate) use modal::render_quick_search_modal;
 
-/// Built-in command actions available from `Cmd/Ctrl+K`.
+/// The heading that a Quick Search row sits under, in the order of the `0.27.5` groups: recent
+/// documents, collections, commands, tags, document hits, and the new document rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QuickCommandId {
-    NewPage,
-    NewEdgeless,
-    /// Set the width of the page in the active pane.
-    SetPageWidth(PageWidth),
-    ColorMode(ThemePreference),
-    FilterDocsByTag,
-    OpenTodayJournal,
-    ToggleSidebar,
-}
-
-impl QuickCommandId {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::NewPage => "New Page",
-            Self::NewEdgeless => "New Edgeless Whiteboard",
-            Self::SetPageWidth(PageWidth::Standard) => "Change current page width to standard",
-            Self::SetPageWidth(PageWidth::Full) => "Change current page width to full width",
-            Self::ColorMode(ThemePreference::System) => "Change colour mode to System",
-            Self::ColorMode(ThemePreference::Dark) => "Change colour mode to Dark",
-            Self::ColorMode(ThemePreference::Light) => "Change colour mode to Light",
-            Self::FilterDocsByTag => "Filter docs by tag",
-            Self::OpenTodayJournal => "Open Today's Journal",
-            Self::ToggleSidebar => "Toggle Sidebar",
-        }
-    }
-
-    pub fn localized_label(self, locale: Locale) -> &'static str {
-        crate::locale_format::quick_command_label(locale, self)
-    }
-
-    pub fn label_for_sidebar(self, locale: Locale, sidebar_open: bool) -> &'static str {
-        match self {
-            Self::ToggleSidebar => {
-                if sidebar_open {
-                    Key::DesktopMenuCollapseSidebar.t(locale)
-                } else {
-                    Key::DesktopMenuExpandSidebar.t(locale)
-                }
-            }
-            _ => self.localized_label(locale),
-        }
-    }
-
-    pub const fn shortcut(self) -> &'static str {
-        match self {
-            Self::ToggleSidebar => "$mod+/",
-            _ => "",
-        }
-    }
-
-    /// The commands in their list order. `page_width` is the width that the page in the
-    /// active pane can change to, if the pane shows an editable page.
-    fn available(
-        color_mode: ThemePreference,
-        page_width: Option<PageWidth>,
-    ) -> impl Iterator<Item = Self> {
-        [Self::NewPage, Self::NewEdgeless]
-            .into_iter()
-            .chain(page_width.map(Self::SetPageWidth))
-            .chain(
-                [
-                    ThemePreference::System,
-                    ThemePreference::Dark,
-                    ThemePreference::Light,
-                ]
-                .into_iter()
-                .filter(move |mode| *mode != color_mode)
-                .map(Self::ColorMode),
-            )
-            .chain([
-                Self::FilterDocsByTag,
-                Self::OpenTodayJournal,
-                Self::ToggleSidebar,
-            ])
-    }
-}
-
-/// Commands that change the workbench or open a window-level surface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShellCommand {
-    AllDocs,
+pub enum ItemGroup {
+    Recent,
     Collections,
+    Command(CommandGroup),
     Tags,
-    Workspaces,
-    Settings,
-    AccountSettings,
-    Trash,
-}
-
-impl ShellCommand {
-    const ALL: [Self; 7] = [
-        Self::AllDocs,
-        Self::Collections,
-        Self::Tags,
-        Self::Workspaces,
-        Self::Settings,
-        Self::AccountSettings,
-        Self::Trash,
-    ];
-
-    fn label(self, locale: Locale) -> &'static str {
-        match self {
-            Self::AllDocs => Key::ShellWorkbenchCmdGotoAll,
-            Self::Collections => Key::ShellWorkbenchCmdGotoCollectionList,
-            Self::Tags => Key::ShellWorkbenchCmdGotoTagList,
-            Self::Workspaces => Key::ShellWorkbenchCmdGotoWorkspace,
-            Self::Settings => Key::ShellWorkbenchCmdOpenSettings,
-            Self::AccountSettings => Key::DesktopMenuAccountSettings,
-            Self::Trash => Key::ShellWorkbenchCmdGotoTrash,
-        }
-        .t(locale)
-    }
+    Docs,
+    Creation,
 }
 
 /// One selectable entry in the QuickSearch results list.
@@ -166,19 +67,20 @@ pub enum QuickSearchItem {
     },
     Command(QuickCommandId),
     ShellCommand(ShellCommand),
+    /// Create a document of this mode with the query as its title.
+    Create(DocMode),
 }
 
 impl QuickSearchItem {
-    pub(crate) fn group_for_query(&self, has_query: bool) -> &'static str {
+    pub fn group(&self) -> ItemGroup {
         match self {
-            Self::Doc { recent: true, .. } => "Recent",
-            Self::Doc { .. } | Self::Block { .. } => "Docs",
-            Self::Collection { .. } => "Collections",
-            Self::Tag { .. } => "Tags",
-            Self::Command(QuickCommandId::NewPage | QuickCommandId::NewEdgeless) if has_query => {
-                "Creation"
-            }
-            Self::Command(_) | Self::ShellCommand(_) => "Actions",
+            Self::Doc { recent: true, .. } => ItemGroup::Recent,
+            Self::Doc { .. } | Self::Block { .. } => ItemGroup::Docs,
+            Self::Collection { .. } => ItemGroup::Collections,
+            Self::Tag { .. } => ItemGroup::Tags,
+            Self::Command(command) => ItemGroup::Command(command.group()),
+            Self::ShellCommand(_) => ItemGroup::Command(CommandGroup::Navigation),
+            Self::Create(_) => ItemGroup::Creation,
         }
     }
 
@@ -199,23 +101,39 @@ impl QuickSearchItem {
             (Self::Tag { tag_name: a, .. }, Self::Tag { tag_name: b, .. }) => a == b,
             (Self::Command(a), Self::Command(b)) => a == b,
             (Self::ShellCommand(a), Self::ShellCommand(b)) => a == b,
+            (Self::Create(a), Self::Create(b)) => a == b,
             _ => false,
         }
     }
+}
 
-    /// Return the heading for this item in the current search mode.
-    pub fn localized_group_for_query(&self, locale: Locale, has_query: bool) -> &'static str {
+impl ItemGroup {
+    /// The heading of the group. Document hits name the query as `0.27.5` names a local search,
+    /// with the query cut to 30 characters as `lodash` `truncate` cuts it.
+    pub fn label(self, locale: Locale, query: &str, tag_filter_mode: bool) -> Cow<'static, str> {
         match self {
-            Self::Doc { recent: true, .. } => Key::ShellWorkbenchQsGroupRecent.t(locale),
-            Self::Doc { .. } | Self::Block { .. } => Key::ShellWorkbenchQsGroupDocs.t(locale),
-            Self::Collection { .. } => Key::ShellWorkbenchQsGroupCollections.t(locale),
-            Self::Tag { .. } => Key::ShellWorkbenchQsGroupTags.t(locale),
-            Self::Command(QuickCommandId::NewPage | QuickCommandId::NewEdgeless) if has_query => {
-                Key::DesktopMenuQsCreationGroup.t(locale)
+            Self::Recent => Key::ShellWorkbenchQsGroupRecent.t(locale).into(),
+            Self::Docs if tag_filter_mode => Key::ShellWorkbenchQsGroupDocs.t(locale).into(),
+            Self::Docs => {
+                affine_i18n::desktop_qs_group_search_locally(locale, &truncate_query(query.trim()))
+                    .into()
             }
-            Self::Command(_) | Self::ShellCommand(_) => Key::ShellWorkbenchQsGroupActions.t(locale),
+            Self::Collections => Key::ShellWorkbenchQsGroupCollections.t(locale).into(),
+            Self::Tags => Key::ShellWorkbenchQsGroupTags.t(locale).into(),
+            Self::Command(group) => group.label(locale).into(),
+            Self::Creation => Key::DesktopMenuQsCreationGroup.t(locale).into(),
         }
     }
+}
+
+fn truncate_query(query: &str) -> Cow<'_, str> {
+    const LENGTH: usize = 30;
+    const OMISSION: &str = "...";
+    if query.chars().count() <= LENGTH {
+        return query.into();
+    }
+    let kept: String = query.chars().take(LENGTH - OMISSION.len()).collect();
+    format!("{kept}{OMISSION}").into()
 }
 
 /// Cached Quick Search results paired with cumulative row-end offsets.
@@ -303,6 +221,12 @@ pub struct QuickSearchState {
     pub(crate) color_mode: ThemePreference,
     /// Resolved workbench locale for command matching and display.
     pub(crate) locale: Locale,
+    /// The editor font style when the palette opened, which its commands leave out.
+    pub(crate) font_style: EditorFontStyle,
+    /// Whether the journal of today existed when the palette opened.
+    pub(crate) today_journal_exists: bool,
+    /// Whether the shell refused writes to the workspace when the palette opened.
+    pub(crate) workspace_readonly: bool,
     sidebar_open: Cell<bool>,
     pub(crate) account_settings_available: bool,
     pub(crate) explorer_overview_request: Cell<Option<(u64, u64, crate::views_extra::Destination)>>,
@@ -323,6 +247,9 @@ impl Default for QuickSearchState {
             text_bounds: None,
             color_mode: ThemePreference::default(),
             locale: Locale::default(),
+            font_style: EditorFontStyle::default(),
+            today_journal_exists: false,
+            workspace_readonly: false,
             sidebar_open: Cell::new(true),
             account_settings_available: false,
             explorer_overview_request: Cell::default(),
@@ -380,6 +307,13 @@ impl QuickSearchState {
 
     pub fn set_sidebar_open(&self, open: bool) {
         self.sidebar_open.set(open);
+    }
+
+    pub(crate) fn label_context(&self) -> LabelContext {
+        LabelContext {
+            sidebar_open: self.sidebar_open.get(),
+            today_journal_exists: self.today_journal_exists,
+        }
     }
 
     pub(crate) fn clear_block_matches(&mut self) {
@@ -658,34 +592,25 @@ impl QuickSearchState {
 }
 
 impl DesktopShellView {
-    /// Create a document with the query as its title and open it.
-    pub(crate) fn submit_search_command(
+    /// Create a document of `mode` with the query as its title and open it.
+    pub(crate) fn submit_search_create(
         &mut self,
-        command: QuickCommandId,
+        mode: DocMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let query = self.state.quick_search.query.trim();
-        let mode = match command {
-            QuickCommandId::NewPage => Some(DocMode::Page),
-            QuickCommandId::NewEdgeless => Some(DocMode::Edgeless),
-            _ => None,
-        };
-        if let Some(mode) = mode.filter(|_| !query.is_empty()) {
-            if self.state.store.is_readonly_sqlite() {
-                return;
-            }
-            let title = query.to_owned();
-            self.state.logical_clock_ms += 10;
-            let id = self
-                .state
-                .store
-                .create_doc(title, mode, None, self.state.logical_clock_ms);
-            if !id.is_empty() {
-                self.open_search_result(&id, false, window, cx);
-            }
-        } else {
-            self.run_search_command(command, window, cx);
+        if query.is_empty() || self.is_workspace_readonly() {
+            return;
+        }
+        let title = query.to_owned();
+        self.state.logical_clock_ms += 10;
+        let id = self
+            .state
+            .store
+            .create_doc(title, mode, None, self.state.logical_clock_ms);
+        if !id.is_empty() {
+            self.open_search_result(&id, false, window, cx);
         }
     }
 }
@@ -714,12 +639,17 @@ mod tests {
 
         search.set_query("RuSt");
         let results = search.items(&store);
-        let mut groups: Vec<_> = results
-            .iter()
-            .map(|item| item.group_for_query(true))
-            .collect();
+        let mut groups: Vec<_> = results.iter().map(QuickSearchItem::group).collect();
         groups.dedup();
-        assert_eq!(groups, ["Docs", "Collections", "Tags", "Creation"]);
+        assert_eq!(
+            groups,
+            [
+                ItemGroup::Collections,
+                ItemGroup::Tags,
+                ItemGroup::Docs,
+                ItemGroup::Creation
+            ]
+        );
         let destinations: Vec<_> = results
             .iter()
             .filter_map(|item| match item {
@@ -784,7 +714,7 @@ mod tests {
         let results = search.items(&store);
         let tag_count = results
             .iter()
-            .take_while(|item| item.group_for_query(false) == "Tags")
+            .take_while(|item| item.group() == ItemGroup::Tags)
             .count();
         assert_eq!(tag_count, store.views().tags.len());
         assert!(matches!(
@@ -806,12 +736,9 @@ mod tests {
                     doc_count: 2,
                 })
             );
-            let mut groups: Vec<_> = results
-                .iter()
-                .map(|item| item.group_for_query(true))
-                .collect();
+            let mut groups: Vec<_> = results.iter().map(QuickSearchItem::group).collect();
             groups.dedup();
-            assert_eq!(groups, ["Tags", "Docs"]);
+            assert_eq!(groups, [ItemGroup::Tags, ItemGroup::Docs]);
         }
 
         search.exit_tag_filter_mode();
@@ -1020,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn block_hits_use_the_existing_docs_label_in_all_locales() {
+    fn group_headings_and_sidebar_labels_are_localized_in_all_locales() {
         let hit = QuickSearchItem::Block {
             hit: BlockSearchHit {
                 doc_id: "doc".into(),
@@ -1030,43 +957,49 @@ mod tests {
             title: "Document".into(),
             updated_at_ms: 0,
         };
-        for lang in [
-            "en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es", "pt-BR", "ru", "pl", "uk",
-            "it", "ca", "da", "nb-NO", "sv-SE", "ar", "fa", "tr", "hi", "kk", "ur",
-        ] {
-            let locale = Locale::parse(lang);
+        let open = LabelContext {
+            sidebar_open: true,
+            today_journal_exists: true,
+        };
+        let closed = LabelContext {
+            sidebar_open: false,
+            ..open
+        };
+        for locale in Locale::ALL {
             assert_eq!(
-                hit.localized_group_for_query(locale, true),
+                hit.group().label(locale, " sync ", false),
+                affine_i18n::desktop_qs_group_search_locally(locale, &"sync"),
+                "{locale:?}"
+            );
+            assert_eq!(
+                hit.group().label(locale, "", true),
                 Key::ShellWorkbenchQsGroupDocs.t(locale),
-                "{lang}"
+                "{locale:?}"
             );
-            let create = QuickSearchItem::Command(QuickCommandId::NewPage);
-            let creation_group = create.localized_group_for_query(locale, true);
-            assert!(!creation_group.is_empty(), "{lang}: empty creation group");
+            let creation = QuickSearchItem::Create(DocMode::Page).group();
             assert_ne!(
-                creation_group,
-                Key::ShellWorkbenchQsGroupActions.t(locale),
-                "{lang}: creation group must stay distinct from actions"
+                creation.label(locale, "sync", false),
+                ItemGroup::Command(CommandGroup::Create).label(locale, "sync", false),
+                "{locale:?}: the creation rows keep their own heading"
             );
-            assert!(
-                !QuickCommandId::ToggleSidebar
-                    .label_for_sidebar(locale, true)
-                    .is_empty()
-                    && !QuickCommandId::ToggleSidebar
-                        .label_for_sidebar(locale, false)
-                        .is_empty(),
-                "{lang}: empty sidebar toggle labels"
-            );
+            let [collapse, expand] =
+                [open, closed].map(|labels| QuickCommandId::ToggleSidebar.label(locale, labels));
+            assert!(!collapse.is_empty() && !expand.is_empty(), "{locale:?}");
             assert_ne!(
-                QuickCommandId::ToggleSidebar.label_for_sidebar(locale, true),
-                QuickCommandId::ToggleSidebar.label_for_sidebar(locale, false),
-                "{lang}: collapse/expand labels must differ"
+                collapse, expand,
+                "{locale:?}: collapse/expand labels must differ"
             );
         }
+        // `lodash` `truncate`: 30 characters at most, the last three of them `...`.
+        assert_eq!(truncate_query("a".repeat(30).as_str()), "a".repeat(30));
+        assert_eq!(
+            truncate_query("同".repeat(31).as_str()),
+            format!("{}...", "同".repeat(27))
+        );
     }
 
     #[test]
-    fn recent_and_docs_groups_stay_distinct_across_locales() {
+    fn recent_and_command_groups_follow_the_0275_order_across_locales() {
         let store = DesktopDocStore::seed_showcase("2026-12-06");
         let scope = test_scope(&store);
         let split = SplitLayout::single(
@@ -1074,28 +1007,53 @@ mod tests {
             DesktopRoute::Doc("doc-arch".into()),
             DocViewMode::Page,
         );
-        let qs = QuickSearchState::default();
-        let items = qs.items_with_split(&store, &split);
+        let mut qs = QuickSearchState::default();
+        let mut groups: Vec<_> = qs
+            .items_with_split(&store, &split)
+            .iter()
+            .map(QuickSearchItem::group)
+            .collect();
+        groups.dedup();
+        assert_eq!(
+            groups,
+            [
+                ItemGroup::Recent,
+                ItemGroup::Command(CommandGroup::Navigation),
+                ItemGroup::Command(CommandGroup::Settings),
+                ItemGroup::Command(CommandGroup::Layout),
+                ItemGroup::Command(CommandGroup::Create),
+                ItemGroup::Command(CommandGroup::Help),
+                ItemGroup::Command(CommandGroup::DocCommands),
+            ]
+        );
 
-        for (lang, expected_recent, expected_docs) in [
-            ("en", "Recent", "Docs"),
-            ("zh-Hans", "最近", "文档"),
-            ("fr", "Récent", "Documents"),
+        for (lang, expected_recent, expected_navigation) in [
+            ("en", "Recent", "Navigation"),
+            ("zh-Hans", "最近", "导航"),
+            ("fr", "Récent", "Navigation"),
         ] {
             let locale = Locale::parse(lang);
-            let mut groups: Vec<&'static str> = items
-                .iter()
-                .map(|item| item.localized_group_for_query(locale, false))
-                .collect();
-            groups.dedup();
-            assert_eq!(groups[0], expected_recent, "lang={lang}");
-            assert_eq!(groups[1], expected_docs, "lang={lang}");
-            assert_eq!(
-                groups.iter().filter(|&&g| g == expected_docs).count(),
-                1,
-                "lang={lang} duplicated Docs group header: {groups:?}"
-            );
-            assert_ne!(expected_recent, expected_docs, "lang={lang}");
+            assert_eq!(groups[0].label(locale, "", false), expected_recent);
+            assert_eq!(groups[1].label(locale, "", false), expected_navigation);
         }
+
+        qs.set_query("sync");
+        let items = qs.items_with_split(&store, &split);
+        let docs = items
+            .iter()
+            .filter(|item| item.group() == ItemGroup::Docs)
+            .count();
+        assert!(docs > 0);
+        let mut groups: Vec<_> = items.iter().map(QuickSearchItem::group).collect();
+        groups.dedup();
+        assert_eq!(
+            groups.iter().filter(|g| **g == ItemGroup::Docs).count(),
+            1,
+            "duplicated document heading: {groups:?}"
+        );
+        assert_eq!(
+            ItemGroup::Docs.label(Locale::En, "sync", false),
+            "Search for \"sync\" (locally)"
+        );
     }
 }

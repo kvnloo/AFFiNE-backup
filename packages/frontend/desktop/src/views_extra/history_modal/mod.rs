@@ -4,6 +4,8 @@ mod dates;
 mod preview;
 mod timeline;
 
+pub(crate) use dates::date_time;
+
 use affine_i18n::Key;
 use ui::prelude::FluentBuilder as _;
 use ui::{

@@ -70,7 +70,7 @@ pub use draft_store::{
 pub use editor_host::DesktopEditorHost;
 pub use motion::{MotionPolicy, set_desktop_motion_policy};
 pub use peek_view::{PeekAction, PeekViewState};
-pub use quick_search::{QuickCommandId, QuickSearchItem, QuickSearchState};
+pub use quick_search::{LabelContext, QuickCommandId, QuickSearchItem, QuickSearchState};
 pub use sidebar::{SidebarSection, SidebarState};
 pub use sidebar_tree::SidebarRowIndex;
 pub use split_view::{DesktopRoute, DocViewMode, PaneId, PaneState, SplitLayout, TabItem};

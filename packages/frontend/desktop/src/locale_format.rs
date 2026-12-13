@@ -2,11 +2,19 @@
 //! texts, the English messages of shared rows that map to catalog texts, and the ordered text
 //! keys of fixed lists.
 
+use std::borrow::Cow;
+
 use affine_client::remote::NotificationKind;
 use affine_i18n::Key;
+use playground::EditorFontStyle;
 use ui_i18n::Locale;
 
-use crate::{ThemePreference, doc_store::PageWidth, quick_search::QuickCommandId};
+use crate::{
+    ThemePreference,
+    doc_store::PageWidth,
+    quick_search::{DocCommand, DocExport, QuickCommandId},
+    split_view::DocViewMode,
+};
 
 /// Month names of the calendar header, from January.
 pub const CALENDAR_MONTHS: [Key; 12] = [
@@ -145,10 +153,11 @@ pub fn journal_day_title(locale: Locale, year: i32, month: u8, day: u8) -> Strin
 }
 
 /// The label of a Quick Search command.
-pub fn quick_command_label(locale: Locale, cmd: QuickCommandId) -> &'static str {
+pub fn quick_command_label(locale: Locale, cmd: QuickCommandId) -> Cow<'static, str> {
     let key = match cmd {
         QuickCommandId::NewPage => Key::ShellWorkbenchCmdNewPage,
         QuickCommandId::NewEdgeless => Key::ShellWorkbenchCmdNewEdgeless,
+        QuickCommandId::NewWorkspace => Key::ShellWorkbenchNewWorkspace,
         QuickCommandId::SetPageWidth(PageWidth::Standard) => {
             Key::ShellWorkbenchCmdPageWidthStandard
         }
@@ -156,11 +165,46 @@ pub fn quick_command_label(locale: Locale, cmd: QuickCommandId) -> &'static str 
         QuickCommandId::ColorMode(ThemePreference::System) => Key::ShellLabelsCmdColorSystem,
         QuickCommandId::ColorMode(ThemePreference::Dark) => Key::ShellLabelsCmdColorDark,
         QuickCommandId::ColorMode(ThemePreference::Light) => Key::ShellLabelsCmdColorLight,
+        QuickCommandId::FontStyle(EditorFontStyle::Serif) => Key::DesktopQsCmdFontSerif,
+        QuickCommandId::FontStyle(EditorFontStyle::Mono) => Key::DesktopQsCmdFontMono,
+        QuickCommandId::FontStyle(_) => Key::DesktopQsCmdFontSans,
+        QuickCommandId::DefaultPageWidth(PageWidth::Standard) => {
+            Key::DesktopQsCmdDefaultWidthStandard
+        }
+        QuickCommandId::DefaultPageWidth(PageWidth::Full) => Key::DesktopQsCmdDefaultWidthFull,
+        QuickCommandId::DisplayLanguage(language) => {
+            return affine_i18n::desktop_qs_cmd_display_language(locale, &language.original_name())
+                .into();
+        }
         QuickCommandId::FilterDocsByTag => Key::ShellLabelsCmdFilterTag,
         QuickCommandId::OpenTodayJournal => Key::ShellLabelsCmdTodayJournal,
         QuickCommandId::ToggleSidebar => Key::DesktopMenuCollapseSidebar,
+        QuickCommandId::WhatsNew => Key::DesktopQsCmdWhatsNew,
+        QuickCommandId::ContactUs => Key::SettingsAboutContactTitle,
+        QuickCommandId::Doc(command, mode) => doc_command_key(command, mode),
     };
-    key.t(locale)
+    key.t(locale).into()
+}
+
+fn doc_command_key(command: DocCommand, mode: DocViewMode) -> Key {
+    let page = mode == DocViewMode::Page;
+    match command {
+        DocCommand::SwitchMode if page => Key::DesktopQsCmdSwitchToEdgeless,
+        DocCommand::SwitchMode => Key::DesktopQsCmdSwitchToPage,
+        DocCommand::ViewInfo => Key::ShellWorkbenchViewInfo,
+        DocCommand::Favorite(true) => Key::DesktopSidebarAddToFavourites,
+        DocCommand::Favorite(false) => Key::DesktopSidebarRemoveFromFavourites,
+        DocCommand::Convert if page => Key::DesktopQsCmdConvertToEdgeless,
+        DocCommand::Convert => Key::DesktopQsCmdConvertToPage,
+        DocCommand::Duplicate => Key::ShellWorkbenchDuplicate,
+        DocCommand::Export(DocExport::Html) => Key::DocExportExportToHtml,
+        DocCommand::Export(DocExport::Png) => Key::DocExportExportToPng,
+        DocCommand::Export(DocExport::Markdown) => Key::DocExportExportToMarkdown,
+        DocCommand::Export(DocExport::Snapshot) => Key::DocExportExportToSnapshot,
+        DocCommand::MoveToTrash => Key::ShellWorkbenchMoveToTrash,
+        DocCommand::RestoreFromTrash => Key::DesktopQsCmdRestoreFromTrash,
+        DocCommand::History => Key::DesktopQsCmdPageHistory,
+    }
 }
 
 /// The state label of a Quick Search switch.

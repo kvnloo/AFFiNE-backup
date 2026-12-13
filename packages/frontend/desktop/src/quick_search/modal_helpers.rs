@@ -3,23 +3,27 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use blocksuite_editor::{
-    database::format_database_created_time, inline_input::utf16_to_byte,
-    match_exact_substring_utf16,
-};
+use blocksuite_editor::{inline_input::utf16_to_byte, match_exact_substring_utf16};
 use ui::{
     AnyElement, ElementId, FontWeight, HighlightStyle, IntoElement, ParentElement, Styled,
     StyledText, div, px,
 };
+use ui_i18n::Locale;
 use ui_tokens::ThemeMode;
 
 use crate::{
-    DOC_ICON_SVG, DesktopAppState, DesktopPalette, JOURNAL_ICON_SVG, PLUS_ICON_SVG,
-    SETTINGS_ICON_SVG, SIDEBAR_TOGGLE_SVG, TAG_ICON_SVG, doc_store::DesktopDocStore,
+    DOC_ICON_SVG, DesktopAppState, DesktopPalette, EDGELESS_ICON_SVG, JOURNAL_ICON_SVG,
+    PLUS_ICON_SVG, SETTINGS_ICON_SVG, SIDEBAR_TOGGLE_SVG, TAG_ICON_SVG,
+    doc_store::DesktopDocStore,
+    split_view::DocViewMode,
+    views_extra::{LocalZone, date_time},
     workbench::page_header::doc_icon::DocFallbackIcon,
 };
 
-use super::QuickCommandId;
+use super::{DocCommand, QuickCommandId};
+
+const HELP_ICON_SVG: &[u8] = ui_tokens::icons::HELP.svg.as_bytes();
+const HISTORY_ICON_SVG: &[u8] = ui_tokens::icons::HISTORY.svg.as_bytes();
 
 pub(super) enum Leading {
     Svg(&'static [u8]),
@@ -111,24 +115,36 @@ pub(super) fn resolve_tag_dot_color(tag: &str, store: &DesktopDocStore, theme: T
     )
 }
 
-pub(super) fn updated_time(timestamp_ms: i64) -> String {
+/// The update time of a row as `i18nTime` writes it, in the local time of `zone`.
+pub(super) fn updated_time(timestamp_ms: i64, zone: &LocalZone, locale: Locale) -> String {
     // Some older local documents store Unix seconds in the millisecond field.
     let timestamp_ms = if (1_000_000_000..=4_102_444_800).contains(&timestamp_ms) {
         timestamp_ms * 1_000
     } else {
         timestamp_ms
     };
-    format_database_created_time(timestamp_ms, 0)
+    date_time(timestamp_ms, zone.offset_minutes(timestamp_ms), locale)
 }
 
 pub(super) fn command_icon(command: QuickCommandId) -> &'static [u8] {
     match command {
-        QuickCommandId::NewPage | QuickCommandId::NewEdgeless => PLUS_ICON_SVG,
+        QuickCommandId::NewPage | QuickCommandId::NewEdgeless | QuickCommandId::NewWorkspace => {
+            PLUS_ICON_SVG
+        }
         QuickCommandId::FilterDocsByTag => TAG_ICON_SVG,
         QuickCommandId::OpenTodayJournal => JOURNAL_ICON_SVG,
         QuickCommandId::ToggleSidebar => SIDEBAR_TOGGLE_SVG,
         QuickCommandId::SetPageWidth(_) => DOC_ICON_SVG,
-        QuickCommandId::ColorMode(_) => SETTINGS_ICON_SVG,
+        QuickCommandId::ColorMode(_)
+        | QuickCommandId::FontStyle(_)
+        | QuickCommandId::DefaultPageWidth(_)
+        | QuickCommandId::DisplayLanguage(_) => SETTINGS_ICON_SVG,
+        QuickCommandId::WhatsNew | QuickCommandId::ContactUs => HELP_ICON_SVG,
+        QuickCommandId::Doc(DocCommand::History, _) => HISTORY_ICON_SVG,
+        // The mode switch shows the mode that it switches to.
+        QuickCommandId::Doc(DocCommand::SwitchMode, DocViewMode::Page)
+        | QuickCommandId::Doc(_, DocViewMode::Edgeless) => EDGELESS_ICON_SVG,
+        QuickCommandId::Doc(_, DocViewMode::Page) => DOC_ICON_SVG,
     }
 }
 

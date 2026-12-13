@@ -11,7 +11,7 @@ use crate::{
     doc_store::DesktopDocStore,
     draft_store::{ComposerDraftStore, DesktopDraftBackend, MemoryDraftBackend},
     peek_view::PeekViewState,
-    quick_search::{QuickCommandId, QuickSearchState},
+    quick_search::QuickSearchState,
     sidebar::SidebarState,
     split_view::{DesktopRoute, DocViewMode, SplitLayout},
 };
@@ -620,6 +620,8 @@ impl DesktopAppState {
         self.quick_search.locale = self.locale();
         self.quick_search.open();
         self.quick_search.color_mode = self.theme_preference;
+        self.quick_search.font_style = self.editor_font.style;
+        self.quick_search.today_journal_exists = self.journal_doc_id(&self.today_date).is_some();
     }
 
     pub fn open_settings(&mut self) {
@@ -678,23 +680,6 @@ impl DesktopAppState {
             Some(_) => None,
             None => Some(DocInspectorTab::Outline),
         };
-    }
-
-    pub fn execute_quick_command(&mut self, cmd: QuickCommandId) {
-        match cmd {
-            QuickCommandId::NewPage => drop(self.create_new_doc(DocMode::Page)),
-            QuickCommandId::NewEdgeless => drop(self.create_new_doc(DocMode::Edgeless)),
-            QuickCommandId::SetPageWidth(width) => {
-                if let Some(doc_id) = self.split.active().active_route().doc_id() {
-                    let doc_id = doc_id.to_owned();
-                    self.store.set_doc_page_width(&doc_id, width);
-                }
-            }
-            QuickCommandId::ColorMode(mode) => self.set_theme_preference(mode),
-            QuickCommandId::FilterDocsByTag => self.quick_search.enter_tag_filter_mode(),
-            QuickCommandId::OpenTodayJournal => drop(self.open_today_journal()),
-            QuickCommandId::ToggleSidebar => self.sidebar.toggle_open(),
-        }
     }
 
     pub(crate) fn route_title(&self, route: &DesktopRoute) -> String {
@@ -997,9 +982,9 @@ mod tests {
             QuickSearchItem::Doc { title, .. } if title == "Bulk Spec Document 160"
         )));
 
-        // A color mode command sets the preference and the resolved theme together.
+        // A color mode change sets the preference and the resolved theme together.
         state.set_theme_preference(ThemePreference::Light);
-        state.execute_quick_command(QuickCommandId::ColorMode(ThemePreference::Dark));
+        state.set_theme_preference(ThemePreference::Dark);
         assert_eq!(state.theme, ThemeMode::Dark);
         assert_eq!(state.theme_preference, ThemePreference::Dark);
 

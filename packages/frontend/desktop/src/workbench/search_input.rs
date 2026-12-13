@@ -9,7 +9,7 @@ use ui::{
 
 use crate::{
     DesktopPalette, DesktopRoute, palette_for,
-    quick_search::{QUICK_SEARCH_HEIGHT, QuickCommandId, QuickSearchItem, ShellCommand},
+    quick_search::{QUICK_SEARCH_HEIGHT, QuickSearchItem},
     theme_shadow,
     views_extra::Destination,
     widgets::{
@@ -41,6 +41,7 @@ impl DesktopShellView {
         });
         self.state.open_quick_search();
         self.state.quick_search.account_settings_available = account_settings_available;
+        self.state.quick_search.workspace_readonly = self.is_workspace_readonly();
         self.sync_search_input();
         self.update_shell_focus(Some(self.quick_search_focus.clone()), window, cx);
         cx.notify();
@@ -61,93 +62,6 @@ impl DesktopShellView {
         self.finish_search(true, window, cx);
     }
 
-    pub(crate) fn run_search_command(
-        &mut self,
-        command: QuickCommandId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use affine_store::directory::DocMode;
-
-        let readonly = self.is_workspace_readonly();
-        let navigated = match command {
-            QuickCommandId::NewPage => {
-                !readonly && !self.state.create_new_doc(DocMode::Page).is_empty()
-            }
-            QuickCommandId::NewEdgeless => {
-                !readonly && !self.state.create_new_doc(DocMode::Edgeless).is_empty()
-            }
-            // A read-only workspace opens the journal of today only when it exists.
-            QuickCommandId::OpenTodayJournal => {
-                (!readonly || self.state.journal_doc_id(&self.state.today_date).is_some())
-                    && !self.state.open_today_journal().is_empty()
-            }
-            QuickCommandId::ColorMode(mode) => {
-                let before = (self.state.default_doc_mode, self.state.theme_preference);
-                self.state.set_theme_preference(mode);
-                self.save_preferences(before);
-                false
-            }
-            QuickCommandId::FilterDocsByTag => {
-                self.enter_tag_filter_mode(window, cx);
-                return;
-            }
-            QuickCommandId::SetPageWidth(width) => {
-                if let Some(doc_id) = self.state.split.active().active_route().doc_id() {
-                    let doc_id = doc_id.to_owned();
-                    self.apply_doc_page_width(&doc_id, width, cx);
-                }
-                false
-            }
-            QuickCommandId::ToggleSidebar => {
-                self.state.sidebar.toggle_open();
-                false
-            }
-        };
-        self.finish_search(navigated, window, cx);
-    }
-
-    fn run_shell_search_command(
-        &mut self,
-        command: ShellCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match command {
-            ShellCommand::AllDocs | ShellCommand::Collections | ShellCommand::Tags => {
-                let destination = match command {
-                    ShellCommand::Collections => Destination::Collections,
-                    ShellCommand::Tags => Destination::Tags,
-                    _ => Destination::Docs,
-                };
-                self.state.navigate_active_pane(DesktopRoute::AllDocs);
-                self.show_explorer_overview(destination);
-                self.finish_search(true, window, cx);
-            }
-            ShellCommand::Trash => {
-                self.state.navigate_active_pane(DesktopRoute::Trash);
-                self.finish_search(true, window, cx);
-            }
-            ShellCommand::Workspaces => {
-                self.finish_search(false, window, cx);
-                self.cloud.notifications.close();
-                let sidebar = &mut self.state.sidebar;
-                sidebar.dismiss_popups();
-                sidebar.open = true;
-                sidebar.workspace_menu_open = true;
-                cx.notify();
-            }
-            ShellCommand::Settings | ShellCommand::AccountSettings => {
-                self.finish_search(true, window, cx);
-                if command == ShellCommand::AccountSettings {
-                    self.open_account_settings(window, cx);
-                } else {
-                    self.open_settings(window, cx);
-                }
-            }
-        }
-    }
-
     pub(crate) fn show_explorer_overview(&mut self, destination: Destination) {
         let pane = self.state.split.active();
         self.state.quick_search.explorer_overview_request.set(Some((
@@ -157,7 +71,12 @@ impl DesktopShellView {
         )));
     }
 
-    fn finish_search(&mut self, close_drawer: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn finish_search(
+        &mut self,
+        close_drawer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if close_drawer && self.docked_sidebar_open.is_some() {
             self.state.sidebar.open = false;
         }
@@ -256,6 +175,15 @@ impl DesktopShellView {
         }
         if key == "tab" {
             return false;
+        }
+        // `Cmd/Ctrl+K` toggles the palette, as `CMDKQuickSearchService.toggle` does.
+        if key == "k"
+            && super::interaction::is_primary_cmd(modifiers, cx.platform_info().is_mac())
+            && !modifiers.alt
+            && !modifiers.shift
+        {
+            self.dismiss_modal(window, cx);
+            return true;
         }
         if key == "escape" {
             if self.state.quick_search.tag_filter_mode {
@@ -376,7 +304,8 @@ impl DesktopShellView {
                     self.open_search_result(&hit.doc_id, false, window, cx);
                 }
             }
-            QuickSearchItem::Command(command) => self.submit_search_command(command, window, cx),
+            QuickSearchItem::Command(command) => self.run_search_command(command, window, cx),
+            QuickSearchItem::Create(mode) => self.submit_search_create(mode, window, cx),
             QuickSearchItem::ShellCommand(command) => {
                 self.run_shell_search_command(command, window, cx)
             }
@@ -543,7 +472,7 @@ mod tests {
     use ui_tokens::ThemeMode;
 
     use super::*;
-    use crate::{DesktopAppState, register_desktop_fonts};
+    use crate::{DesktopAppState, quick_search::ShellCommand, register_desktop_fonts};
 
     struct TestShell {
         app: ApplicationHandle,
@@ -843,7 +772,8 @@ mod tests {
                         recent_count += usize::from(recent);
                     }
                 }
-                assert_eq!(docs.len(), 8);
+                // An empty query lists the recent documents and no other document.
+                assert_eq!(docs.len(), recent_count);
                 assert_eq!(recent_count, 2);
                 let snapshot = window.frame_snapshot();
                 assert_eq!(
@@ -1218,7 +1148,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         });
-        assert_eq!(row_ids.len(), 18);
+        // No recent document yet: the 56 commands of the showcase with no open document.
+        assert_eq!(row_ids.len(), 56);
         for (index, id) in row_ids
             .iter()
             .enumerate()
@@ -1242,7 +1173,7 @@ mod tests {
 
     #[test]
     fn quick_search_arrow_and_enter_create_a_page_with_the_query_title() {
-        use crate::quick_search::QuickCommandId;
+        use affine_store::directory::DocMode;
 
         let app = TestShell::new(1280, 800);
         app.click("desktop.sidebar.quick_search");
@@ -1256,7 +1187,7 @@ mod tests {
                 .items_with_split(&state.store, &state.split);
             assert_eq!(
                 items[state.quick_search.selected_index],
-                QuickSearchItem::Command(QuickCommandId::NewPage)
+                QuickSearchItem::Create(DocMode::Page)
             );
         });
         app.key("enter");
@@ -1479,6 +1410,230 @@ mod tests {
         app.shell(|shell, _, _| {
             assert!(!shell.state.quick_search.open);
             assert!(!shell.state.quick_search.tag_filter_mode);
+        });
+    }
+
+    #[test]
+    fn primary_k_closes_the_open_palette_and_ignores_shift_and_alt() {
+        let app = TestShell::new(1280, 800);
+        let primary = app.shell(|_, _, cx| {
+            if cx.platform_info().is_mac() {
+                "cmd"
+            } else {
+                "ctrl"
+            }
+        });
+        let open = |app: &TestShell| app.shell(|shell, _, _| shell.state.quick_search.open);
+        for (key, after) in [
+            ("k", true),
+            ("shift-k", true),
+            ("alt-k", true),
+            ("k", false),
+            ("k", true),
+        ] {
+            let keystroke: &'static str = format!("{primary}-{key}").leak();
+            app.key(keystroke);
+            assert_eq!(open(&app), after, "{keystroke}");
+        }
+    }
+
+    #[test]
+    fn palette_commands_run_their_settings_shell_and_document_actions() {
+        use affine_store::workspace_db::{FavoriteKind, FavoriteRef};
+        use playground::EditorFontStyle;
+
+        use crate::{
+            DesktopModal, Locale,
+            doc_store::PageWidth,
+            quick_search::{DocCommand, QuickCommandId},
+            split_view::DocViewMode,
+        };
+
+        let app = TestShell::new(1280, 800);
+        let run = |command: QuickCommandId| {
+            app.shell(|shell, window, cx| {
+                shell.open_search(window, cx);
+                shell.run_search_command(command, window, cx);
+                assert!(
+                    !shell.state.quick_search.open,
+                    "{command:?} closes the palette"
+                );
+            });
+            app.frame();
+        };
+        let toast = |app: &TestShell| {
+            app.shell(|_, _, cx| {
+                cx.has_global::<ShellToasts>()
+                    .then(|| cx.global::<ShellToasts>().0.get(&cx.entity_id()))
+                    .flatten()
+                    .map(|toast| toast.message)
+            })
+        };
+
+        // Settings commands.
+        run(QuickCommandId::FontStyle(EditorFontStyle::Serif));
+        run(QuickCommandId::DefaultPageWidth(PageWidth::Full));
+        run(QuickCommandId::DisplayLanguage(Locale::Fr));
+        app.shell(|shell, _, _| {
+            assert_eq!(shell.state.editor_font.style, EditorFontStyle::Serif);
+            assert!(shell.state.full_width_layout());
+            assert_eq!(shell.state.locale(), Locale::Fr);
+        });
+        run(QuickCommandId::DisplayLanguage(Locale::En));
+        run(QuickCommandId::DefaultPageWidth(PageWidth::Standard));
+
+        // Shell commands.
+        run(QuickCommandId::ContactUs);
+        app.shell(|shell, window, cx| {
+            assert_eq!(shell.state.modal, Some(DesktopModal::Settings));
+            shell.dismiss_modal(window, cx);
+        });
+
+        // Document commands on the page in the active pane.
+        let doc = "doc-arch";
+        let doc_count = app.shell(|shell, _, cx| {
+            shell.state.open_doc_in_active_pane(doc);
+            cx.notify();
+            shell.state.store.visible_docs().len()
+        });
+        app.frame();
+        let mode =
+            |app: &TestShell| app.shell(|shell, _, _| shell.state.split.active().active_mode());
+        run(QuickCommandId::Doc(
+            DocCommand::SwitchMode,
+            DocViewMode::Page,
+        ));
+        assert_eq!(mode(&app), DocViewMode::Edgeless);
+        run(QuickCommandId::Doc(
+            DocCommand::Convert,
+            DocViewMode::Edgeless,
+        ));
+        assert_eq!(mode(&app), DocViewMode::Page);
+        assert_eq!(toast(&app), Some("Page Mode"));
+
+        let favorite = |app: &TestShell| {
+            app.shell(|shell, _, _| {
+                shell
+                    .state
+                    .store
+                    .is_favorite(&FavoriteRef::new(FavoriteKind::Doc, doc))
+            })
+        };
+        let before = favorite(&app);
+        run(QuickCommandId::Doc(
+            DocCommand::Favorite(!before),
+            DocViewMode::Page,
+        ));
+        assert_eq!(favorite(&app), !before);
+        let expected = if before {
+            "Remove from favourites"
+        } else {
+            "Add to favourites"
+        };
+        assert_eq!(toast(&app), Some(expected));
+
+        run(QuickCommandId::SetPageWidth(PageWidth::Full));
+        app.shell(|shell, _, _| assert!(shell.state.effective_page_full_width(doc)));
+
+        for (command, overlay) in [
+            (DocCommand::ViewInfo, true),
+            (DocCommand::MoveToTrash, true),
+        ] {
+            run(QuickCommandId::Doc(command, DocViewMode::Page));
+            app.shell(|shell, window, cx| {
+                assert_eq!(shell.header_overlay.is_some(), overlay, "{command:?}");
+                assert!(!shell.state.store.get_doc(doc).unwrap().meta.trashed);
+                shell.close_header_overlay(window, cx);
+            });
+        }
+
+        run(QuickCommandId::Doc(
+            DocCommand::Duplicate,
+            DocViewMode::Page,
+        ));
+        app.shell(|shell, _, _| {
+            let active = shell.state.split.active().active_route().doc_id();
+            assert!(active.is_some_and(|id| id != doc), "the copy opens");
+            assert_eq!(shell.state.store.visible_docs().len(), doc_count + 1);
+        });
+
+        // A trashed document is restored; the mode switch leaves it alone.
+        app.shell(|shell, _, cx| {
+            assert!(shell.state.trash_doc(doc));
+            shell
+                .state
+                .navigate_active_pane(DesktopRoute::Doc(doc.into()));
+            cx.notify();
+        });
+        run(QuickCommandId::Doc(
+            DocCommand::SwitchMode,
+            DocViewMode::Page,
+        ));
+        assert_eq!(mode(&app), DocViewMode::Page);
+        run(QuickCommandId::Doc(
+            DocCommand::RestoreFromTrash,
+            DocViewMode::Page,
+        ));
+        app.shell(|shell, _, _| {
+            assert!(!shell.state.store.get_doc(doc).unwrap().meta.trashed);
+        });
+
+        // A read-only workspace refuses the commands that write it.
+        app.shell(|shell, _, cx| {
+            let id = shell.state.store.active_workspace().id.clone();
+            shell.state.store.set_workspace_frozen(Some(id));
+            let first = shell.state.store.visible_docs()[0].id.clone();
+            shell.state.open_doc_in_active_pane(&first);
+            cx.notify();
+        });
+        let (count, active, favorite_before) = app.shell(|shell, _, _| {
+            let active = shell
+                .state
+                .split
+                .active()
+                .active_route()
+                .doc_id()
+                .map(str::to_owned)
+                .expect("active document");
+            let favorite = shell.state.store.get_doc(&active).unwrap().meta.is_favorite;
+            (shell.state.store.visible_docs().len(), active, favorite)
+        });
+        for command in [
+            QuickCommandId::NewPage,
+            QuickCommandId::NewEdgeless,
+            QuickCommandId::Doc(DocCommand::Duplicate, DocViewMode::Page),
+            QuickCommandId::Doc(DocCommand::Favorite(!favorite_before), DocViewMode::Page),
+        ] {
+            run(command);
+        }
+        app.shell(|shell, _, _| {
+            assert_eq!(shell.state.store.visible_docs().len(), count);
+            assert_eq!(
+                shell.state.split.active().active_route().doc_id(),
+                Some(active.as_str())
+            );
+            assert_eq!(
+                shell.state.store.get_doc(&active).unwrap().meta.is_favorite,
+                favorite_before
+            );
+            let items = shell
+                .state
+                .quick_search
+                .items_with_split(&shell.state.store, &shell.state.split);
+            assert!(!items.iter().any(|item| matches!(
+                item,
+                QuickSearchItem::Command(QuickCommandId::NewPage | QuickCommandId::NewEdgeless)
+            )));
+            assert!(items.contains(&QuickSearchItem::Command(QuickCommandId::NewWorkspace)));
+            shell.state.store.set_workspace_frozen(None);
+        });
+
+        // A new workspace becomes the active one.
+        let workspaces = app.shell(|shell, _, _| shell.state.store.workspaces.len());
+        run(QuickCommandId::NewWorkspace);
+        app.shell(|shell, _, _| {
+            assert_eq!(shell.state.store.workspaces.len(), workspaces + 1);
+            assert_eq!(shell.state.store.active_workspace_idx, workspaces);
         });
     }
 }

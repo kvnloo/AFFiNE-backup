@@ -470,6 +470,28 @@ impl RenderOnce for ExportRows {
     }
 }
 
+impl DesktopShellView {
+    /// Export the document of the active pane as the export submenu does.
+    pub(crate) fn export_active_doc(
+        &mut self,
+        format: ExportFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.state.split.active();
+        let Some(doc) = pane.active_route().doc_id() else {
+            return;
+        };
+        let target = DocTarget {
+            workspace: self.state.store.active_workspace().id.clone(),
+            pane: pane.id,
+            tab: pane.active_tab().id,
+            doc: doc.to_owned(),
+        };
+        run(format, &target, self, window, cx);
+    }
+}
+
 fn run(
     format: ExportFormat,
     target: &DocTarget,

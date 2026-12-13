@@ -49,14 +49,7 @@ pub(super) fn local_time(ms: i64, offset: i32) -> LocalTime {
 impl LocalTime {
     pub(super) fn clock(&self, locale: Locale) -> String {
         let style = ClockStyle::of(locale);
-        let mut hour = self.hour;
-        match style.hours {
-            11 => hour %= 12,
-            12 => hour = (hour + 11) % 12 + 1,
-            24 if hour == 0 => hour = 24,
-            _ => {}
-        }
-        let hour = localized_number(hour, style.pad_hour, style.zero);
+        let hour = style.hour(self.hour);
         let minute = localized_number(self.minute, true, style.zero);
         if self.hour < 12 {
             affine_i18n::doc_history_dates_time_am(locale, &hour, &minute)
@@ -64,6 +57,40 @@ impl LocalTime {
             affine_i18n::doc_history_dates_time_pm(locale, &hour, &minute)
         }
     }
+}
+
+/// The date and time of `ms` in the local time of `offset`, as `i18nTime` writes it by default:
+/// `Intl.DateTimeFormat` with the year, the short month, the day, and the time to the second.
+/// Only the Tier-1 locales have these patterns, so the others take the whole `en` format rather
+/// than an `en` pattern with their own hour cycle, digits, and month names.
+pub(crate) fn date_time(ms: i64, offset: i32, locale: Locale) -> String {
+    let locale = if locale.is_tier1() {
+        locale
+    } else {
+        Locale::En
+    };
+    let local = local_time(ms, offset);
+    let (year, month, day) = blocksuite_editor::block_flow::civil_from_days(local.day);
+    let style = ClockStyle::of(locale);
+    let hour = style.hour(local.hour);
+    let minute = localized_number(local.minute, true, style.zero);
+    let second = localized_number(ms.div_euclid(1000).rem_euclid(60) as u32, true, style.zero);
+    let time = if local.hour < 12 {
+        affine_i18n::desktop_qs_time_am(locale, &hour, &minute, &second)
+    } else {
+        affine_i18n::desktop_qs_time_pm(locale, &hour, &minute, &second)
+    };
+    let year = u32::try_from(year).map_or_else(
+        |_| year.to_string(),
+        |year| localized_number(year, false, style.zero),
+    );
+    affine_i18n::desktop_qs_date_time(
+        locale,
+        &MONTHS[month as usize - 1].t(locale),
+        &localized_number(day, false, style.zero),
+        &year,
+        &time,
+    )
 }
 
 pub(super) fn day_label(day: i64, today: Option<i64>, locale: Locale) -> String {
@@ -109,6 +136,16 @@ struct ClockStyle {
 }
 
 impl ClockStyle {
+    fn hour(&self, hour: u32) -> String {
+        let shown = match self.hours {
+            11 => hour % 12,
+            12 => (hour + 11) % 12 + 1,
+            24 if hour == 0 => 24,
+            _ => hour,
+        };
+        localized_number(shown, self.pad_hour, self.zero)
+    }
+
     const fn of(locale: Locale) -> Self {
         let (hours, pad_hour, zero) = match locale {
             Locale::En
@@ -145,7 +182,7 @@ impl ClockStyle {
 
 #[cfg(test)]
 mod tests {
-    use super::{day_label, local_time};
+    use super::{date_time, day_label, local_time};
     use ui_i18n::Locale;
 
     #[test]
@@ -162,5 +199,49 @@ mod tests {
         assert_eq!(day_label(0, Some(1), Locale::En), "yesterday");
         assert_eq!(day_label(0, Some(2), Locale::En), "Thursday");
         assert_eq!(day_label(0, Some(20), Locale::En), "Jan 1");
+    }
+
+    #[test]
+    fn date_times_follow_intl_in_tier_one_locales_and_en_elsewhere() {
+        // 2026-12-13 03:54:22 UTC.
+        let ms = 1_797_134_062_000;
+        for (offset, locale, expected) in [
+            (0, Locale::En, "Dec 13, 2026, 3:54:22 AM"),
+            (720, Locale::En, "Dec 13, 2026, 3:54:22 PM"),
+            (0, Locale::Ja, "2026年12月13日 3:54:22"),
+            (0, Locale::ZhHans, "2026年12月13日 03:54:22"),
+            (0, Locale::ZhTw, "2026年12月13日 上午3:54:22"),
+            (0, Locale::ZhHk, "2026年12月13日 上午3:54:22"),
+            (0, Locale::Fr, "13 déc. 2026, 03:54:22"),
+            (0, Locale::De, "13. Dez. 2026, 03:54:22"),
+            (-240, Locale::En, "Dec 12, 2026, 11:54:22 PM"),
+        ] {
+            assert_eq!(
+                date_time(ms, offset, locale),
+                expected,
+                "{locale:?} {offset}"
+            );
+        }
+        // A 12-hour clock never shows hour 0 or an hour past 12, in any locale.
+        for locale in Locale::ALL {
+            for offset in [-234, 0, 720] {
+                let text = date_time(ms, offset, locale);
+                if !locale.is_tier1() {
+                    assert_eq!(text, date_time(ms, offset, Locale::En), "{locale:?}");
+                }
+                if let Some(clock) = text
+                    .strip_suffix(" AM")
+                    .or_else(|| text.strip_suffix(" PM"))
+                {
+                    let hour: u32 = clock
+                        .rsplit(' ')
+                        .next()
+                        .and_then(|time| time.split(':').next())
+                        .and_then(|hour| hour.parse().ok())
+                        .unwrap_or_else(|| panic!("{locale:?}: {text}"));
+                    assert!((1..=12).contains(&hour), "{locale:?}: {text}");
+                }
+            }
+        }
     }
 }

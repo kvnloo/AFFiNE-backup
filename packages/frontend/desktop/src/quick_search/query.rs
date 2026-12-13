@@ -1,23 +1,26 @@
 //! Quick Search result assembly, block-hit merging, and zero-allocation caching.
 
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{HashMap, HashSet},
     sync::Arc,
 };
 
 use affine_client::{Scope, SearchHit};
+use affine_store::directory::DocMode;
 
 use crate::{
-    Locale, ThemePreference,
-    doc_store::{DesktopDocStore, DocViews, PageWidth, QUICK_SEARCH_DOC_LIMIT},
-    split_view::{DocViewMode, SplitLayout},
+    Locale,
+    doc_store::{DesktopDocStore, DocViews, QUICK_SEARCH_DOC_LIMIT},
+    split_view::SplitLayout,
     state::NavigationScope,
 };
 
 use super::{
-    BlockQuery, QuickCommandId, QuickSearchItem, QuickSearchItems, QuickSearchState, RECENT_COUNT,
-    RESULT_ROW, SECTION_HEADER, ShellCommand,
+    BlockQuery, LabelContext, QuickCommandId, QuickSearchItem, QuickSearchItems, QuickSearchState,
+    RECENT_COUNT, RESULT_ROW, SECTION_HEADER,
+    commands::{self, CommandContext, CommandEntry, DocContext},
 };
 
 /// Single-entry cache slot ignored by `PartialEq` and cleared on `Clone`.
@@ -50,13 +53,9 @@ impl std::fmt::Debug for QuickSearchCacheSlot {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CacheScalarKey {
-    readonly: bool,
-    page_width: Option<PageWidth>,
+    commands: CommandContext,
+    labels: LabelContext,
     tag_filter_mode: bool,
-    color_mode: ThemePreference,
-    locale: Locale,
-    sidebar_open: bool,
-    account_settings_available: bool,
     block_generation: u64,
     block_results_rev: u64,
     recent_len: usize,
@@ -92,22 +91,6 @@ impl CachedQuickSearchResults {
                 .zip(recent.iter())
                 .all(|(cached_id, &current_id)| cached_id == current_id)
     }
-}
-
-fn page_width_for_split(store: &DesktopDocStore, split: &SplitLayout) -> Option<PageWidth> {
-    let active = split.active();
-    active
-        .active_route()
-        .doc_id()
-        .filter(|_| active.active_mode() == DocViewMode::Page && !store.is_readonly_sqlite())
-        .filter(|id| store.get_doc(id).is_some_and(|entry| !entry.meta.trashed))
-        .map(|id| {
-            if store.effective_page_full_width(id) {
-                PageWidth::Standard
-            } else {
-                PageWidth::Full
-            }
-        })
 }
 
 fn collect_recent_refs<'a>(
@@ -203,13 +186,13 @@ impl QuickSearchState {
         split: &SplitLayout,
         scope: NavigationScope<'_>,
     ) -> QuickSearchItems {
-        let page_width = page_width_for_split(store, split);
+        let doc = DocContext::of(store, split);
         let (recent_ids, recent_len) = if self.tag_filter_mode || self.has_query() {
             ([""; RECENT_COUNT], 0)
         } else {
             collect_recent_refs(store, split, scope)
         };
-        self.cached_items_with_recent(store, scope, &recent_ids[..recent_len], page_width)
+        self.cached_items_with_recent(store, scope, &recent_ids[..recent_len], doc)
     }
 
     fn cached_items_with_recent(
@@ -217,19 +200,21 @@ impl QuickSearchState {
         store: &DesktopDocStore,
         scope: NavigationScope<'_>,
         recent: &[&str],
-        page_width: Option<PageWidth>,
+        doc: Option<DocContext>,
     ) -> QuickSearchItems {
         let views = store.views();
-        let readonly = store.is_readonly_sqlite();
-        let sidebar_open = self.sidebar_open.get();
         let scalar = CacheScalarKey {
-            readonly,
-            page_width,
+            commands: CommandContext {
+                color_mode: self.color_mode,
+                font_style: self.font_style,
+                default_full_width: store.default_full_width,
+                locale: self.locale,
+                account_settings: self.account_settings_available,
+                readonly: self.workspace_readonly || store.is_readonly_sqlite(),
+                doc,
+            },
+            labels: self.label_context(),
             tag_filter_mode: self.tag_filter_mode,
-            color_mode: self.color_mode,
-            locale: self.locale,
-            sidebar_open,
-            account_settings_available: self.account_settings_available,
             block_generation: self.block_query.generation,
             block_results_rev: self.block_query.results_rev,
             recent_len: recent.len().min(RECENT_COUNT),
@@ -241,7 +226,7 @@ impl QuickSearchState {
         }
 
         let built = build_items_with_recent(self, store, &views, recent, scalar, scope);
-        let ends = row_ends(&built, self.has_query());
+        let ends = row_ends(&built);
         let output = QuickSearchItems::new(built.into(), ends.into());
         let recent_owned = std::array::from_fn(|idx| {
             recent
@@ -280,13 +265,13 @@ fn build_items_with_recent(
             Vec::new(),
             store.search_tag_docs(name, QUICK_SEARCH_DOC_LIMIT),
         )
+    } else if query.is_empty() {
+        Default::default()
     } else {
-        let limit = if query.is_empty() {
-            16
-        } else {
-            QUICK_SEARCH_DOC_LIMIT
-        };
-        (store.search_docs(query, limit), Default::default())
+        (
+            store.search_docs(query, QUICK_SEARCH_DOC_LIMIT),
+            Default::default(),
+        )
     };
     let visited = recent.iter().map(|&id| (id, &[][..], true));
     let matched = text_hits
@@ -311,7 +296,7 @@ fn build_items_with_recent(
     } else {
         Vec::new()
     };
-    let docs = visited
+    let mut docs: Vec<_> = visited
         .chain(matched)
         .chain(tagged_docs.iter().map(|id| (id.as_str(), &[][..], false)))
         .filter_map(|(doc_id, tags, recent)| {
@@ -331,58 +316,70 @@ fn build_items_with_recent(
                 recent,
             })
         })
-        .take(QUICK_SEARCH_DOC_LIMIT);
-    let mut out = Vec::new();
+        .take(QUICK_SEARCH_DOC_LIMIT)
+        .collect();
     if tag_query.is_some() {
-        out.extend(tags);
+        let mut out = tags;
         out.extend(docs);
         return out;
     }
-    out.extend(docs);
     if qs
         .block_query
         .scope
         .as_ref()
         .is_some_and(|result| scope.matches(result))
     {
-        merge_block_hits(&mut out, store, &qs.block_query, &text_hits);
+        merge_block_hits(&mut docs, store, &qs.block_query, &text_hits);
     }
+    // `0.27.5` orders the groups by score: recent documents, then collections, commands, and
+    // tags, then document hits, then the rows that create a document.
+    let (recent_docs, docs): (Vec<_>, Vec<_>) = docs
+        .into_iter()
+        .partition(|item| matches!(item, QuickSearchItem::Doc { recent: true, .. }));
+    let mut out = recent_docs;
     out.extend(collections);
+    out.extend(matching_commands(query, key));
     out.extend(tags);
-    let q = query.to_lowercase();
-    for cmd in QuickCommandId::available(qs.color_mode, key.page_width) {
-        if !q.is_empty() && matches!(cmd, QuickCommandId::NewPage | QuickCommandId::NewEdgeless) {
-            continue;
-        }
-        let en_label = if cmd == QuickCommandId::ToggleSidebar {
-            cmd.label_for_sidebar(Locale::En, key.sidebar_open)
-        } else {
-            cmd.label()
-        };
-        if q.is_empty()
-            || en_label.to_lowercase().contains(&q)
-            || cmd
-                .label_for_sidebar(qs.locale, key.sidebar_open)
-                .to_lowercase()
-                .contains(&q)
-        {
-            out.push(QuickSearchItem::Command(cmd));
-        }
-    }
-    for cmd in ShellCommand::ALL {
-        if (cmd != ShellCommand::AccountSettings || qs.account_settings_available)
-            && (q.is_empty()
-                || cmd.label(Locale::En).to_lowercase().contains(&q)
-                || cmd.label(qs.locale).to_lowercase().contains(&q))
-        {
-            out.push(QuickSearchItem::ShellCommand(cmd));
-        }
-    }
-    if !query.is_empty() && !key.readonly {
-        out.push(QuickSearchItem::Command(QuickCommandId::NewPage));
-        out.push(QuickSearchItem::Command(QuickCommandId::NewEdgeless));
+    out.extend(docs);
+    if !query.is_empty() && !key.commands.readonly {
+        out.push(QuickSearchItem::Create(DocMode::Page));
+        out.push(QuickSearchItem::Create(DocMode::Edgeless));
     }
     out
+}
+
+/// The commands whose English or localized label holds the query. Today's journal shows only
+/// for a query, and only when it exists or the workspace can create it.
+fn matching_commands(query: &str, key: CacheScalarKey) -> impl Iterator<Item = QuickSearchItem> {
+    let q = query.to_lowercase();
+    let has_query = !q.is_empty();
+    let locale = key.commands.locale;
+    commands::available(key.commands)
+        .into_iter()
+        .filter(move |entry| match entry {
+            CommandEntry::Quick(QuickCommandId::OpenTodayJournal) => {
+                has_query && (key.labels.today_journal_exists || !key.commands.readonly)
+            }
+            _ => true,
+        })
+        .filter_map(move |entry| {
+            let (english, localized, item): (Cow<'_, str>, Cow<'_, str>, _) = match entry {
+                CommandEntry::Shell(cmd) => (
+                    cmd.label(Locale::En).into(),
+                    cmd.label(locale).into(),
+                    QuickSearchItem::ShellCommand(cmd),
+                ),
+                CommandEntry::Quick(cmd) => (
+                    cmd.label(Locale::En, key.labels),
+                    cmd.label(locale, key.labels),
+                    QuickSearchItem::Command(cmd),
+                ),
+            };
+            (!has_query
+                || english.to_lowercase().contains(&q)
+                || localized.to_lowercase().contains(&q))
+            .then_some(item)
+        })
 }
 
 fn merge_block_hits(
@@ -496,13 +493,13 @@ fn group_matches(
     )
 }
 
-fn row_ends(items: &[QuickSearchItem], has_query: bool) -> Vec<f32> {
+fn row_ends(items: &[QuickSearchItem]) -> Vec<f32> {
     let mut end = 0.0;
-    let mut previous = "";
+    let mut previous = None;
     items
         .iter()
         .map(|item| {
-            let group = item.group_for_query(has_query);
+            let group = Some(item.group());
             if group != previous {
                 end += SECTION_HEADER;
                 previous = group;
@@ -550,7 +547,11 @@ mod tests {
     use affine_client::search::BlockSearchHit;
     use ui::{point, px};
 
-    use crate::split_view::DesktopRoute;
+    use crate::{
+        doc_store::PageWidth,
+        quick_search::ShellCommand,
+        split_view::{DesktopRoute, DocViewMode},
+    };
 
     use super::*;
 
@@ -760,11 +761,11 @@ mod tests {
 
         // 5. Readonly toggle (`set_workspace_frozen` does not rebuild DocViews).
         let ws_id = store.active_workspace().id.clone();
-        assert!(after_tag.contains(&QuickSearchItem::Command(QuickCommandId::NewPage)));
+        assert!(after_tag.contains(&QuickSearchItem::Create(DocMode::Page)));
         store.set_workspace_frozen(Some(ws_id));
         let (after_readonly, _) = qs.items_with_split(&store, &split).into_parts();
         assert!(!Rc::ptr_eq(&after_tag, &after_readonly));
-        assert!(!after_readonly.contains(&QuickSearchItem::Command(QuickCommandId::NewPage)));
+        assert!(!after_readonly.contains(&QuickSearchItem::Create(DocMode::Page)));
         store.set_workspace_frozen(None);
 
         // 6. `default_full_width` toggle (does not rebuild DocViews).
@@ -798,7 +799,11 @@ mod tests {
         ));
 
         // 8. Locale change.
-        qs.set_query(QuickCommandId::ToggleSidebar.label_for_sidebar(Locale::ZhHans, true));
+        let labels = |sidebar_open| LabelContext {
+            sidebar_open,
+            today_journal_exists: false,
+        };
+        qs.set_query(QuickCommandId::ToggleSidebar.label(Locale::ZhHans, labels(true)));
         qs.locale = Locale::En;
         let (en_items, _) = qs.items_with_split(&store, &split).into_parts();
         assert!(!en_items.contains(&QuickSearchItem::Command(QuickCommandId::ToggleSidebar)));
@@ -814,7 +819,7 @@ mod tests {
         assert!(
             !zh_collapsed_items.contains(&QuickSearchItem::Command(QuickCommandId::ToggleSidebar))
         );
-        qs.set_query(QuickCommandId::ToggleSidebar.label_for_sidebar(Locale::ZhHans, false));
+        qs.set_query(QuickCommandId::ToggleSidebar.label(Locale::ZhHans, labels(false)));
         let (zh_expand_items, _) = qs.items_with_split(&store, &split).into_parts();
         assert!(zh_expand_items.contains(&QuickSearchItem::Command(QuickCommandId::ToggleSidebar)));
         qs.set_sidebar_open(true);
@@ -915,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn block_hits_keep_document_timestamps_and_creation_stays_in_its_own_section() {
+    fn block_hits_keep_document_timestamps_and_creation_rows_close_the_list() {
         let mut store = DesktopDocStore::seed_showcase("2026-12-09");
         let edgeless_doc =
             store.create_doc("Canvas Spec", DocMode::Edgeless, None, 1_764_500_000_000);
@@ -969,20 +974,26 @@ mod tests {
                 ..
             } if hit.doc_id == journal_doc
         )));
-        // `ToggleSidebar` is in `Actions` and `NewPage`/`NewEdgeless` sit in their own `Creation` group.
+        // The matching command comes before the document hits, and the two rows that create a
+        // document close the list under their own heading.
         let toggle_idx = result
             .iter()
             .position(|item| *item == QuickSearchItem::Command(QuickCommandId::ToggleSidebar))
             .expect("ToggleSidebar");
-        let new_page_idx = result
+        let first_doc_idx = result
             .iter()
-            .position(|item| *item == QuickSearchItem::Command(QuickCommandId::NewPage))
-            .expect("NewPage");
-        assert_eq!(new_page_idx, toggle_idx + 1);
+            .position(|item| item.group() == crate::quick_search::ItemGroup::Docs)
+            .expect("document hits");
+        assert!(toggle_idx < first_doc_idx);
+        let len = result.len();
         assert_eq!(
-            ends[new_page_idx] - ends[toggle_idx],
-            SECTION_HEADER + RESULT_ROW
+            result[len - 2..],
+            [
+                QuickSearchItem::Create(DocMode::Page),
+                QuickSearchItem::Create(DocMode::Edgeless)
+            ]
         );
+        assert_eq!(ends[len - 2] - ends[len - 3], SECTION_HEADER + RESULT_ROW);
     }
 
     #[test]

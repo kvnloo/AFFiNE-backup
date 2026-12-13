@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use affine_i18n::Key;
+use affine_store::directory::DocMode;
 use blocksuite_editor::inline_input::Utf16ImeBuffer;
 use ui::{
     AnyElement, App, Context, CursorStyle, ElementId, FocusHandle, FontWeight, InteractiveElement,
@@ -15,7 +16,7 @@ use crate::{
 };
 
 use super::{
-    INPUT_HEIGHT, LIST_PAD, QuickCommandId, QuickSearchItem, RESULT_ROW, SECTION_HEADER,
+    INPUT_HEIGHT, LIST_PAD, LabelContext, QuickSearchItem, RESULT_ROW, SECTION_HEADER,
     ShellCommand, list_height,
     modal_helpers::{
         Leading, RowTrailing, command_icon, hashed_id, highlighted, highlighted_snippet,
@@ -31,7 +32,7 @@ struct QuickSearchSnapshot {
     size: (f32, f32),
     query: String,
     tag_filter_mode: bool,
-    sidebar_open: bool,
+    labels: LabelContext,
     selected_index: usize,
     scroll_y: f32,
     generation: u64,
@@ -60,7 +61,7 @@ pub(crate) fn render_quick_search_modal(
             size,
             query: qs.query.clone(),
             tag_filter_mode: qs.tag_filter_mode,
-            sidebar_open,
+            labels: qs.label_context(),
             selected_index: qs.selected_index,
             scroll_y: qs.scroll_y,
             generation: qs.block_query.generation,
@@ -111,13 +112,14 @@ struct QuickSearchModal {
 
 impl RenderOnce for QuickSearchModal {
     fn render(self, window: &mut Window, app: &mut App) -> impl IntoElement {
-        let state = self.shell.read(app).state();
+        let shell_view = self.shell.read(app);
+        let state = shell_view.state();
         let locale = state.locale();
+        let timestamp = |ms| updated_time(ms, &shell_view.local_zone, locale);
         let store = &state.store;
         let snap = &self.snap;
         let (items, ends) = (Rc::clone(&snap.items), Rc::clone(&snap.ends));
         let (raw_query, tag_filter_mode) = (snap.query.as_str(), snap.tag_filter_mode);
-        let has_query = !tag_filter_mode && !raw_query.trim().is_empty();
         let palette = self.palette;
         let mode = state.theme;
         let tokens = crate::theme_tokens_for(mode);
@@ -168,7 +170,7 @@ impl RenderOnce for QuickSearchModal {
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.text_muted)
-                        .child(item.localized_group_for_query(locale, has_query))
+                        .child(item.group().label(locale, raw_query, tag_filter_mode))
                         .into_any_element(),
                 ));
             }
@@ -202,7 +204,7 @@ impl RenderOnce for QuickSearchModal {
                     RowTrailing::Timestamp(
                         store
                             .get_doc(doc_id)
-                            .map(|entry| updated_time(entry.meta.updated_at_ms))
+                            .map(|entry| timestamp(entry.meta.updated_at_ms))
                             .unwrap_or_default(),
                     ),
                 ),
@@ -217,7 +219,7 @@ impl RenderOnce for QuickSearchModal {
                     Leading::Svg(search_doc_icon(state, &hit.doc_id)),
                     doc_title(title),
                     String::new(),
-                    RowTrailing::Timestamp(updated_time(*updated_at_ms)),
+                    RowTrailing::Timestamp(timestamp(*updated_at_ms)),
                 ),
                 QuickSearchItem::Collection {
                     collection_id,
@@ -251,48 +253,51 @@ impl RenderOnce for QuickSearchModal {
                         RowTrailing::Empty
                     },
                 ),
-                QuickSearchItem::Command(cmd) => {
-                    let create_mode =
-                        matches!(cmd, QuickCommandId::NewPage | QuickCommandId::NewEdgeless);
-                    let title = if create_mode && has_query {
-                        crate::locale_format::create_new_doc_as(
-                            locale,
-                            query,
-                            matches!(cmd, QuickCommandId::NewEdgeless),
-                        )
-                    } else {
-                        cmd.label_for_sidebar(locale, snap.sidebar_open).into()
-                    };
-                    let icon = if create_mode && has_query {
-                        if matches!(cmd, QuickCommandId::NewEdgeless) {
-                            ui_tokens::icons::NEW_XXX_EDGELESS.svg.as_bytes()
-                        } else {
-                            ui_tokens::icons::NEW_XXX_PAGE.svg.as_bytes()
-                        }
-                    } else {
-                        command_icon(*cmd)
-                    };
-                    let trailing = if cmd.shortcut().is_empty() {
+                QuickSearchItem::Command(cmd) => (
+                    ElementId::from(("quick-search-command", index)),
+                    ui::snap_id!("desktop.qs.cmd.{index}"),
+                    Leading::Svg(command_icon(*cmd)),
+                    cmd.label(locale, snap.labels).into_owned(),
+                    String::new(),
+                    if cmd.shortcut().is_empty() {
                         RowTrailing::Empty
                     } else {
                         RowTrailing::Keycaps(cmd.shortcut(), is_mac)
-                    };
+                    },
+                ),
+                QuickSearchItem::Create(mode) => {
+                    let edgeless = *mode == DocMode::Edgeless;
                     (
                         ElementId::from(("quick-search-command", index)),
                         ui::snap_id!("desktop.qs.cmd.{index}"),
-                        Leading::Svg(icon),
-                        title,
+                        Leading::Svg(if edgeless {
+                            ui_tokens::icons::NEW_XXX_EDGELESS.svg.as_bytes()
+                        } else {
+                            ui_tokens::icons::NEW_XXX_PAGE.svg.as_bytes()
+                        }),
+                        crate::locale_format::create_new_doc_as(locale, query, edgeless),
                         String::new(),
-                        trailing,
+                        RowTrailing::Empty,
                     )
                 }
             };
             let raw_cmd_title = matches!(
                 item,
-                QuickSearchItem::Command(_) | QuickSearchItem::ShellCommand(_)
+                QuickSearchItem::Command(_)
+                    | QuickSearchItem::ShellCommand(_)
+                    | QuickSearchItem::Create(_)
             )
             .then(|| title.clone());
-            let title = highlighted(title, needle, palette);
+            // `0.27.5` marks no match in the rows that create a document.
+            let title = highlighted(
+                title,
+                if matches!(item, QuickSearchItem::Create(_)) {
+                    ""
+                } else {
+                    needle
+                },
+                palette,
+            );
             let subtitle = (!subtitle.is_empty()).then(|| highlighted(subtitle, needle, palette));
             let subtitle = match item {
                 QuickSearchItem::Block { hit, .. } => {
@@ -524,7 +529,7 @@ impl RenderOnce for QuickSearchModal {
                             .child(if tag_filter_mode {
                                 Key::ShellWorkbenchQsFilterTagPlaceholder.t(locale)
                             } else {
-                                Key::ShellWorkbenchQsPlaceholder.t(locale)
+                                Key::DesktopQsPlaceholder.t(locale)
                             })
                     }))
                     .child(input_element),
@@ -661,16 +666,26 @@ mod tests {
     use ui_tokens::ThemeMode;
 
     use crate::{
-        DesktopAppState, DesktopDocStore, DesktopRoute, EDGELESS_ICON_SVG, QuickSearchState,
-        quick_search::modal_helpers::{keybinding_fragment, search_doc_icon},
+        DesktopAppState, DesktopDocStore, DesktopRoute, EDGELESS_ICON_SVG, Locale,
+        QuickSearchState,
+        quick_search::{
+            CommandGroup, ItemGroup, QuickCommandId,
+            modal_helpers::{keybinding_fragment, search_doc_icon},
+        },
         register_desktop_fonts,
     };
 
     use super::*;
 
     #[test]
-    fn color_mode_and_page_width_commands_follow_the_theme_and_the_active_page() {
-        use crate::{ThemePreference, doc_store::PageWidth, split_view::DocViewMode};
+    fn command_list_follows_the_0275_registry_the_settings_and_the_active_document() {
+        use crate::{
+            ThemePreference,
+            doc_store::PageWidth,
+            quick_search::{DocCommand, DocExport},
+            split_view::DocViewMode,
+        };
+        use playground::EditorFontStyle;
 
         let commands = |state: &DesktopAppState| -> Vec<QuickCommandId> {
             state
@@ -686,56 +701,146 @@ mod tests {
         let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02");
         state.open_doc_in_active_pane("doc-arch");
         state.open_quick_search();
-        assert_eq!(
-            commands(&state),
-            [
-                QuickCommandId::NewPage,
-                QuickCommandId::NewEdgeless,
-                QuickCommandId::SetPageWidth(PageWidth::Full),
-                QuickCommandId::ColorMode(ThemePreference::System),
-                QuickCommandId::ColorMode(ThemePreference::Dark),
-                QuickCommandId::FilterDocsByTag,
-                QuickCommandId::OpenTodayJournal,
-                QuickCommandId::ToggleSidebar,
-            ]
+        let favorite = state.store.get_doc("doc-arch").unwrap().meta.is_favorite;
+        let page = |command| QuickCommandId::Doc(command, DocViewMode::Page);
+        let mut expected = vec![
+            QuickCommandId::FilterDocsByTag,
+            QuickCommandId::ColorMode(ThemePreference::System),
+            QuickCommandId::ColorMode(ThemePreference::Dark),
+            QuickCommandId::FontStyle(EditorFontStyle::Serif),
+            QuickCommandId::FontStyle(EditorFontStyle::Mono),
+            QuickCommandId::DefaultPageWidth(PageWidth::Full),
+        ];
+        expected.extend(
+            Locale::ALL[1..]
+                .iter()
+                .map(|locale| QuickCommandId::DisplayLanguage(*locale)),
         );
+        expected.extend([
+            QuickCommandId::ToggleSidebar,
+            QuickCommandId::NewPage,
+            QuickCommandId::NewEdgeless,
+            QuickCommandId::NewWorkspace,
+            QuickCommandId::WhatsNew,
+            QuickCommandId::ContactUs,
+            page(DocCommand::SwitchMode),
+            page(DocCommand::ViewInfo),
+            page(DocCommand::Favorite(!favorite)),
+            page(DocCommand::Convert),
+            QuickCommandId::SetPageWidth(PageWidth::Full),
+            page(DocCommand::Duplicate),
+            page(DocCommand::Export(DocExport::Html)),
+            page(DocCommand::Export(DocExport::Png)),
+            page(DocCommand::Export(DocExport::Markdown)),
+            page(DocCommand::Export(DocExport::Snapshot)),
+            page(DocCommand::MoveToTrash),
+        ]);
+        assert_eq!(commands(&state), expected);
         assert_eq!(command_icon(QuickCommandId::FilterDocsByTag), TAG_ICON_SVG);
-        state.execute_quick_command(QuickCommandId::SetPageWidth(PageWidth::Full));
+        assert!(state.store.set_doc_page_width("doc-arch", PageWidth::Full));
         assert!(state.effective_page_full_width("doc-arch"));
         state.open_quick_search();
         assert!(commands(&state).contains(&QuickCommandId::SetPageWidth(PageWidth::Standard)));
 
-        // Edgeless views, routes without a page, and Trash previews have no width command.
+        // Edgeless views move the document commands to their own group and drop the page-only
+        // ones; routes without a document have none.
         state.split.active_mut().set_mode(DocViewMode::Edgeless);
-        assert!(
-            !commands(&state)
-                .iter()
-                .any(|c| matches!(c, QuickCommandId::SetPageWidth(_)))
+        let edgeless = commands(&state);
+        assert!(!edgeless.iter().any(|c| matches!(
+            c,
+            QuickCommandId::SetPageWidth(_)
+                | QuickCommandId::Doc(DocCommand::Export(DocExport::Png), _)
+        )));
+        assert_eq!(
+            QuickCommandId::Doc(DocCommand::SwitchMode, DocViewMode::Edgeless).group(),
+            CommandGroup::DocCommands
+        );
+        assert_eq!(
+            QuickCommandId::Doc(DocCommand::ViewInfo, DocViewMode::Edgeless).group(),
+            CommandGroup::EdgelessCommands
         );
         state.navigate_active_pane(DesktopRoute::AllDocs);
         assert!(
             !commands(&state)
                 .iter()
-                .any(|c| matches!(c, QuickCommandId::SetPageWidth(_)))
+                .any(|c| matches!(c, QuickCommandId::SetPageWidth(_) | QuickCommandId::Doc(..)))
         );
 
-        state.set_theme_preference(ThemePreference::System);
-        state.open_quick_search();
-        let modes: Vec<_> = commands(&state)
+        // A trashed document keeps only its restore command.
+        state.open_doc_in_active_pane("doc-arch");
+        assert!(state.trash_doc("doc-arch"));
+        state.navigate_active_pane(DesktopRoute::Doc("doc-arch".into()));
+        let docs: Vec<_> = commands(&state)
             .into_iter()
-            .filter(|c| matches!(c, QuickCommandId::ColorMode(_)))
+            .filter(|c| matches!(c, QuickCommandId::Doc(..) | QuickCommandId::SetPageWidth(_)))
+            .collect();
+        assert_eq!(docs, [page(DocCommand::RestoreFromTrash)]);
+
+        state.set_theme_preference(ThemePreference::System);
+        state.editor_font.style = EditorFontStyle::Custom;
+        state.open_quick_search();
+        let settings: Vec<_> = commands(&state)
+            .into_iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    QuickCommandId::ColorMode(_) | QuickCommandId::FontStyle(_)
+                )
+            })
             .collect();
         assert_eq!(
-            modes,
+            settings,
             [
                 QuickCommandId::ColorMode(ThemePreference::Dark),
                 QuickCommandId::ColorMode(ThemePreference::Light),
+                QuickCommandId::FontStyle(EditorFontStyle::Sans),
+                QuickCommandId::FontStyle(EditorFontStyle::Serif),
+                QuickCommandId::FontStyle(EditorFontStyle::Mono),
             ]
         );
         assert_eq!(
             command_icon(QuickCommandId::ColorMode(ThemePreference::Dark)),
             crate::SETTINGS_ICON_SVG
         );
+    }
+
+    #[test]
+    fn today_journal_shows_only_for_a_matching_query_and_names_its_creation() {
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02");
+        let has_journal = |state: &DesktopAppState| {
+            state
+                .quick_search
+                .items(&state.store)
+                .contains(&QuickSearchItem::Command(QuickCommandId::OpenTodayJournal))
+        };
+        let label = |state: &DesktopAppState| {
+            QuickCommandId::OpenTodayJournal
+                .label(Locale::En, state.quick_search.label_context())
+                .into_owned()
+        };
+        // The showcase has the journal of today: every workspace opens it.
+        for readonly in [false, true] {
+            state.open_quick_search();
+            state.quick_search.workspace_readonly = readonly;
+            assert!(state.quick_search.today_journal_exists);
+            assert!(!has_journal(&state), "an empty query lists no journal");
+            state.quick_search.set_query("journal");
+            assert!(has_journal(&state), "readonly={readonly}");
+            assert_eq!(label(&state), "Open today's journal");
+            state.quick_search.set_query("calendar");
+            assert!(!has_journal(&state));
+        }
+
+        // Without it, a writable workspace offers to create it and a read-only one hides it.
+        assert!(state.trash_doc("doc-journal-today"));
+        for (readonly, shown) in [(false, true), (true, false)] {
+            state.open_quick_search();
+            state.quick_search.workspace_readonly = readonly;
+            state.quick_search.set_query("journal");
+            assert!(!state.quick_search.today_journal_exists);
+            assert_eq!(has_journal(&state), shown, "readonly={readonly}");
+            assert_eq!(label(&state), "New today's journal");
+        }
     }
 
     #[test]
@@ -746,8 +851,8 @@ mod tests {
             qs.set_query(query);
             let items = qs.items(&store);
             assert!(items.ends_with(&[
-                QuickSearchItem::Command(QuickCommandId::NewPage),
-                QuickSearchItem::Command(QuickCommandId::NewEdgeless),
+                QuickSearchItem::Create(DocMode::Page),
+                QuickSearchItem::Create(DocMode::Edgeless),
             ]));
             assert!(!items.iter().any(|item| matches!(
                 item,
@@ -773,7 +878,13 @@ mod tests {
 
     #[test]
     fn quick_search_formats_legacy_and_current_update_times_consistently() {
-        assert_eq!(updated_time(1_764_300_950), updated_time(1_764_300_950_000));
+        let zone = crate::views_extra::LocalZone::from_tz(Some("UTC"));
+        for ms in [1_764_300_950, 1_764_300_950_000] {
+            assert_eq!(
+                updated_time(ms, &zone, Locale::En),
+                "Nov 28, 2025, 3:35:50 AM"
+            );
+        }
     }
 
     fn open_test_shell(
@@ -978,37 +1089,51 @@ mod tests {
                         .unwrap();
                 });
             };
-            key("down");
+            // `Up` wraps to the last row, which the block hits move down.
+            key("up");
             app.update(|cx| {
-                handle.update(cx, |shell, _, cx| {
-                    let state = &mut shell.state;
-                    let qs = &mut state.quick_search;
-                    let second = qs.selected_index;
-                    assert_eq!(second, 1);
-                    assert!(matches!(
-                        &qs.items_with_split(&state.store, &state.split)[second],
-                        QuickSearchItem::Collection { collection_id, .. } if collection_id == "col-rust-core"
-                    ));
-                    let scroll_y = qs.scroll_y;
-                    let hits = has_hits.then(|| BlockSearchHit {
-                        doc_id: "doc-arch".into(),
-                        block_id: "p-1".into(),
-                        snippet: Vec::new(),
-                    }).into_iter().collect();
-                    qs.apply_block_hits(&state.store, &state.split, &state.store.active_workspace().id, hits);
-                    assert_eq!(qs.selected_index, second + usize::from(has_hits));
-                    assert_eq!(qs.scroll_y, scroll_y);
-                    cx.notify();
-                }).unwrap();
+                handle
+                    .update(cx, |shell, _, cx| {
+                        let state = &mut shell.state;
+                        let qs = &mut state.quick_search;
+                        let second = qs.selected_index;
+                        let items = qs.items_with_split(&state.store, &state.split);
+                        assert_eq!(second, items.len() - 1);
+                        assert_eq!(items[second], QuickSearchItem::Create(DocMode::Edgeless));
+                        let scroll_y = qs.scroll_y;
+                        let hits = has_hits
+                            .then(|| BlockSearchHit {
+                                doc_id: "doc-arch".into(),
+                                block_id: "p-1".into(),
+                                snippet: Vec::new(),
+                            })
+                            .into_iter()
+                            .collect();
+                        qs.apply_block_hits(
+                            &state.store,
+                            &state.split,
+                            &state.store.active_workspace().id,
+                            hits,
+                        );
+                        assert_eq!(qs.selected_index, second + usize::from(has_hits));
+                        assert_eq!(qs.scroll_y, scroll_y);
+                        cx.notify();
+                    })
+                    .unwrap();
             });
             window.request_frame();
             key("enter");
             app.update(|cx| {
                 handle
                     .update(cx, |shell, _, _| {
+                        let route = shell.state.split.active().active_route();
+                        let entry = route
+                            .doc_id()
+                            .and_then(|id| shell.state.store.get_doc(id))
+                            .expect("created document");
                         assert_eq!(
-                            shell.state.split.active().active_route(),
-                            &DesktopRoute::Collection("col-rust-core".into())
+                            (entry.meta.title.as_str(), entry.meta.default_mode),
+                            ("radar", DocMode::Edgeless)
                         );
                         assert!(!shell.state.quick_search.open);
                     })
@@ -1120,10 +1245,7 @@ mod tests {
     #[test]
     fn quick_search_submit_and_click_persist_the_query_as_document_title() {
         let (app, handle, window) = open_test_shell(ThemeMode::Light);
-        for (click, command, mode) in [
-            (false, QuickCommandId::NewPage, DocMode::Page),
-            (true, QuickCommandId::NewEdgeless, DocMode::Edgeless),
-        ] {
+        for (click, mode) in [(false, DocMode::Page), (true, DocMode::Edgeless)] {
             let row = app.update(|cx| {
                 handle
                     .update(cx, |shell, window, cx| {
@@ -1134,11 +1256,11 @@ mod tests {
                             Some(
                                 items
                                     .iter()
-                                    .position(|item| *item == QuickSearchItem::Command(command))
+                                    .position(|item| *item == QuickSearchItem::Create(mode))
                                     .expect("create action"),
                             )
                         } else {
-                            shell.submit_search_command(command, window, cx);
+                            shell.submit_search_create(mode, window, cx);
                             None
                         }
                     })
@@ -1249,7 +1371,7 @@ mod tests {
                     assert_eq!(
                         items
                             .iter()
-                            .filter(|item| item.group_for_query(true) == "Tags")
+                            .filter(|item| item.group() == ItemGroup::Tags)
                             .count(),
                         SCALE_TAGS as usize
                     );
@@ -1857,20 +1979,14 @@ mod tests {
                                 })
                                 .expect("ToggleSidebar must match active sidebar label");
                             assert_eq!(
-                                items[cmd_idx].group_for_query(true),
-                                "Actions",
-                                "ToggleSidebar stays in Actions"
+                                items[cmd_idx].group(),
+                                ItemGroup::Command(CommandGroup::Layout),
+                                "ToggleSidebar sits in Layout controls"
                             );
-                            let new_page_idx = items
-                                .iter()
-                                .position(|item| {
-                                    *item == QuickSearchItem::Command(QuickCommandId::NewPage)
-                                })
-                                .expect("NewPage must appear for non-empty query");
                             assert_eq!(
-                                items[new_page_idx].group_for_query(true),
-                                "Creation",
-                                "NewPage belongs to Creation group"
+                                items.last().map(QuickSearchItem::group),
+                                Some(ItemGroup::Creation),
+                                "the rows that create a document close the list"
                             );
 
                             let row_id = format!("desktop.qs.cmd.{cmd_idx}");
@@ -2022,17 +2138,14 @@ mod tests {
                             row
                         };
 
-                        for (command, icon) in [
-                            (QuickCommandId::NewPage, ui_tokens::icons::NEW_XXX_PAGE.svg),
-                            (
-                                QuickCommandId::NewEdgeless,
-                                ui_tokens::icons::NEW_XXX_EDGELESS.svg,
-                            ),
+                        for (mode, icon) in [
+                            (DocMode::Page, ui_tokens::icons::NEW_XXX_PAGE.svg),
+                            (DocMode::Edgeless, ui_tokens::icons::NEW_XXX_EDGELESS.svg),
                         ] {
                             let index = items
                                 .iter()
-                                .position(|item| *item == QuickSearchItem::Command(command))
-                                .expect("Creation command");
+                                .position(|item| *item == QuickSearchItem::Create(mode))
+                                .expect("Creation row");
                             assert_icon(&format!("desktop.qs.cmd.{index}"), icon.as_bytes());
                         }
 
@@ -2045,12 +2158,13 @@ mod tests {
                             .expect("Quick Search panel background")
                             .order;
 
-                        for (doc, block, icon) in [
-                            (&edgeless_id, "blk-e", EDGELESS_ICON_SVG),
+                        for (doc, block, icon, updated_at_ms) in [
+                            (&edgeless_id, "blk-e", EDGELESS_ICON_SVG, 1_764_520_000_000),
                             (
                                 &journal_id,
                                 "blk-j",
                                 ui_tokens::icons::TOMORROW.svg.as_bytes(),
+                                1_764_530_000_000,
                             ),
                         ] {
                             let row_id = format!("desktop.qs.block.{doc}.{block}");
@@ -2058,8 +2172,14 @@ mod tests {
                             let timestamp_glyphs = glyph_centers_above(scene, panel_order)
                                 .filter(|center| row.contains(center) && center.x > row.center().x)
                                 .count();
-                            // Twelve digits and three separators in yyyy/MM/dd HH:mm.
-                            assert_eq!(timestamp_glyphs, 15, "{row_id}: timestamp");
+                            // `Dec 1, 2025, 4:26:40 PM` paints one glyph for each character
+                            // that is not a space.
+                            let text = updated_time(updated_at_ms, &shell.local_zone, Locale::En);
+                            assert_eq!(
+                                timestamp_glyphs,
+                                text.chars().filter(|c| !c.is_whitespace()).count(),
+                                "{row_id}: timestamp {text}"
+                            );
                         }
                     })
                     .expect("desktop view");

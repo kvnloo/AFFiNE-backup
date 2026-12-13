@@ -52,6 +52,8 @@ mod settings_cloud_ui_tests;
 #[cfg(test)]
 mod settings_controls_tests;
 
+pub(crate) use about_page::open_changelog;
+
 use affine_i18n::Key;
 use affine_store::directory::DocMode;
 use ui::{

@@ -18,6 +18,11 @@ const APP_VERSION: &str = "0.27.5";
 
 const WHATS_NEW_ID: &str = "desktop.settings.about.whats_new";
 
+/// Open the changelog of the build channel, as `What's new` does.
+pub(crate) fn open_changelog(app: &mut App) {
+    open_external(changelog_url(DesktopReleaseChannel::build()), app);
+}
+
 fn changelog_url(channel: DesktopReleaseChannel) -> &'static str {
     match channel {
         DesktopReleaseChannel::Stable => "https://affine.pro/what-is-new",
@@ -195,7 +200,7 @@ impl SettingsModal {
             versions.push(
                 div().child(
                     action(WHATS_NEW_ID, palette, stops, window, app, |_, app| {
-                        open_external(changelog_url(DesktopReleaseChannel::build()), app);
+                        open_changelog(app);
                     })
                     .snapshot_text(ui::snap_id!("{label}\n{description}"))
                     .justify_between()
