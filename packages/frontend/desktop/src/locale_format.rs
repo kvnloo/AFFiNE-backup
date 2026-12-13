@@ -48,6 +48,17 @@ pub const CALENDAR_DATE_MONTHS: [Key; 12] = [
     Key::ShellCalendarDateMonthsDecember,
 ];
 
+/// Short weekday names of the journal week date picker, from Sunday.
+pub const CALENDAR_WEEK_PICKER_WEEKDAYS: [Key; 7] = [
+    Key::ShellCalendarWeekPickerWeekdaysSun,
+    Key::ShellCalendarWeekPickerWeekdaysMon,
+    Key::ShellCalendarWeekPickerWeekdaysTue,
+    Key::ShellCalendarWeekPickerWeekdaysWed,
+    Key::ShellCalendarWeekPickerWeekdaysThu,
+    Key::ShellCalendarWeekPickerWeekdaysFri,
+    Key::ShellCalendarWeekPickerWeekdaysSat,
+];
+
 /// Short weekday names of the calendar grid, from Sunday.
 pub const CALENDAR_WEEKDAYS: [Key; 7] = [
     Key::ShellCalendarWeekdaysSun,
@@ -112,6 +123,21 @@ pub const PROPERTY_KINDS: [(&str, Key); 14] = [
     ("pageWidth", Key::SettingsWorkspacePropertyKindsPageWidth),
     ("template", Key::SettingsWorkspacePropertyKindsTemplate),
 ];
+
+/// The weekday label of a journal week date picker cell for `weekday` (`0` = Sunday).
+/// Dense pickers (content width under `300 px`) use the narrow one-letter label.
+/// Non-Tier-1 locales fall back to `CALENDAR_WEEKDAYS` so widening a pane stays in the same
+/// language instead of jumping to English.
+pub fn journal_week_weekday_label(locale: Locale, weekday: usize, dense: bool) -> &'static str {
+    let labels = if dense {
+        CALENDAR_NARROW_WEEKDAYS
+    } else if locale.is_tier1() {
+        CALENDAR_WEEK_PICKER_WEEKDAYS
+    } else {
+        CALENDAR_WEEKDAYS
+    };
+    labels[weekday % 7].t(locale)
+}
 
 /// The full date `date` (`YYYY-MM-DD`) in the journal calendar format, or `None` for a date
 /// that does not parse.
@@ -433,8 +459,8 @@ mod tests {
     use ui_i18n::Locale;
 
     use super::{
-        calendar_date, invite_joined, journal_day_title, localize_sign_in_error,
-        parse_legal_message, permanent_delete_description,
+        calendar_date, invite_joined, journal_day_title, journal_week_weekday_label,
+        localize_sign_in_error, parse_legal_message, permanent_delete_description,
     };
 
     #[test]
@@ -497,5 +523,60 @@ mod tests {
             ("A ", "terms", " and ", "privacy", ".")
         );
         assert_eq!(parse_legal_message("plain").prefix, "plain");
+    }
+
+    #[test]
+    fn journal_week_weekday_labels_cover_tier1_locales_and_fallback() {
+        for (locale, expected_short, expected_narrow) in [
+            (
+                Locale::En,
+                ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+                ["S", "M", "T", "W", "T", "F", "S"],
+            ),
+            (
+                Locale::Ja,
+                ["日", "月", "火", "水", "木", "金", "土"],
+                ["日", "月", "火", "水", "木", "金", "土"],
+            ),
+            (
+                Locale::ZhHans,
+                ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+                ["日", "一", "二", "三", "四", "五", "六"],
+            ),
+            (
+                Locale::ZhHk,
+                ["週日", "週一", "週二", "週三", "週四", "週五", "週六"],
+                ["日", "一", "二", "三", "四", "五", "六"],
+            ),
+            (
+                Locale::ZhTw,
+                ["週日", "週一", "週二", "週三", "週四", "週五", "週六"],
+                ["日", "一", "二", "三", "四", "五", "六"],
+            ),
+            (
+                Locale::Fr,
+                ["Dim", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"],
+                ["D", "L", "M", "M", "J", "V", "S"],
+            ),
+            (
+                Locale::De,
+                ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"],
+                ["S", "M", "D", "M", "D", "F", "S"],
+            ),
+            (
+                Locale::Ko,
+                ["일", "월", "화", "수", "목", "금", "토"],
+                ["일", "월", "화", "수", "목", "금", "토"],
+            ),
+        ] {
+            let short: Vec<_> = (0..7)
+                .map(|day| journal_week_weekday_label(locale, day, false))
+                .collect();
+            let narrow: Vec<_> = (0..7)
+                .map(|day| journal_week_weekday_label(locale, day, true))
+                .collect();
+            assert_eq!(short, expected_short, "{locale:?} short");
+            assert_eq!(narrow, expected_narrow, "{locale:?} narrow");
+        }
     }
 }

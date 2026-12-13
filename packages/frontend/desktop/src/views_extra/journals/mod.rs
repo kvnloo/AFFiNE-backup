@@ -2,6 +2,7 @@ mod conflict;
 mod panel;
 mod template_setting;
 mod tz;
+mod week_picker;
 
 use affine_i18n::Key;
 pub(crate) use panel::duplicate_tag;
@@ -22,8 +23,7 @@ use super::{
 use crate::{
     DesktopAppState, DesktopFlexExt, DesktopPalette, JOURNAL_ICON_SVG,
     locale_format::{
-        CALENDAR_DATE_MONTHS, CALENDAR_LONG_WEEKDAYS, CALENDAR_MONTHS, CALENDAR_NARROW_WEEKDAYS,
-        CALENDAR_WEEKDAYS,
+        CALENDAR_DATE_MONTHS, CALENDAR_LONG_WEEKDAYS, CALENDAR_MONTHS, CALENDAR_WEEKDAYS,
     },
     split_view::{DesktopRoute, PaneState},
     workbench::DesktopShellView,
@@ -278,34 +278,6 @@ impl DesktopAppState {
     }
 }
 
-impl DesktopShellView {
-    pub(crate) fn journal_week_picker(
-        pane_idx: usize,
-        width: f32,
-        show_doc_today: bool,
-        _split_visible: bool,
-        palette: DesktopPalette,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        div()
-            .min_w_0()
-            .flex()
-            .items_center()
-            // Keep equal gaps after the header divider and the layout snap.
-            .pt(px(2.0))
-            .overflow_hidden()
-            .child(ui::ViewElement::new(CalendarView {
-                kind: CalendarKind::Week {
-                    pane_idx,
-                    width,
-                    show_doc_today,
-                },
-                palette,
-                shell: cx.entity(),
-            }))
-    }
-}
-
 /// The month calendar and the panel of the Journal tab in one scroll container with the ID
 /// `scroll_key`.
 pub(super) fn journal_month_picker(
@@ -313,50 +285,24 @@ pub(super) fn journal_month_picker(
     palette: DesktopPalette,
     shell: Entity<DesktopShellView>,
 ) -> impl IntoElement + use<> {
-    ui::ViewElement::new(CalendarView {
-        kind: CalendarKind::Month { scroll_key },
+    ui::ViewElement::new(MonthCalendarView {
+        scroll_key,
         palette,
         shell,
     })
 }
 
-enum CalendarKind {
-    Week {
-        pane_idx: usize,
-        width: f32,
-        show_doc_today: bool,
-    },
-    Month {
-        scroll_key: ElementId,
-    },
-}
-
-struct CalendarView {
-    kind: CalendarKind,
+struct MonthCalendarView {
+    scroll_key: ElementId,
     palette: DesktopPalette,
     shell: Entity<DesktopShellView>,
 }
 
-impl RenderOnce for CalendarView {
+impl RenderOnce for MonthCalendarView {
     fn render(self, window: &mut Window, app: &mut App) -> impl IntoElement {
         let shell = self.shell.read(app);
-        let (index, width, prefix) = match self.kind {
-            CalendarKind::Week {
-                pane_idx, width, ..
-            } => {
-                let prefix = if pane_idx == 0 {
-                    String::from("desktop.topbar")
-                } else {
-                    format!("desktop.pane.{pane_idx}.topbar")
-                };
-                (pane_idx, width, prefix)
-            }
-            CalendarKind::Month { .. } => (
-                shell.state.split.active_pane,
-                0.0,
-                "desktop.inspector.journal".into(),
-            ),
-        };
+        let index = shell.state.split.active_pane;
+        let prefix = "desktop.inspector.journal";
         let Some(location) = PaneLocation::read(shell, index) else {
             return div().into_any_element();
         };
@@ -364,9 +310,8 @@ impl RenderOnce for CalendarView {
         let Some(today) = parse_day(&shell.state.today_date) else {
             return div().into_any_element();
         };
-        let placeholder = pane.active_route() == &DesktopRoute::Journals;
         let selected = parse_day(shell.state.journal_date(pane)).unwrap_or(today);
-        let key: SharedString = format!("{}.{selected}", location.key(&prefix)).into();
+        let key: SharedString = format!("{}.{selected}", location.key(prefix)).into();
         let cursor = window.use_keyed_state(key, app, |_, _| selected);
         let day = *cursor.read(app);
         let shell = self.shell.read(app);
@@ -398,130 +343,7 @@ impl RenderOnce for CalendarView {
                     .text_color(palette.text_secondary),
             )
         };
-        if let CalendarKind::Week { show_doc_today, .. } = self.kind {
-            let show_today = if placeholder {
-                selected != today && width >= 120.0
-            } else {
-                show_doc_today
-            };
-            let size_factor = ((width - 180.0) / 180.0).clamp(0.0, 1.0);
-            let cell_width = (20.0 + 14.0 * size_factor).floor();
-            let today_width = (46.0 + 8.0 * size_factor).floor();
-            let gap = 2.0;
-            let today_reserve = if show_today { today_width + gap } else { 0.0 };
-            // Web shows the arrows as 24 px icon buttons. Only a picker too narrow for them,
-            // Today, and one day scales them down.
-            let arrow_width = if width >= 48.0 + gap + today_reserve + cell_width + gap {
-                24.0
-            } else {
-                (14.0 + 10.0 * size_factor).floor()
-            };
-            let reserve = 2.0 * arrow_width + gap + today_reserve;
-            let count = (((width - reserve) / (cell_width + gap)) as i64).clamp(1, 7);
-            let start = week_start(day);
-            let first = (day - count / 2).clamp(start, start + 7 - count);
-            let browse_step = |direction: i64| {
-                if count == 7 {
-                    day + 7 * direction
-                } else if direction < 0 && first == start {
-                    start - count + count / 2
-                } else if direction > 0 && first + count == start + 7 {
-                    start + 7 + count / 2
-                } else {
-                    (day + count * direction).clamp(start, start + 6)
-                }
-            };
-            let week = div()
-                .id(("calendar-week", index))
-                .snapshot(ui::snap_id!("{prefix}.journal_week"), None)
-                .flex()
-                .items_center()
-                .gap(px(gap))
-                .child(
-                    arrow(
-                        "calendar-back".into(),
-                        ui::snap_id!("{prefix}.journal_previous"),
-                        icons::ARROW_LEFT_SMALL,
-                    )
-                    .px(px(0.0))
-                    .w(px(arrow_width))
-                    .block_mouse_except_scroll()
-                    .on_click(browse(browse_step(-1))),
-                )
-                .children((first..first + count).map(|target| {
-                    let labels = if cell_width >= 30.0 {
-                        CALENDAR_WEEKDAYS
-                    } else {
-                        CALENDAR_NARROW_WEEKDAYS
-                    };
-                    let label = labels[weekday(target)].t(locale);
-                    day_button(
-                        ui::snap_id!("{prefix}.day.{}", iso_date(target)),
-                        target,
-                        selected,
-                        today,
-                        true,
-                        palette,
-                    )
-                    .w(px(cell_width))
-                    .h(px(36.0))
-                    .child(div().text_size(px(10.0)).child(label))
-                    .child(date_label(target))
-                    .block_mouse_except_scroll()
-                    .on_click(select(target))
-                }))
-                .child(
-                    arrow(
-                        "calendar-forward".into(),
-                        ui::snap_id!("{prefix}.journal_next"),
-                        icons::ARROW_RIGHT_SMALL,
-                    )
-                    .px(px(0.0))
-                    .w(px(arrow_width))
-                    .block_mouse_except_scroll()
-                    .on_click(browse(browse_step(1))),
-                );
-            let mut row = div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(gap))
-                .child(week);
-            if show_today {
-                let enabled = placeholder
-                    || !shell.state.store.is_readonly_sqlite()
-                    || shell
-                        .state
-                        .journal_doc_id(&shell.state.today_date)
-                        .is_some();
-                let today_button = control(
-                    ("calendar-week-today", index).into(),
-                    ui::snap_id!("{prefix}.today"),
-                    Key::ShellJournalToday.t(locale),
-                    enabled,
-                )
-                .px(px(0.0))
-                .w(px(today_width));
-                row = row.child(if enabled {
-                    today_button
-                        .block_mouse_except_scroll()
-                        .on_click(journal_action(&self.shell, &location, move |state| {
-                            if placeholder {
-                                state.select_journal_date(&state.today_date.clone());
-                            } else {
-                                state.replace_with_today_journal();
-                            }
-                        }))
-                } else {
-                    today_button
-                });
-            }
-            return row.into_any_element();
-        }
-
-        let CalendarKind::Month { scroll_key } = self.kind else {
-            return div().into_any_element();
-        };
+        let scroll_key = self.scroll_key;
         let activity = panel::Activity::cached(&location, &self.shell, window, app);
         let (year, _, _) = civil_from_days(day);
         let title = affine_i18n::shell_calendar_month(

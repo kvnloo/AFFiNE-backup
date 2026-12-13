@@ -191,18 +191,46 @@ pub(in crate::workbench) fn render_detail_header(
         let content = div().min_w_0().flex_1().flex().items_center().gap(px(8.0));
         let content = if route == &DesktopRoute::Journals {
             let badge_width = if readonly { 84.0 } else { 0.0 };
-            content.children(readonly.then(readonly_badge)).child(
-                div().min_w_0().flex_1().flex().justify_center().child(
-                    DesktopShellView::journal_week_picker(
-                        index,
-                        remaining - badge_width,
-                        false,
-                        split_visible,
-                        palette,
-                        cx,
-                    ),
-                ),
-            )
+            let avail = (remaining - badge_width).max(0.0);
+            let candidate_today = DesktopShellView::journal_today_width(locale, narrow, true) + 8.0;
+            let show_today = shell.state.journal_date(pane) != shell.state.today_date
+                && !hide_doc_actions
+                && avail >= candidate_today + 82.0;
+            let float_today = show_today && avail >= 800.0 + 2.0 * candidate_today;
+            let picker_width = if show_today && !float_today {
+                (avail - candidate_today).max(0.0)
+            } else {
+                avail
+            };
+            let picker_slot = div()
+                .relative()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(DesktopShellView::journal_week_picker(
+                    index,
+                    picker_width,
+                    split_visible,
+                    palette,
+                    cx,
+                ))
+                .children(float_today.then(|| {
+                    div()
+                        .absolute()
+                        .right(px(0.0))
+                        .flex()
+                        .items_center()
+                        .child(shell.journal_today_button(index, narrow, true, palette, cx))
+                }));
+            content
+                .children(readonly.then(readonly_badge))
+                .child(picker_slot)
+                .children(
+                    (show_today && !float_today)
+                        .then(|| shell.journal_today_button(index, narrow, true, palette, cx)),
+                )
         } else {
             let title = SharedString::from(shell.route_title(route));
             header = header.snapshot_text(title.clone());
@@ -355,6 +383,8 @@ pub(in crate::workbench) fn render_detail_header(
         }
     }
     header = header.children(readonly.then(readonly_badge));
+    let show_collaborators = width >= 360.0;
+    let collaborator_limit = if narrow { 1 } else { 3 };
     if journal {
         let lock_width = if !shows_lock_button(can_toggle_lock, pane_locked, hide_doc_actions) {
             0.0
@@ -375,6 +405,26 @@ pub(in crate::workbench) fn render_detail_header(
         } else {
             0.0
         };
+        let show_today = !hide_doc_actions;
+        let show_journal_divider = !tight_journal;
+        let today_width = if show_today {
+            DesktopShellView::journal_today_width(locale, tight_journal, false) + gap
+        } else {
+            0.0
+        };
+        let divider_width = if show_journal_divider { 1.0 + gap } else { 0.0 };
+        let collab_width = if show_collaborators {
+            let width = crate::cloud::chrome::collaborators_width(
+                shell,
+                cx,
+                pane_id,
+                &entry.meta.id,
+                collaborator_limit,
+            );
+            if width > 0.0 { width + gap } else { 0.0 }
+        } else {
+            0.0
+        };
         let share_width = if hide_share { 0.0 } else { share_width + gap };
         let calendar_width = width
             - 2.0 * inset
@@ -382,23 +432,44 @@ pub(in crate::workbench) fn render_detail_header(
             - mode_width
             - badge_width
             - template_width
+            - today_width
+            - divider_width
+            - collab_width
             - share_width;
-        header = header.child(div().min_w_0().flex_1().flex().items_center().child(
-            DesktopShellView::journal_week_picker(
-                index,
-                calendar_width,
-                !hide_doc_actions,
-                split_visible,
-                palette,
-                cx,
-            ),
-        ));
+        header = header.child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(DesktopShellView::journal_week_picker(
+                    index,
+                    calendar_width,
+                    split_visible,
+                    palette,
+                    cx,
+                )),
+        );
         if show_journal_template {
             header = header.child(render_template_badge(
                 id("template_badge"),
                 Key::ShellWorkbenchTemplate.t(locale),
                 shell.state.theme,
             ));
+        }
+        if show_today {
+            header =
+                header.child(shell.journal_today_button(index, tight_journal, false, palette, cx));
+        }
+        if show_journal_divider {
+            header = header.child(
+                div()
+                    .w(px(1.0))
+                    .h(px(20.0))
+                    .flex_shrink(0.0)
+                    .bg(palette.border),
+            );
         }
     }
     if shows_lock_button(can_toggle_lock, pane_locked, hide_doc_actions) {
@@ -551,12 +622,12 @@ pub(in crate::workbench) fn render_detail_header(
             ),
         );
     }
-    if route.doc_id().is_some() && width >= 360.0 {
+    if show_collaborators {
         header = header.child(ui::ViewElement::new(crate::cloud::chrome::Collaborators {
             shell: cx.entity(),
             pane: pane_id,
             index,
-            limit: if narrow { 1 } else { 3 },
+            limit: collaborator_limit,
             palette,
         }));
     }

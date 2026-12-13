@@ -203,6 +203,30 @@ fn pane_presence<'a>(
     (theme, count, peers)
 }
 
+/// Estimated outer width of the collaborator avatar group for topbar layout budgeting.
+pub(crate) fn collaborators_width(
+    shell: &DesktopShellView,
+    app: &App,
+    pane: PaneId,
+    doc: &str,
+    limit: usize,
+) -> f32 {
+    let workspace = &shell.state.store.active_workspace().id;
+    let (_, count, _) = pane_presence(shell, app, pane, workspace, doc);
+    if count == 0 {
+        return 0.0;
+    }
+    let shown = count.min(limit);
+    let avatars = 24.0 + shown.saturating_sub(1) as f32 * 19.0;
+    let extra = count.saturating_sub(limit);
+    avatars
+        + if extra == 0 {
+            0.0
+        } else {
+            4.0 + (6.0 + format!("+{extra}").len() as f32 * 7.0).max(24.0)
+        }
+}
+
 fn display_name(payload: &AwarenessPayload) -> &str {
     let name = payload.user.name.trim();
     if name.is_empty() { "?" } else { name }
