@@ -32,9 +32,10 @@ struct Permutation {
     /// For each draw order, how many primitives have it, and then where the
     /// next of them goes.
     counts: Vec<u32>,
-    /// Draw orders packed with indices, when they are too spread out to count.
+    /// Draw orders packed with indices, when they are too spread out to count,
+    /// and sprites' draw orders and textures packed with indices in 64 bits.
     keys: Vec<u64>,
-    /// Sprites' draw orders, textures and tiles packed with indices.
+    /// Sprites' draw orders and textures packed with indices.
     wide_keys: Vec<u128>,
 }
 
@@ -115,24 +116,28 @@ fn sort_by_draw_order<T: Clone>(
 }
 
 /// Puts sprites in draw order, those of one draw order grouped by the atlas
-/// texture they come from and then by tile, keeping the order they came in
-/// among sprites of one tile, as a stable sort does.
+/// texture they come from, keeping the order they were painted in among
+/// sprites of one texture, as a stable sort does. Overlapping glyphs of one
+/// texture blend in that order, so a frame does not depend on where the atlas
+/// put their tiles. Sprites of one draw order in different atlas textures
+/// still follow the texture index, so that each texture stays one batch.
 ///
-/// The draw order, texture, tile and index of each sprite are packed into one
+/// The draw order, texture and index of each sprite are packed into one
 /// integer, so the sort compares integers lying next to each other rather
 /// than reaching into a sprite for its key on every comparison: in 64 bits
-/// when the draw orders, textures and count are small enough, else in 128.
+/// when the draw orders and textures are small enough, else in 128.
 /// Sprites already in that order are left as they are.
 fn sort_sprites<T: Clone>(
     items: &mut Vec<T>,
     permutation: &mut Permutation,
     gathered: &mut Vec<T>,
-    key: impl Fn(&T) -> (DrawOrder, u32, u32),
+    key: impl Fn(&T) -> (DrawOrder, u32),
 ) {
+    debug_assert!(items.len() <= u32::MAX as usize);
     if items.len() < 2 {
         return;
     }
-    let (mut sorted, mut previous, mut max_order, mut max_texture) = (true, (0, 0, 0), 0, 0);
+    let (mut sorted, mut previous, mut max_order, mut max_texture) = (true, (0, 0), 0, 0);
     for item in items.iter() {
         let key = key(item);
         sorted &= key >= previous;
@@ -148,26 +153,20 @@ fn sort_sprites<T: Clone>(
         ..
     } = permutation;
     order.clear();
-    // 14 bits of draw order, 4 of texture, the whole tile id and 14 of index.
-    if max_order < 1 << 14 && max_texture < 1 << 4 && items.len() <= 1 << 14 {
+    // 28 bits of draw order, 4 of texture and 32 of index.
+    if max_order < 1 << 28 && max_texture < 1 << 4 && items.len() <= u32::MAX as usize {
         keys.clear();
         keys.extend(items.iter().enumerate().map(|(index, item)| {
-            let (draw_order, texture, tile) = key(item);
-            (u64::from(draw_order) << 50)
-                | (u64::from(texture) << 46)
-                | (u64::from(tile) << 14)
-                | index as u64
+            let (draw_order, texture) = key(item);
+            (u64::from(draw_order) << 36) | (u64::from(texture) << 32) | index as u64
         }));
         keys.sort_unstable();
-        order.extend(keys.iter().map(|&key| key as u32 & 0x3FFF));
+        order.extend(keys.iter().map(|&key| key as u32));
     } else {
         wide_keys.clear();
         wide_keys.extend(items.iter().enumerate().map(|(index, item)| {
-            let (draw_order, texture, tile) = key(item);
-            (u128::from(draw_order) << 96)
-                | (u128::from(texture) << 64)
-                | (u128::from(tile) << 32)
-                | index as u128
+            let (draw_order, texture) = key(item);
+            (u128::from(draw_order) << 64) | (u128::from(texture) << 32) | index as u128
         }));
         wide_keys.sort_unstable();
         order.extend(wide_keys.iter().map(|&key| key as u32));
@@ -190,9 +189,8 @@ fn gather<T: Clone>(items: &mut Vec<T>, order: &[u32], gathered: &mut Vec<T>) {
 impl Scene {}
 
 /// What [`Scene::finish`] does: puts every primitive in drawing order.
-/// Sprites of one order are grouped by the atlas texture they come from:
-/// a batch draws from one texture, and tile ids, which each texture
-/// numbers from zero, would interleave them.
+/// Sprites of one order are grouped by the atlas texture they come from,
+/// because a batch draws from one texture.
 #[inline]
 pub(crate) fn sort_in_drawing_order(scene: &mut Scene) {
     crate::fast::rounded_clip_scene::compile(scene);
@@ -213,13 +211,7 @@ pub(crate) fn sort_in_drawing_order(scene: &mut Scene) {
                 &mut scene.$field,
                 &mut scratch.permutation,
                 &mut scratch.$field,
-                |sprite| {
-                    (
-                        sprite.order,
-                        sprite.tile.texture_id.index,
-                        sprite.tile.tile_id.0,
-                    )
-                },
+                |sprite| (sprite.order, sprite.tile.texture_id.index),
             )
         };
     }
@@ -353,15 +345,25 @@ mod tests {
             (1, 0, 3, 2),
             (1, 0, 3, 3),
             (0, 0, 9, 4),
+            (1, 0, 1, 5),
         ];
         let (mut perm, mut gathered) = (Permutation::default(), Vec::new());
-        sort_sprites(&mut sprites, &mut perm, &mut gathered, |&(o, tx, tl, _)| {
-            (o, tx, tl)
+        sort_sprites(&mut sprites, &mut perm, &mut gathered, |&(o, tx, _, _)| {
+            (o, tx)
         });
         assert!(gathered.is_empty());
         assert_eq!(sprites[0].0, 0);
-        assert_eq!((sprites[1].3, sprites[2].3), (2, 3));
-        assert_eq!((sprites[3].0, sprites[4].0), (1, 2));
+        // Sprites of one order and texture keep their paint order whatever their tiles.
+        let painted: Vec<_> = sprites[1..4].iter().map(|sprite| sprite.3).collect();
+        assert_eq!(painted, [2, 3, 5]);
+        assert_eq!((sprites[4].0, sprites[5].0), (1, 2));
+        // A texture index of 16 or more takes the 128-bit keys.
+        let mut wide = vec![(1, 16, 9, 0), (0, 17, 1, 1), (1, 16, 3, 2), (1, 16, 1, 3)];
+        sort_sprites(&mut wide, &mut perm, &mut gathered, |&(o, tx, _, _)| {
+            (o, tx)
+        });
+        let painted: Vec<_> = wide.iter().map(|sprite| sprite.3).collect();
+        assert_eq!(painted, [1, 0, 2, 3]);
 
         let (mut source, mut replayed) = (Scene::default(), Scene::default());
         let mask = ContentMask {

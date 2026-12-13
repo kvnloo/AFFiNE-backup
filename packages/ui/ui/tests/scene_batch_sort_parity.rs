@@ -1,5 +1,5 @@
-//! A finished scene puts sprites in the order of a stable sort by draw order,
-//! texture and tile, and splits its primitives into the batches of one merge
+//! A finished scene puts sprites in the order of a stable sort by draw order
+//! and texture, and splits its primitives into the batches of one merge
 //! of all kinds by draw order and then kind.
 #![cfg(not(any(target_os = "macos", target_os = "ios")))]
 
@@ -158,7 +158,7 @@ fn sprites(scene: &Scene, kind: usize) -> Vec<(u32, SpriteKey)> {
 }
 
 #[test]
-fn sprite_sort_matches_stable_sort_by_order_texture_and_tile() {
+fn sprite_sort_matches_stable_sort_by_order_and_texture() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let mut random = |len: usize, orders: u32, textures: u32, tiles: &dyn Fn(&mut Rng) -> u32| {
         let mut rng = Rng(rng.next() as u64 | 1);
@@ -196,10 +196,20 @@ fn sprite_sort_matches_stable_sort_by_order_texture_and_tile() {
                 (u32::MAX, 0, 1),
                 (0, 0, 2),
                 (u32::MAX, 0, 0),
-                (1 << 14, 0, 0),
+                (1 << 28, 0, 0),
             ],
         ),
-        ("order past 14 bits", random(500, 1 << 20, 2, &any_tile)),
+        ("orders below 1 << 28", random(500, 1 << 28, 2, &any_tile)),
+        (
+            "orders on both sides of 1 << 28",
+            vec![
+                ((1 << 28) - 1, 0, 5),
+                (1 << 28, 0, 9),
+                ((1 << 28) - 1, 0, 1),
+                (1 << 28, 0, 2),
+                (0, 0, 7),
+            ],
+        ),
         ("clip textures", {
             let mut keys = random(1_000, 50, 3, &any_tile);
             keys.iter_mut()
@@ -208,13 +218,20 @@ fn sprite_sort_matches_stable_sort_by_order_texture_and_tile() {
             keys
         }),
         ("texture past 4 bits", random(1_000, 50, 40, &any_tile)),
-        ("16,384 sprites", random(1 << 14, 200, 4, &any_tile)),
         ("16,385 sprites", random((1 << 14) + 1, 200, 4, &any_tile)),
+        (
+            "tiles falling in one order and texture",
+            (0..2_000).map(|i| (1, 0, 2_000 - i)).collect(),
+        ),
+        (
+            "tiles falling in one order and a wide texture",
+            (0..2_000).map(|i| (1, 20, 2_000 - i)).collect(),
+        ),
         ("two sprites out of order", vec![(1, 0, 0), (0, 0, 0)]),
     ];
     for (name, keys) in cases {
         let mut expected: Vec<(u32, SpriteKey)> = (0..).zip(keys.iter().copied()).collect();
-        expected.sort_by_key(|&(_, key)| key);
+        expected.sort_by_key(|&(_, (order, texture, _))| (order, texture));
         for kind in SPRITE_KINDS {
             let mut scene = Scene::default();
             for (mark, &key) in (0..).zip(&keys) {
