@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use blocksuite_playground_doc::crdt_v1::REMOTE_INTEGRATION_MAX_STEPS;
+use blocksuite_playground_doc::crdt_v1::TRUSTED_INTEGRATION_MAX_STEPS;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use y_octo::{AHashMap, Any, Doc, DocOptions, HashMapExt, Map, MapRead, StateVector, Value};
@@ -264,12 +264,12 @@ pub struct YjsTableDoc {
     doc_id: String,
     key_field: &'static str,
     known_fields: &'static [&'static str],
-    client_id: u64,
-    doc: Doc,
+    pub(super) client_id: u64,
+    pub(super) doc: Doc,
     row_maps: RwLock<AHashMap<String, Map>>,
     baseline_sv: StateVector,
     local_writeback: bool,
-    revision: u64,
+    pub(super) revision: u64,
 }
 
 fn y_octo_err(err: impl std::fmt::Display) -> StoreError {
@@ -277,7 +277,10 @@ fn y_octo_err(err: impl std::fmt::Display) -> StoreError {
 }
 
 impl YjsTableDoc {
-    fn rotate_client_if_external_advanced(&mut self, prev_own_clock: u64) -> StoreResult<()> {
+    pub(super) fn rotate_client_if_external_advanced(
+        &mut self,
+        prev_own_clock: u64,
+    ) -> StoreResult<()> {
         let sv = self.doc.get_state_vector();
         let after_own_clock = sv.get(&self.client_id);
         if after_own_clock > prev_own_clock {
@@ -303,7 +306,7 @@ impl YjsTableDoc {
         let doc_id = doc_id.into();
         let doc = DocOptions::from_identity(client_id, doc_id.clone())
             .build()
-            .with_max_remote_integration_steps(REMOTE_INTEGRATION_MAX_STEPS);
+            .with_max_remote_integration_steps(TRUSTED_INTEGRATION_MAX_STEPS);
         let baseline_sv = doc.get_state_vector();
         Self {
             doc_id,

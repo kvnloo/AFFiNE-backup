@@ -224,7 +224,8 @@ impl V1Order {
             incoming.clients,
             None,
             &mut state,
-            None,
+            post_state,
+            false,
             &mut blocked,
             &mut missing,
         );
@@ -274,7 +275,8 @@ impl V1Order {
                 incoming.clients,
                 Some(&incoming.arena),
                 &mut state,
-                Some(post_state),
+                post_state,
+                true,
                 &mut blocked,
                 &mut missing,
             );
@@ -293,7 +295,8 @@ impl V1Order {
         mut clients: Clients,
         prev_arena: Option<&str>,
         state: &mut StateVector,
-        post_state: Option<&StateVector>,
+        post_state: &StateVector,
+        allow_post_catchup: bool,
         blocked: &mut Pending,
         missing: &mut StateVector,
     ) {
@@ -313,10 +316,29 @@ impl V1Order {
             if header.is_skip {
                 continue;
             }
-            if id.clock > clock
-                && let Some(post) = post_state
-                && id.clock <= post.get(&id.client)
-            {
+            let limit = post_state.get(&id.client);
+            if id.clock >= limit {
+                stack.push(header);
+                missing.set_min(id.client, limit);
+                let source = prev_arena.unwrap_or(&self.batch_arena);
+                for mut header in stack.drain(..).rev() {
+                    let queue = blocked.clients.entry(header.id.client).or_insert_with(|| {
+                        let mut queue = clients.remove(&header.id.client).unwrap_or_default();
+                        for item in &mut queue {
+                            item.parent_entry = item
+                                .parent_entry
+                                .and_then(|entry| copy_entry(entry, source, &mut blocked.arena));
+                        }
+                        queue
+                    });
+                    header.parent_entry = header
+                        .parent_entry
+                        .and_then(|entry| copy_entry(entry, source, &mut blocked.arena));
+                    queue.push_front(header);
+                }
+                continue;
+            }
+            if id.clock > clock && allow_post_catchup && id.clock <= limit {
                 state.set_max(id.client, id.clock);
                 clock = id.clock;
             }
@@ -335,8 +357,8 @@ impl V1Order {
                         queued.id.client == dep.client && queued.id.clock <= dep.clock
                     });
                 if !has_earlier
-                    && let Some(post) = post_state
-                    && dep.clock < post.get(&dep.client)
+                    && allow_post_catchup
+                    && dep.clock < post_state.get(&dep.client)
                     && !blocked.clients.contains_key(&dep.client)
                 {
                     state.set_max(dep.client, dep.clock + 1);
@@ -363,6 +385,33 @@ impl V1Order {
                     if header.is_map {
                         self.record(id);
                     }
+                }
+                if header.end > limit {
+                    state.set_max(id.client, limit);
+                    let mut suffix = header;
+                    suffix.id.clock = limit;
+                    suffix.dependencies = [None; 3];
+                    suffix.parent_entry = None;
+                    suffix.is_map = false;
+                    stack.push(suffix);
+                    missing.set_min(id.client, limit);
+                    let source = prev_arena.unwrap_or(&self.batch_arena);
+                    for mut header in stack.drain(..).rev() {
+                        let queue = blocked.clients.entry(header.id.client).or_insert_with(|| {
+                            let mut queue = clients.remove(&header.id.client).unwrap_or_default();
+                            for item in &mut queue {
+                                item.parent_entry = item.parent_entry.and_then(|entry| {
+                                    copy_entry(entry, source, &mut blocked.arena)
+                                });
+                            }
+                            queue
+                        });
+                        header.parent_entry = header
+                            .parent_entry
+                            .and_then(|entry| copy_entry(entry, source, &mut blocked.arena));
+                        queue.push_front(header);
+                    }
+                    continue;
                 }
                 state.set_max(id.client, header.end);
                 continue;
@@ -657,7 +706,9 @@ mod tests {
         assert_eq!(incoming.map_count, 3);
 
         let mut order = V1Order::default();
-        order.ingest_remote_v1(incoming, StateVector::default(), &StateVector::default());
+        let mut post = StateVector::default();
+        post.set_max(1, 3);
+        order.ingest_remote_v1(incoming, StateVector::default(), &post);
         let mut entries = [
             ("另一框".into(), TypeIdentity::Item(Id::new(1, 1))),
             ("畫框🙂".into(), TypeIdentity::Item(Id::new(1, 2))),
@@ -686,7 +737,9 @@ mod tests {
         head.extend([1, 1, 2]);
         root_map(&mut head, "畫布", "甲");
         head.push(0);
-        order.ingest_remote_v1(scan_update(&head)?, state.clone(), &state);
+        let mut post = StateVector::default();
+        post.set_max(1, 3);
+        order.ingest_remote_v1(scan_update(&head)?, state.clone(), &post);
         assert!(!order.has_pending());
 
         let mut entries = [
@@ -720,7 +773,9 @@ mod tests {
         first.extend([1, 3, 1]);
         root_map(&mut first, "畫布", "丙🙂");
         first.push(0);
-        order.ingest_remote_v1(scan_update(&first)?, state.clone(), &state);
+        let mut post_first = StateVector::default();
+        post_first.set_max(1, 2);
+        order.ingest_remote_v1(scan_update(&first)?, state.clone(), &post_first);
         assert_eq!(order.pending.clients.len(), 2);
         assert!(!order.pending.arena.contains("甲🙂"));
         let id = TypeIdentity::Item(Id::new(9, 0));
@@ -736,7 +791,10 @@ mod tests {
         rest.extend([1, 3, 0]);
         root_map(&mut rest, "畫布", "後三");
         rest.push(0);
-        order.ingest_remote_v1(scan_update(&rest)?, state.clone(), &state);
+        let mut post_rest = state.clone();
+        post_rest.set_max(2, 2);
+        post_rest.set_max(3, 2);
+        order.ingest_remote_v1(scan_update(&rest)?, state.clone(), &post_rest);
         let mut keys = [
             ("乙🙂".into(), id.clone()),
             ("後二".into(), id.clone()),
@@ -778,5 +836,41 @@ mod tests {
             assert!(has_map_or_key(&good[..end]).is_err(), "prefix {end}");
             assert!(scan_update(&good[..end]).is_err(), "prefix {end}");
         }
+    }
+
+    #[test]
+    fn truncated_first_pass_blocks_beyond_post_state_and_preserves_order_on_resume()
+    -> JwstCodecResult<()> {
+        let mut update = vec![1, 3, 2, 0];
+        root_map(&mut update, "canvas", "first");
+        root_map(&mut update, "canvas", "second");
+        root_map(&mut update, "canvas", "third");
+        update.push(0);
+
+        let mut order = V1Order::default();
+        let pre_state = StateVector::default();
+        let mut post_truncated = StateVector::default();
+        post_truncated.set_max(2, 1);
+        order.ingest_remote_v1(scan_update(&update)?, pre_state, &post_truncated);
+        assert!(
+            order.has_pending(),
+            "entries at or past post_state must remain pending instead of being dropped"
+        );
+        order.clear_batch();
+
+        // Resume with an empty follow-up once y-octo finishes integrating clocks 1..3.
+        let mut post_full = StateVector::default();
+        post_full.set_max(2, 3);
+        order.ingest_remote_v1(scan_update(&[0, 0])?, post_truncated, &post_full);
+
+        let parent = MapParent::Root("canvas".into());
+        let mut keys = [
+            ("third".into(), TypeIdentity::Item(Id::new(2, 2))),
+            ("second".into(), TypeIdentity::Item(Id::new(2, 1))),
+        ];
+        order.rank_new(&parent, &mut keys, 9);
+        assert_eq!(keys.map(|(k, _)| k), ["second", "third"]);
+        assert!(!order.has_pending());
+        Ok(())
     }
 }

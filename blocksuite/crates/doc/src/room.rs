@@ -29,7 +29,7 @@ use y_octo::{
 /// Maximum HTTP body size for `/api/collection/{id}/blob/{key}` (64 MiB).
 const MAX_BLOB_BODY_BYTES: usize = crate::MAX_BLOB_BYTES;
 
-use crate::crdt_v1::new_doc_session;
+use crate::crdt_v1::DEFAULT_REMOTE_INTEGRATION_MAX_STEPS;
 use crate::wire::{
     RoomBinaryFrame, RoomControlFrame, decode_binary_frame, decode_control_frame,
     encode_binary_frame, encode_control_frame,
@@ -66,6 +66,8 @@ struct RoomState {
     conn_clients: HashMap<ConnId, HashSet<u64>>,
     /// Randomized 53-bit hub client ID for internal `DocSession`s (rotated on collision).
     hub_client_id: u64,
+    /// Step budget enforced on untrusted remote updates received by this room.
+    remote_integration_max_steps: usize,
 }
 
 impl RoomState {
@@ -79,6 +81,7 @@ impl RoomState {
             awareness_refs: HashMap::new(),
             conn_clients: HashMap::new(),
             hub_client_id: crate::random_client_id(),
+            remote_integration_max_steps: DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
         }
     }
 
@@ -128,13 +131,16 @@ impl RoomState {
 
     fn doc_mut(&mut self, doc_id: &str) -> &mut DocSession<()> {
         let hub_client_id = self.hub_client_id;
+        let max_steps = self.remote_integration_max_steps;
         self.docs.entry(doc_id.to_string()).or_insert_with(|| {
-            new_doc_session(
+            let mut session = DocSession::with_config(
                 DocOptions::from_identity(hub_client_id, doc_id.to_string()),
                 SessionConfig {
                     undo: SessionUndoConfig::Disabled,
                 },
-            )
+            );
+            session.set_max_remote_integration_steps(max_steps);
+            session
         })
     }
 
@@ -243,8 +249,8 @@ impl RoomState {
             let result = match doc.apply_update_v1(bytes) {
                 Ok(commits) => commits,
                 Err(err) => {
-                    tracing::warn!(%doc_id, %err, "ignoring invalid CRDT update");
-                    return;
+                    tracing::warn!(%doc_id, %err, "partial or invalid CRDT update");
+                    doc.drain_unclaimed_commits()
                 }
             };
             if doc.client_required() {
@@ -252,6 +258,9 @@ impl RoomState {
             }
             result
         };
+        if commits.is_empty() {
+            return;
+        }
         for commit in commits {
             if commit.update.is_empty() {
                 continue;
@@ -694,4 +703,203 @@ async fn blob_delete(
     let mut guard = hub.blobs.lock().await;
     guard.remove(&(id, key));
     with_blob_cors(StatusCode::OK.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{schema::BlockSpec, session::PageDocSession};
+
+    fn drain_doc_updates(rx: &mut mpsc::UnboundedReceiver<Message>) -> Vec<Vec<u8>> {
+        let mut updates = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            if let Message::Binary(bytes) = msg
+                && let Ok(RoomBinaryFrame::Doc {
+                    message: DocMessage::Update(u),
+                    ..
+                }) = decode_binary_frame(&bytes)
+            {
+                updates.push(u);
+            }
+        }
+        updates
+    }
+
+    #[test]
+    fn room_defaults_to_remote_step_budget_and_broadcasts_drained_prefix_on_truncation() {
+        let mut room = RoomState::new();
+        assert_eq!(
+            room.remote_integration_max_steps,
+            DEFAULT_REMOTE_INTEGRATION_MAX_STEPS
+        );
+        room.remote_integration_max_steps = 5;
+
+        let (tx_sender, _rx_sender) = mpsc::unbounded_channel();
+        let (tx_peer, mut rx_peer) = mpsc::unbounded_channel();
+        room.on_connect(1, tx_sender);
+        room.on_connect(2, tx_peer);
+        room.subscriptions
+            .entry("doc-1".to_string())
+            .or_default()
+            .extend([1, 2]);
+
+        let mut source = PageDocSession::new("doc-1", 10).unwrap();
+        source
+            .add_block(
+                "root",
+                BlockSpec::Page {
+                    title: "Room".into(),
+                },
+                None,
+                None,
+                1,
+            )
+            .unwrap();
+        for i in 0..8 {
+            source
+                .add_block(
+                    format!("n{i}"),
+                    BlockSpec::Note { xywh: None },
+                    Some("root"),
+                    None,
+                    2 + i as u64,
+                )
+                .unwrap();
+        }
+        let full = source.encode_update_v1().unwrap();
+
+        room.apply_and_broadcast(1, "doc-1", &full);
+        let partial_broadcasts = drain_doc_updates(&mut rx_peer);
+        assert!(
+            !partial_broadcasts.is_empty(),
+            "truncated remote update must drain and broadcast its committed prefix"
+        );
+
+        // Peer applies the drained prefix, then receives the remaining diff once budget is raised.
+        let mut peer = PageDocSession::new("doc-1", 20).unwrap();
+        for u in &partial_broadcasts {
+            peer.apply_remote_update_v1(u).unwrap();
+        }
+        let hub_sv_after_partial = room.doc_mut("doc-1").encode_state_vector_v1().unwrap();
+        assert_eq!(
+            peer.encode_state_vector_v1().unwrap(),
+            hub_sv_after_partial,
+            "peer must receive the exact committed prefix that advanced the hub SV"
+        );
+
+        // Raising budget and replaying the same update is idempotent and completes the doc.
+        room.doc_mut("doc-1")
+            .set_max_remote_integration_steps(DEFAULT_REMOTE_INTEGRATION_MAX_STEPS);
+        room.apply_and_broadcast(1, "doc-1", &full);
+        for u in drain_doc_updates(&mut rx_peer) {
+            peer.apply_remote_update_v1(&u).unwrap();
+        }
+        assert_eq!(
+            peer.encode_state_vector_v1().unwrap(),
+            source.encode_state_vector_v1().unwrap()
+        );
+    }
+
+    #[test]
+    fn room_broadcasts_unlocked_pending_prefix_when_budget_exhausts() {
+        // 20:27Z counterexample: out-of-order pending update unlocked during a budget-exhausted
+        // call must be drained and broadcast to subscribers.
+        let mut author_a = PageDocSession::new("doc-p", 11).unwrap();
+        author_a
+            .add_block("root", BlockSpec::Page { title: "A".into() }, None, None, 1)
+            .unwrap();
+        let base = author_a.encode_update_v1().unwrap();
+
+        let sv_base = author_a.encode_state_vector_v1().unwrap();
+        author_a
+            .add_block("gap", BlockSpec::Note { xywh: None }, Some("root"), None, 2)
+            .unwrap();
+        let u_gap = author_a.encode_diff_v1(&sv_base).unwrap();
+
+        let sv_after_gap = author_a.encode_state_vector_v1().unwrap();
+        author_a
+            .add_block(
+                "unlocked",
+                BlockSpec::Note { xywh: None },
+                Some("root"),
+                None,
+                3,
+            )
+            .unwrap();
+        let sv_with_unlocked = author_a.encode_state_vector_v1().unwrap();
+        for i in 0..12 {
+            author_a
+                .add_block(
+                    format!("tail-{i}"),
+                    BlockSpec::Note { xywh: None },
+                    Some("root"),
+                    None,
+                    10 + i as u64,
+                )
+                .unwrap();
+        }
+        let u_pending = author_a.encode_diff_v1(&sv_after_gap).unwrap();
+
+        let mut room = RoomState::new();
+        let (tx_sender, _rx_sender) = mpsc::unbounded_channel();
+        let (tx_peer, mut rx_peer) = mpsc::unbounded_channel();
+        room.on_connect(1, tx_sender);
+        room.on_connect(2, tx_peer);
+        room.subscriptions
+            .entry("doc-p".to_string())
+            .or_default()
+            .extend([1, 2]);
+
+        room.apply_and_broadcast(1, "doc-p", &base);
+        let base_broadcasts = drain_doc_updates(&mut rx_peer);
+
+        // Deliver out-of-order u_pending: waits in pending_updates, 0 broadcasts.
+        room.apply_and_broadcast(1, "doc-p", &u_pending);
+        assert!(drain_doc_updates(&mut rx_peer).is_empty());
+
+        // Find a step budget where applying u_gap unlocks & integrates `unlocked`, then truncates
+        // partway through `tail-0..12`.
+        let target_clock = StateVector::decode_v1(&sv_with_unlocked).unwrap().get(&11);
+        let mut chosen_budget = None;
+        for step in 1..400 {
+            let mut test_doc = DocSession::<()>::with_config(
+                DocOptions::from_identity(99, "doc-p".to_string()),
+                SessionConfig {
+                    undo: SessionUndoConfig::Disabled,
+                },
+            );
+            test_doc.apply_update_v1(&base).unwrap();
+            test_doc.apply_update_v1(&u_pending).unwrap();
+            test_doc.set_max_remote_integration_steps(step);
+            if test_doc.apply_update_v1(&u_gap).is_err() {
+                let sv_now = test_doc.encode_state_vector_v1().unwrap();
+                let decoded_now = StateVector::decode_v1(&sv_now).unwrap();
+                if decoded_now.get(&11) >= target_clock {
+                    chosen_budget = Some(step);
+                    break;
+                }
+            }
+        }
+        let budget = chosen_budget.expect("must find budget that unlocks pending then truncates");
+        room.doc_mut("doc-p")
+            .set_max_remote_integration_steps(budget);
+        room.apply_and_broadcast(1, "doc-p", &u_gap);
+
+        let partial_broadcasts = drain_doc_updates(&mut rx_peer);
+        assert!(!partial_broadcasts.is_empty());
+
+        let mut peer = PageDocSession::new("doc-p", 33).unwrap();
+        for u in base_broadcasts.iter().chain(partial_broadcasts.iter()) {
+            peer.apply_remote_update_v1(u).unwrap();
+        }
+        let snap = peer.read_page_snapshot().unwrap();
+        assert!(
+            snap.root
+                .unwrap()
+                .children
+                .iter()
+                .any(|c| c.id == "unlocked"),
+            "peer must receive the unlocked pending block via drained commit broadcasts"
+        );
+    }
 }

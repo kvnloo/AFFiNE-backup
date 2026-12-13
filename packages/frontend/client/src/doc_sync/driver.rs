@@ -441,7 +441,7 @@ impl WorkspaceSession {
         Ok(())
     }
 
-    fn handle_doc_loaded(
+    pub(crate) fn handle_doc_loaded(
         &mut self,
         doc_id: &str,
         missing: &[u8],
@@ -485,20 +485,51 @@ impl WorkspaceSession {
 
         match self.classify_doc(doc_id) {
             ManagedDocKind::Root => {
-                let applied = is_non_empty_update(missing)
-                    && self.apply_remote_update_bytes(doc_id, missing, now_ms)?;
+                let (applied, first_err) = if is_non_empty_update(missing) {
+                    match self.apply_remote_update_bytes(doc_id, missing, now_ms) {
+                        Ok(applied) => (applied, None),
+                        Err(err) => (false, Some(err)),
+                    }
+                } else {
+                    (false, None)
+                };
+                if let Some(err) = first_err {
+                    if should_reconcile {
+                        self.reconcile_loaded_doc(doc_id, state, true, false, now_ms)?;
+                    }
+                    self.trigger_reconcile_after_remote_error(doc_id, now_ms);
+                    return Err(err);
+                }
                 return self.reconcile_loaded_doc(doc_id, state, should_reconcile, applied, now_ms);
             }
             ManagedDocKind::Table(_) => {
-                let applied = is_non_empty_update(missing)
-                    && self.apply_remote_db_table_update(doc_id, missing, now_ms)?;
+                let (applied, first_err) = if is_non_empty_update(missing) {
+                    match self.apply_remote_db_table_update(doc_id, missing, now_ms) {
+                        Ok(applied) => (applied, None),
+                        Err(err) => (false, Some(err)),
+                    }
+                } else {
+                    (false, None)
+                };
+                if let Some(err) = first_err {
+                    if should_reconcile {
+                        self.reconcile_loaded_doc(doc_id, state, true, false, now_ms)?;
+                    }
+                    self.trigger_reconcile_after_remote_error(doc_id, now_ms);
+                    return Err(err);
+                }
                 return self.reconcile_loaded_doc(doc_id, state, should_reconcile, applied, now_ms);
             }
             ManagedDocKind::Page => {
                 if self.doc_exists_locally(doc_id) {
-                    let mut applied = is_non_empty_update(missing)
-                        && self.apply_remote_update_bytes(doc_id, missing, now_ms)?;
-                    let mut first_staged_err: Option<ClientError> = None;
+                    let (mut applied, mut first_err) = if is_non_empty_update(missing) {
+                        match self.apply_remote_update_bytes(doc_id, missing, now_ms) {
+                            Ok(applied) => (applied, None),
+                            Err(err) => (false, Some(err)),
+                        }
+                    } else {
+                        (false, None)
+                    };
                     for delta in &staged_deltas {
                         if !is_non_empty_update(delta) {
                             continue;
@@ -506,13 +537,13 @@ impl WorkspaceSession {
                         match self.apply_remote_update_bytes(doc_id, delta, now_ms) {
                             Ok(delta_applied) => applied |= delta_applied,
                             Err(err) => {
-                                if first_staged_err.is_none() {
-                                    first_staged_err = Some(err);
+                                if first_err.is_none() {
+                                    first_err = Some(err);
                                 }
                             }
                         }
                     }
-                    if let Some(err) = first_staged_err {
+                    if let Some(err) = first_err {
                         if should_reconcile {
                             self.reconcile_loaded_doc(doc_id, state, true, false, now_ms)?;
                         }
@@ -531,29 +562,49 @@ impl WorkspaceSession {
         }
 
         if is_non_empty_update(missing) {
+            let budget = self.remote_integration_max_steps();
             let mut page = PageDocSession::new(doc_id, self.client_id())
                 .map_err(|e| ClientError::Store(e.to_string()))?;
-            page.apply_remote_update_v1(missing)
-                .map_err(|e| ClientError::Store(e.to_string()))?;
-            crate::session::rotate_page_client_if_required(&mut page)?;
-            self.push_stamped_persist_update(
-                PendingDocUpdate {
-                    doc_id: doc_id.to_string(),
-                    update: missing.to_vec(),
-                },
-                RowStamp::remote(Some(now_ms)),
-            );
-            let mut first_staged_err: Option<ClientError> = None;
+            let mut first_err: Option<ClientError> = None;
+            let mut has_committed_state = false;
+            match page.apply_remote_update_v1_with_budget(missing, budget) {
+                Ok(applied) => {
+                    crate::session::rotate_page_client_if_required(&mut page)?;
+                    self.push_stamped_persist_update(
+                        PendingDocUpdate {
+                            doc_id: doc_id.to_string(),
+                            update: missing.to_vec(),
+                        },
+                        RowStamp::remote(Some(now_ms)),
+                    );
+                    for cleanup in applied.outbound_updates {
+                        self.persist_and_broadcast_cleanup_update(doc_id, cleanup, now_ms);
+                    }
+                    has_committed_state = true;
+                }
+                Err(err) => {
+                    let partial = page.drain_unclaimed_commits();
+                    if !partial.commits.is_empty() {
+                        let _ = crate::session::rotate_page_client_if_required(&mut page);
+                        self.persist_and_broadcast_commits(doc_id, &partial.commits, now_ms);
+                        has_committed_state = true;
+                    }
+                    first_err = Some(ClientError::Store(err.to_string()));
+                }
+            }
             for delta in staged_deltas {
                 if !is_non_empty_update(&delta) {
                     continue;
                 }
-                match page
-                    .apply_remote_update_v1(&delta)
-                    .map_err(|e| ClientError::Store(e.to_string()))
-                    .and_then(|_| crate::session::rotate_page_client_if_required(&mut page))
-                {
-                    Ok(()) => {
+                match page.apply_remote_update_v1_with_budget(&delta, budget) {
+                    Ok(applied) => {
+                        if let Err(err) = crate::session::rotate_page_client_if_required(&mut page)
+                        {
+                            if first_err.is_none() {
+                                first_err = Some(err);
+                            }
+                            continue;
+                        }
                         self.push_stamped_persist_update(
                             PendingDocUpdate {
                                 doc_id: doc_id.to_string(),
@@ -561,16 +612,28 @@ impl WorkspaceSession {
                             },
                             RowStamp::remote(Some(now_ms)),
                         );
+                        for cleanup in applied.outbound_updates {
+                            self.persist_and_broadcast_cleanup_update(doc_id, cleanup, now_ms);
+                        }
+                        has_committed_state = true;
                     }
                     Err(err) => {
-                        if first_staged_err.is_none() {
-                            first_staged_err = Some(err);
+                        let partial = page.drain_unclaimed_commits();
+                        if !partial.commits.is_empty() {
+                            let _ = crate::session::rotate_page_client_if_required(&mut page);
+                            self.persist_and_broadcast_commits(doc_id, &partial.commits, now_ms);
+                            has_committed_state = true;
+                        }
+                        if first_err.is_none() {
+                            first_err = Some(ClientError::Store(err.to_string()));
                         }
                     }
                 }
             }
-            self.register_loaded_doc(doc_id, page);
-            if let Some(err) = first_staged_err {
+            if has_committed_state {
+                self.register_loaded_doc(doc_id, page);
+            }
+            if let Some(err) = first_err {
                 self.trigger_reconcile_after_remote_error(doc_id, now_ms);
                 return Err(err);
             }
@@ -596,7 +659,7 @@ impl WorkspaceSession {
         Ok(())
     }
 
-    fn trigger_reconcile_after_remote_error(&mut self, doc_id: &str, now_ms: i64) {
+    pub(crate) fn trigger_reconcile_after_remote_error(&mut self, doc_id: &str, now_ms: i64) {
         self.doc_sync.on_remote_apply_failed(doc_id);
         if !self.is_sync_ready() || self.doc_sync.is_permanently_deleted(doc_id) {
             return;

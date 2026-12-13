@@ -31,7 +31,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::crdt_v1::{REMOTE_INTEGRATION_MAX_STEPS, new_doc_session};
+use crate::crdt_v1::{TRUSTED_INTEGRATION_MAX_STEPS, new_doc_session};
 use blocks::TxChildGraph;
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
@@ -262,6 +262,7 @@ pub struct PageDocSession {
     tx_child_graph: RefCell<Option<TxChildGraph>>,
     last_text_deletion: Option<(String, u64)>,
     validation_shadow: RefCell<Option<Box<ValidationShadow>>>,
+    unclaimed_commits: Vec<SessionCommit<SelectionSnapshot>>,
 }
 
 impl PageDocSession {
@@ -311,7 +312,7 @@ impl PageDocSession {
             bytes,
             options,
             SessionConfig { undo },
-            REMOTE_INTEGRATION_MAX_STEPS,
+            TRUSTED_INTEGRATION_MAX_STEPS,
         )?;
         Self::from_session(session, false)
     }
@@ -347,6 +348,7 @@ impl PageDocSession {
             tx_child_graph: RefCell::new(None),
             last_text_deletion: None,
             validation_shadow: RefCell::new(None),
+            unclaimed_commits: Vec::new(),
         })
     }
 
@@ -516,35 +518,17 @@ impl PageDocSession {
         Ok(self.session.encode_diff_v1(remote_sv)?)
     }
 
-    /// Apply a remote V1 update and collect any secondary `FormattingCleanup`
-    /// commits so the caller can broadcast them back to the room.
-    pub fn apply_remote_update_v1(&mut self, bytes: &[u8]) -> DocResult<RemoteApplyResult> {
-        let mut shadow = self.validation_shadow.get_mut().take();
-        self.clear_tx_child_graph();
-        let raw_was_dirty = self.registration_order.borrow().raw_mutation;
-        self.sync_raw_registration();
-        self.ensure_surface_order_baselines(raw_was_dirty);
-        let use_v1_order = self.registration_order.borrow().v1_order.has_pending()
-            || v1_order::has_map_or_key(bytes)?;
-        let commits = if use_v1_order {
-            let pre_state = StateVector::decode_v1(self.session.encode_state_vector_v1()?)?;
-            let headers = v1_order::scan_update(bytes)?;
-            let commits = self.session.apply_update_v1(bytes)?;
-            let post_state = StateVector::decode_v1(self.session.encode_state_vector_v1()?)?;
-            self.registration_order.get_mut().v1_order.ingest_remote_v1(
-                headers,
-                pre_state,
-                &post_state,
-            );
-            commits
-        } else {
-            self.session.apply_update_v1(bytes)?
-        };
-        self.record_revision(&commits);
+    fn finish_remote_commits(
+        &mut self,
+        commits: &[SessionCommit<SelectionSnapshot>],
+        raw_was_dirty: bool,
+        use_v1_order: bool,
+    ) {
+        self.record_revision(commits);
         if use_v1_order {
             self.registration_order.get_mut().v1_order.clear_batch();
         }
-        match self.classify_surface_refresh(&commits, raw_was_dirty) {
+        match self.classify_surface_refresh(commits, raw_was_dirty) {
             order::SurfaceRefreshScope::None => {}
             order::SurfaceRefreshScope::Scoped(ids) => {
                 for id in ids {
@@ -576,22 +560,108 @@ impl PageDocSession {
                 }
             }
         }
-        let outbound_updates: Vec<_> = commits
+    }
+
+    fn collect_outbound_updates(commits: &[SessionCommit<SelectionSnapshot>]) -> Vec<Vec<u8>> {
+        commits
             .iter()
             .filter(|c| {
                 c.origin_kind == SessionOriginKind::FormattingCleanup && !c.update.is_empty()
             })
             .map(|c| c.update.clone())
-            .collect();
+            .collect()
+    }
+
+    /// Apply a remote V1 update and collect any secondary `FormattingCleanup`
+    /// commits so the caller can broadcast them back to the room.
+    ///
+    /// If integration fails partway through (such as on remote step budget
+    /// exhaustion), any already-committed prefix commits are retained for
+    /// [`Self::drain_unclaimed_commits`] and local revision, snapshot cache,
+    /// and ordering state are updated before returning `Err`.
+    pub fn apply_remote_update_v1(&mut self, bytes: &[u8]) -> DocResult<RemoteApplyResult> {
+        self.unclaimed_commits.clear();
+        let _ = self.session.drain_unclaimed_commits();
+        let mut shadow = self.validation_shadow.get_mut().take();
+        self.clear_tx_child_graph();
+        let raw_was_dirty = self.registration_order.borrow().raw_mutation;
+        self.sync_raw_registration();
+        self.ensure_surface_order_baselines(raw_was_dirty);
+        let use_v1_order = self.registration_order.borrow().v1_order.has_pending()
+            || v1_order::has_map_or_key(bytes)?;
+        let apply_res = if use_v1_order {
+            let pre_state = StateVector::decode_v1(self.session.encode_state_vector_v1()?)?;
+            let headers = v1_order::scan_update(bytes)?;
+            let res = self.session.apply_update_v1(bytes);
+            if let Ok(post_sv) = self.session.encode_state_vector_v1()
+                && let Ok(post_state) = StateVector::decode_v1(&post_sv)
+            {
+                self.registration_order.get_mut().v1_order.ingest_remote_v1(
+                    headers,
+                    pre_state,
+                    &post_state,
+                );
+            }
+            res
+        } else {
+            self.session.apply_update_v1(bytes)
+        };
+        let new_commits = match apply_res {
+            Ok(commits) => commits,
+            Err(err) => {
+                let partial = self.session.drain_unclaimed_commits();
+                if !partial.is_empty() {
+                    self.finish_remote_commits(&partial, raw_was_dirty, use_v1_order);
+                    self.unclaimed_commits.extend(partial);
+                } else if use_v1_order {
+                    self.registration_order.get_mut().v1_order.clear_batch();
+                }
+                return Err(err.into());
+            }
+        };
+        self.finish_remote_commits(&new_commits, raw_was_dirty, use_v1_order);
+        let outbound_updates = Self::collect_outbound_updates(&new_commits);
         if outbound_updates.is_empty() {
             // The input can include pending changes that do not yet appear in a commit.
             Self::queue_validation_delta(&mut shadow, bytes);
             *self.validation_shadow.get_mut() = shadow;
         }
         Ok(RemoteApplyResult {
-            commits,
+            commits: new_commits,
             outbound_updates,
         })
+    }
+
+    /// Apply a remote V1 update under an explicit integration step budget for this call,
+    /// restoring the session's previous budget before returning.
+    pub fn apply_remote_update_v1_with_budget(
+        &mut self,
+        bytes: &[u8],
+        max_steps: usize,
+    ) -> DocResult<RemoteApplyResult> {
+        let prev = self.session.max_remote_integration_steps();
+        self.session.set_max_remote_integration_steps(max_steps);
+        let res = self.apply_remote_update_v1(bytes);
+        self.session.set_max_remote_integration_steps(prev);
+        res
+    }
+
+    /// Drain commits retained from a partially committed remote update that returned `Err`.
+    pub fn drain_unclaimed_commits(&mut self) -> RemoteApplyResult {
+        let mut commits = std::mem::take(&mut self.unclaimed_commits);
+        let extra = self.session.drain_unclaimed_commits();
+        if !extra.is_empty() {
+            let raw_was_dirty = self.registration_order.borrow().raw_mutation;
+            self.sync_raw_registration();
+            self.ensure_surface_order_baselines(raw_was_dirty);
+            self.finish_remote_commits(&extra, raw_was_dirty, false);
+            commits.extend(extra);
+        }
+        let outbound_updates = Self::collect_outbound_updates(&commits);
+        RemoteApplyResult {
+            commits,
+            outbound_updates,
+        }
     }
 }
 

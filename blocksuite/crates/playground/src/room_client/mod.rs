@@ -220,6 +220,7 @@ pub struct RoomProtocol {
     status: RoomStatus,
     /// Whether a socket was open before: the next open is a reconnect.
     has_opened: bool,
+    remote_integration_max_steps: usize,
 }
 
 #[cfg(any(not(target_arch = "wasm32"), feature = "standalone-web"))]
@@ -231,6 +232,8 @@ impl RoomProtocol {
             ready: BTreeMap::new(),
             status: RoomStatus::Connecting,
             has_opened: false,
+            remote_integration_max_steps:
+                blocksuite_playground_doc::crdt_v1::DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
         }
     }
 
@@ -401,12 +404,33 @@ impl RoomProtocol {
         if update.is_empty() || update == [0, 0] {
             return Ok(());
         }
-        let cleanup = if doc_id == self.room {
-            let result = state.workspace.apply_root_update_v1(update)?;
-            result.outbound_updates
+        let budget = self.remote_integration_max_steps;
+        let apply_res = if doc_id == self.room {
+            state
+                .workspace
+                .apply_root_update_v1_with_budget(update, budget)
+                .map(|result| result.outbound_updates)
         } else {
             let page = state.workspace.ensure_page(doc_id)?;
-            page.apply_remote_update_v1(update)?.outbound_updates
+            page.apply_remote_update_v1_with_budget(update, budget)
+                .map(|result| result.outbound_updates)
+        };
+        let (cleanup, apply_err) = match apply_res {
+            Ok(cleanup) => (cleanup, None),
+            Err(err) => {
+                let (has_partial, cleanup) = if doc_id == self.room {
+                    let partial = state.workspace.drain_unclaimed_root_commits()?;
+                    (!partial.commits.is_empty(), partial.outbound_updates)
+                } else {
+                    let page = state.workspace.ensure_page(doc_id)?;
+                    let partial = page.drain_unclaimed_commits();
+                    (!partial.commits.is_empty(), partial.outbound_updates)
+                };
+                if !has_partial {
+                    return Err(err);
+                }
+                (cleanup, Some(err))
+            }
         };
         effects.doc_changed = true;
         // Formatting cleanups produced while integrating must reach the other peers.
@@ -419,7 +443,10 @@ impl RoomProtocol {
         if doc_id == self.room {
             self.pull_known_pages(state, effects)?;
         }
-        Ok(())
+        match apply_err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     /// Once the hub's `Step2` and reverse `Step1` both arrived, answer with what the hub

@@ -311,17 +311,15 @@ impl SqliteWorkspaceStore {
                 None => None,
             },
         };
-        if let Some((mut page, clock_ms)) = candidate {
+        if let Some((page, clock_ms)) = candidate {
             #[cfg(not(feature = "cloud-sync"))]
             let _ = clock_ms;
-            if has_pending_deltas {
-                session.replay_unhydrated_deltas_into(doc_id, &mut page);
-            }
             let has_root_baseline = page
                 .read_page_snapshot()
                 .ok()
                 .and_then(|snap| snap.root)
-                .is_some();
+                .is_some()
+                || (has_pending_deltas && session.unhydrated_deltas_provide_root(doc_id, &page));
             if has_root_baseline {
                 #[cfg(feature = "cloud-sync")]
                 {

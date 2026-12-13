@@ -161,6 +161,7 @@ pub struct WorkspaceSession {
     pub(crate) clock_receipts: ClockReceipts,
     media_replica_seed: String,
     next_media_seq: u64,
+    remote_integration_max_steps: usize,
 }
 
 impl WorkspaceSession {
@@ -268,11 +269,23 @@ impl WorkspaceSession {
             clock_receipts: ClockReceipts::default(),
             media_replica_seed,
             next_media_seq: 1,
+            remote_integration_max_steps:
+                blocksuite_playground_doc::crdt_v1::DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
         })
     }
 
     pub const fn client_id(&self) -> u64 {
         self.client_id
+    }
+
+    /// Step budget enforced on untrusted remote network updates applied to this session.
+    pub const fn remote_integration_max_steps(&self) -> usize {
+        self.remote_integration_max_steps
+    }
+
+    /// Override the integration step budget enforced on untrusted remote network updates.
+    pub fn set_remote_integration_max_steps(&mut self, max_steps: usize) {
+        self.remote_integration_max_steps = max_steps;
     }
 
     pub fn loaded_doc_count(&self) -> usize {
@@ -476,30 +489,18 @@ impl WorkspaceSession {
             let _ = rotate_page_client_if_required(&mut page);
         }
         self.forget_unverified_remote_doc(&doc_id);
-        if let Some(deltas) = self.unhydrated_pending_deltas.remove(&doc_id) {
-            for delta in deltas {
-                if !delta.update.is_empty()
-                    && delta.update != [0, 0]
-                    && page.apply_remote_update_v1(&delta.update).is_ok()
-                {
-                    let _ = rotate_page_client_if_required(&mut page);
-                    if delta.origin == UnhydratedDeltaOrigin::Remote {
-                        self.push_stamped_persist_update(
-                            PendingDocUpdate {
-                                doc_id: doc_id.clone(),
-                                update: delta.update,
-                            },
-                            RowStamp::remote(delta.timestamp_ms),
-                        );
-                    }
-                }
-            }
-        }
+        let remote_err_ts = self.replay_and_drain_unhydrated_deltas(&doc_id, &mut page);
         if let Ok(snap) = page.read_page_snapshot_arc() {
             self.directory
                 .upsert_doc_snapshot(&EditorDocId::new(&doc_id), snap, page.revision());
         }
-        self.open_docs.insert(doc_id, page);
+        self.open_docs.insert(doc_id.clone(), page);
+        #[cfg(feature = "cloud-sync")]
+        if let Some(err_ts) = remote_err_ts {
+            self.trigger_reconcile_after_remote_error(&doc_id, err_ts);
+        }
+        #[cfg(not(feature = "cloud-sync"))]
+        let _ = remote_err_ts;
     }
 
     #[cfg(any(feature = "cloud-sync", not(target_family = "wasm")))]

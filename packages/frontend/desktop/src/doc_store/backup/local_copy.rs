@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use affine_store::workspace_db::{USERDATA_TABLE_NAMES, WORKSPACE_DB_TABLE_NAMES};
 use anyhow::Context as _;
 use blocksuite_playground_doc::{
-    crdt_v1::REMOTE_INTEGRATION_MAX_STEPS,
+    crdt_v1::TRUSTED_INTEGRATION_MAX_STEPS,
     crdt_v1::{merge_crdt_updates_v1, read_validated_snapshot_v1, validate_crdt_snapshot_v1},
     read::{BlockContent, PageSnapshot},
 };
@@ -124,7 +124,7 @@ impl DesktopDocStore {
         let mut doc = DocOptions::from_identity(0, String::new())
             .auto_gc(false)
             .build()
-            .with_max_remote_integration_steps(REMOTE_INTEGRATION_MAX_STEPS);
+            .with_max_remote_integration_steps(TRUSTED_INTEGRATION_MAX_STEPS);
         Update::decode_v1(bytes)
             .and_then(|update| doc.apply_update(update))
             .with_context(|| format!("Cannot decode document {doc_id}"))?;

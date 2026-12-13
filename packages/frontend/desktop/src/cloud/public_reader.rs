@@ -15,7 +15,7 @@ use affine_client::remote::{
 };
 use affine_store::workspace_db::WorkspaceDb;
 use blocksuite_playground_doc::{
-    crdt_v1::validate_crdt_snapshot_v1,
+    crdt_v1::{DEFAULT_REMOTE_INTEGRATION_MAX_STEPS, validate_crdt_snapshot_v1_with_budget},
     read::{BlockContent, BlockNode},
     session::PageDocSession,
 };
@@ -190,10 +190,17 @@ fn decode_public_bundle(bundle: PublicDocBundle) -> Result<PublicDocView, String
     if bundle.doc_update_v1.is_empty() {
         return Err("Public document snapshot is empty.".to_owned());
     }
-    validate_crdt_snapshot_v1(&bundle.doc_update_v1).map_err(|err| err.to_string())?;
+    validate_crdt_snapshot_v1_with_budget(
+        &bundle.doc_update_v1,
+        DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
+    )
+    .map_err(|err| err.to_string())?;
     let mut page = PageDocSession::new(&bundle.address.doc_id, 1).map_err(|err| err.to_string())?;
-    page.apply_remote_update_v1(&bundle.doc_update_v1)
-        .map_err(|err| err.to_string())?;
+    page.apply_remote_update_v1_with_budget(
+        &bundle.doc_update_v1,
+        DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
+    )
+    .map_err(|err| err.to_string())?;
     let snapshot = page.read_page_snapshot().map_err(|err| err.to_string())?;
     if snapshot.root.is_none() && snapshot.detached.is_empty() {
         return Err("Public document snapshot contains no readable blocks.".to_owned());
@@ -260,7 +267,8 @@ fn extract_root_title(workspace_id: &str, doc_id: &str, root_bytes: &[u8]) -> Op
         return None;
     }
     let mut db = WorkspaceDb::new(workspace_id, affine_store::LOCAL_USER_ID, 1);
-    db.apply_remote_root_update(root_bytes).ok()?;
+    db.apply_remote_root_update_with_budget(root_bytes, DEFAULT_REMOTE_INTEGRATION_MAX_STEPS)
+        .ok()?;
     let title = db.root().get_page(doc_id).ok().flatten()?.title;
     let trimmed = title.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())

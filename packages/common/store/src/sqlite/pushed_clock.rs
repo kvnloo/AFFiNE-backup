@@ -8,7 +8,7 @@ use std::{
     ops::Range,
 };
 
-use blocksuite_playground_doc::crdt_v1::REMOTE_INTEGRATION_MAX_STEPS;
+use blocksuite_playground_doc::crdt_v1::TRUSTED_INTEGRATION_MAX_STEPS;
 use chrono::{DateTime, NaiveDateTime};
 use sqlx::{QueryBuilder, Row, Sqlite};
 use y_octo::{
@@ -414,7 +414,7 @@ fn held_through(
     }
     let mut doc = DocOptions::from_identity(1, doc_id.to_string())
         .build()
-        .with_max_remote_integration_steps(REMOTE_INTEGRATION_MAX_STEPS);
+        .with_max_remote_integration_steps(TRUSTED_INTEGRATION_MAX_STEPS);
     doc.apply_update_from_binary_v1(state_v1).ok()?;
     if doc.has_pending_updates() {
         let encoded = doc.encode_update_v1().ok()?;

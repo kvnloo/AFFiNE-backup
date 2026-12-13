@@ -277,10 +277,10 @@ impl WorkspaceSession {
         self.pages.get_mut(page_id)
     }
 
-    /// Apply a remote update to the root workspace doc and auto-instantiate any newly added subdocs.
-    pub fn apply_root_update_v1(&mut self, bytes: &[u8]) -> DocResult<RemoteApplyResult<()>> {
-        self.pages_cache.get_mut().take();
-        let commits = self.root.apply_update_v1(bytes)?;
+    fn finish_root_commits(
+        &mut self,
+        commits: Vec<SessionCommit<()>>,
+    ) -> DocResult<RemoteApplyResult<()>> {
         let mut subdoc_ids = Vec::new();
         for c in &commits {
             subdoc_ids.extend(c.subdocs_added.iter().cloned());
@@ -299,6 +299,34 @@ impl WorkspaceSession {
             commits,
             outbound_updates,
         })
+    }
+
+    /// Apply a remote update to the root workspace doc and auto-instantiate any newly added subdocs.
+    pub fn apply_root_update_v1(&mut self, bytes: &[u8]) -> DocResult<RemoteApplyResult<()>> {
+        self.pages_cache.get_mut().take();
+        let commits = self.root.apply_update_v1(bytes)?;
+        self.finish_root_commits(commits)
+    }
+
+    /// Apply a remote root update under an explicit integration step budget for this call,
+    /// restoring the previous budget afterward.
+    pub fn apply_root_update_v1_with_budget(
+        &mut self,
+        bytes: &[u8],
+        max_steps: usize,
+    ) -> DocResult<RemoteApplyResult<()>> {
+        let prev = self.root.max_remote_integration_steps();
+        self.root.set_max_remote_integration_steps(max_steps);
+        let res = self.apply_root_update_v1(bytes);
+        self.root.set_max_remote_integration_steps(prev);
+        res
+    }
+
+    /// Drain commits retained from a partially committed remote root update that returned `Err`.
+    pub fn drain_unclaimed_root_commits(&mut self) -> DocResult<RemoteApplyResult<()>> {
+        self.pages_cache.get_mut().take();
+        let commits = self.root.drain_unclaimed_commits();
+        self.finish_root_commits(commits)
     }
 
     /// Read all page metadata entries currently in `meta.pages`.

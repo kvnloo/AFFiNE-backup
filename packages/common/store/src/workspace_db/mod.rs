@@ -31,7 +31,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 
-use crate::{error::StoreResult, id_converter::merge_crdt_updates_v1};
+use crate::{
+    error::{StoreError, StoreResult},
+    id_converter::merge_crdt_updates_v1,
+};
 
 /// Pending encoded v1 update produced by a local `WorkspaceDb` mutation, ready for host
 /// persistence and sync enqueueing.
@@ -140,6 +143,20 @@ impl WorkspaceDb {
     /// Apply a remote update to the root document without enqueuing it in `pending_updates`.
     pub fn apply_remote_root_update(&mut self, bytes: &[u8]) -> StoreResult<RemoteRootApply> {
         self.root.apply_remote_update(bytes)
+    }
+
+    /// Apply an untrusted remote root update under an explicit integration step budget.
+    pub fn apply_remote_root_update_with_budget(
+        &mut self,
+        bytes: &[u8],
+        max_steps: usize,
+    ) -> StoreResult<RemoteRootApply> {
+        self.root.apply_remote_update_with_budget(bytes, max_steps)
+    }
+
+    /// Drain commits retained from a partially committed remote root update that returned `Err`.
+    pub fn drain_unclaimed_root_commits(&mut self) -> StoreResult<Vec<y_octo::SessionCommit<()>>> {
+        self.root.drain_unclaimed_commits()
     }
 
     /// Apply a tag or collection edit and record the root update for persistence.
@@ -336,6 +353,35 @@ impl WorkspaceDb {
         self.take_userdata_snapshot(table)
     }
 
+    /// Merge an untrusted remote update into the current user's `userdata$` table under an
+    /// explicit integration step budget, returning any committed prefix on error.
+    pub fn merge_remote_userdata_table_with_budget(
+        &mut self,
+        table: UserdataTableName,
+        update: &[u8],
+        max_steps: usize,
+    ) -> Result<Option<Vec<u8>>, (StoreError, Option<Vec<u8>>)> {
+        let res = self
+            .userdata_table_mut(table)
+            .apply_remote_update_v1_with_budget(update, max_steps);
+        match res {
+            Ok(()) => self
+                .take_userdata_snapshot(table)
+                .map_err(|err| (err, None)),
+            Err((err, partial)) => {
+                let persist = if partial.is_some() {
+                    self.take_userdata_snapshot(table)
+                        .ok()
+                        .flatten()
+                        .or(partial)
+                } else {
+                    None
+                };
+                Err((err, persist))
+            }
+        }
+    }
+
     pub(crate) fn take_userdata_snapshot(
         &mut self,
         table: UserdataTableName,
@@ -492,6 +538,24 @@ impl WorkspaceDb {
         match table {
             TableDocId::Db(table) => self.load_db_table(table, update),
             TableDocId::Userdata(table) => self.load_userdata_table(table, update),
+        }
+    }
+
+    /// CRDT-merge an untrusted remote `db$` or `userdata$` table update under an explicit
+    /// integration step budget, returning any committed prefix on error.
+    pub fn load_table_doc_with_budget(
+        &mut self,
+        table: TableDocId,
+        update: &[u8],
+        max_steps: usize,
+    ) -> Result<(), (StoreError, Option<Vec<u8>>)> {
+        match table {
+            TableDocId::Db(table) => self
+                .db_table_mut(table)
+                .apply_remote_update_v1_with_budget(update, max_steps),
+            TableDocId::Userdata(table) => self
+                .userdata_table_mut(table)
+                .apply_remote_update_v1_with_budget(update, max_steps),
         }
     }
 

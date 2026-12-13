@@ -2,22 +2,26 @@
 //! extraction shared by `affine-store` and the WebAssembly `playground` bundle.
 
 use y_octo::{
-    Any, DocOptions, DocSession, JwstCodecError, SessionConfig, SessionReadValue,
+    Any, Doc, DocOptions, DocSession, JwstCodecError, SessionConfig, SessionReadValue,
     SessionUndoConfig, StateVector, TypePath, TypeTarget, Update, diff_update_v1, merge_updates_v1,
     revert_update_v1_with_max_remote_integration_steps, validate_update_v1,
 };
+pub use y_octo::{SessionCommit, SessionOriginKind};
 
 use crate::{DocResult, read::PageSnapshot, session::PageDocSession};
 
-/// A budget error can leave an integrated prefix missing from storage.
-pub const REMOTE_INTEGRATION_MAX_STEPS: usize = usize::MAX;
+/// Unbounded integration budget for trusted local storage loads, validation, and history reverts.
+pub const TRUSTED_INTEGRATION_MAX_STEPS: usize = usize::MAX;
+
+/// Default integration budget for untrusted remote network updates (`y-octo` default: 64M steps).
+pub const DEFAULT_REMOTE_INTEGRATION_MAX_STEPS: usize = Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS;
 
 pub fn new_doc_session<M: Clone + Send + Sync + 'static>(
     options: DocOptions,
     config: SessionConfig,
 ) -> DocSession<M> {
     let mut session = DocSession::with_config(options, config);
-    session.set_max_remote_integration_steps(REMOTE_INTEGRATION_MAX_STEPS);
+    session.set_max_remote_integration_steps(TRUSTED_INTEGRATION_MAX_STEPS);
     session
 }
 
@@ -44,10 +48,16 @@ pub fn merge_crdt_updates_v1(updates: &[&[u8]]) -> DocResult<Vec<u8>> {
 
 /// Check that a complete V1 snapshot opens without missing dependencies.
 pub fn validate_crdt_snapshot_v1(snapshot: &[u8]) -> DocResult {
+    validate_crdt_snapshot_v1_with_budget(snapshot, TRUSTED_INTEGRATION_MAX_STEPS)
+}
+
+/// Check that a complete V1 snapshot opens within `max_steps` integration steps and without
+/// missing dependencies.
+pub fn validate_crdt_snapshot_v1_with_budget(snapshot: &[u8], max_steps: usize) -> DocResult {
     let mut doc = DocOptions::from_identity(0, String::new())
         .auto_gc(false)
         .build()
-        .with_max_remote_integration_steps(REMOTE_INTEGRATION_MAX_STEPS);
+        .with_max_remote_integration_steps(max_steps);
     doc.apply_update(Update::decode_v1(snapshot)?)?;
     if doc.has_pending_updates() {
         return Err(
@@ -86,7 +96,7 @@ pub fn revert_crdt_update_v1(current: &[u8], target: &[u8]) -> DocResult<Vec<u8>
     Ok(revert_update_v1_with_max_remote_integration_steps(
         current,
         target,
-        REMOTE_INTEGRATION_MAX_STEPS,
+        TRUSTED_INTEGRATION_MAX_STEPS,
     )?)
 }
 
@@ -179,14 +189,41 @@ mod tests {
         let update = source.encode_update_v1().unwrap();
 
         let mut limited = PageDocSession::new("budget", 2).unwrap();
-        limited.inner_mut().set_max_remote_integration_steps(1);
+        assert_eq!(
+            limited.inner().max_remote_integration_steps(),
+            TRUSTED_INTEGRATION_MAX_STEPS
+        );
+        assert_eq!(
+            DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
+            Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS
+        );
+        let rev_before = limited.revision();
         assert!(matches!(
-            limited.apply_remote_update_v1(&update),
+            limited.apply_remote_update_v1_with_budget(&update, 5),
             Err(crate::DocError::Codec(err)) if err.is_integration_step_budget()
         ));
+        // Budget must be restored to TRUSTED_INTEGRATION_MAX_STEPS after the scoped call.
+        assert_eq!(
+            limited.inner().max_remote_integration_steps(),
+            TRUSTED_INTEGRATION_MAX_STEPS
+        );
+        // Partial commit updates revision and is returned by drain_unclaimed_commits().
+        let drained = limited.drain_unclaimed_commits();
+        assert!(!drained.commits.is_empty());
+        assert!(limited.revision() > rev_before);
+        assert!(limited.drain_unclaimed_commits().commits.is_empty());
+        // Replaying the full update with unbounded budget is idempotent and completes the page.
+        limited.apply_remote_update_v1(&update).unwrap();
+        assert_eq!(
+            limited.encode_state_vector_v1().unwrap(),
+            source.encode_state_vector_v1().unwrap()
+        );
 
         let mut replica = PageDocSession::new("budget", 3).unwrap();
-        assert_eq!(replica.inner().max_remote_integration_steps(), usize::MAX);
+        assert_eq!(
+            replica.inner().max_remote_integration_steps(),
+            TRUSTED_INTEGRATION_MAX_STEPS
+        );
         replica.apply_remote_update_v1(&update).unwrap();
         assert_eq!(
             replica.encode_state_vector_v1().unwrap(),
@@ -202,6 +239,25 @@ mod tests {
                 .len(),
             3
         );
+
+        // History revert path uses TRUSTED_INTEGRATION_MAX_STEPS (usize::MAX).
+        let target_v1 = {
+            let mut target = PageDocSession::new("budget", 1).unwrap();
+            target
+                .add_block(
+                    "root",
+                    BlockSpec::Page {
+                        title: "Budget".into(),
+                    },
+                    None,
+                    None,
+                    1,
+                )
+                .unwrap();
+            target.encode_update_v1().unwrap()
+        };
+        let revert = revert_crdt_update_v1(&update, &target_v1).unwrap();
+        assert!(!revert.is_empty());
     }
 
     #[test]

@@ -279,7 +279,13 @@ fn public_title(bundle: &PublicDocBundle, page_title: &str) -> String {
         .public_root_update_v1
         .as_deref()
         .and_then(|root| {
-            WorkspaceRootDoc::from_update_v1(&bundle.address.workspace_id, 1, root).ok()
+            let mut doc = WorkspaceRootDoc::new(&bundle.address.workspace_id, 1);
+            doc.apply_remote_update_with_budget(
+                root,
+                blocksuite_playground_doc::crdt_v1::DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
+            )
+            .ok()?;
+            Some(doc)
         })
         .and_then(|root| root.list_pages().ok())
         .and_then(|pages| pages.into_iter().find(|p| p.id == bundle.address.doc_id))
@@ -296,7 +302,10 @@ fn load_public_doc(bundle: &PublicDocBundle, title: &str) -> DocResult<DocState>
     state
         .workspace
         .ensure_page(&address.doc_id)?
-        .apply_remote_update_v1(&bundle.doc_update_v1)?;
+        .apply_remote_update_v1_with_budget(
+            &bundle.doc_update_v1,
+            blocksuite_playground_doc::crdt_v1::DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
+        )?;
     Ok(state)
 }
 
@@ -314,8 +323,11 @@ fn page_contents(bundle: &PublicDocBundle) -> Result<PageContents, RemoteError> 
     let mut page =
         blocksuite_playground_doc::session::PageDocSession::new(&bundle.address.doc_id, 1)
             .map_err(invalid)?;
-    page.apply_remote_update_v1(&bundle.doc_update_v1)
-        .map_err(invalid)?;
+    page.apply_remote_update_v1_with_budget(
+        &bundle.doc_update_v1,
+        blocksuite_playground_doc::crdt_v1::DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
+    )
+    .map_err(invalid)?;
     let snapshot = page.read_page_snapshot().map_err(invalid)?;
     let Some(root) = snapshot.root.as_ref() else {
         return Err(RemoteError::Protocol(

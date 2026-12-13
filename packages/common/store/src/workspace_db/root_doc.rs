@@ -664,6 +664,31 @@ impl WorkspaceRootDoc {
         })
     }
 
+    /// Apply an untrusted remote root update under an explicit integration step budget,
+    /// restoring the previous budget before returning.
+    pub fn apply_remote_update_with_budget(
+        &mut self,
+        bytes: &[u8],
+        max_steps: usize,
+    ) -> StoreResult<RemoteRootApply> {
+        let prev = self.root.max_remote_integration_steps();
+        self.root.set_max_remote_integration_steps(max_steps);
+        let res = self.apply_remote_update(bytes);
+        self.root.set_max_remote_integration_steps(prev);
+        res
+    }
+
+    /// Drain commits retained from a partially committed remote root update that returned `Err`.
+    pub fn drain_unclaimed_commits(&mut self) -> StoreResult<Vec<y_octo::SessionCommit<()>>> {
+        let commits = self.root.drain_unclaimed_commits();
+        if !commits.is_empty() {
+            self.clear_page_caches();
+            rotate_doc_session_client_if_required(&mut self.root)?;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        Ok(commits)
+    }
+
     /// Return `page_id -> subdoc_guid` from `spaces` without mutating the document.
     pub fn subdoc_guids(&self) -> StoreResult<BTreeMap<String, String>> {
         let spaces_target = TypeTarget::Path(TypePath::root("spaces"));

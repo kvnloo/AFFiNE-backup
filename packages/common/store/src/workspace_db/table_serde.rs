@@ -688,6 +688,54 @@ impl<'de> VariantAccess<'de> for AnyVariantAccess {
     }
 }
 
+impl super::tables::YjsTableDoc {
+    /// CRDT-merge an untrusted remote v1 update under an explicit integration step budget.
+    ///
+    /// On step-budget exhaustion, returns the error along with any already-integrated prefix
+    /// (including unlocked pending structs and deletions) encoded relative to the pre-call state
+    /// vector so the caller can persist it before requesting a diff from the live state vector.
+    pub fn apply_remote_update_v1_with_budget(
+        &mut self,
+        update: &[u8],
+        max_steps: usize,
+    ) -> Result<(), (crate::error::StoreError, Option<Vec<u8>>)> {
+        if update.is_empty() || update == [0, 0] {
+            return Ok(());
+        }
+        let pre_sv = self.doc.get_state_vector();
+        let prev_own_clock = pre_sv.get(&self.client_id);
+        let prev_budget = self.doc.max_remote_integration_steps();
+        self.doc.set_max_remote_integration_steps(max_steps);
+        let apply_res = self.doc.apply_update_from_binary_v1(update);
+        self.doc.set_max_remote_integration_steps(prev_budget);
+        match apply_res {
+            Ok(()) => {
+                if let Err(err) = self.rotate_client_if_external_advanced(prev_own_clock) {
+                    return Err((err, None));
+                }
+                self.revision = self.revision.wrapping_add(1);
+                Ok(())
+            }
+            Err(err) => {
+                let partial = if err.is_integration_step_budget() {
+                    let _ = self.rotate_client_if_external_advanced(prev_own_clock);
+                    self.revision = self.revision.wrapping_add(1);
+                    self.doc
+                        .encode_state_as_update_v1(&pre_sv)
+                        .ok()
+                        .filter(|b| !b.is_empty() && b.as_slice() != [0, 0])
+                } else {
+                    None
+                };
+                Err((
+                    crate::error::StoreError::InvalidBinary(err.to_string()),
+                    partial,
+                ))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde::{Deserialize, Serialize};
