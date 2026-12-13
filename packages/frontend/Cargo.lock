@@ -4453,6 +4453,7 @@ dependencies = [
  "ui",
  "ui-harness",
  "ui-i18n",
+ "ui-kit",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",

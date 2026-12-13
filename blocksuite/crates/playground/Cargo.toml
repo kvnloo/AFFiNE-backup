@@ -39,6 +39,7 @@ sha2.workspace = true
 telemetry.workspace = true
 ui = { path = "../../../packages/ui/ui" }
 ui-i18n = { path = "../../../packages/ui/i18n" }
+ui-kit = { path = "../../../packages/ui/kit" }
 y-octo.workspace = true
 
 [dev-dependencies]

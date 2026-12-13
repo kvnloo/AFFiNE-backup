@@ -451,12 +451,9 @@ fn new_doc_button(
         .when(writable, |button| button.hover(move |s| s.bg(hover)))
         .when(!writable, |button| button.opacity(0.55))
         .when(density != Density::Tight, |button| {
-            button.child(label).child(
-                div()
-                    .w(px(0.5))
-                    .h(px(16.0))
-                    .bg(token("--affine-divider-color")),
-            )
+            button
+                .child(label)
+                .child(ui_kit::hairline_v(token("--affine-divider-color")).length(px(16.0)))
         })
         .child(arrow)
 }

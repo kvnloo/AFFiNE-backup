@@ -132,11 +132,8 @@ impl Overlays {
             })
         };
         let divider = || {
-            div()
-                .flex_none()
-                .w(px(0.5))
-                .h(px(ACTION_BAR_H))
-                .bg(palette.border)
+            ui_kit::hairline_v(palette.border)
+                .length(px(ACTION_BAR_H))
                 .into_any_element()
         };
         let mut navigation = vec![

@@ -172,7 +172,7 @@ pub(super) fn toolbar_separator(border_col: Hsla) -> ui::Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(div().w(px(0.5)).h(px(h)).bg(border_col))
+        .child(ui_kit::hairline_v(border_col).length(px(h)))
 }
 
 pub(super) fn token_icon(

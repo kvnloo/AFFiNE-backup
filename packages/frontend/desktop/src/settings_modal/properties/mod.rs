@@ -105,7 +105,7 @@ pub(in crate::settings_modal) fn menu_separator(palette: DesktopPalette) -> Div 
         .h(px(8.0))
         .flex()
         .items_center()
-        .child(div().w_full().h(px(0.5)).bg(palette.border))
+        .child(ui_kit::hairline_h(palette.border))
 }
 
 pub(in crate::settings_modal) fn glyph(icon: IconDef, size: f32, color: Hsla) -> ui::Svg {

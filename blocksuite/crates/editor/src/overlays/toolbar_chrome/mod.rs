@@ -272,12 +272,7 @@ pub fn toolbar_separator(palette: &Palette) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .w(px(0.5))
-                .h(px(TOOLBAR_CHROME_HEIGHT))
-                .bg(palette.border),
-        )
+        .child(ui_kit::hairline_v(palette.border).length(px(TOOLBAR_CHROME_HEIGHT)))
         .into_any_element()
 }
 
@@ -288,7 +283,7 @@ pub fn menu_horizontal_separator(palette: &Palette) -> AnyElement {
         .flex()
         .flex_col()
         .py(px(4.0))
-        .child(div().h(px(0.5)).bg(palette.border))
+        .child(ui_kit::hairline_h(palette.border))
         .into_any_element()
 }
 

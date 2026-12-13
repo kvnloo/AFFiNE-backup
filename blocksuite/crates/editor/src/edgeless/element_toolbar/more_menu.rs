@@ -61,7 +61,7 @@ fn menu_separator(border_col: Hsla) -> ui::Div {
         .h(px(SEP_H))
         .flex()
         .items_center()
-        .child(div().w_full().h(px(0.5)).bg(border_col))
+        .child(ui_kit::hairline_h(border_col))
 }
 
 #[allow(clippy::too_many_arguments)]

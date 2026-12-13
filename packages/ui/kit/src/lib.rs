@@ -7,6 +7,7 @@
 
 pub mod breadcrumb;
 pub mod colorful_avatar;
+pub mod hairline;
 pub mod logical;
 pub mod measured_popover;
 pub mod micro_icon;
@@ -25,6 +26,9 @@ pub use breadcrumb::{
     layout_breadcrumb_bar_with_measurer,
 };
 pub use colorful_avatar::{colorful_avatar_image, colorful_avatar_variant, render_colorful_avatar};
+pub use hairline::{
+    HAIRLINE_LOGICAL_PX, Hairline, HairlineAlign, hairline_h, hairline_v, snap_hairline_span,
+};
 pub use logical::{LogicalEdges, LogicalStyled};
 pub use measured_popover::{MeasuredPopover, effective_min_width, measured_popover};
 pub use micro_icon::{

@@ -327,8 +327,8 @@ fn render_row(
                 .bottom(px(0.0))
                 .inset_s(px(0.0), dir)
                 .inset_e(px(0.0), dir)
-                .h(px(0.5))
-                .bg(palette.border),
+                .h(px(ui_kit::HAIRLINE_LOGICAL_PX))
+                .child(ui_kit::hairline_h(palette.border).align_end()),
         );
     let mut el = div()
         .id(id.clone())

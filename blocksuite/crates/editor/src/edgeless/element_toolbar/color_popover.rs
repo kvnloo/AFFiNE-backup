@@ -51,7 +51,7 @@ pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
     let show_line_styles =
         paired || (slot == ElementColorSlot::Stroke && summary.has_connector_props);
     const LINE_STYLES_ROW_H: f32 = 24.0;
-    const LINE_STYLES_DIVIDER_H: f32 = 0.5;
+    const LINE_STYLES_DIVIDER_H: f32 = ui_kit::HAIRLINE_LOGICAL_PX;
     const LINE_STYLES_EXTRA_H: f32 =
         2.0 * LINE_STYLES_ROW_H + LINE_STYLES_DIVIDER_H + 3.0 * CUSTOM_ROW_GAP;
 
@@ -239,7 +239,7 @@ pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
         sub = sub
             .child(style_row)
             .child(width_row)
-            .child(div().w_full().h(px(LINE_STYLES_DIVIDER_H)).bg(border_col));
+            .child(ui_kit::hairline_h(border_col));
     }
 
     for &slot in slots {

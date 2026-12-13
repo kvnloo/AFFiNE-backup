@@ -465,7 +465,7 @@ pub(super) fn build_align_grid_popover<V: EdgelessElementToolbarHost>(
                     .h(px(SEPARATOR_HEIGHT))
                     .flex()
                     .items_center()
-                    .child(div().w_full().h(px(0.5)).bg(border_col)),
+                    .child(ui_kit::hairline_h(border_col)),
             );
         }
         let mut row = div().flex().items_center().gap(px(GAP));

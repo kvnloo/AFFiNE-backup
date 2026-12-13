@@ -5,7 +5,6 @@ use ui_tokens::icons::IconDef;
 
 use crate::{
     block_flow::{FlowRect, InlineAlign, InlineStyle},
-    scroll::snap_device_pixel,
     theme::{FONT_SANS, IconPaint, TYPOGRAPHY},
 };
 
@@ -376,16 +375,15 @@ pub(super) fn render_kanban_card<'a>(
 
     if divider > 0.0 {
         // CSS border-bottom occupies at least one device pixel without changing its color.
-        let scale = ctx.window.scale_factor();
-        let height = scale.recip();
-        let bottom = snap_device_pixel(card_rect.y + border + header_h, scale);
+        let bottom = card_rect.y + border + header_h;
+        let (y, height) = ui_kit::snap_hairline_span(
+            bottom - divider,
+            bottom,
+            ctx.window.scale_factor(),
+            ui_kit::HairlineAlign::End,
+        );
         prims.push(DbRenderCtx::hairline(
-            FlowRect::new(
-                card_rect.x + 1.0,
-                bottom - height,
-                (card_rect.w - 2.0).max(1.0),
-                height,
-            ),
+            FlowRect::new(card_rect.x + 1.0, y, (card_rect.w - 2.0).max(1.0), height),
             ctx.inside_border(),
         ));
     }

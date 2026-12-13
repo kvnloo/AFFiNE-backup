@@ -398,7 +398,7 @@ impl PlaygroundView {
 }
 
 fn divider(palette: &Palette) -> impl IntoElement {
-    div().w(px(0.5)).h(px(24.0)).bg(palette.border)
+    ui_kit::hairline_v(palette.border).length(px(24.0))
 }
 
 fn icon(data: &'static [u8], color: Hsla) -> impl IntoElement {
