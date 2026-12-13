@@ -724,7 +724,6 @@
   "mobile.shell.export_capture_unavailable": "Diese App kann das Dokument nicht erfassen.",
   "mobile.shell.export_drag_in_progress": "Beende das Ziehen, bevor du das Bild exportierst.",
   "mobile.shell.export_empty": "Das Dokument ist leer.",
-  "mobile.shell.export_host_unavailable": "Öffne dieses Dokument in der AFFiNE-App, um eine Datei zu teilen.",
   "mobile.shell.export_progress": "Export wird vorbereitet…",
   "mobile.shell.export_share_failed": "Die Datei konnte nicht geteilt werden. Versuche es erneut.",
   "mobile.shell.export_title": "Export",

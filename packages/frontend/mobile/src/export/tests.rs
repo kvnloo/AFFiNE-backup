@@ -366,6 +366,7 @@ fn filenames_keep_utf8_and_reject_traversal_control_chars_and_hidden_names() {
 #[test]
 fn export_generation_rejects_reentry_and_results_from_old_pages_modes_or_accounts() {
     let mut state = seed_showcase_state(Locale::En, ui_tokens::ThemeMode::Light, "2026-11-28");
+    state.export.host_supported = true;
     state.open_doc("doc-arch", Origin::Direct(DirectKind::Home));
     state.open_sheet(crate::MobileSheet::Export, 0.0);
     let scope = ExportScope::current(&state).expect("open document");

@@ -99,7 +99,7 @@ impl DocAction {
             Self::DefaultMode(DocMode::Page) => Key::MobileShellDefaultToPage.t(locale),
             Self::Favorite { favorited: true } => Key::MobileShellRemoveFromFavorites.t(locale),
             Self::Favorite { favorited: false } => Key::MobileShellAddToFavorites.t(locale),
-            Self::ViewInfo => Key::MobileShellViewInfo.t(locale),
+            Self::ViewInfo => Key::ShellWorkbenchViewInfo.t(locale),
             Self::Toc => Key::MobileShellViewToc.t(locale),
             Self::Share => Key::MobileCollabShareTitle.t(locale),
             Self::History => Key::MobileCollabHistoryTitle.t(locale),
@@ -347,6 +347,28 @@ impl MobileAppState {
         true
     }
 
+    /// Whether `doc_id` can be exported (`Doc_Copy = Doc_Read`): native host export is enabled,
+    /// the document exists outside the trash, the active account/workspace is active and unsealed,
+    /// and the document role allows reading (not `DocRole::Unknown`). Read-only workspaces,
+    /// write-fenced workspaces, `DocRole::Reader`, and `toggle_page_readonly` view locks all permit
+    /// export.
+    pub(crate) fn can_export_doc(&self, doc_id: &str) -> bool {
+        self.export.host_supported
+            && !cfg!(target_family = "wasm")
+            && self.doc_by_id(doc_id).is_some_and(|doc| !doc.trashed)
+            && self
+                .active_workspace()
+                .doc_roles
+                .get(doc_id)
+                .is_none_or(|role| *role != super::DocRole::Unknown)
+            && self.export_account_active()
+    }
+
+    pub(crate) fn can_export_current_doc(&self) -> bool {
+        self.page_doc_id()
+            .is_some_and(|doc_id| self.can_export_doc(doc_id))
+    }
+
     /// Rows of the `DocActions` sheet for `doc_id`.
     pub fn doc_actions(&self, doc_id: &str) -> Vec<DocAction> {
         let Some(doc) = self.doc_by_id(doc_id) else {
@@ -376,7 +398,9 @@ impl MobileAppState {
             rows.push(DocAction::Comments);
         }
         rows.extend(self.context_actions.iter().copied());
-        rows.push(DocAction::Export);
+        if self.can_export_doc(doc_id) {
+            rows.push(DocAction::Export);
+        }
         if doc
             .journal_date
             .as_deref()
@@ -878,5 +902,104 @@ mod tests {
         assert!(cloned.doc("j-new").is_some());
         assert_eq!(cloned.derived.stats().index_builds, cloned_builds_before);
         assert!(cloned.has_journal_on("2026-12-01"));
+    }
+
+    #[test]
+    fn doc_action_labels_match_js_page_header_more_menu() {
+        for (action, en, zh) in [
+            (
+                DocAction::Favorite { favorited: false },
+                "Add to favourites",
+                "加入收藏",
+            ),
+            (
+                DocAction::Favorite { favorited: true },
+                "Remove from favourites",
+                "从收藏中移除",
+            ),
+            (DocAction::ViewInfo, "View Info", "查看信息"),
+            (DocAction::Export, "Export", "导出"),
+            (DocAction::Toc, "View table of contents", "查看目录"),
+            (DocAction::JournalActivity, "Today's activity", "今日活动"),
+            (DocAction::Trash, "Move to trash", "移动到回收站"),
+            (
+                DocAction::DefaultMode(DocMode::Edgeless),
+                "Default to Edgeless mode",
+                "默认为无界模式",
+            ),
+            (
+                DocAction::DefaultMode(DocMode::Page),
+                "Default to Page mode",
+                "默认为文档模式",
+            ),
+        ] {
+            assert_eq!(action.label(Locale::En), en, "{action:?} En");
+            assert_eq!(action.label(Locale::ZhHans), zh, "{action:?} ZhHans");
+        }
+        assert_eq!(DocAction::Trash.label(Locale::ZhHk), "移至回收站");
+        assert_eq!(
+            DocAction::Favorite { favorited: false }.label(Locale::Fr),
+            "Ajouter aux Favoris"
+        );
+    }
+
+    #[test]
+    fn can_export_doc_gates_menu_sheet_and_export_together() {
+        let mut s = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-11-25");
+        s.open_doc("doc-arch", Origin::Direct(DirectKind::Home));
+        assert!(!s.can_export_doc("doc-arch"));
+        assert!(!s.doc_actions("doc-arch").contains(&DocAction::Export));
+        s.open_sheet(MobileSheet::Export, 1.0);
+        assert_eq!(s.active_sheet, MobileSheet::None);
+
+        s.export.host_supported = true;
+        assert!(s.can_export_doc("doc-arch"));
+        assert!(s.doc_actions("doc-arch").contains(&DocAction::Export));
+
+        // Author view-lock (toggle_page_readonly) still permits export.
+        assert!(s.toggle_page_readonly());
+        assert!(s.can_export_doc("doc-arch"));
+        assert!(s.doc_actions("doc-arch").contains(&DocAction::Export));
+        assert!(s.toggle_page_readonly());
+
+        // `Doc_Copy = Doc_Read`: Reader, catalog_read_only, and local write fence all permit export.
+        s.active_workspace_mut()
+            .set_doc_role("doc-arch", crate::state::DocRole::Reader);
+        assert!(s.can_export_doc("doc-arch"));
+        assert!(s.doc_actions("doc-arch").contains(&DocAction::Export));
+        s.open_sheet(MobileSheet::Export, 2.0);
+        assert_eq!(s.active_sheet, MobileSheet::Export);
+        s.close_sheet(3.0);
+
+        s.active_workspace_mut().catalog_read_only = true;
+        assert!(s.can_export_doc("doc-arch"));
+        assert!(s.doc_actions("doc-arch").contains(&DocAction::Export));
+        s.active_workspace_mut().catalog_read_only = false;
+
+        let ws_id = s.active_workspace_id().to_string();
+        s.cloud.local_write_fenced_ws_id = Some(ws_id);
+        assert!(s.can_export_doc("doc-arch"));
+        assert!(s.doc_actions("doc-arch").contains(&DocAction::Export));
+        s.cloud.local_write_fenced_ws_id = None;
+
+        // `DocRole::Unknown`, missing, or trashed documents disable export and refuse opening the sheet.
+        s.active_workspace_mut()
+            .set_doc_role("doc-arch", crate::state::DocRole::Unknown);
+        assert!(!s.can_export_doc("doc-arch"));
+        assert!(!s.doc_actions("doc-arch").contains(&DocAction::Export));
+        s.open_sheet(MobileSheet::Export, 4.0);
+        assert_eq!(s.active_sheet, MobileSheet::None);
+        s.active_workspace_mut()
+            .set_doc_role("doc-arch", crate::state::DocRole::Manager);
+
+        assert!(!s.can_export_doc("missing-doc"));
+        s.active_workspace_mut()
+            .doc_mut("doc-arch")
+            .unwrap()
+            .trashed = true;
+        assert!(!s.can_export_doc("doc-arch"));
+        assert!(!s.doc_actions("doc-arch").contains(&DocAction::Export));
+        s.open_sheet(MobileSheet::Export, 5.0);
+        assert_eq!(s.active_sheet, MobileSheet::None);
     }
 }

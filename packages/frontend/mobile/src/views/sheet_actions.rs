@@ -128,6 +128,20 @@ pub(super) fn render_doc_actions_content(
             dir,
             a11y_bounds,
         );
+        if matches!(
+            action,
+            DocAction::JournalActivity | DocAction::ViewInfo | DocAction::JournalConflicts
+        ) {
+            row = row.child(
+                svg()
+                    .data(icons::ARROW_RIGHT_SMALL.svg.as_bytes())
+                    .mirror_in_rtl(true)
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex_shrink(0.0)
+                    .text_color(palette.text_secondary),
+            );
+        }
         if !group_start {
             row = row.border_t(px(1.0)).border_color(palette.border);
         }
@@ -265,7 +279,16 @@ pub(super) fn action_row(
                 .flex_shrink(0.0)
                 .text_color(icon_fg),
         )
-        .child(div().text_size(px(14.0)).text_color(fg).child(label.into()))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(14.0))
+                .text_color(fg)
+                .align_start_for(dir)
+                .child(label.into()),
+        )
 }
 
 /// Body of `ConfirmDeleteDoc` (`trash == false`: delete a trashed document permanently) and

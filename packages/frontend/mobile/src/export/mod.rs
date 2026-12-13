@@ -132,7 +132,7 @@ impl ExportPayload {
 pub(crate) struct ExportScope {
     sheet: MobileSheet,
     workspace: Scope,
-    doc: String,
+    pub(crate) doc: String,
     pub(crate) mode: DocMode,
 }
 
@@ -143,18 +143,10 @@ impl ExportScope {
         }
         let doc = state.page_doc_id()?.to_owned();
         state.doc_by_id(&doc)?;
-        let workspace = state.active_workspace();
-        if workspace_account_scope(workspace)
-            .as_ref()
-            .is_some_and(|scope| {
-                state.cloud.effective_access(scope) != affine_client::AccountAccess::Active
-                    || state
-                        .cloud
-                        .is_workspace_sealed(scope, &workspace.scope.workspace_id)
-            })
-        {
+        if !state.export_account_active() {
             return None;
         }
+        let workspace = state.active_workspace();
         Some(Self {
             sheet: state.active_sheet,
             workspace: workspace.scope.clone(),
@@ -170,12 +162,12 @@ pub(crate) struct ExportState {
     next_generation: u64,
     pending: Option<(u64, ExportScope)>,
     pub(crate) message: Option<ExportError>,
+    pub(crate) host_supported: bool,
     pub(crate) supports_image: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ExportError {
-    HostUnavailable,
     #[cfg(not(target_family = "wasm"))]
     CaptureUnavailable,
     #[cfg(not(target_family = "wasm"))]
@@ -192,7 +184,6 @@ pub(crate) enum ExportError {
 impl ExportError {
     pub(crate) fn label(self, locale: Locale) -> &'static str {
         match self {
-            Self::HostUnavailable => Key::MobileShellExportHostUnavailable.t(locale),
             #[cfg(not(target_family = "wasm"))]
             Self::CaptureUnavailable => Key::MobileShellExportCaptureUnavailable.t(locale),
             #[cfg(not(target_family = "wasm"))]
@@ -209,6 +200,17 @@ impl ExportError {
 }
 
 impl MobileAppState {
+    pub(crate) fn export_account_active(&self) -> bool {
+        let workspace = self.active_workspace();
+        !workspace_account_scope(workspace)
+            .as_ref()
+            .is_some_and(|scope| {
+                self.cloud.effective_access(scope) != affine_client::AccountAccess::Active
+                    || self
+                        .cloud
+                        .is_workspace_sealed(scope, &workspace.scope.workspace_id)
+            })
+    }
     pub(crate) fn export_status(&self, locale: Locale) -> Option<&'static str> {
         if self.export.busy() {
             Some(Key::MobileShellExportProgress.t(locale))

@@ -55,6 +55,7 @@ fn contributed_doc_actions_need_the_prefix_list_before_export_and_run_after_the_
             let window = cx.open_window(options, |_, cx| {
                 cx.new(|cx| {
                     let mut shell = MobileShellView::new(state, cx);
+                    shell.enable_native_export(false);
                     if contributed {
                         shell.configure(configure);
                     }

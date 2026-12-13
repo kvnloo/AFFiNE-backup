@@ -25,6 +25,15 @@ fn journal_tab_icon(state: &MobileAppState) -> IconDef {
     .unwrap_or(icons::TODAY)
 }
 
+pub(super) fn route_background(route: &MobileRoute, palette: MobilePalette) -> ui::Hsla {
+    match route {
+        MobileRoute::Journals | MobileRoute::Page(_) => palette.bg_primary,
+        MobileRoute::Home | MobileRoute::Explorer | MobileRoute::Search | MobileRoute::Settings => {
+            palette.bg_canvas
+        }
+    }
+}
+
 pub(super) fn render_bottom_tabbar(
     state: &MobileAppState,
     palette: MobilePalette,
@@ -39,7 +48,7 @@ pub(super) fn render_bottom_tabbar(
         .w_full()
         .h(px(TAB_BAR_HEIGHT))
         .flex_shrink(0.0)
-        .bg(palette.bg_canvas)
+        .bg(route_background(&state.route, palette))
         .border_t(px(0.5))
         .border_color(palette.mobile_border)
         .gap(px(15.5))
@@ -124,6 +133,34 @@ mod tests {
                 icon.name,
                 "{doc:?} on {date:?}"
             );
+        }
+    }
+
+    #[test]
+    fn route_background_matches_js_mobile_shell_tabs() {
+        use crate::{MobileRoute, views::palette_for};
+
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let palette = palette_for(mode);
+            for route in [MobileRoute::Journals, MobileRoute::Page("doc-arch".into())] {
+                assert_eq!(
+                    super::route_background(&route, palette),
+                    palette.bg_primary,
+                    "{mode:?} {route:?}"
+                );
+            }
+            for route in [
+                MobileRoute::Home,
+                MobileRoute::Explorer,
+                MobileRoute::Search,
+                MobileRoute::Settings,
+            ] {
+                assert_eq!(
+                    super::route_background(&route, palette),
+                    palette.bg_canvas,
+                    "{mode:?} {route:?}"
+                );
+            }
         }
     }
 }

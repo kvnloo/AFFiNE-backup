@@ -2673,14 +2673,21 @@ fn overlay_sheets_over_a_page_take_the_editor_focus() {
 #[test]
 fn tabbar_hides_while_the_software_keyboard_is_up() {
     let t = TestApp::launch(390, 844, Locale::En);
-    // `(tab, keyboard, TabBar shows)`
+    // `(tab, keyboard, TabBar shows)` — Search always hides the tabbar (JS search.tsx:138).
     for (tab, keyboard, shows) in [
         ("mobile.tab.home", 0.0, true),
         ("mobile.tab.home", 300.0, false),
-        ("mobile.home.quick_search", 0.0, true),
+        ("mobile.tab.explorer", 0.0, true),
+        ("mobile.tab.explorer", 300.0, false),
+        ("mobile.tab.journals", 0.0, true),
+        ("mobile.tab.journals", 300.0, false),
+        ("mobile.home.quick_search", 0.0, false),
         ("mobile.home.quick_search", 300.0, false),
     ] {
         set_bottom_insets(&t, 34.0, 0.0);
+        if t.has_element("mobile.search.cancel_btn") {
+            t.click_id("mobile.search.cancel_btn");
+        }
         t.click_id("mobile.tab.home");
         if tab != "mobile.tab.home" {
             t.click_id(tab);
@@ -5201,9 +5208,294 @@ fn page_header_and_status_bar_share_the_page_color_without_a_line() {
     for probe in [10.0, y + h - 1.0, y + h, y + h + 1.0] {
         assert_eq!(at(probe), header, "y = {probe}");
     }
-    // The home indicator area keeps the color of the tab bar.
-    assert_ne!(at(843.0), header);
+    // On document and journals routes (`#442` / JS `mobile-detail-page.tsx:409-412`),
+    // the tab bar and bottom home-indicator area match the page background (`bg_primary`).
+    assert_eq!(at(843.0), header);
     assert_eq!(at(843.0), at(tab.1 + tab.3 + 2.0));
+
+    // Home keeps the canvas background (`bg_canvas`) distinct from the page header.
+    t.click_id("mobile.tab.home");
+    let home_tab = element_bounds(&t, "mobile.tab.home").unwrap();
+    let home_img = t
+        .app
+        .update(|cx| {
+            t.window_handle
+                .update(cx, |_, window, _| window.render_to_image().unwrap())
+        })
+        .unwrap();
+    let home_at = |py: f32| home_img.get_pixel(200, py as u32).0;
+    assert_ne!(home_at(843.0), header);
+    assert_eq!(home_at(843.0), home_at(home_tab.1 + home_tab.3 + 2.0));
+}
+
+#[test]
+fn tabbar_route_backgrounds_match_js_mobile() {
+    for (mode, expected_canvas, expected_primary) in [
+        (
+            ThemeMode::Light,
+            [245u8, 245, 245, 255],
+            [255u8, 255, 255, 255],
+        ),
+        (ThemeMode::Dark, [0u8, 0, 0, 255], [20u8, 20, 20, 255]),
+    ] {
+        let t = TestApp::launch_with_state(
+            390,
+            844,
+            seed_showcase_state(Locale::En, mode, "2026-11-25"),
+        );
+        t.app
+            .update(|cx| {
+                t.window_handle.update(cx, |v, _, cx| {
+                    v.set_insets_override(Some(WindowInsets {
+                        safe_area: Edges {
+                            top: px(47.0),
+                            bottom: px(34.0),
+                            ..Edges::default()
+                        },
+                        ..WindowInsets::default()
+                    }));
+                    cx.notify();
+                })
+            })
+            .unwrap();
+        let render = || {
+            for _ in 0..3 {
+                t.headless_win.request_frame();
+                t.platform.run_until_parked();
+            }
+            t.app
+                .update(|cx| {
+                    t.window_handle
+                        .update(cx, |_, window, _| window.render_to_image().unwrap())
+                })
+                .unwrap()
+        };
+
+        // Home: tabbar + bottom safe area use `bg_canvas`.
+        let home_img = render();
+        let tab = element_bounds(&t, "mobile.tab.home").unwrap();
+        assert_eq!(
+            home_img.get_pixel(200, (tab.1 + tab.3 + 2.0) as u32).0,
+            expected_canvas
+        );
+        assert_eq!(home_img.get_pixel(200, 843).0, expected_canvas);
+
+        // Search: tabbar hidden, bottom area uses `bg_canvas`.
+        t.click_id("mobile.home.quick_search");
+        assert!(!t.has_element("mobile.tabbar"));
+        let search_img = render();
+        assert_eq!(search_img.get_pixel(200, 843).0, expected_canvas);
+        t.click_id("mobile.search.cancel_btn");
+        assert!(t.has_element("mobile.tabbar"));
+
+        // Journals: tabbar, status-bar safe area, and bottom safe area use `bg_primary`.
+        t.click_id("mobile.tab.journals");
+        let j_img = render();
+        let j_tab = element_bounds(&t, "mobile.tab.journals").unwrap();
+        assert_eq!(
+            j_img.get_pixel(200, (j_tab.1 + j_tab.3 + 2.0) as u32).0,
+            expected_primary
+        );
+        assert_eq!(j_img.get_pixel(200, 843).0, expected_primary);
+        assert_eq!(j_img.get_pixel(200, 10).0, expected_primary);
+
+        // Page detail in both Page and Edgeless modes: status bar, tabbar, and bottom safe area use `bg_primary`.
+        for view_mode in [
+            affine_mobile::state::DocMode::Page,
+            affine_mobile::state::DocMode::Edgeless,
+        ] {
+            t.app
+                .update(|cx| {
+                    t.window_handle.update(cx, |v, _, cx| {
+                        v.state
+                            .open_doc("doc-journal", Origin::Direct(DirectKind::Home));
+                        v.state.set_page_view_mode("doc-journal", view_mode, 10.0);
+                        cx.notify();
+                    })
+                })
+                .unwrap();
+            let p_img = render();
+            let p_tab = element_bounds(&t, "mobile.tab.home").unwrap();
+            assert_eq!(
+                p_img.get_pixel(200, (p_tab.1 + p_tab.3 + 2.0) as u32).0,
+                expected_primary,
+                "{mode:?} {view_mode:?}"
+            );
+            assert_eq!(
+                p_img.get_pixel(200, 843).0,
+                expected_primary,
+                "{mode:?} {view_mode:?}"
+            );
+            assert_eq!(
+                p_img.get_pixel(200, 10).0,
+                expected_primary,
+                "{mode:?} {view_mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn doc_actions_menu_separators_chevrons_and_export_read_gate_match_js_mobile() {
+    let count_ink =
+        |img: &ui::RgbaImage, bx: f32, by: f32, bw: f32, bh: f32, bg_sample: (u32, u32)| {
+            let bg = img.get_pixel(bg_sample.0, bg_sample.1).0;
+            let x0 = bx.round().max(0.0) as u32;
+            let y0 = by.round().max(0.0) as u32;
+            let x1 = (bx + bw).round().min(img.width() as f32) as u32;
+            let y1 = (by + bh).round().min(img.height() as f32) as u32;
+            let mut ink = 0usize;
+            for py in y0..y1 {
+                for px in x0..x1 {
+                    let p = img.get_pixel(px, py).0;
+                    if [0, 1, 2].into_iter().any(|c| p[c].abs_diff(bg[c]) >= 20) {
+                        ink += 1;
+                    }
+                }
+            }
+            ink
+        };
+
+    // Journal DocActions: dividers after JournalActivity & Favorite, right chevrons on
+    // `JournalActivity` and `ViewInfo`, and `Export` gated by `Doc_Read` (`Reader` allowed,
+    // `Unknown` hidden).
+    let t = TestApp::launch(390, 844, Locale::En);
+    t.app
+        .update(|cx| {
+            t.window_handle.update(cx, |v, _, cx| {
+                v.enable_native_export(true);
+                v.state
+                    .open_doc("doc-journal", Origin::Direct(DirectKind::Home));
+                cx.notify();
+            })
+        })
+        .unwrap();
+    t.click_id("mobile.page.more_btn");
+    assert!(t.has_element("mobile.sheet.doc_action.export"));
+
+    let img = t
+        .app
+        .update(|cx| {
+            t.window_handle
+                .update(cx, |_, window, _| window.render_to_image().unwrap())
+        })
+        .unwrap();
+    let (ja_x, ja_y, ja_w, ja_h) =
+        element_bounds(&t, "mobile.sheet.doc_action.journal_activity").unwrap();
+    let (dm_x, dm_y, dm_w, dm_h) =
+        element_bounds(&t, "mobile.sheet.doc_action.default_mode").unwrap();
+    let (_, fav_y, _, fav_h) = element_bounds(&t, "mobile.sheet.doc_action.favorite").unwrap();
+    let (vi_x, vi_y, vi_w, vi_h) = element_bounds(&t, "mobile.sheet.doc_action.view_info").unwrap();
+    let (toc_x, toc_y, toc_w, toc_h) = element_bounds(&t, "mobile.sheet.doc_action.toc").unwrap();
+
+    // Journal doc carries both 8px dividers: after JournalActivity and after Favorite.
+    assert!(
+        dm_y - (ja_y + ja_h) >= 7.0,
+        "divider expected after JournalActivity"
+    );
+    assert!(
+        vi_y - (fav_y + fav_h) >= 7.0,
+        "divider expected after Favorite"
+    );
+
+    // JournalActivity and ViewInfo have trailing right chevrons; DefaultMode and Toc do not.
+    let row_bg = (vi_x as u32 + 6, vi_y as u32 + 6);
+    let ja_chevron_ink = count_ink(
+        &img,
+        ja_x + ja_w - 32.0,
+        ja_y + 8.0,
+        22.0,
+        ja_h - 16.0,
+        row_bg,
+    );
+    let vi_chevron_ink = count_ink(
+        &img,
+        vi_x + vi_w - 32.0,
+        vi_y + 8.0,
+        22.0,
+        vi_h - 16.0,
+        row_bg,
+    );
+    let dm_tail_ink = count_ink(
+        &img,
+        dm_x + dm_w - 32.0,
+        dm_y + 8.0,
+        22.0,
+        dm_h - 16.0,
+        row_bg,
+    );
+    let toc_tail_ink = count_ink(
+        &img,
+        toc_x + toc_w - 32.0,
+        toc_y + 8.0,
+        22.0,
+        toc_h - 16.0,
+        row_bg,
+    );
+    assert!(
+        ja_chevron_ink >= 10,
+        "JournalActivity right chevron ink={ja_chevron_ink}"
+    );
+    assert!(
+        vi_chevron_ink >= 10,
+        "ViewInfo right chevron ink={vi_chevron_ink}"
+    );
+    assert_eq!(
+        dm_tail_ink, 0,
+        "DefaultMode should have no trailing chevron"
+    );
+    assert_eq!(toc_tail_ink, 0, "Toc should have no trailing chevron");
+
+    // `Doc_Copy = Doc_Read`: Reader keeps Export visible, Unknown hides it.
+    for (role, visible) in [
+        (affine_mobile::state::DocRole::Reader, true),
+        (affine_mobile::state::DocRole::Unknown, false),
+    ] {
+        t.app
+            .update(|cx| {
+                t.window_handle.update(cx, |v, _, cx| {
+                    v.state
+                        .active_workspace_mut()
+                        .set_doc_role("doc-journal", role);
+                    cx.notify();
+                })
+            })
+            .unwrap();
+        for _ in 0..3 {
+            t.headless_win.request_frame();
+            t.platform.run_until_parked();
+        }
+        assert_eq!(
+            t.has_element("mobile.sheet.doc_action.export"),
+            visible,
+            "{role:?}"
+        );
+    }
+
+    // JournalConflicts (`MenuSub` trigger row) also shows a trailing right chevron.
+    let twin = launch_on_journal_with_twin();
+    twin.click_id("mobile.page.more_btn");
+    let twin_img = twin
+        .app
+        .update(|cx| {
+            twin.window_handle
+                .update(cx, |_, window, _| window.render_to_image().unwrap())
+        })
+        .unwrap();
+    let (jc_x, jc_y, jc_w, jc_h) =
+        element_bounds(&twin, "mobile.sheet.doc_action.journal_conflicts").unwrap();
+    let jc_chevron_ink = count_ink(
+        &twin_img,
+        jc_x + jc_w - 32.0,
+        jc_y + 8.0,
+        22.0,
+        jc_h - 16.0,
+        (jc_x as u32 + 6, jc_y as u32 + 6),
+    );
+    assert!(
+        jc_chevron_ink >= 10,
+        "JournalConflicts right chevron ink={jc_chevron_ink}"
+    );
 }
 
 #[test]

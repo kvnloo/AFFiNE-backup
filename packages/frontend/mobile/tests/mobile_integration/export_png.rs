@@ -474,8 +474,11 @@ fn mobile_png_export_respects_doc_mode_and_allows_readonly_documents() {
 fn mobile_png_export_fails_closed_on_empty_canvas_oversize_drag_and_host_errors() {
     let locale = Locale::En;
 
-    // 1. Unsupported image capture hides PNG row and refuses PNG activation;
-    //    disabled native export shows host-unavailable message without crashing.
+    // 1. Unsupported host export hides Export from DocActions and refuses opening
+    //    MobileSheet::Export; when host enables Markdown/PDF without image capture
+    //    (`enable_native_export(false)`), Export sheet opens while PNG row stays hidden/refused;
+    //    `DocRole::Reader` still allows export (`Doc_Copy = Doc_Read`) while `DocRole::Unknown`
+    //    hides Export, refuses opening, and closes an already-open Export sheet.
     let disabled_state = page_state_with_doc("doc-disabled", "Disabled", DocMode::Page, |page| {
         page.add_block("n", BlockSpec::Note { xywh: None }, Some("root"), None, 2)
             .unwrap();
@@ -492,8 +495,38 @@ fn mobile_png_export_fails_closed_on_empty_canvas_oversize_drag_and_host_errors(
         .unwrap();
     });
     let app = ExportTestApp::new(390, 844, disabled_state);
-    app.update_shell(|shell, _| shell.state.open_sheet(MobileSheet::Export, 1.0));
+    app.update_shell(|shell, _| shell.state.open_sheet(MobileSheet::DocActions, 1.0));
     app.frame();
+    assert!(!app.update_shell(|shell, _| {
+        shell
+            .published_a11y_tree()
+            .nodes
+            .contains_key("mobile.sheet.doc_action.export")
+    }));
+    app.update_shell(|shell, _| shell.state.open_sheet(MobileSheet::Export, 2.0));
+    app.frame();
+    assert_ne!(
+        app.update_shell(|shell, _| shell.state.active_sheet),
+        MobileSheet::Export
+    );
+    assert!(!app.update_shell(|shell, cx| {
+        shell.perform_a11y_action(
+            "mobile.sheet.export.markdown",
+            MobileA11yAction::Activate,
+            cx,
+        )
+    }));
+    assert!(app.update_shell(|shell, _| shell.take_native_export().is_none()));
+
+    app.update_shell(|shell, _| {
+        shell.enable_native_export(false);
+        shell.state.open_sheet(MobileSheet::Export, 3.0);
+    });
+    app.frame();
+    assert_eq!(
+        app.update_shell(|shell, _| shell.state.active_sheet),
+        MobileSheet::Export
+    );
     assert!(!app.update_shell(|shell, _| {
         shell
             .published_a11y_tree()
@@ -511,18 +544,74 @@ fn mobile_png_export_fails_closed_on_empty_canvas_oversize_drag_and_host_errors(
         )
     }));
     app.frame();
+    assert!(app.update_shell(|shell, _| shell.take_native_export().is_some()));
+
+    // Reader (`Doc_Copy = Doc_Read`) still shows Export and succeeds; Unknown hides & closes.
+    let role_state = page_state_with_doc("doc-ro", "Readonly", DocMode::Page, |page| {
+        page.add_block("n", BlockSpec::Note { xywh: None }, Some("root"), None, 2)
+            .unwrap();
+        page.add_block(
+            "p",
+            BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::Text,
+                text: "Reader body".into(),
+            },
+            Some("n"),
+            None,
+            3,
+        )
+        .unwrap();
+    });
+    let ro_app = ExportTestApp::new(390, 844, role_state);
+    ro_app.update_shell(|shell, _| {
+        shell.enable_native_export(true);
+        shell
+            .state
+            .active_workspace_mut()
+            .set_doc_role("doc-ro", affine_mobile::state::DocRole::Reader);
+        shell.state.open_sheet(MobileSheet::DocActions, 1.0);
+    });
+    ro_app.frame();
+    assert!(ro_app.update_shell(|shell, _| {
+        shell
+            .published_a11y_tree()
+            .nodes
+            .contains_key("mobile.sheet.doc_action.export")
+    }));
+    ro_app.update_shell(|shell, _| shell.state.open_sheet(MobileSheet::Export, 2.0));
+    ro_app.frame();
     assert_eq!(
-        app.update_shell(|shell, _| {
-            shell
-                .published_a11y_tree()
-                .nodes
-                .get("mobile.sheet.export.status")
-                .map(|n| n.name.clone())
-        })
-        .as_deref(),
-        Some(Key::MobileShellExportHostUnavailable.t(locale))
+        ro_app.update_shell(|shell, _| shell.state.active_sheet),
+        MobileSheet::Export
     );
-    assert!(app.update_shell(|shell, _| shell.take_native_export().is_none()));
+    assert!(ro_app.update_shell(|shell, cx| {
+        shell.perform_a11y_action(
+            "mobile.sheet.export.markdown",
+            MobileA11yAction::Activate,
+            cx,
+        )
+    }));
+    ro_app.frame();
+    assert!(ro_app.update_shell(|shell, _| shell.take_native_export().is_some()));
+
+    // Flipping active doc role to Unknown while Export is open closes the sheet cleanly.
+    ro_app.update_shell(|shell, _| {
+        shell
+            .state
+            .active_workspace_mut()
+            .set_doc_role("doc-ro", affine_mobile::state::DocRole::Unknown);
+    });
+    ro_app.frame();
+    assert_ne!(
+        ro_app.update_shell(|shell, _| shell.state.active_sheet),
+        MobileSheet::Export
+    );
+    ro_app.update_shell(|shell, _| shell.state.open_sheet(MobileSheet::Export, 3.0));
+    ro_app.frame();
+    assert_ne!(
+        ro_app.update_shell(|shell, _| shell.state.active_sheet),
+        MobileSheet::Export
+    );
 
     // 2. Empty Edgeless canvas fails closed with EmptyCanvas status.
     let empty_canvas =

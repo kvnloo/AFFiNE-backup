@@ -584,7 +584,6 @@
   "mobile.shell.export_capture_unavailable": "لا يمكن لهذا التطبيق التقاط المستند.",
   "mobile.shell.export_drag_in_progress": "أنه السحب قبل تصدير الصورة.",
   "mobile.shell.export_empty": "المستند فارغ.",
-  "mobile.shell.export_host_unavailable": "افتح هذا المستند في تطبيق AFFiNE لمشاركة ملف.",
   "mobile.shell.export_progress": "جارٍ إعداد التصدير…",
   "mobile.shell.export_share_failed": "تعذّرت مشاركة الملف. حاول مرة أخرى.",
   "mobile.shell.export_title": "تصدير",

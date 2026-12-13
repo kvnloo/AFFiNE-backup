@@ -39,7 +39,6 @@ impl Drop for PendingSave {
 
 #[derive(Default)]
 pub(super) struct NativeExport {
-    enabled: bool,
     #[cfg(not(target_family = "wasm"))]
     bound_editor: Option<(ui::EntityId, u64)>,
     #[cfg(not(target_family = "wasm"))]
@@ -50,13 +49,13 @@ pub(super) struct NativeExport {
 
 impl MobileShellView {
     pub fn enable_native_export(&mut self, supports_image: bool) {
-        self.native_export.enabled = true;
+        self.state.export.host_supported = true;
         self.state.export.supports_image = supports_image;
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn bind_native_download(&mut self, cx: &mut Context<Self>) {
-        if !self.native_export.enabled {
+        if !self.state.export.host_supported {
             return;
         }
         let Some(editor) = self.page_editor().cloned() else {
@@ -129,7 +128,7 @@ impl MobileShellView {
         blob: playground::DownloadedBlob,
         cx: &mut Context<Self>,
     ) -> Option<std::rc::Rc<SaveResult>> {
-        if !self.native_export.enabled
+        if !self.state.export.host_supported
             || self.state.active_sheet != MobileSheet::None
             || blob.source_id.is_empty()
             || blob.bytes.is_empty()
@@ -147,6 +146,16 @@ impl MobileShellView {
 
     pub(super) fn sync_export_scope(&mut self, window: &ui::Window) {
         self.native_export.window = Some(window.window_handle());
+        if (self.state.active_sheet == MobileSheet::Export
+            || self.state.closing_sheet == Some(MobileSheet::Export))
+            && !self.state.can_export_current_doc()
+        {
+            if self.state.active_sheet == MobileSheet::Export {
+                let now_ms = self.state.last_now_ms;
+                self.state.close_sheet(now_ms);
+            }
+            self.state.closing_sheet = None;
+        }
         if self.state.export.busy() {
             let scope = self.export_scope();
             self.state.export.discard_if_scope_changed(scope.as_ref());
@@ -222,15 +231,13 @@ impl MobileShellView {
         let Some(scope) = self.export_scope() else {
             return false;
         };
-        if !self.native_export.enabled || cfg!(target_family = "wasm") {
-            self.state.export.message = Some(ExportError::HostUnavailable);
-            cx.notify();
-            return true;
+        if !self.state.can_export_doc(&scope.doc) {
+            return false;
         }
         #[cfg(not(target_family = "wasm"))]
         self.prepare_native_export(format, scope, cx);
         #[cfg(target_family = "wasm")]
-        let _ = scope;
+        let _ = (scope, cx);
         true
     }
 
@@ -347,6 +354,9 @@ pub(super) fn render_sheet(
     a11y_bounds: &A11yBoundsMap,
     cx: &mut Context<MobileShellView>,
 ) -> ui::AnyElement {
+    if !state.can_export_current_doc() {
+        return div().into_any_element();
+    }
     let mut rows = div()
         .w_full()
         .flex()

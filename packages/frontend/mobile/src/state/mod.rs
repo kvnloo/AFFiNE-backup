@@ -151,7 +151,7 @@ impl MobileRoute {
         !keyboard_visible
             && matches!(
                 self,
-                Self::Home | Self::Explorer | Self::Journals | Self::Search | Self::Page(_)
+                Self::Home | Self::Explorer | Self::Journals | Self::Page(_)
             )
     }
 }
@@ -541,6 +541,9 @@ impl MobileAppState {
         now_ms: f64,
     ) {
         self.last_now_ms = now_ms;
+        if sheet == MobileSheet::Export && !self.can_export_current_doc() {
+            return;
+        }
         if sheet != MobileSheet::Contributed {
             self.contrib_sheet_presentation = ContributedPresentation::BottomSheet;
             self.contrib_sheet_bound_doc_id = None;
@@ -752,5 +755,29 @@ mod tests {
             MobileBackCoordinator::handle_back(&mut state, 60.0),
             BackOutcome::YieldToHostExit
         );
+    }
+
+    #[test]
+    fn mobile_route_shows_tabbar_matches_js_shell() {
+        for (route, keyboard, expected) in [
+            (MobileRoute::Home, false, true),
+            (MobileRoute::Explorer, false, true),
+            (MobileRoute::Journals, false, true),
+            (MobileRoute::Page("doc-arch".into()), false, true),
+            (MobileRoute::Search, false, false),
+            (MobileRoute::Settings, false, false),
+            (MobileRoute::Home, true, false),
+            (MobileRoute::Explorer, true, false),
+            (MobileRoute::Journals, true, false),
+            (MobileRoute::Page("doc-arch".into()), true, false),
+            (MobileRoute::Search, true, false),
+            (MobileRoute::Settings, true, false),
+        ] {
+            assert_eq!(
+                route.shows_tabbar(keyboard),
+                expected,
+                "{route:?} keyboard={keyboard}"
+            );
+        }
     }
 }

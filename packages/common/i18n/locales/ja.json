@@ -717,7 +717,6 @@
   "mobile.shell.export_capture_unavailable": "このアプリではドキュメントをキャプチャできません。",
   "mobile.shell.export_drag_in_progress": "画像をエクスポートする前にドラッグを終了してください。",
   "mobile.shell.export_empty": "ドキュメントが空です。",
-  "mobile.shell.export_host_unavailable": "ファイルを共有するには、AFFiNE アプリでこのドキュメントを開いてください。",
   "mobile.shell.export_progress": "エクスポートを準備中…",
   "mobile.shell.export_share_failed": "ファイルを共有できませんでした。もう一度お試しください。",
   "mobile.shell.export_title": "エクスポート",
