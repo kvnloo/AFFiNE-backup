@@ -1,4 +1,5 @@
 mod fingerprint;
+mod reuse;
 mod title;
 
 pub(super) use fingerprint::{
@@ -172,15 +173,16 @@ impl BlockFlow {
         self.layout_changed(input, window, None)
     }
 
-    fn run_pass(
+    /// Run `run` over a pass that reads and refreshes the cached bodies and database hit maps.
+    pub(super) fn with_pass<R>(
         &mut self,
         input: &FlowInput<'_>,
         window: &Window,
         dirty: Option<&BTreeSet<String>>,
         embed: (usize, BTreeSet<String>),
         text_preedit: Option<&TextPreedit>,
-        run: impl FnOnce(&mut FlowPass<'_>, u64),
-    ) -> FlowLayout {
+        run: impl FnOnce(&mut FlowPass<'_>, u64) -> R,
+    ) -> R {
         let (embed_depth, visited_embeds) = embed;
         let previous = std::mem::take(&mut self.bodies);
         let expected_blocks = previous.len();
@@ -219,7 +221,7 @@ impl BlockFlow {
                 .as_ref()
                 .map(|(id, w, h)| (id.as_str(), *w, *h)),
             caption_draft: self.caption_draft.as_ref(),
-            blocks: Vec::with_capacity(expected_blocks),
+            blocks: Vec::new(),
             stats: FlowStats::default(),
             y: 0.0,
             pending_margin: None,
@@ -229,8 +231,7 @@ impl BlockFlow {
         };
         let _surface_ref_scope = SurfaceRefPassScope::enter();
         let env_fp = pass.env_fingerprint_hash();
-        run(&mut pass, env_fp);
-        debug_assert!(pass.blocks.windows(2).all(|w| w[0].y <= w[1].y));
+        let out = run(&mut pass, env_fp);
         if dirty.is_some() {
             self.bodies = pass.previous;
         } else {
@@ -250,13 +251,7 @@ impl BlockFlow {
         self.database_active_cells = pass.database_active_cells;
         self.database_overflow_tabs = pass.database_overflow_tabs;
         self.database_view_tabs_max_scroll = pass.database_view_tabs_max_scroll;
-        FlowLayout {
-            blocks: pass.blocks,
-            width: input.width,
-            height: pass.y,
-            direction: pass.direction,
-            stats: pass.stats,
-        }
+        out
     }
 
     /// The caller may identify text-only changes since the last pass when the environment
@@ -291,8 +286,9 @@ impl BlockFlow {
         let phone_calendar_can_add = calendar_can_add && input.form_factor == FormFactor::Phone;
         let page = |pass: &mut FlowPass<'_>, env_fp| {
             let env = FlowEnvironment::new(env_fp, phone_calendar_can_add);
+            pass.blocks.reserve(pass.previous.len());
             let Some(root) = &input.snapshot.root else {
-                return;
+                return pass.take_layout();
             };
             if let Some(height) = title_height {
                 pass.y = TITLE_SPEC.margin_top + height + TITLE_SPEC.margin_bottom;
@@ -314,8 +310,9 @@ impl BlockFlow {
                 pass.y += pass.pending_margin.take().unwrap_or(0.0);
             }
             pass.y += BOTTOM_PADDING;
+            pass.take_layout()
         };
-        self.run_pass(
+        self.with_pass(
             input,
             window,
             dirty,
@@ -371,13 +368,14 @@ impl BlockFlow {
             .container_text_style
             .default_align
             .unwrap_or_else(|| input.start_align());
-        self.run_pass(
+        self.with_pass(
             input,
             window,
             None,
             (embed_depth, visited_embeds),
             None,
             |pass, env_fp| {
+                pass.blocks.reserve(pass.previous.len());
                 if let Some(root) = page_note_root {
                     const TITLE_PADDING: f32 = 26.0;
                     pass.push_title(root, TITLE_PADDING, TITLE_PADDING);
@@ -385,66 +383,22 @@ impl BlockFlow {
                 let env = FlowEnvironment::new(env_fp, false);
                 pass.flow(nodes, 0.0, input.width, 0, default_align, env);
                 pass.y += pass.pending_margin.take().unwrap_or(0.0);
+                pass.take_layout()
             },
         )
     }
 }
 
 impl<'a> FlowPass<'a> {
-    pub(super) fn reuse_clean_body(&mut self, key: &str) -> Option<Rc<BlockBody>> {
-        if !self.dirty.is_some_and(|ids| !ids.contains(key)) {
-            return None;
+    fn take_layout(&mut self) -> FlowLayout {
+        debug_assert!(self.blocks.windows(2).all(|w| w[0].y <= w[1].y));
+        FlowLayout {
+            blocks: std::mem::take(&mut self.blocks),
+            width: self.input.width,
+            height: self.y,
+            direction: self.direction,
+            stats: self.stats,
         }
-        let (_, body) = self.previous.get(key)?;
-        self.stats.reused += 1;
-        Some(body.clone())
-    }
-
-    pub(super) fn body_with_hash(
-        &mut self,
-        key: &str,
-        fingerprint: u64,
-        build: impl FnOnce(&mut Self) -> BlockBody,
-    ) -> Rc<BlockBody> {
-        if self.dirty.is_some() {
-            if let Some((prev_fp, prev_body)) = self.previous.get(key)
-                && *prev_fp == fingerprint
-            {
-                self.stats.reused += 1;
-                return prev_body.clone();
-            }
-            self.stats.laid_out += 1;
-            let body = Rc::new(build(self));
-            if let Some(slot) = self.previous.get_mut(key) {
-                *slot = (fingerprint, body.clone());
-            } else {
-                self.previous
-                    .insert(key.to_string(), (fingerprint, body.clone()));
-            }
-            return body;
-        }
-
-        let owned_key =
-            if let Some((owned_key, (prev_fp, prev_body))) = self.previous.remove_entry(key) {
-                if prev_fp == fingerprint {
-                    self.stats.reused += 1;
-                    self.next
-                        .insert(owned_key, (fingerprint, prev_body.clone()));
-                    return prev_body;
-                }
-                owned_key
-            } else if let Some((prev_fp, prev_body)) = self.next.get(key)
-                && *prev_fp == fingerprint
-            {
-                self.stats.reused += 1;
-                return prev_body.clone();
-            } else {
-                key.to_string()
-            };
-        self.stats.laid_out += 1;
-        let body = Rc::new(build(self));
-        self.next.insert(owned_key, (fingerprint, body.clone()));
-        body
     }
 
     /// Place `nodes` as siblings at horizontal offset `x` within `max_right`, collapsing
@@ -481,15 +435,14 @@ impl<'a> FlowPass<'a> {
                 | BlockContent::List { text_align, .. } => text_align.unwrap_or(inherited_align),
                 _ => inherited_align,
             };
-            let body = if let Some(cached) = self.reuse_clean_body(&node.id) {
-                cached
-            } else {
-                let env_fp = env.fingerprint_for(&node.content);
-                let fp =
-                    self.node_fingerprint_hash_with_env(node, width, list_depth, align, env_fp);
-                self.body_with_hash(&node.id, fp, |pass| {
-                    pass.block_body(node, width, list_depth, align, env.phone_calendar_can_add)
-                })
+            let args = BodyArgs {
+                width,
+                list_depth,
+                align,
+            };
+            let body = match self.reuse_clean_body(&node.id) {
+                Some(cached) => cached,
+                None => self.body_for(node, args, env),
             };
             let (margin_top, height, margin_bottom, kind) =
                 (body.margin_top, body.height, body.margin_bottom, body.kind);
@@ -511,6 +464,7 @@ impl<'a> FlowPass<'a> {
                 x: block_x,
                 y: self.y,
                 has_gutter_chevron: node_has_gutter_chevron(kind, node, next_sibling),
+                args,
                 body,
             });
             self.y += height;
@@ -808,7 +762,7 @@ pub(super) mod tests {
 
     use super::*;
 
-    fn rich(text: &str) -> RichText {
+    pub(super) fn rich(text: &str) -> RichText {
         RichText {
             plain: text.into(),
             delta: vec![TextDeltaOp::Insert {
@@ -818,7 +772,7 @@ pub(super) mod tests {
         }
     }
 
-    fn node(
+    pub(super) fn node(
         id: impl Into<String>,
         flavour: &str,
         content: BlockContent,
@@ -834,7 +788,7 @@ pub(super) mod tests {
         }
     }
 
-    fn paragraph(text: &str) -> BlockContent {
+    pub(super) fn paragraph(text: &str) -> BlockContent {
         BlockContent::Paragraph {
             kind: ParagraphType::Text,
             text: rich(text),

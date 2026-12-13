@@ -586,11 +586,17 @@ fn leaf_block_preedit_matches_the_patched_page_copy() {
 }
 
 #[test]
-fn leaf_block_preedit_in_a_1k_page_copies_no_page_and_lays_out_one_block() {
+fn leaf_block_preedit_in_a_1k_page_copies_no_page_and_replaces_one_body_in_place() {
     let view = Headless::open(kinds_doc(1_000));
     apply(&view, &Step::Caret("p500", 5));
     view.frame();
-    let blocks = view.run(|view, _, _| view.flow_layout().expect("layout").blocks.len());
+    let buffer = |view: &PlaygroundView| view.flow_layout().expect("layout").blocks.as_ptr();
+    let (blocks, start) = view.run(|view, _, _| {
+        (
+            view.flow_layout().expect("layout").blocks.len(),
+            buffer(view),
+        )
+    });
     for (update, text) in ["ni", "nihao", "你", "你好", "你好", "你好吗"]
         .into_iter()
         .cycle()
@@ -601,15 +607,17 @@ fn leaf_block_preedit_in_a_1k_page_copies_no_page_and_lays_out_one_block() {
         apply(&view, &Step::Mark(text, None, None));
         view.frame();
         let copies = PAGE_SNAPSHOT_CLONES.with(Cell::get) - before;
-        let (laid_out, reused, shown) = view.run(|view, _, _| {
+        let (laid_out, reused, shown, at) = view.run(|view, _, _| {
             let layout = view.flow_layout().expect("layout");
             (
                 layout.stats.laid_out,
                 layout.stats.reused,
                 view.shown_preedit.clone(),
+                buffer(view),
             )
         });
         assert_eq!(copies, 0, "update {update}");
+        assert_eq!(at, start, "update {update}: the body is replaced in place");
         assert_eq!(shown, ShownPreedit::Block("p500".into()), "update {update}");
         // The same text again (only the selected range changes) reuses the body.
         let changed = usize::from(update % 6 != 4);

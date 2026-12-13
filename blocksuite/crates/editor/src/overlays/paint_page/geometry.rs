@@ -636,6 +636,7 @@ mod tests {
             x,
             y,
             has_gutter_chevron: false,
+            args: Default::default(),
             body: Rc::new(BlockBody::test_paragraph(w, h)),
         }
     }

@@ -727,6 +727,31 @@ impl PlaygroundView {
             set.append(&mut img_dirty);
         }
         self.active_note_flow.invalidate();
+        // One changed block that keeps its placement replaces its body in the previous layout.
+        // A layout that another holder shares (page find, a drop gap index) is not changed:
+        // the full pass runs.
+        let previous = self.layout.take().filter(|(old, _)| old.slots == key.slots);
+        let mut refused = 0;
+        if let (Some(set), Some((_, previous))) = (&dirty, previous)
+            && let Ok(mut layout) = Rc::try_unwrap(previous)
+        {
+            match self.flow.relayout_in_place(
+                &mut layout,
+                &flow_input,
+                window,
+                set,
+                key.environment.phone_calendar_can_add,
+                text_preedit.as_ref(),
+            ) {
+                Ok(()) => {
+                    let layout = Rc::new(layout);
+                    self.dirty_text = Some(BTreeSet::new());
+                    self.layout = Some((key, layout.clone()));
+                    return Some(layout);
+                }
+                Err(laid_out) => refused = laid_out,
+            }
+        }
         let mut layout = self.flow.layout_with_title_slot(
             &flow_input,
             window,
@@ -736,6 +761,8 @@ impl PlaygroundView {
             text_preedit.as_ref(),
         );
         key.slots.make_room(&mut layout);
+        layout.stats.laid_out += refused;
+        layout.stats.reused = layout.stats.reused.saturating_sub(refused);
         let layout = Rc::new(layout);
         self.dirty_text = Some(BTreeSet::new());
         self.layout = Some((key, layout.clone()));
@@ -763,8 +790,8 @@ mod tests {
 
     type Commit = y_octo::SessionCommit<blocksuite_playground_doc::session::SelectionSnapshot>;
 
-    /// `PARAGRAPHS` plain paragraphs `p<i>`, then the plain paragraphs `m1` and `m2`.
-    fn plain_page() -> DocState {
+    /// `paragraphs` plain paragraphs `p<i>`, then the plain paragraphs `m1` and `m2`.
+    fn plain_page(paragraphs: usize) -> DocState {
         let mut state = DocState::new("math-memo", 21).unwrap();
         state
             .workspace
@@ -777,7 +804,7 @@ mod tests {
         page.add_block("root", root, None, None, 1).unwrap();
         let note = BlockSpec::Note { xywh: None };
         page.add_block("note", note, Some("root"), None, 2).unwrap();
-        let ids = (0..PARAGRAPHS).map(|i| format!("p{i}"));
+        let ids = (0..paragraphs).map(|i| format!("p{i}"));
         for id in ids.chain(["m1".to_string(), "m2".to_string()]) {
             let spec = BlockSpec::Paragraph {
                 paragraph_type: ParagraphType::Text,
@@ -888,7 +915,7 @@ mod tests {
         app.update(|cx| {
             win.update(cx, |view, w, cx| {
                 crate::block_flow::bump_preview_revision();
-                view.set_document(plain_page(), cx);
+                view.set_document(plain_page(PARAGRAPHS), cx);
                 let snapshot = view.snapshot.clone().unwrap();
                 assert!(!view.snapshot_has_math_cached(&snapshot));
                 for (now, (name, step, walks, has_math)) in (1_000..).step_by(1_000).zip(rows) {
@@ -918,6 +945,64 @@ mod tests {
                         &BTreeSet::new(),
                     );
                     assert_eq!(preview_rev != 0, has_math, "{name}: preview revision");
+                }
+            })
+            .unwrap()
+        });
+    }
+
+    #[test]
+    fn keystroke_replaces_its_body_in_place_unless_another_holder_keeps_the_layout() {
+        fn keystroke(
+            view: &mut PlaygroundView,
+            w: &mut Window,
+            cx: &mut Context<PlaygroundView>,
+            now: u64,
+        ) {
+            let page = view.page_mut().unwrap();
+            page.stop_capturing().unwrap();
+            let commit = page.insert_text("p100", "prop:text", 0, "a", now).unwrap();
+            view.did_edit(commit, Some("p100"), w, cx);
+        }
+        let platform = ui::HeadlessPlatform::new(1280, 800, 1.0);
+        let app = ui::Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                view.set_document(plain_page(200), cx);
+                let first = view.ensure_layout(800.0, w).unwrap();
+                let blocks = first.blocks.len();
+                let mut buffer = first.blocks.as_ptr();
+                drop(first);
+                for (now, hold) in [(1_000, false), (2_000, true), (3_000, false)] {
+                    let held = hold.then(|| view.ensure_layout(800.0, w).unwrap());
+                    keystroke(view, w, cx, now);
+                    let layout = view.ensure_layout(800.0, w).unwrap();
+                    assert_eq!(
+                        (layout.stats.laid_out, layout.stats.reused),
+                        (1, blocks - 1),
+                        "hold {hold}"
+                    );
+                    let text = &layout.block("p100").unwrap().body.plain;
+                    assert!(text.starts_with('a'), "hold {hold}: {text}");
+                    match held {
+                        None => assert_eq!(layout.blocks.as_ptr(), buffer, "replaced in place"),
+                        Some(held) => {
+                            assert!(!Rc::ptr_eq(&held, &layout));
+                            assert_ne!(layout.blocks.as_ptr(), held.blocks.as_ptr());
+                            let old = &held.block("p100").unwrap().body.plain;
+                            assert_eq!(old.len() + 1, text.len(), "the held layout keeps its text");
+                        }
+                    }
+                    buffer = layout.blocks.as_ptr();
                 }
             })
             .unwrap()

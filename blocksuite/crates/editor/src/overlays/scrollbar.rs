@@ -621,6 +621,7 @@ mod tests {
                 x: 0.0,
                 y: i as f32 * 100.0,
                 has_gutter_chevron: false,
+                args: Default::default(),
                 body: Rc::new(body),
             });
         }

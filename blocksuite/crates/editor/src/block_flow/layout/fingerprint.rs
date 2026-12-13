@@ -73,17 +73,6 @@ impl FlowPass<'_> {
         self.body_with_hash(key, fingerprint, build)
     }
 
-    pub(crate) fn node_fingerprint_hash(
-        &self,
-        node: &BlockNode,
-        width: f32,
-        list_depth: usize,
-        align: BlockAlign,
-    ) -> u64 {
-        let env_fp = self.env_fingerprint_hash();
-        self.node_fingerprint_hash_with_env(node, width, list_depth, align, env_fp)
-    }
-
     pub(super) fn node_fingerprint_hash_with_env(
         &self,
         node: &BlockNode,
@@ -805,6 +794,19 @@ mod tests {
         EmbedCardState, EquationDraft, FlowInput, FormFactor,
     };
     use crate::theme::{PlaygroundTheme, register_bundled_fonts};
+
+    impl FlowPass<'_> {
+        fn node_fingerprint_hash(
+            &self,
+            node: &BlockNode,
+            width: f32,
+            list_depth: usize,
+            align: TextAlign,
+        ) -> u64 {
+            let env_fp = self.env_fingerprint_hash();
+            self.node_fingerprint_hash_with_env(node, width, list_depth, align, env_fp)
+        }
+    }
 
     fn rich(s: &str, bold: bool) -> RichText {
         let format = bold.then(|| TextAttributes::from([("bold".into(), Any::True)]));

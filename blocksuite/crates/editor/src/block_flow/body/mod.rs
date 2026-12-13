@@ -5,7 +5,7 @@ use std::{
 };
 
 use blocksuite_playground_doc::{
-    read::PageSnapshot,
+    read::{PageSnapshot, TextAlign as BlockAlign},
     schema::{ListType, ParagraphType},
 };
 use ui::{point, px};
@@ -396,6 +396,14 @@ impl core::fmt::Display for BlockSnapshotId<'_> {
     }
 }
 
+/// The flow width, list depth and inherited alignment that a block body was laid out at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyArgs {
+    pub width: f32,
+    pub list_depth: usize,
+    pub align: BlockAlign,
+}
+
 /// A block placed in world space.
 #[derive(Clone)]
 pub struct FlowBlock {
@@ -405,6 +413,7 @@ pub struct FlowBlock {
     pub y: f32,
     /// Whether this block renders a hover/collapsed chevron in the inline-start gutter.
     pub has_gutter_chevron: bool,
+    pub args: BodyArgs,
     pub body: Rc<BlockBody>,
 }
 
@@ -594,7 +603,17 @@ impl FlowLayout {
 mod tests {
     use blocksuite_playground_doc::schema::ParagraphType;
 
-    use super::{BlockBody, FlowKind};
+    use super::{BlockAlign, BlockBody, BodyArgs, FlowKind};
+
+    impl Default for BodyArgs {
+        fn default() -> Self {
+            Self {
+                width: 0.0,
+                list_depth: 0,
+                align: BlockAlign::Left,
+            }
+        }
+    }
 
     impl BlockBody {
         pub(crate) fn test_paragraph(width: f32, height: f32) -> Self {

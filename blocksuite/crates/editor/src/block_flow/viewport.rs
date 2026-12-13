@@ -993,6 +993,7 @@ mod tests {
                 x: 0.0,
                 y,
                 has_gutter_chevron: false,
+                args: Default::default(),
                 body: Rc::new(BlockBody {
                     kind: FlowKind::Divider,
                     width: 100.0,

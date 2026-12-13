@@ -591,6 +591,7 @@ mod tests {
                     x: 220.0,
                     y: 240.0,
                     has_gutter_chevron: false,
+                    args: Default::default(),
                     body: std::rc::Rc::new(crate::block_flow::BlockBody::test_paragraph(
                         80.0, 22.0,
                     )),

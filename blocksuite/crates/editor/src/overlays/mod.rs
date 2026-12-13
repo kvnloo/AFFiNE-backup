@@ -819,6 +819,7 @@ mod pane_dismissal_tests {
                     x: 80.0,
                     y: 200.0,
                     has_gutter_chevron: false,
+                    args: Default::default(),
                     body: std::rc::Rc::new(crate::block_flow::BlockBody::test_paragraph(
                         40.0, 26.0,
                     )),

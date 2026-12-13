@@ -1290,6 +1290,7 @@ mod tests {
                                     x: block.x + 7.0,
                                     y: block.y,
                                     has_gutter_chevron: block.has_gutter_chevron,
+                                    args: block.args,
                                     body: Rc::clone(&block.body),
                                 })
                                 .collect(),

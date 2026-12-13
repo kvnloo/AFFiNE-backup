@@ -545,6 +545,7 @@ mod tests {
                 x: 0.0,
                 y: block_y,
                 has_gutter_chevron: false,
+                args: Default::default(),
                 body: Rc::new(body),
             }],
             width: 752.0,
@@ -850,6 +851,7 @@ mod tests {
                     x: 0.0,
                     y,
                     has_gutter_chevron: false,
+                    args: Default::default(),
                     body: Rc::new(body),
                 });
             } else if i == 1200 {
@@ -859,6 +861,7 @@ mod tests {
                     x: 0.0,
                     y,
                     has_gutter_chevron: false,
+                    args: Default::default(),
                     body: img_body.clone(),
                 });
             } else {
@@ -868,6 +871,7 @@ mod tests {
                     x: 0.0,
                     y,
                     has_gutter_chevron: false,
+                    args: Default::default(),
                     body: Rc::new(BlockBody::test_paragraph(752.0, 24.0)),
                 });
             }

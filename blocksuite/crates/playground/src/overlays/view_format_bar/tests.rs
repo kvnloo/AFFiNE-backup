@@ -302,6 +302,7 @@ fn layout_cache_key_misses_new_rc_with_same_shape_and_duplicate_id_uses_first_ro
                         x,
                         y,
                         has_gutter_chevron: false,
+                        args: p1_orig.args,
                         body: std::rc::Rc::clone(&p1_orig.body),
                     };
                     let layout_a = std::rc::Rc::new(crate::block_flow::FlowLayout {

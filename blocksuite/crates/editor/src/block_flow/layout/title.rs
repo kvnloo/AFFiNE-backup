@@ -1,8 +1,8 @@
 use crate::i18n::Key;
 
 use super::{
-    BlockBody, BlockContent, BlockNode, FlowBlock, FlowKind, FlowPass, FlowText, FlowTextLayout,
-    InlineAlign, InlineBaseline, InlineStyle, Prim, Rc, TITLE_SPEC, layout_inline,
+    BlockBody, BlockContent, BlockNode, BodyArgs, FlowBlock, FlowKind, FlowPass, FlowText,
+    FlowTextLayout, InlineAlign, InlineBaseline, InlineStyle, Prim, Rc, TITLE_SPEC, layout_inline,
 };
 
 impl FlowPass<'_> {
@@ -21,6 +21,11 @@ impl FlowPass<'_> {
             x: 0.0,
             y: top,
             has_gutter_chevron: false,
+            args: BodyArgs {
+                width: self.input.width,
+                list_depth: 0,
+                align: self.input.start_align(),
+            },
             body,
         });
     }
