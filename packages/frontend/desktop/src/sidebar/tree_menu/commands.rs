@@ -40,8 +40,11 @@ pub(crate) fn add_doc_or_folder(
                 open_name_input(shell, TreeTarget::Folder(id), position, window, cx);
             }
         }
-        TreeTarget::Section(SidebarSection::Tags | SidebarSection::Collections) => {
+        TreeTarget::Section(SidebarSection::Tags) => {
             open_name_input(shell, target.clone(), position, window, cx);
+        }
+        TreeTarget::Section(SidebarSection::Collections) => {
+            shell.open_collection_prompt(None, None, window, cx);
         }
         TreeTarget::Section(SidebarSection::Favorites) => {
             let id = shell.state.create_new_doc(DocMode::Page);

@@ -204,7 +204,7 @@ pub(super) fn tree_popup(
         "desktop.sidebar.tree_menu",
         palette,
         None,
-        Some(submit_name_on_outside_press),
+        Some(submit_name),
         cx,
     );
     let mut commands = Vec::new();
@@ -412,18 +412,6 @@ fn edit_name(
     cx.notify();
 }
 
-fn submit_name_on_outside_press(shell: &mut DesktopShellView, cx: &App) {
-    if !matches!(
-        &shell.state.sidebar.popup,
-        Some(Popup::Tree(TreeMenu {
-            target: TreeTarget::Section(SidebarSection::Collections),
-            ..
-        }))
-    ) {
-        submit_name(shell, cx);
-    }
-}
-
 fn submit_name(shell: &mut DesktopShellView, cx: &App) {
     let Some(Popup::Tree(TreeMenu {
         target,
@@ -467,14 +455,6 @@ fn submit_name(shell: &mut DesktopShellView, cx: &App) {
                 ..
             } => {
                 shell.state.store.rename_collection(id, name);
-            }
-            TreeTarget::Section(SidebarSection::Collections) => {
-                shell.state.store.create_collection(name);
-                shell
-                    .state
-                    .sidebar
-                    .expanded_sections
-                    .insert(SidebarSection::Collections);
             }
             _ => {}
         }

@@ -15,9 +15,7 @@ use super::{
     cache::{OverviewOrderCache, favorite_kind, resolve_order},
     collection_create,
     floating_toolbar::FloatingToolbar,
-    overview_controls::{
-        NameEditor, ROOT, begin_name, collection_prompt, name_fields, table_header,
-    },
+    overview_controls::{NameEditor, ROOT, begin_name, name_fields, table_header},
 };
 use crate::{
     DesktopFlexExt as _, DesktopPalette,
@@ -156,7 +154,8 @@ pub(super) fn render(
             .snapshot(id, Some(ROOT))
             .when(writable, |b| b.on_click(add.clone()))
     };
-    let inline_create = edit.filter(|editor| !collections && editor.id.is_none());
+    let tag_create = edit.filter(|editor| !collections && editor.id.is_none());
+    let has_create_form = tag_create.is_some();
     let head = div()
         .h(px(100.))
         .flex_shrink(0.)
@@ -175,21 +174,33 @@ pub(super) fn render(
                 .text_color(palette.text_secondary)
                 .child(title),
         )
-        .map(|head| match inline_create {
-            Some(editor) => head.child(name_fields(
-                controls, editor, palette, theme, writable, locale, app,
-            )),
-            None => head.child(action(CREATE)),
-        });
-    let body = div().flex().flex_col().flex_1().min_h_0().relative();
-    let popup = render_delete(controls, (palette, theme, writable), window, app).or_else(|| {
-        edit.filter(|_| collections).and_then(|editor| {
-            collection_prompt(controls, editor, (palette, theme, writable), window, app)
-        })
+        .child(action(CREATE));
+    let create_form = tag_create.map(|editor| {
+        div()
+            .id("desktop.explorer.overview.create_form")
+            .snapshot("desktop.explorer.overview.create_form", Some(ROOT))
+            .mx(px(16.))
+            .mb(px(4.))
+            .p(px(8.))
+            .rounded(px(8.))
+            .bg(palette.bg_surface)
+            .child(name_fields(
+                controls,
+                editor,
+                palette,
+                theme,
+                writable,
+                locale,
+                Some(window),
+                app,
+            ))
     });
+    let body = div().flex().flex_col().flex_1().min_h_0().relative();
+    let popup = render_delete(controls, (palette, theme, writable), window, app);
     if rows.is_empty() {
         return body
             .child(head)
+            .children(create_form)
             .child(
                 div()
                     .flex()
@@ -274,12 +285,20 @@ pub(super) fn render(
     } else {
         "desktop.explorer.tags.scroll"
     });
-    let heading = RefCell::new(Some(div().child(head).child(table).into_any_element()));
+    let heading = RefCell::new(Some(
+        div()
+            .child(head)
+            .child(table)
+            .children(create_form)
+            .into_any_element(),
+    ));
     body.child(virtual_scroll_with_offset(
         key.clone(),
         key,
         keys,
-        RowStyle::Overview,
+        RowStyle::Overview {
+            create_form: has_create_form,
+        },
         move |key, _, app| match key.overview_index() {
             Some(index) => rows.get(index).map_or_else(
                 || div().into_any_element(),
@@ -361,7 +380,7 @@ fn render_row(
     {
         let locale = controls.shell.read(app).state.locale();
         return item.child(name_fields(
-            controls, editor, palette, theme, writable, locale, app,
+            controls, editor, palette, theme, writable, locale, None, app,
         ));
     }
     item = item.child(
@@ -660,7 +679,7 @@ mod tests {
     use ui::{PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point};
 
     use super::*;
-    use crate::views_extra::docs_explorer::overview_controls::{COLORS, DIALOG};
+    use crate::views_extra::docs_explorer::overview_controls::COLORS;
     use crate::{DesktopAppState, views_extra::docs_explorer::tests::ExplorerShell};
 
     const COLLECTIONS: &str = "desktop.explorer.nav.collections";
@@ -669,6 +688,8 @@ mod tests {
     const SELECT: &str = "desktop.explorer.overview.select_all";
     const DELETE: &str = "desktop.explorer.overview.selection.delete";
     const SAVE: &str = "desktop.explorer.overview.save";
+    const PROMPT: &str = "desktop.collection_prompt";
+    const PROMPT_SAVE: &str = "desktop.collection_prompt.save";
     const PLUS: &str = "desktop.explorer.collection.header_create";
 
     fn showcase(theme: ThemeMode) -> ExplorerShell {
@@ -886,7 +907,7 @@ mod tests {
         shell.click(&format!("desktop.explorer.overview.edit.{id}"));
         shell.key("end");
         shell.key("q");
-        shell.click(SAVE);
+        shell.click(PROMPT_SAVE);
         shell.update(|view, _, _| {
             assert!(
                 view.state
@@ -967,22 +988,22 @@ mod tests {
         shell.click(CREATE);
         let input_focus = focused().expect("new collection input focus");
         let blank = shell.update(|_, window, _| {
-            let card = window.frame_snapshot().elements[DIALOG].bounds;
+            let card = window.frame_snapshot().elements[PROMPT].bounds;
             point(px(card.x + 8.), px(card.y + 8.))
         });
         shell.window.simulate_click(blank);
         shell.window.request_frame();
-        assert!(shell.contains(DIALOG));
+        assert!(shell.contains(PROMPT));
         assert_ne!(focused(), Some(input_focus));
         shell.key("escape");
-        assert!(!shell.contains(DIALOG));
+        assert!(!shell.contains(PROMPT));
 
         shell.click("desktop.explorer.overview.edit.col-rust-core");
         let input_focus = focused().expect("rename input focus");
         shell.key("tab");
         assert_ne!(focused(), Some(input_focus));
         shell.key("escape");
-        assert!(!shell.contains(DIALOG));
+        assert!(!shell.contains(PROMPT));
 
         shell.click(TAGS);
         shell.click("desktop.explorer.overview.edit.architecture");
@@ -1040,10 +1061,106 @@ mod tests {
             shell.click(nav);
             shell.click(CREATE);
             assert!(!shell.contains("desktop.explorer.overview.name"));
+            assert!(!shell.contains(PROMPT));
             shell.click(&format!("desktop.explorer.overview.edit.{id}"));
             assert!(!shell.contains("desktop.explorer.overview.name"));
+            assert!(!shell.contains(PROMPT));
             shell.click(SELECT);
             assert!(!shell.contains("desktop.explorer.overview.selection"));
         }
+    }
+
+    #[test]
+    fn tag_overview_new_tag_expands_form_keeps_button_and_fits_narrow_window() {
+        let shell = showcase(ThemeMode::Light);
+        shell.click(TAGS);
+        shell.click(CREATE);
+        shell.update(|_, window, _| {
+            let frame = window.frame_snapshot();
+            for id in [
+                CREATE,
+                "desktop.explorer.overview.create_form",
+                "desktop.explorer.overview.palette",
+                "desktop.explorer.overview.name",
+                "desktop.explorer.overview.cancel",
+                SAVE,
+            ] {
+                assert!(frame.elements.contains_key(id), "missing {id}");
+            }
+            assert!(frame.elements[CREATE].interactive);
+            assert!(!frame.elements[SAVE].interactive);
+            let form = frame.elements["desktop.explorer.overview.create_form"].bounds;
+            let row0 = frame.elements["desktop.explorer.group.0"].bounds;
+            assert!(
+                form.y + form.height <= row0.y + 0.5,
+                "create form ({form:?}) overlapped group.0 ({row0:?})"
+            );
+            let violations = ui::audit_frame_snapshot(frame);
+            assert!(violations.is_empty(), "{violations:?}");
+        });
+
+        // Blank whitespace keeps Create disabled and Enter inert.
+        shell.key("space");
+        shell.key("space");
+        shell.key("enter");
+        assert!(shell.contains("desktop.explorer.overview.create_form"));
+
+        // Switch dot color and create tag.
+        shell.click("desktop.explorer.overview.palette");
+        shell.click(&format!("desktop.explorer.overview.color.{}", COLORS[2]));
+        for ch in ["r", "o", "a", "d", "m", "a", "p"] {
+            shell.key(ch);
+        }
+        shell.click(SAVE);
+        assert!(!shell.contains("desktop.explorer.overview.create_form"));
+        shell.update(|view, _, _| {
+            assert!(
+                view.state
+                    .store
+                    .views()
+                    .tags
+                    .iter()
+                    .any(|tag| tag.definition.name == "roadmap")
+            );
+        });
+
+        // Empty workspace also shows expanded form below header and passes narrow layout audit.
+        let mut narrow_state = DesktopAppState::seed_showcase(ThemeMode::Dark, "2026-12-05");
+        let tag_ids: Vec<_> = narrow_state
+            .store
+            .views()
+            .tags
+            .iter()
+            .map(|t| t.definition.id.clone())
+            .collect();
+        for id in tag_ids {
+            narrow_state.store.delete_tag(&id);
+        }
+        let narrow = ExplorerShell::open(420, 720, narrow_state);
+        narrow.click(TAGS);
+        narrow.click(CREATE);
+        narrow.update(|_, window, _| {
+            let frame = window.frame_snapshot();
+            assert!(frame.elements.contains_key(CREATE));
+            assert!(
+                frame
+                    .elements
+                    .contains_key("desktop.explorer.overview.create_form")
+            );
+            let violations = ui::audit_frame_snapshot(frame);
+            assert!(violations.is_empty(), "{violations:?}");
+        });
+        narrow.key("escape");
+        assert!(!narrow.contains("desktop.explorer.overview.create_form"));
+
+        // Collection prompt modal also stays inside narrow window without audit violations.
+        narrow.click(COLLECTIONS);
+        narrow.click(CREATE);
+        narrow.update(|_, window, _| {
+            let frame = window.frame_snapshot();
+            assert!(frame.elements.contains_key(PROMPT));
+            let violations = ui::audit_frame_snapshot(frame);
+            assert!(violations.is_empty(), "{violations:?}");
+        });
     }
 }

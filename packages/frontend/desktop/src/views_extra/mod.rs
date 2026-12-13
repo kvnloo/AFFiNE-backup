@@ -13,7 +13,7 @@ mod right_sidebar;
 mod scroll;
 mod trash;
 
-pub(crate) use docs_explorer::{Destination, render_doc_list_view};
+pub(crate) use docs_explorer::{Destination, render_doc_list_view, text_field::TextField};
 pub(crate) use history_modal::{date_time, render_history_modal};
 pub(crate) use invite_modal::render_invite_modal;
 pub(crate) use journals::{LocalZone, duplicate_tag, render_journals};

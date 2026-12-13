@@ -910,8 +910,8 @@ fn sidebar_empty_section_actions_create_folders_and_collections() {
         });
         app.frame();
         app.click(button);
-        assert!(app.name_is_open());
         if section == SidebarSection::Folders {
+            assert!(app.name_is_open());
             app.shell(|view, _, _| {
                 let folder = view
                     .state
@@ -922,29 +922,25 @@ fn sidebar_empty_section_actions_create_folders_and_collections() {
                     .expect("new folder");
                 assert!(view.state.sidebar.expanded_folders.contains(&folder.id));
             });
+        } else {
+            name_input::assert_collection_prompt_open(&app);
         }
         app.input(|handler| handler.replace_text_in_range(None, "Sidebar test"));
         app.key("enter");
-        app.shell(|view, _, _| {
-            assert!(view.state.sidebar.expanded_sections.contains(&section));
-            match section {
-                SidebarSection::Folders => assert!(
+        if section == SidebarSection::Folders {
+            app.shell(|view, _, _| {
+                assert!(view.state.sidebar.expanded_sections.contains(&section));
+                assert!(
                     view.state
                         .store
                         .folder_rows
                         .iter()
                         .any(|row| row.data == "Sidebar test")
-                ),
-                SidebarSection::Collections => assert!(
-                    view.state
-                        .store
-                        .collections
-                        .iter()
-                        .any(|row| row.name == "Sidebar test")
-                ),
-                _ => unreachable!(),
-            }
-        });
+                );
+            });
+        } else {
+            name_input::assert_collection_created_and_opened(&app, "Sidebar test");
+        }
     }
 }
 

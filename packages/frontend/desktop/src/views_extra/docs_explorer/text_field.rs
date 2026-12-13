@@ -16,13 +16,15 @@ use crate::{
     workbench::DesktopShellView,
 };
 
-pub(super) struct TextField {
+pub(crate) struct TextField {
     field: SingleLineInput,
-    pub(super) focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     shell: Entity<DesktopShellView>,
     snapshot: (SharedString, &'static str),
     search: bool,
     tag_search: bool,
+    min_height: f32,
+    pad_x: f32,
 }
 
 impl TextField {
@@ -46,7 +48,7 @@ impl TextField {
         field
     }
 
-    pub(super) fn new(
+    pub(crate) fn new(
         focus: FocusHandle,
         shell: Entity<DesktopShellView>,
         snapshot: (SharedString, &'static str),
@@ -63,13 +65,25 @@ impl TextField {
             snapshot,
             search: true,
             tag_search: false,
+            min_height: 30.0,
+            pad_x: 8.0,
         }
     }
 
-    pub(super) fn plain(mut self, size: f32) -> Self {
+    pub(crate) fn plain(mut self, size: f32) -> Self {
         self.search = false;
         self.field.size = px(size);
         self
+    }
+
+    pub(crate) fn box_metrics(mut self, min_height: f32, pad_x: f32) -> Self {
+        self.min_height = min_height;
+        self.pad_x = pad_x;
+        self
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        self.field.core.buffer.text()
     }
 
     pub(super) fn matches(&self, label: &str) -> bool {
@@ -78,7 +92,7 @@ impl TextField {
             .contains(&self.field.core.buffer.text().trim().to_lowercase())
     }
 
-    pub(super) fn composing(&self) -> bool {
+    pub(crate) fn composing(&self) -> bool {
         self.field.core.composing()
     }
 }
@@ -113,8 +127,8 @@ impl Render for TextField {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .min_h(px(30.0))
-            .px(px(8.0))
+            .min_h(px(self.min_height))
+            .px(px(self.pad_x))
             .children(self.search.then(|| {
                 svg()
                     .data(SEARCH.svg.as_bytes())

@@ -37,7 +37,7 @@ fn tab_direction(event: &KeyDownEvent) -> Option<bool> {
 }
 
 impl DesktopShellView {
-    pub(super) fn update_shell_focus(
+    pub(crate) fn update_shell_focus(
         &mut self,
         modal: Option<FocusHandle>,
         window: &mut Window,
@@ -67,6 +67,7 @@ impl DesktopShellView {
 
     pub(crate) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.quick_search.close();
+        self.collection_prompt = None;
         self.state.close_modal();
         self.settings_tab_inputs = None;
         self.admin.close();
@@ -118,11 +119,11 @@ impl DesktopShellView {
         }
         if capture_collection_confirm_key(self, event, window, cx)
             || capture_trash_confirm_key(self, event, window, cx)
+            || self.capture_collection_prompt_key(event, window, cx)
         {
             return;
         }
-        if self.state.collection_editor.is_none() && self.handle_app_tab_shortcut(event, window, cx)
-        {
+        if !self.has_collection_overlay() && self.handle_app_tab_shortcut(event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -167,8 +168,7 @@ impl DesktopShellView {
             window.prevent_default();
             cx.stop_propagation();
             cx.notify();
-        } else if self.state.collection_editor.is_none()
-            && self.handle_capture_shortcut(event, window, cx)
+        } else if !self.has_collection_overlay() && self.handle_capture_shortcut(event, window, cx)
         {
             window.prevent_default();
             cx.stop_propagation();
@@ -210,7 +210,7 @@ impl DesktopShellView {
 
     fn blocks_tab_commands(&self) -> bool {
         let state = &self.state;
-        state.collection_editor.is_some()
+        self.has_collection_overlay()
             || state.sidebar.has_confirm_modal()
             || state.peek_view.is_open()
             || self.header_overlay.is_some()
@@ -476,7 +476,7 @@ impl DesktopShellView {
         if capture_trash_confirm_key(self, event, window, cx)
             || self.state.quick_search.open
             || self.state.modal.is_some()
-            || self.state.collection_editor.is_some()
+            || self.has_collection_overlay()
             || self.state.sidebar.has_confirm_modal()
         {
             return;

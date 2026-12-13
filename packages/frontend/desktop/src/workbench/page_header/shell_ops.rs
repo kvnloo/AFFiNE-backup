@@ -328,7 +328,7 @@ impl DesktopShellView {
             .retain(|doc_id, _| live_docs.contains(doc_id.as_str()));
     }
 
-    pub(in crate::workbench) fn drop_stale_page_header_overlay(
+    pub(crate) fn drop_stale_page_header_overlay(
         &mut self,
         force_close: bool,
         window: &Window,

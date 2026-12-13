@@ -198,7 +198,7 @@ pub(super) enum RowStyle {
     List { selecting: bool },
     Grid { selecting: bool },
     Trash,
-    Overview,
+    Overview { create_form: bool },
 }
 
 impl RowStyle {
@@ -206,7 +206,7 @@ impl RowStyle {
         match self {
             Self::List { .. } => LIST_GAP,
             Self::Grid { .. } => GRID_GAP,
-            Self::Trash | Self::Overview => 0.0,
+            Self::Trash | Self::Overview { .. } => 0.0,
         }
     }
 
@@ -292,7 +292,7 @@ impl RowGeometry {
             RowStyle::List { .. } => LIST_ROW_HEIGHT + LIST_GAP,
             RowStyle::Grid { .. } => self.track().item_height + GRID_GAP,
             RowStyle::Trash => TRASH_ROW_HEIGHT,
-            RowStyle::Overview => 54.0,
+            RowStyle::Overview { .. } => 54.0,
         }
     }
 }
@@ -375,17 +375,14 @@ impl RowLayout {
         let estimate = geometry.estimate();
         let row_count = spans.len();
         let mut measured = vec![false; row_count];
-        self.list = if geometry.style == RowStyle::Overview {
-            measured.fill(true);
+        self.list = if let RowStyle::Overview { create_form } = geometry.style {
+            if !measured.is_empty() {
+                measured[1..].fill(true);
+            }
+            let heading_height = OVERVIEW_HEADING_HEIGHT + if create_form { 48.0 } else { 0.0 };
             VirtualList::variable(
                 (0..row_count)
-                    .map(|index| {
-                        if index == 0 {
-                            OVERVIEW_HEADING_HEIGHT
-                        } else {
-                            estimate
-                        }
-                    })
+                    .map(|index| if index == 0 { heading_height } else { estimate })
                     .collect(),
             )
         } else if same_geometry {
@@ -841,8 +838,18 @@ mod tests {
         let heading_a = [DocRowKey::overview_heading()];
         let heading_b = [DocRowKey::overview(String::new(), 1)];
         assert_ne!(
-            virtual_row_id_hash(0, &heading_a, 0.0, RowStyle::Overview),
-            virtual_row_id_hash(2, &heading_b, 0.0, RowStyle::Overview)
+            virtual_row_id_hash(
+                0,
+                &heading_a,
+                0.0,
+                RowStyle::Overview { create_form: false }
+            ),
+            virtual_row_id_hash(
+                2,
+                &heading_b,
+                0.0,
+                RowStyle::Overview { create_form: false }
+            )
         );
     }
 }

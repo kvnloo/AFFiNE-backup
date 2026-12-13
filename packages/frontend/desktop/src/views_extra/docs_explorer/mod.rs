@@ -22,7 +22,7 @@ pub(in crate::views_extra) mod rows;
 mod save_filters;
 #[cfg(test)]
 mod tests;
-mod text_field;
+pub(super) mod text_field;
 
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
