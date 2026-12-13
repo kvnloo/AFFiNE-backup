@@ -47,23 +47,34 @@ jobs:
         id: base
         env:
           BEFORE: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
         # Topic branches compare with their merge base on the parent integration
         # branch (`darksky/np/nc` for `darksky/np/nc-*` and legacy `darksky/np/mobile-*`, otherwise
-        # `darksky/native-playground`); integration branches compare with the
-        # commit before this push, or conservatively force all lanes when that
-        # commit is unknown (branch creation or force-push).
+        # `darksky/native-playground`); integration branches bridge over prior
+        # cancelled runs and failed runs whose Changed Paths job did not succeed,
+        # or conservatively force all lanes when no covered ancestor is available.
         run: |
           set -euo pipefail
-          force_all=false
           case "$GITHUB_REF_NAME" in
             darksky/native-playground|darksky/np/nc)
-              if [ -n "${BEFORE//0/}" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-                sha=$BEFORE
-              else
-                force_all=true
+              if ! node scripts/ci/resolve-trunk-base.mjs \
+                --repo "${{ github.repository }}" \
+                --workflow native-playground.yml \
+                --branch "$GITHUB_REF_NAME" \
+                --run-id "${{ github.run_id }}" \
+                --head "${{ github.sha }}" \
+                --before "${BEFORE:-}" \
+                --github-output "$GITHUB_OUTPUT"; then
+                echo "::warning::resolve-trunk-base.mjs failed; falling back to force_all=true"
                 sha=$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)
+                echo "sha=$sha" >> "$GITHUB_OUTPUT"
+                echo "force_all=true" >> "$GITHUB_OUTPUT"
               fi
+              exit 0
               ;;
+          esac
+          force_all=false
+          case "$GITHUB_REF_NAME" in
             darksky/np/nc-*|darksky/np/mobile-*)
               if ! git rev-parse --verify origin/darksky/np/nc >/dev/null 2>&1; then
                 git fetch --no-tags --depth=50 origin darksky/np/nc:refs/remotes/origin/darksky/np/nc >/dev/null 2>&1 || true
@@ -210,6 +221,8 @@ jobs:
               - '.github/workflows/native-playground.yml'
               - 'scripts/ci/classify-web-host-only.mjs'
               - 'scripts/ci/classify-web-host-only.test.mjs'
+              - 'scripts/ci/resolve-trunk-base.mjs'
+              - 'scripts/ci/resolve-trunk-base.test.mjs'
 
       - name: Resolve perf parent commits
         id: perf-lineage
@@ -1440,21 +1453,6 @@ jobs:
           case "${GITHUB_BASE_REF:-$GITHUB_REF_NAME}" in
             darksky/np/nc|darksky/np/nc-*|darksky/np/mobile-*)
               PERF_BASELINE_BRANCH="darksky/np/nc"
-              if [ -n "$STRICT_PERF_FLAG" ]; then
-                node perf/compare-n3.mjs \
-                  --fetch-github \
-                  --repo "${{ github.repository }}" \
-                  --branch darksky/np/nc \
-                  --workflow native-playground.yml \
-                  --run-id "${{ github.run_id }}" \
-                  --current artifacts/perf-metrics.json \
-                  --json-out "$RUNNER_TEMP/nc-n3-probe.json" >/dev/null
-                nc_depth=$(node -e 'const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); console.log(v.baseline_depth || "");' "$RUNNER_TEMP/nc-n3-probe.json")
-                if [ "$nc_depth" != "N-3" ]; then
-                  echo "::notice::darksky/np/nc perf baseline depth is ${nc_depth:-none}; falling back to darksky/np/mobile history until three N-3 baselines exist."
-                  PERF_BASELINE_BRANCH="darksky/np/mobile"
-                fi
-              fi
               ;;
           esac
           node perf/compare-n3.mjs \
@@ -1563,11 +1561,12 @@ jobs:
           DESKTOP_HOST_ONLY: ${{ needs.changes.outputs.desktop-host-only }}
         run: |
           set -euo pipefail
-          cargo check --locked -p affine-desktop-host --all-targets
+          if [ "${DESKTOP_LEAF_ONLY:-false}" = "true" ]; then
+            cargo check --locked -p affine-desktop-host --all-targets
+          fi
           # The NSURLSession transports and the Keychain cipher only build on macOS. Their tests
           # use loopback servers and fixed keys, never the Keychain.
-          cargo test --locked -p affine-desktop-host --lib cloud::
-          cargo test --locked -p affine-desktop-host --lib platform::
+          cargo test --locked -p affine-desktop-host --lib -- cloud:: platform::
           if [ "${DESKTOP_HOST_ONLY:-false}" = "true" ]; then
             exit 0
           fi

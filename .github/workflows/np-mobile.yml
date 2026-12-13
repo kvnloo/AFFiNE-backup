@@ -185,6 +185,7 @@ jobs:
         run: |
           node scripts/ci/check-l0-tier-a.mjs
           node --test scripts/ci/classify-web-host-only.test.mjs
+          node --test scripts/ci/resolve-trunk-base.test.mjs
 
       - name: Web mobile thin host and perf comparator tests
         working-directory: packages/frontend
