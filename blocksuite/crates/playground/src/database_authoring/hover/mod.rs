@@ -240,29 +240,33 @@ pub(crate) struct DatabaseHoverState {
     pub cursor: Option<CursorStyle>,
     pub last_pointer: Option<(f32, f32)>,
     pub doc_rev: u64,
+    /// `(pan_x, pan_y, zoom)` bits in Edgeless mode so pan/zoom invalidates stale hover at once.
+    pub camera_key: Option<(u32, u32, u32)>,
     /// `(block_id, row_id, column_id)` of the cell the last press landed on, so a double click
     /// counts only when both presses land on the same cell.
     pub last_press_cell: Option<(String, String, String)>,
 }
 
 impl DatabaseHoverState {
-    /// Store a resolved hover for document revision `doc_rev` and return `true` when the hover
+    /// Store a resolved hover for `(doc_rev, camera_key)` and return `true` when the hover
     /// paint must refresh. A pointer move that keeps the block, the target, and the cursor
-    /// copies no strings; it only records a new `doc_rev`.
+    /// copies no strings; it only records the new keys.
     fn store(
         &mut self,
         block_id: Option<&str>,
         target: Option<HoverTargetRef<'_>>,
         cursor: Option<CursorStyle>,
         doc_rev: u64,
+        camera_key: Option<(u32, u32, u32)>,
     ) -> bool {
         let same_block = self.block_id.as_deref() == block_id;
         let same_target = self.target.as_ref().map(|t| t.map(String::as_str, |c| c)) == target;
         if same_block && same_target && self.cursor == cursor {
-            if self.doc_rev == doc_rev {
+            if self.doc_rev == doc_rev && self.camera_key == camera_key {
                 return false;
             }
             self.doc_rev = doc_rev;
+            self.camera_key = camera_key;
             return true;
         }
         if !same_block {
@@ -279,6 +283,7 @@ impl DatabaseHoverState {
         }
         self.cursor = cursor;
         self.doc_rev = doc_rev;
+        self.camera_key = camera_key;
         true
     }
 }
@@ -351,26 +356,55 @@ pub(crate) fn link_cell_edit_rect(cell_rect: FlowRect) -> FlowRect {
 }
 
 impl PlaygroundView {
-    /// Active mouse cursor requested by the database hover or drag state (Page mode).
+    pub(crate) fn current_database_hover_camera_key(&self) -> Option<(u32, u32, u32)> {
+        (self.mode == PlaygroundMode::Edgeless).then(|| {
+            let cam = self.edgeless.camera;
+            (cam.pan_x.to_bits(), cam.pan_y.to_bits(), cam.zoom.to_bits())
+        })
+    }
+
+    pub(crate) fn database_hover_is_current(&self) -> bool {
+        self.database_hover.doc_rev == self.doc_rev
+            && self.database_hover.camera_key == self.current_database_hover_camera_key()
+    }
+
+    /// Clear paint-only database hover fields without triggering a notify (for frame-stepped
+    /// camera transitions).
+    pub(crate) fn clear_database_hover_fields(&mut self) -> bool {
+        let had = self.database_hover.block_id.is_some()
+            || self.database_hover.target.is_some()
+            || self.database_hover.cursor.is_some();
+        if had {
+            self.database_hover.block_id = None;
+            self.database_hover.target = None;
+            self.database_hover.cursor = None;
+            self.database_hover.camera_key = None;
+        }
+        had
+    }
+
+    /// Active mouse cursor requested by the database hover or drag state (Page or Active Note).
     pub(crate) fn database_hover_cursor(&self) -> Option<CursorStyle> {
-        if self.mode != PlaygroundMode::Page {
+        if self.mode == PlaygroundMode::Edgeless
+            && !self
+                .edgeless
+                .authoring
+                .editing_spatial_block()
+                .is_some_and(|(_, is_note)| is_note)
+        {
             return None;
         }
         if let Some(drag) = &self.database_drag {
             return Some(drag.cursor());
         }
-        self.database_hover.cursor
+        self.database_hover_is_current()
+            .then_some(self.database_hover.cursor)
+            .flatten()
     }
 
-    /// Clear paint-only database hover (e.g. on window leave, mode switch, or modal open).
+    /// Clear paint-only database hover (e.g. on window leave, mode switch, pan/zoom, or modal open).
     pub(crate) fn clear_database_hover(&mut self, cx: &mut Context<Self>) {
-        if self.database_hover.block_id.is_some()
-            || self.database_hover.target.is_some()
-            || self.database_hover.cursor.is_some()
-        {
-            self.database_hover.block_id = None;
-            self.database_hover.target = None;
-            self.database_hover.cursor = None;
+        if self.clear_database_hover_fields() {
             cx.notify();
         }
     }
@@ -438,7 +472,7 @@ mod tests {
         for (i, (block, target, cursor, doc_rev, refresh)) in steps.into_iter().enumerate() {
             let stored_block = state.block_id.as_deref().map(str::as_ptr);
             assert_eq!(
-                state.store(block, target.clone(), cursor, doc_rev),
+                state.store(block, target.clone(), cursor, doc_rev, None),
                 refresh,
                 "step {i}"
             );

@@ -6,26 +6,19 @@
 
 use blocksuite_editor::{
     block_flow::FlowRect,
-    database::{
-        DatabaseAuthoringHitKind, DatabaseHitKind, DatabaseViewAction, ROW_SELECT_GUTTER_W,
-        desktop_view_tools_hover_only, view_toolbar_active_rules,
-    },
+    database::ROW_SELECT_GUTTER_W,
     i18n::Key,
     theme::{IconPaint, Palette, TYPOGRAPHY, icons},
 };
-use blocksuite_playground_doc::read::DatabaseViewMode;
-use ui::{AnyElement, Div, FontWeight, Hsla, Window, canvas, div, prelude::*, px};
+use ui::{AnyElement, Div, FontWeight, Hsla, Window, div, prelude::*, px};
 
 use crate::PlaygroundView;
 
-use super::{
-    dnd_table::{collect_table_column_rects, collect_table_row_rects},
-    hover::{
-        CardOpHover, DatabaseHoverTargetKind, GRIP_GUTTER_W, KanbanLaneOpHover, RowOpHover,
-        calendar_day_new_row_rect, kanban_card_ops_rects, kanban_lane_header_ops_rects,
-        link_cell_edit_rect, table_row_ops_rects,
-    },
+use super::hover::{
+    CardOpHover, DatabaseHoverTargetKind, GRIP_GUTTER_W, RowOpHover, calendar_day_new_row_rect,
+    kanban_card_ops_rects, link_cell_edit_rect, table_row_ops_rects,
 };
+use super::paint_hover_controls::paint_op_button;
 
 /// Shared hover fill quad (mirrors JS `.dv-hover` / `hover`). A caller that names it in the
 /// frame snapshot adds `.snapshot(..)` before `.into_any_element()`.
@@ -40,274 +33,77 @@ pub(super) fn paint_hover_fill(rect: FlowRect, radius: f32, color: Hsla) -> Div 
         .bg(color)
 }
 
-/// Shared floating 24×24 icon op button (mirrors JS `.row-op` / `.card-op` / `.group-header-op`).
-fn paint_op_button(
-    rect: FlowRect,
-    icon: IconPaint,
-    hovered: bool,
-    palette: &Palette,
-    snapshot_id: &'static str,
-) -> AnyElement {
-    let color = if hovered {
-        palette.text_primary
-    } else {
-        palette.icon
-    };
-    let mut inner = div()
-        .size_full()
-        .rounded(px(3.0))
-        .flex()
-        .items_center()
-        .justify_center();
-    if hovered {
-        inner = inner.bg(palette.hover);
-    }
-    inner = inner.child(
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window, cx| {
-                icon.paint(bounds, color, window, cx);
-            },
-        )
-        .w(px(16.0))
-        .h(px(16.0)),
-    );
-    div()
-        .absolute()
-        .left(px(rect.x))
-        .top(px(rect.y))
-        .w(px(rect.w))
-        .h(px(rect.h))
-        .rounded(px(4.0))
-        .bg(palette.background)
-        .border_1()
-        .border_color(palette.border)
-        .shadow(palette.theme.shadows("--affine-button-shadow").into())
-        .snapshot(snapshot_id, None)
-        .child(inner)
-        .into_any_element()
-}
-
-/// A 14 px row or select-all checkbox centered in its gutter target `rect` (screen space).
-fn paint_row_checkbox(
-    rect: FlowRect,
-    checked: bool,
-    partial: bool,
-    palette: &Palette,
-    snapshot_id: &'static str,
-) -> AnyElement {
-    let icon = IconPaint::from_def(if checked {
-        &icons::CHECKBOX_CHECKED_SOLID
-    } else {
-        &icons::CHECKBOX_UNCHECKED
-    });
-    let color = if checked || partial {
-        palette.brand
-    } else {
-        palette.icon
-    };
-    let size = 14.0;
-    div()
-        .absolute()
-        .left(px(rect.x + (rect.w - size) * 0.5))
-        .top(px(rect.y + (rect.h.min(34.0) - size) * 0.5))
-        .w(px(size))
-        .h(px(size))
-        .snapshot(snapshot_id, None)
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| icon.paint(bounds, color, window, cx),
-            )
-            .size_full(),
-        )
-        .into_any_element()
-}
-
 impl PlaygroundView {
-    /// Row checkboxes of checked rows and of the hovered row, and the select-all checkbox of a
-    /// hovered table or of a table with checked rows.
-    fn database_row_checkbox_elements(
-        &self,
-        palette: &Palette,
-        window: &Window,
-    ) -> Vec<AnyElement> {
-        let mut out = Vec::new();
-        if self.is_database_write_readonly() {
-            return out;
-        }
-        let hovered_block = self.database_hover.block_id.as_deref();
-        let hovered_row = match &self.database_hover.target {
-            Some(DatabaseHoverTargetKind::TableRow { row_id, .. }) => Some(row_id.as_str()),
-            _ => None,
-        };
-        let hovering_table = matches!(
-            self.database_hover.target,
-            Some(
-                DatabaseHoverTargetKind::TableRow { .. }
-                    | DatabaseHoverTargetKind::TableHeader { .. }
-            )
-        );
-        let mut blocks: Vec<String> = self
-            .flow
-            .database_state
-            .states()
-            .filter(|(_, st)| !st.selected_rows.is_empty())
-            .map(|(id, _)| id.clone())
-            .collect();
-        if let Some(id) = hovered_block.filter(|id| !blocks.iter().any(|b| b == id)) {
-            blocks.push(id.to_string());
-        }
-        let no_rows = std::collections::BTreeSet::new();
-        for block_id in blocks {
-            let selected = self
-                .flow
-                .database_state
-                .ui_state(&block_id)
-                .map_or(&no_rows, |st| &st.selected_rows);
-            let hovered_here = hovered_block == Some(block_id.as_str());
-            for hit in self.flow.database_authoring_hits(&block_id) {
-                let DatabaseAuthoringHitKind::View(action) = &hit.kind else {
-                    continue;
-                };
-                let (checked, partial, id) = match action {
-                    DatabaseViewAction::ToggleRowSelected { row_id } => {
-                        let checked = selected.contains(row_id);
-                        if !checked && !(hovered_here && hovered_row == Some(row_id.as_str())) {
-                            continue;
-                        }
-                        (checked, false, "overlay.table_row_checkbox")
-                    }
-                    DatabaseViewAction::ToggleAllRowsSelected { row_ids } => {
-                        let count = row_ids.iter().filter(|id| selected.contains(*id)).count();
-                        if count == 0 && !(hovered_here && hovering_table) {
-                            continue;
-                        }
-                        (
-                            count == row_ids.len(),
-                            count > 0,
-                            "overlay.table_select_all",
-                        )
-                    }
-                    _ => continue,
-                };
-                if let Some(sr) =
-                    self.database_local_rect_to_screen(&block_id, hit.rect, false, window)
-                {
-                    out.push(paint_row_checkbox(sr, checked, partial, palette, id));
-                }
-            }
-        }
-        out
-    }
-
-    fn paint_hovered_database_view_tools(
-        &self,
-        block_id: &str,
-        palette: &Palette,
-        window: &Window,
-        out: &mut Vec<AnyElement>,
-    ) {
-        if self.form_factor.is_touch_form_factor() || self.is_database_write_readonly() {
-            return;
-        }
-        let Some(data) = self.database_data(block_id) else {
-            return;
-        };
-        let state = self.flow.database_state.ui_state(block_id);
-        let view = state
-            .and_then(|s| s.active_view_id.as_ref())
-            .and_then(|id| data.views.iter().find(|v| &v.id == id))
-            .or_else(|| data.views.first());
-        let mode = view.map_or(&DatabaseViewMode::Table, |v| &v.mode);
-        if !desktop_view_tools_hover_only(mode, state) {
-            return;
-        }
-        let (has_filter, has_sort) = view.map_or((false, false), view_toolbar_active_rules);
-        let Some((layout, transform)) = self.database_flow_transform(window) else {
-            return;
-        };
-        let Some(block) = layout.block(block_id) else {
-            return;
-        };
-        let (origin, size) = self.canvas_rect(window);
-        let view_bounds = FlowRect::new(
-            f32::from(origin.x),
-            f32::from(origin.y),
-            f32::from(size.width),
-            f32::from(size.height),
-        );
-        let hits = self.flow.database_authoring_hits(block_id);
-        let tools = hits
-            .iter()
-            .skip_while(|hit| hit.kind.view_tool_icon().is_none())
-            .map_while(|hit| hit.kind.view_tool_icon().map(|tool| (hit, tool)));
-        for (hit, (icon, suffix, label)) in tools {
-            let rect = transform.rect_to_screen(&hit.rect.translated(block.x, block.y));
-            if !view_bounds.contains(rect.x, rect.y)
-                || !view_bounds.contains(rect.right(), rect.bottom())
-            {
-                continue;
-            }
-            let icon = IconPaint::from_def(icon);
-            let color = match hit.kind {
-                DatabaseAuthoringHitKind::ToolbarToggleFilter if has_filter => palette.brand,
-                DatabaseAuthoringHitKind::ToolbarToggleSort if has_sort => palette.brand,
-                _ => palette.icon,
-            };
-            let size = px(16.0 * transform.scale);
-            out.push(
-                div()
-                    .absolute()
-                    .left(px(rect.x))
-                    .top(px(rect.y))
-                    .w(px(rect.w))
-                    .h(px(rect.h))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, cx| {
-                                icon.paint(bounds, color, window, cx);
-                            },
-                        )
-                        .w(size)
-                        .h(size),
-                    )
-                    .snapshot(format_args!("{}.{}", block.snapshot_id(), suffix), None)
-                    .snapshot_text(label.t(self.locale))
-                    .into_any_element(),
-            );
-        }
-    }
-
     /// Paint-only hover overlay elements for `self.database_hover` (zero layout invalidation).
     pub(crate) fn database_hover_overlay_elements(
         &self,
         palette: &Palette,
         window: &Window,
     ) -> Vec<AnyElement> {
-        let mut out = self.database_row_checkbox_elements(palette, window);
+        let target_info = self.active_overlay_target_with_bounds();
+        let scale = target_info
+            .as_ref()
+            .and_then(|t| t.transform)
+            .map_or(1.0, |t| t.scale);
+        let content_bounds = target_info.as_ref().and_then(|t| t.content_bounds);
+        let clip = target_info.as_ref().and_then(|t| {
+            let (cb, tr) = (t.content_bounds?, t.transform?);
+            let pad = blocksuite_editor::edgeless::NOTE_CARD_PADDING;
+            let note_screen = tr.rect_to_screen(&FlowRect::new(cb.x - pad, cb.y, cb.w + pad, cb.h));
+            let (origin, size) = self.canvas_rect(window);
+            let x = note_screen.x.max(f32::from(origin.x));
+            let y = note_screen.y.max(f32::from(origin.y));
+            let r = note_screen
+                .right()
+                .min(f32::from(origin.x) + f32::from(size.width));
+            let b = note_screen
+                .bottom()
+                .min(f32::from(origin.y) + f32::from(size.height));
+            Some(FlowRect::new(x, y, (r - x).max(0.0), (b - y).max(0.0)))
+        });
+        let wrap_clipped = |out: Vec<AnyElement>| -> Vec<AnyElement> {
+            match clip {
+                Some(c) if !out.is_empty() && (c.w <= 0.0 || c.h <= 0.0) => Vec::new(),
+                Some(c) if !out.is_empty() => vec![
+                    div()
+                        .absolute()
+                        .left(px(c.x))
+                        .top(px(c.y))
+                        .w(px(c.w))
+                        .h(px(c.h))
+                        .overflow_hidden()
+                        .child(div().absolute().left(px(-c.x)).top(px(-c.y)).children(out))
+                        .into_any_element(),
+                ],
+                _ => out,
+            }
+        };
+        let mut out = self.database_row_checkbox_elements(scale, clip, palette, window);
         if self.database_drag.is_some()
             || self.database_hover_suppressed_by_modal_or_menu()
-            || self.database_hover.doc_rev != self.doc_rev
+            || !self.database_hover_is_current()
             || self.database_hover.last_pointer.is_some_and(|(px, py)| {
-                self.overlays.shields_point(px, py)
+                let (vx, vy) = self.point_in_view(ui::point(ui::px(px), ui::px(py)));
+                self.overlays.shields_point(vx, vy)
                     || self
                         .doc_panel_screen_rect(window)
                         .is_some_and(|r| r.contains(px, py))
             })
         {
-            return out;
+            return wrap_clipped(out);
         }
         let Some(block_id) = self.database_hover.block_id.as_deref() else {
-            return out;
+            return wrap_clipped(out);
         };
         let Some(target) = self.database_hover.target.as_ref() else {
-            self.paint_hovered_database_view_tools(block_id, palette, window, &mut out);
-            return out;
+            self.paint_hovered_database_view_tools(
+                block_id,
+                content_bounds,
+                palette,
+                window,
+                &mut out,
+            );
+            return wrap_clipped(out);
         };
         let readonly = self.is_database_write_readonly();
         // The row whose cell is being edited never shows its `OPEN` and `…` buttons.
@@ -318,6 +114,11 @@ impl PlaygroundView {
             .and_then(|st| st.authoring.active_cell.as_ref())
             .map(|e| e.row_id.as_str());
         let row_editing = |row_id: &str| editing_row == Some(row_id);
+        let visible = |sr: FlowRect| {
+            clip.is_none_or(|c| {
+                sr.bottom() > c.y && sr.y < c.bottom() && sr.right() > c.x && sr.x < c.right()
+            })
+        };
 
         match target {
             DatabaseHoverTargetKind::PopoverItem { .. }
@@ -329,10 +130,16 @@ impl PlaygroundView {
             } => {
                 // An open popover takes the hover; a control under it can change size meanwhile.
                 if !self.database_block_has_popover(block_id)
-                    && let Some(sr) =
-                        self.database_local_rect_to_screen(block_id, *rect, *scrolls_x, window)
+                    && let Some(sr) = if *scrolls_x {
+                        self.database_clipped_local_rect_to_screen(block_id, *rect, true, window)
+                    } else {
+                        self.database_local_rect_to_screen(block_id, *rect, false, window)
+                    }
+                    && visible(sr)
                 {
-                    out.push(paint_hover_fill(sr, *radius, palette.hover).into_any_element());
+                    out.push(
+                        paint_hover_fill(sr, *radius * scale, palette.hover).into_any_element(),
+                    );
                 }
             }
             DatabaseHoverTargetKind::TableHeader { rect, .. } => {
@@ -341,22 +148,23 @@ impl PlaygroundView {
                     *rect,
                     self.table_rect_scrolls(block_id, *rect),
                     window,
-                ) {
+                ) && visible(sr)
+                {
                     out.push(
                         paint_hover_fill(sr, 0.0, palette.hover)
                             .snapshot("overlay.table_header_hover", None)
                             .into_any_element(),
                     );
                     // Right-edge `.control-r` 4 px × 32 % resize grip bar.
-                    let grip_h = (sr.h * 0.45).clamp(10.0, 16.0);
+                    let grip_h = (sr.h * 0.45).clamp(10.0 * scale, 16.0 * scale);
                     let grip = FlowRect::new(
-                        (sr.right() - 6.0).max(sr.x),
+                        (sr.right() - 6.0 * scale).max(sr.x),
                         sr.y + (sr.h - grip_h) * 0.5,
-                        3.0,
+                        3.0 * scale,
                         grip_h,
                     );
                     out.push(
-                        paint_hover_fill(grip, 1.5, palette.placeholder.opacity(0.75))
+                        paint_hover_fill(grip, 1.5 * scale, palette.placeholder.opacity(0.75))
                             .into_any_element(),
                     );
                 }
@@ -375,15 +183,19 @@ impl PlaygroundView {
                 ..
             } => {
                 // 1. Left-gutter JS `4×12` vertical bar grip (replaces Edgeless 6-dot pill).
+                let handle_local = FlowRect::new(
+                    row_rect.x - GRIP_GUTTER_W,
+                    row_rect.y + ((row_rect.h - 12.0) * 0.5).max(2.0) - 4.0,
+                    GRIP_GUTTER_W - ROW_SELECT_GUTTER_W - 2.0,
+                    20.0,
+                );
                 if !readonly
                     && let Some(sr) =
-                        self.database_local_rect_to_screen(block_id, *row_rect, false, window)
+                        self.database_local_rect_to_screen(block_id, handle_local, false, window)
+                    && visible(sr)
                 {
                     let grip_hovered = matches!(op_hover, Some(RowOpHover::Grip));
-                    let bar_w = if grip_hovered { 2.0 } else { 4.0 };
-                    let bar_h = 12.0_f32;
-                    let hx = sr.x - GRIP_GUTTER_W;
-                    let hy = sr.y + ((sr.h - bar_h) * 0.5).max(2.0);
+                    let bar_w = if grip_hovered { 2.0 } else { 4.0 } * scale;
                     let bar_color = if grip_hovered {
                         palette.brand
                     } else {
@@ -392,10 +204,10 @@ impl PlaygroundView {
                     out.push(
                         div()
                             .absolute()
-                            .left(px(hx))
-                            .top(px(hy - 4.0))
-                            .w(px(GRIP_GUTTER_W - ROW_SELECT_GUTTER_W - 2.0))
-                            .h(px(20.0))
+                            .left(px(sr.x))
+                            .top(px(sr.y))
+                            .w(px(sr.w))
+                            .h(px(sr.h))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -403,8 +215,8 @@ impl PlaygroundView {
                             .child(
                                 div()
                                     .w(px(bar_w))
-                                    .h(px(bar_h))
-                                    .rounded(px(2.0))
+                                    .h(px(12.0 * scale))
+                                    .rounded(px(2.0 * scale))
                                     .bg(bar_color),
                             )
                             .into_any_element(),
@@ -416,32 +228,31 @@ impl PlaygroundView {
                     && !row_editing(row_id)
                 {
                     let (peek_local, menu_local) = table_row_ops_rects(*tr);
+                    let scrolls = self.table_rect_scrolls(block_id, *tr);
                     if let Some(sr) = self.database_clipped_local_rect_to_screen(
-                        block_id,
-                        peek_local,
-                        self.table_rect_scrolls(block_id, *tr),
-                        window,
-                    ) {
+                        block_id, peek_local, scrolls, window,
+                    ) && visible(sr)
+                    {
                         out.push(paint_op_button(
                             sr,
                             IconPaint::from_def(&icons::CENTER_PEEK),
                             matches!(op_hover, Some(RowOpHover::Peek)),
+                            scale,
                             palette,
                             "overlay.table_row_op_peek",
                         ));
                     }
                     if !readonly
                         && let Some(sr) = self.database_clipped_local_rect_to_screen(
-                            block_id,
-                            menu_local,
-                            self.table_rect_scrolls(block_id, *tr),
-                            window,
+                            block_id, menu_local, scrolls, window,
                         )
+                        && visible(sr)
                     {
                         out.push(paint_op_button(
                             sr,
                             IconPaint::from_def(&icons::MORE_HORIZONTAL),
                             matches!(op_hover, Some(RowOpHover::Menu)),
+                            scale,
                             palette,
                             "overlay.table_row_op_menu",
                         ));
@@ -457,11 +268,13 @@ impl PlaygroundView {
                         true,
                         window,
                     )
+                    && visible(sr)
                 {
                     out.push(paint_op_button(
                         sr,
                         IconPaint::from_def(&icons::PEN),
                         matches!(op_hover, Some(RowOpHover::LinkEdit { .. })),
+                        scale,
                         palette,
                         "overlay.table_link_op_edit",
                     ));
@@ -479,6 +292,8 @@ impl PlaygroundView {
                         *lane_rect,
                         *footer_rect,
                         *op_hover,
+                        scale,
+                        clip,
                         palette,
                         window,
                         &mut out,
@@ -499,6 +314,8 @@ impl PlaygroundView {
                         *lane_rect,
                         *footer_rect,
                         None,
+                        scale,
+                        clip,
                         palette,
                         window,
                         &mut out,
@@ -506,24 +323,27 @@ impl PlaygroundView {
                 }
                 if let Some(sr) =
                     self.database_clipped_local_rect_to_screen(block_id, *card_rect, true, window)
+                    && visible(sr)
                 {
                     out.push(
-                        paint_hover_fill(sr, 8.0, palette.hover.opacity(0.55))
+                        paint_hover_fill(sr, 8.0 * scale, palette.hover.opacity(0.55))
                             .snapshot("overlay.kanban_card_hover", None)
                             .into_any_element(),
                     );
                 }
                 let (peek_local, menu_local) = kanban_card_ops_rects(*card_rect);
                 if row_editing(row_id) {
-                    return out;
+                    return wrap_clipped(out);
                 }
                 if let Some(sr) =
                     self.database_clipped_local_rect_to_screen(block_id, peek_local, true, window)
+                    && visible(sr)
                 {
                     out.push(paint_op_button(
                         sr,
                         IconPaint::from_def(&icons::CENTER_PEEK),
                         matches!(op_hover, Some(CardOpHover::Peek)),
+                        scale,
                         palette,
                         "overlay.kanban_card_op_peek",
                     ));
@@ -531,11 +351,13 @@ impl PlaygroundView {
                 if !readonly
                     && let Some(sr) = self
                         .database_clipped_local_rect_to_screen(block_id, menu_local, true, window)
+                    && visible(sr)
                 {
                     out.push(paint_op_button(
                         sr,
                         IconPaint::from_def(&icons::MORE_HORIZONTAL),
                         matches!(op_hover, Some(CardOpHover::Menu)),
+                        scale,
                         palette,
                         "overlay.kanban_card_op_menu",
                     ));
@@ -549,6 +371,7 @@ impl PlaygroundView {
             } => {
                 if let Some(sr) =
                     self.database_local_rect_to_screen(block_id, *day_rect, false, window)
+                    && visible(sr)
                 {
                     let tint_alpha = if *is_today { 0.09 } else { 0.02 };
                     out.push(
@@ -564,6 +387,7 @@ impl PlaygroundView {
                         false,
                         window,
                     )
+                    && visible(sr)
                 {
                     let (bg, ink) = if *is_today {
                         (palette.brand, palette.on_accent)
@@ -579,13 +403,13 @@ impl PlaygroundView {
                             .top(px(sr.y))
                             .w(px(sr.w))
                             .h(px(sr.h))
-                            .rounded(px(4.0))
+                            .rounded(px(4.0 * scale))
                             .bg(bg)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .gap(px(4.0))
-                            .text_size(px(TYPOGRAPHY.font_xs_px))
+                            .gap(px(4.0 * scale))
+                            .text_size(px(TYPOGRAPHY.font_xs_px * scale))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(ink)
                             .snapshot("overlay.calendar_day_new_row", None)
@@ -603,13 +427,14 @@ impl PlaygroundView {
             } => {
                 if let Some(sr) =
                     self.database_local_rect_to_screen(block_id, *event_rect, false, window)
+                    && visible(sr)
                 {
                     out.push(
-                        paint_hover_fill(sr, 4.0, palette.brand.opacity(0.18))
+                        paint_hover_fill(sr, 4.0 * scale, palette.brand.opacity(0.18))
                             .snapshot("overlay.calendar_event_hover", None)
                             .into_any_element(),
                     );
-                    if !readonly && sr.w >= 20.0 {
+                    if !readonly && sr.w >= 20.0 * scale {
                         let start_c = if *resize_edge == Some(false) {
                             palette.brand
                         } else {
@@ -635,11 +460,20 @@ impl PlaygroundView {
                             ),
                         ] {
                             if enabled {
-                                let x = if left { sr.x + 1.0 } else { sr.right() - 4.0 };
+                                let x = if left {
+                                    sr.x + 1.0 * scale
+                                } else {
+                                    sr.right() - 4.0 * scale
+                                };
                                 out.push(
                                     paint_hover_fill(
-                                        FlowRect::new(x, sr.y + 3.0, 3.0, (sr.h - 6.0).max(4.0)),
-                                        1.5,
+                                        FlowRect::new(
+                                            x,
+                                            sr.y + 3.0 * scale,
+                                            3.0 * scale,
+                                            (sr.h - 6.0 * scale).max(4.0 * scale),
+                                        ),
+                                        1.5 * scale,
                                         color,
                                     )
                                     .snapshot(
@@ -655,135 +489,7 @@ impl PlaygroundView {
             }
         }
 
-        self.paint_hovered_database_view_tools(block_id, palette, window, &mut out);
-        out
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push_kanban_lane_hover_ops(
-        &self,
-        block_id: &str,
-        lane_rect: FlowRect,
-        footer_rect: Option<FlowRect>,
-        op_hover: Option<KanbanLaneOpHover>,
-        palette: &Palette,
-        window: &Window,
-        out: &mut Vec<AnyElement>,
-    ) {
-        let (add_local, menu_local) = kanban_lane_header_ops_rects(lane_rect);
-        if let Some(sr) =
-            self.database_clipped_local_rect_to_screen(block_id, add_local, true, window)
-        {
-            out.push(paint_op_button(
-                sr,
-                IconPaint::from_def(&icons::PLUS),
-                op_hover == Some(KanbanLaneOpHover::AddStart),
-                palette,
-                "overlay.kanban_lane_op_add",
-            ));
-        }
-        if let Some(sr) =
-            self.database_clipped_local_rect_to_screen(block_id, menu_local, true, window)
-        {
-            out.push(paint_op_button(
-                sr,
-                IconPaint::from_def(&icons::MORE_HORIZONTAL),
-                op_hover == Some(KanbanLaneOpHover::Menu),
-                palette,
-                "overlay.kanban_lane_op_menu",
-            ));
-        }
-        if let Some(fr) = footer_rect
-            && let Some(sr) = self.database_clipped_local_rect_to_screen(block_id, fr, true, window)
-        {
-            let hovered_btn = op_hover == Some(KanbanLaneOpHover::FooterAdd);
-            let ink = if hovered_btn {
-                palette.text_primary
-            } else {
-                palette.text_secondary
-            };
-            let mut el = div()
-                .absolute()
-                .left(px(sr.x))
-                .top(px(sr.y))
-                .w(px(sr.w))
-                .h(px(sr.h))
-                .px(px(6.0))
-                .rounded(px(4.0))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .text_size(px(TYPOGRAPHY.font_xs_px + 1.0))
-                .text_color(ink)
-                .snapshot("overlay.kanban_lane_footer_add", None)
-                .child(Key::EditorDatabaseKanbanAdd.t(self.locale));
-            if hovered_btn {
-                el = el.bg(palette.hover);
-            }
-            out.push(el.into_any_element());
-        }
-    }
-
-    /// Paint the 2 px brand column resize guide spanning only the current group (or full table
-    /// when ungrouped).
-    pub(super) fn push_group_scoped_table_resize_guide(
-        &self,
-        block_id: &str,
-        column_id: &str,
-        palette: &Palette,
-        window: &Window,
-        out: &mut Vec<AnyElement>,
-    ) {
-        let hits = self.flow.database_authoring_hits(block_id);
-        let Some(handle) = hits.iter().find(|h| {
-            matches!(
-                &h.kind,
-                DatabaseAuthoringHitKind::ResizeColumnHandle { column_id: cid, .. } if cid == column_id
-            )
-        }) else {
-            return;
-        };
-        let cols = collect_table_column_rects(hits);
-        let rows = collect_table_row_rects(hits);
-        let top = cols.first().map_or(handle.rect.y, |(_, r)| r.y);
-        // When grouped, stop at the second group header if present so the guide spans only the
-        // first group under the header instead of crossing unrelated group headers.
-        let second_group_y = self
-            .flow
-            .database_hits(block_id)
-            .iter()
-            .filter(|h| matches!(h.kind, DatabaseHitKind::ToggleGroup { .. }))
-            .map(|h| h.rect.y)
-            .nth(1);
-        let bottom = match second_group_y {
-            Some(gy) => rows
-                .iter()
-                .filter(|(_, r)| r.bottom() <= gy + 1.0)
-                .map(|(_, r)| r.bottom())
-                .fold(handle.rect.bottom(), f32::max),
-            None => rows
-                .last()
-                .map_or(handle.rect.bottom(), |(_, r)| r.bottom()),
-        };
-        let guide_x = handle.rect.x + handle.rect.w * 0.5 - 1.0;
-        let guide_h = (bottom - top).max(handle.rect.h);
-        if let Some(sr) = self.database_local_rect_to_screen(
-            block_id,
-            FlowRect::new(guide_x, top, 2.0, guide_h),
-            handle.scrolls_x,
-            window,
-        ) {
-            out.push(
-                div()
-                    .absolute()
-                    .left(px(sr.x))
-                    .top(px(sr.y))
-                    .w(px(2.0))
-                    .h(px(sr.h))
-                    .bg(palette.brand)
-                    .snapshot("overlay.table_resize_guide", None)
-                    .into_any_element(),
-            );
-        }
+        self.paint_hovered_database_view_tools(block_id, content_bounds, palette, window, &mut out);
+        wrap_clipped(out)
     }
 }

@@ -211,10 +211,22 @@ impl PlaygroundView {
         Some((layout, transform))
     }
 
+    pub(crate) fn database_block_scroll_x(
+        &self,
+        block_id: &str,
+        code_scroll: Option<blocksuite_editor::block_flow::CodeScroll>,
+    ) -> f32 {
+        if self.mode != crate::PlaygroundMode::Page {
+            return 0.0;
+        }
+        code_scroll.map_or(0.0, |cs| self.overlays.code_scroll_x_for(block_id, cs))
+    }
+
     fn database_scroll_x(&self, block: &FlowBlock, scrolls_x: bool) -> f32 {
-        match block.body.code_scroll {
-            Some(cs) if scrolls_x => self.overlays.code_scroll_x_for(&block.block_id, cs),
-            _ => 0.0,
+        if scrolls_x {
+            self.database_block_scroll_x(&block.block_id, block.body.code_scroll)
+        } else {
+            0.0
         }
     }
 
@@ -232,8 +244,8 @@ impl PlaygroundView {
     }
 
     pub(super) fn table_rect_scrolls(&self, block_id: &str, rect: FlowRect) -> bool {
-        self.flow_layout()
-            .and_then(|l| l.block(block_id).and_then(|b| b.body.code_scroll))
+        self.active_overlay_target()
+            .and_then(|(_, l, _)| l.block(block_id).and_then(|b| b.body.code_scroll))
             .is_none_or(|cs| {
                 cs.area.x <= 8.0 || rect.x >= cs.area.x || rect.right() > cs.area.x + 4.0
             })

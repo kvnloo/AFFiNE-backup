@@ -396,6 +396,7 @@ impl PlaygroundView {
                             .zoom_at(target_zoom, centroid, vp_origin);
                     }
                     self.edgeless.camera_initialized = true;
+                    self.clear_database_hover_fields();
                     cx.notify();
                 }
                 _ => {}
@@ -534,6 +535,7 @@ impl PlaygroundView {
             self.edgeless.camera.pan_x = fx.value_at(now_ms) as f32;
             self.edgeless.camera.pan_y = fy.value_at(now_ms) as f32;
             self.edgeless.camera_initialized = true;
+            self.clear_database_hover_fields();
             if fx.velocity_at(now_ms).abs() <= fx.stop_velocity
                 && fy.velocity_at(now_ms).abs() <= fy.stop_velocity
             {

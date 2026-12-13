@@ -43,6 +43,7 @@ impl PlaygroundView {
         self.edgeless_camera_transition = None;
         self.edgeless_pan_fling = None;
         self.edgeless.set_camera(pan_x, pan_y, zoom);
+        self.clear_database_hover_fields();
         cx.notify();
     }
 
@@ -57,12 +58,14 @@ impl PlaygroundView {
                 px(f32::from(vp_size.height).max(1.0)),
             ),
         );
+        self.clear_database_hover_fields();
         cx.notify();
     }
 
     pub fn set_edgeless_pan(&mut self, pan_x: f32, pan_y: f32, cx: &mut Context<Self>) {
         self.edgeless_camera_transition = None;
         self.edgeless.set_pan(pan_x, pan_y);
+        self.clear_database_hover_fields();
         cx.notify();
     }
 
@@ -114,6 +117,7 @@ impl PlaygroundView {
                 .pan_by_screen_delta(f32::from(delta.x), f32::from(delta.y));
         }
         self.edgeless.camera_initialized = true;
+        self.clear_database_hover_fields();
         cx.notify();
     }
 
@@ -133,6 +137,7 @@ impl PlaygroundView {
             .camera
             .zoom_at(target_zoom, event.position, vp_origin);
         self.edgeless.camera_initialized = true;
+        self.clear_database_hover_fields();
         cx.notify();
     }
 }

@@ -17,6 +17,7 @@ mod keys;
 mod paint;
 mod paint_dnd;
 mod paint_hover;
+mod paint_hover_controls;
 mod pointer;
 mod popover_layout;
 mod record_title;
@@ -199,12 +200,7 @@ impl PlaygroundView {
         if keep_block.is_none() {
             changed |= self.database_drag.take().is_some();
             changed |= self.database_settle.take().is_some();
-            if self.database_hover.target.is_some() || self.database_hover.cursor.is_some() {
-                self.database_hover.block_id = None;
-                self.database_hover.target = None;
-                self.database_hover.cursor = None;
-                changed = true;
-            }
+            changed |= self.clear_database_hover_fields();
         }
         if let Some(session) = self
             .database_input
@@ -284,7 +280,7 @@ impl PlaygroundView {
         let code_scroll = self
             .flow_layout()
             .and_then(|l| l.block(block_id).and_then(|b| b.body.code_scroll));
-        let scroll_x = code_scroll.map_or(0.0, |cs| self.overlays.code_scroll_x_for(block_id, cs));
+        let scroll_x = self.database_block_scroll_x(block_id, code_scroll);
         if self.is_database_write_readonly() {
             // Read-only mode still permits safe `OpenLinkUrl` clicks (matching `PointingHand`).
             if let Some(DatabaseAuthoringHitKind::OpenLinkUrl { url }) = hits

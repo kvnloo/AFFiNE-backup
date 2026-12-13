@@ -478,11 +478,11 @@ impl PlaygroundView {
             });
             return promoted;
         };
-        let scroll_x = self
-            .flow_layout()
-            .and_then(|l| l.block(&block_id).and_then(|b| b.body.code_scroll))
-            .filter(|cs| local_x >= cs.area.x)
-            .map_or(0.0, |cs| self.overlays.code_scroll_x_for(&block_id, cs));
+        let code_scroll = self
+            .active_overlay_target()
+            .and_then(|(_, l, _)| l.block(&block_id).and_then(|b| b.body.code_scroll))
+            .filter(|cs| local_x >= cs.area.x);
+        let scroll_x = self.database_block_scroll_x(&block_id, code_scroll);
         let cur_x = local_x + scroll_x;
         if !promoted {
             if (pos_x - start_x).abs() < 6.0 {

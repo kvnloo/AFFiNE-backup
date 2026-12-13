@@ -178,6 +178,7 @@ impl PlaygroundView {
 
         // Horizontal edge auto-scroll inside the database block.
         if horizontal
+            && self.mode == crate::PlaygroundMode::Page
             && let Some(layout) = self.flow_layout()
             && let Some(block) = layout.block(block_id)
             && let Some(cs) = block.body.code_scroll
@@ -186,7 +187,7 @@ impl PlaygroundView {
             let geom = self.current_page_geometry(vp_w);
             let block_left = geom.column_x + block.x + cs.area.x;
             let block_right = block_left + cs.area.w;
-            let cur_x = self.overlays.code_scroll_x_for(block_id, cs);
+            let cur_x = self.database_block_scroll_x(block_id, Some(cs));
             let delta = if pos_x < block_left + HORIZ_AUTO_SCROLL_EDGE_PX {
                 let ratio = ((block_left + HORIZ_AUTO_SCROLL_EDGE_PX - pos_x)
                     / HORIZ_AUTO_SCROLL_EDGE_PX)
@@ -356,10 +357,10 @@ impl PlaygroundView {
             });
             return promoted;
         };
-        let scroll_x = self
-            .flow_layout()
-            .and_then(|l| l.block(&block_id).and_then(|b| b.body.code_scroll))
-            .map_or(0.0, |cs| self.overlays.code_scroll_x_for(&block_id, cs));
+        let code_scroll = self
+            .active_overlay_target()
+            .and_then(|(_, l, _)| l.block(&block_id).and_then(|b| b.body.code_scroll));
+        let scroll_x = self.database_block_scroll_x(&block_id, code_scroll);
         let cur_x = local_x + scroll_x;
         if !promoted {
             if (cur_x - start_x).hypot(local_y - start_y) < 5.0 {

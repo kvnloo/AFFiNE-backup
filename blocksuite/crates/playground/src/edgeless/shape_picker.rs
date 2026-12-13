@@ -16,6 +16,7 @@ impl PlaygroundView {
     ) {
         if let Some(transition) = self.edgeless_camera_transition {
             self.edgeless.camera = transition.camera_at(now_ms, vp_size);
+            self.clear_database_hover_fields();
             if transition.is_finished(now_ms) {
                 self.edgeless_camera_transition = None;
             } else {

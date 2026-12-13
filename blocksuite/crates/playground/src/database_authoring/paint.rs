@@ -304,10 +304,7 @@ impl PlaygroundView {
             return out;
         };
         let scroll_x = if scrolls_x {
-            block
-                .body
-                .code_scroll
-                .map_or(0.0, |cs| self.overlays.code_scroll_x_for(block_id, cs))
+            self.database_block_scroll_x(block_id, block.body.code_scroll)
         } else {
             0.0
         };

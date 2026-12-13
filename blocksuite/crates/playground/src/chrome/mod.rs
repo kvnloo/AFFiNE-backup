@@ -252,9 +252,12 @@ impl PlaygroundView {
         {
             return Vec::new();
         }
-        let Some((snapshot, layout, _)) = self.active_overlay_target() else {
+        let Some(target) = self.active_overlay_target_with_bounds() else {
             return Vec::new();
         };
+        let (snapshot, layout, content_bounds) =
+            (target.snapshot, target.layout, target.content_bounds);
+        let scale = target.transform.map_or(1.0, |t| t.scale);
         let (origin, size) = self.canvas_rect(window);
         let (ox, oy) = (f32::from(origin.x), f32::from(origin.y));
         let mut labels = Vec::new();
@@ -294,6 +297,12 @@ impl PlaygroundView {
                 {
                     continue;
                 }
+                if content_bounds.is_some_and(|cb| {
+                    let lr = hit.rect.translated(block.x, block.y);
+                    lr.bottom() <= cb.y || lr.y >= cb.bottom() || lr.x >= cb.right()
+                }) {
+                    continue;
+                }
                 let Some(rect) = self.database_clipped_local_rect_to_screen(
                     &block.block_id,
                     hit.rect,
@@ -315,9 +324,9 @@ impl PlaygroundView {
                         .flex()
                         .items_center()
                         .overflow_hidden()
-                        .px(px(8.0))
+                        .px(px(8.0 * scale))
                         .font_family(FONT_SANS)
-                        .text_size(px(TYPOGRAPHY.font_xs_px))
+                        .text_size(px(TYPOGRAPHY.font_xs_px * scale))
                         .text_color(palette.placeholder)
                         .opacity(0.0)
                         .hover(|style| style.opacity(1.0))
@@ -580,7 +589,13 @@ impl PlaygroundView {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .when_some(self.edgeless.authoring.hover_cursor, |el, c| el.cursor(c))
+            .when_some(
+                self.edgeless
+                    .authoring
+                    .hover_cursor
+                    .or_else(|| self.database_hover_cursor()),
+                |el, c| el.cursor(c),
+            )
             .track_focus(&self.editor_focus)
             .on_key_down(cx.listener(Self::editor_key_down))
             .on_key_up(cx.listener(|this, event: &ui::KeyUpEvent, _, _| {

@@ -250,6 +250,7 @@ impl PlaygroundView {
             .authoring_mut(block_id)
             .dismiss_popovers();
         self.sync_database_authoring_input(None, cx);
+        self.clear_database_hover_fields();
         cx.notify();
     }
 
@@ -449,9 +450,9 @@ impl PlaygroundView {
             return false;
         }
         let code_scroll = self
-            .flow_layout()
-            .and_then(|l| l.block(block_id).and_then(|b| b.body.code_scroll));
-        let scroll_x = code_scroll.map_or(0.0, |cs| self.overlays.code_scroll_x_for(block_id, cs));
+            .active_overlay_target()
+            .and_then(|(_, l, _)| l.block(block_id).and_then(|b| b.body.code_scroll));
+        let scroll_x = self.database_block_scroll_x(block_id, code_scroll);
         let target = hits
             .iter()
             .rev()

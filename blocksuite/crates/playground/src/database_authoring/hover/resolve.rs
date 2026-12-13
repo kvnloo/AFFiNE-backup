@@ -35,8 +35,26 @@ impl PlaygroundView {
             return;
         };
         let (origin, canvas_size) = self.canvas_rect(window);
+        let in_canvas = pos_x >= f32::from(origin.x)
+            && pos_y >= f32::from(origin.y)
+            && pos_x <= f32::from(origin.x) + f32::from(canvas_size.width)
+            && pos_y <= f32::from(origin.y) + f32::from(canvas_size.height);
+        let edgeless_blocked = self.mode == PlaygroundMode::Edgeless
+            && (self.edgeless.authoring.gesture.is_some()
+                || self.edgeless.authoring.space_pan
+                || matches!(
+                    self.edgeless.authoring.tool,
+                    crate::edgeless::EdgelessTool::Hand | crate::edgeless::EdgelessTool::Present
+                )
+                || self.edgeless.authoring.link_picker.is_some()
+                || self.caption_editor.is_some()
+                || self
+                    .edgeless
+                    .authoring
+                    .point_in_toolbar(ui::point(ui::px(pos_x), ui::px(pos_y)), origin));
         if self.database_hover_suppressed_by_modal_or_menu()
-            || pos_y < f32::from(origin.y)
+            || !in_canvas
+            || edgeless_blocked
             || {
                 let (x, y) = self.point_in_view(ui::point(ui::px(pos_x), ui::px(pos_y)));
                 self.overlays.shields_point(x, y)
@@ -58,10 +76,22 @@ impl PlaygroundView {
             return;
         }
 
-        let Some((_, layout, transform)) = self.active_overlay_target() else {
+        if self.mode == PlaygroundMode::Edgeless {
+            let Some((editing_id, true)) = self.edgeless.authoring.editing_spatial_block() else {
+                self.clear_database_hover(cx);
+                return;
+            };
+            let editing_id = editing_id.to_string();
+            self.sync_active_note_flow(&editing_id, window);
+        }
+        let Some(target) = self.active_overlay_target_with_bounds() else {
             self.clear_database_hover(cx);
             return;
         };
+        let layout = target.layout;
+        let transform = target.transform;
+        let content_bounds = target.content_bounds;
+        let camera_key = self.current_database_hover_camera_key();
         let readonly = self.is_database_write_readonly();
 
         // 1. Popover isolation: an open database popover always captures hover first and blocks
@@ -94,6 +124,7 @@ impl PlaygroundView {
                 Some(target),
                 Some(cursor),
                 self.doc_rev,
+                camera_key,
             ) {
                 cx.notify();
             }
@@ -101,6 +132,34 @@ impl PlaygroundView {
         }
 
         // 2. Locate the database block under the pointer in Page or the active canvas Note.
+        if self.mode == PlaygroundMode::Edgeless
+            && let Some((editing_id, true)) = self.edgeless.authoring.editing_spatial_block()
+            && let Some(slot) = self
+                .edgeless
+                .authoring
+                .painted_items
+                .iter()
+                .position(|i| i.id == editing_id)
+        {
+            let world_pt = self
+                .edgeless
+                .camera
+                .screen_to_world(ui::point(ui::px(pos_x), ui::px(pos_y)), origin);
+            if self
+                .edgeless
+                .authoring
+                .hit_test_world_in(
+                    slot + 1..self.edgeless.authoring.painted_items.len(),
+                    f32::from(world_pt.x),
+                    f32::from(world_pt.y),
+                    self.edgeless.camera.zoom,
+                )
+                .is_some()
+            {
+                self.clear_database_hover(cx);
+                return;
+            }
+        }
         let (world_x, world_y) = if let Some(transform) = transform {
             transform.screen_to_local(pos_x, pos_y)
         } else {
@@ -110,32 +169,30 @@ impl PlaygroundView {
                 pos_y - f32::from(origin.y) + self.scroll_y,
             )
         };
-        let Some(block) = layout.blocks.iter().find(|b| {
-            let r = b.rect();
-            b.body.kind == crate::block_flow::FlowKind::Database
-                && world_y >= r.y
-                && world_y <= r.bottom()
-                && world_x >= r.x - 24.0
-                && world_x <= r.right()
-        }) else {
+        let in_note_bounds = content_bounds
+            .is_none_or(|b| world_y >= b.y && world_y <= b.bottom() && world_x <= b.right());
+        let Some(block) = in_note_bounds
+            .then(|| {
+                layout.blocks.iter().find(|b| {
+                    let r = b.rect();
+                    b.body.kind == crate::block_flow::FlowKind::Database
+                        && world_y >= r.y
+                        && world_y <= r.bottom()
+                        && world_x >= r.x - 24.0
+                        && world_x <= r.right()
+                })
+            })
+            .flatten()
+        else {
             self.clear_database_hover(cx);
             return;
         };
 
         let block_id = block.block_id.as_str();
-        if self.mode != PlaygroundMode::Page {
-            if self
-                .database_hover
-                .store(Some(block_id), None, None, self.doc_rev)
-            {
-                cx.notify();
-            }
-            return;
-        }
         let lx = world_x - block.x;
         let ly = world_y - block.y;
         let code_scroll = block.body.code_scroll;
-        let scroll_x = code_scroll.map_or(0.0, |cs| self.overlays.code_scroll_x_for(block_id, cs));
+        let scroll_x = self.database_block_scroll_x(block_id, code_scroll);
         let sx = lx + scroll_x;
         let in_scroll_area = code_scroll.is_none_or(|cs| cs.area.contains(lx, ly));
 
@@ -183,6 +240,7 @@ impl PlaygroundView {
                 }),
                 Some(cursor),
                 self.doc_rev,
+                camera_key,
             ) {
                 cx.notify();
             }
@@ -216,10 +274,13 @@ impl PlaygroundView {
                 scrolls_x: hit.scrolls_x,
                 radius: 4.0,
             });
-            if self
-                .database_hover
-                .store(Some(block_id), target, Some(cursor), self.doc_rev)
-            {
+            if self.database_hover.store(
+                Some(block_id),
+                target,
+                Some(cursor),
+                self.doc_rev,
+                camera_key,
+            ) {
                 cx.notify();
             }
             return;
@@ -242,6 +303,7 @@ impl PlaygroundView {
                 }),
                 Some(CursorStyle::ResizeLeftRight),
                 self.doc_rev,
+                camera_key,
             ) {
                 cx.notify();
             }
@@ -271,6 +333,7 @@ impl PlaygroundView {
                 }),
                 Some(CursorStyle::PointingHand),
                 self.doc_rev,
+                camera_key,
             ) {
                 cx.notify();
             }
@@ -364,10 +427,13 @@ impl PlaygroundView {
                 link_cell,
                 op_hover,
             });
-            if self
-                .database_hover
-                .store(Some(block_id), target, Some(cursor), self.doc_rev)
-            {
+            if self.database_hover.store(
+                Some(block_id),
+                target,
+                Some(cursor),
+                self.doc_rev,
+                camera_key,
+            ) {
                 cx.notify();
             }
             return;
@@ -438,6 +504,7 @@ impl PlaygroundView {
                 }),
                 Some(cursor),
                 self.doc_rev,
+                camera_key,
             ) {
                 cx.notify();
             }
@@ -478,6 +545,7 @@ impl PlaygroundView {
                 }),
                 Some(cursor),
                 self.doc_rev,
+                camera_key,
             ) {
                 cx.notify();
             }
@@ -549,6 +617,7 @@ impl PlaygroundView {
                     }),
                     Some(cursor),
                     self.doc_rev,
+                    camera_key,
                 ) {
                     cx.notify();
                 }
@@ -581,6 +650,7 @@ impl PlaygroundView {
                 }),
                 Some(cursor),
                 self.doc_rev,
+                camera_key,
             ) {
                 cx.notify();
             }
@@ -596,10 +666,13 @@ impl PlaygroundView {
                 h.rect.contains(tx, ly)
             })
             .map(|h| database_hit_cursor(&h.kind, readonly));
-        if self
-            .database_hover
-            .store(Some(block_id), None, fallback_cursor, self.doc_rev)
-        {
+        if self.database_hover.store(
+            Some(block_id),
+            None,
+            fallback_cursor,
+            self.doc_rev,
+            camera_key,
+        ) {
             cx.notify();
         }
     }

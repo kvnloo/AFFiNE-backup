@@ -1,6 +1,8 @@
 //! PlaygroundView glue for `blocksuite_editor::edgeless`.
 
 #[cfg(test)]
+mod active_note_database_hover_tests;
+#[cfg(test)]
 mod active_note_database_tests;
 mod active_note_gestures;
 #[cfg(test)]
@@ -205,6 +207,7 @@ impl crate::PlaygroundView {
     ) {
         self.edgeless_camera_transition = None;
         self.edgeless.drag_pan_anchor = Some(event.position);
+        self.clear_database_hover_fields();
         cx.notify();
     }
 

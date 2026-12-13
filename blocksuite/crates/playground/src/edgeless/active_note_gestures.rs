@@ -143,6 +143,7 @@ impl PlaygroundView {
                 window,
                 cx,
             );
+            self.refresh_database_hover(window, cx);
             self.show_database_readonly_toast_once(cx);
             if self.database_input.is_none() {
                 self.editor.selection = None;

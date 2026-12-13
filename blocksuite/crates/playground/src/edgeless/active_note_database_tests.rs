@@ -25,7 +25,7 @@ use super::{
     edgeless_canvas_media_tests::{frame, save_evidence},
 };
 
-const DB: &str = "showcase-database";
+pub(super) const DB: &str = "showcase-database";
 
 struct EmbeddedDatabaseHost {
     editor: ui::Entity<PlaygroundView>,
@@ -264,7 +264,7 @@ fn embedded_database_status_picker_scrolls_and_selects_with_one_undo() {
 }
 
 /// Edit Note `note_id` at `zoom` with the showcase database in view.
-fn edit_database_note_at(handles: &TestHandles, note_id: &str, zoom: f32) {
+pub(super) fn edit_database_note_at(handles: &TestHandles, note_id: &str, zoom: f32) {
     let (platform, app, win, hw) = handles;
     enter_note_edit(app, *win, hw, platform, note_id, (-80.0, -60.0), zoom);
     app.update(|cx| {
@@ -296,12 +296,12 @@ fn edit_database_note_of(note_width: Option<f32>, zoom: f32) -> (TestHandles, St
     (handles, note_id)
 }
 
-fn edit_database_note(zoom: f32) -> (TestHandles, String) {
+pub(super) fn edit_database_note(zoom: f32) -> (TestHandles, String) {
     edit_database_note_of(None, zoom)
 }
 
 /// Screen center of the first database view hit matching `pred`.
-fn database_hit_screen(
+pub(super) fn database_hit_screen(
     app: &ui::ApplicationHandle,
     win: ui::WindowHandle<PlaygroundView>,
     pred: impl Fn(&DatabaseHitKind) -> bool,

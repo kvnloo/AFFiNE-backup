@@ -42,11 +42,7 @@ impl PlaygroundView {
             }
             None => (geom.column_x + block.x, topbar + block.y - paint_scroll_y),
         };
-        let scroll_x = block
-            .body
-            .code_scroll
-            .map_or(0.0, |cs| self.overlays.code_scroll_x_for(block_id, cs))
-            * scale;
+        let scroll_x = self.database_block_scroll_x(block_id, block.body.code_scroll) * scale;
         let record_anchor = self.database_record_sheet.as_ref().and_then(|sheet| {
             if sheet.block_id != block_id {
                 return None;

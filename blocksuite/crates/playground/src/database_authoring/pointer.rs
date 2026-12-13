@@ -92,10 +92,10 @@ impl PlaygroundView {
                 if let Some((local_x, _)) =
                     self.database_block_local_coords(block_id, pos_x, pos_y, window)
                 {
-                    let scroll_x = self
-                        .flow_layout()
-                        .and_then(|l| l.block(block_id).and_then(|b| b.body.code_scroll))
-                        .map_or(0.0, |cs| self.overlays.code_scroll_x_for(block_id, cs));
+                    let code_scroll = self
+                        .active_overlay_target()
+                        .and_then(|(_, l, _)| l.block(block_id).and_then(|b| b.body.code_scroll));
+                    let scroll_x = self.database_block_scroll_x(block_id, code_scroll);
                     let frozen = self.flow.database_authoring_hits(block_id).iter().any(|hit| {
                         !hit.scrolls_x && matches!(&hit.kind,
                             DatabaseAuthoringHitKind::ResizeColumnHandle { column_id: id, .. } if id == column_id)
@@ -136,9 +136,10 @@ impl PlaygroundView {
                     self.database_block_local_coords(block_id, pos_x, pos_y, window)
                 {
                     let scroll_x = if scrolls_x {
-                        self.flow_layout()
-                            .and_then(|l| l.block(block_id).and_then(|b| b.body.code_scroll))
-                            .map_or(0.0, |cs| self.overlays.code_scroll_x_for(block_id, cs))
+                        let code_scroll = self.active_overlay_target().and_then(|(_, l, _)| {
+                            l.block(block_id).and_then(|b| b.body.code_scroll)
+                        });
+                        self.database_block_scroll_x(block_id, code_scroll)
                     } else {
                         0.0
                     };

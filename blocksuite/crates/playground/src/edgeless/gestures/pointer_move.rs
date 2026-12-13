@@ -34,6 +34,7 @@ impl PlaygroundView {
             self.edgeless.camera.pan_by_screen_delta(dx, dy);
             self.edgeless.drag_pan_anchor = Some(event.position);
             self.edgeless.camera_initialized = true;
+            self.clear_database_hover_fields();
             cx.notify();
             return;
         }

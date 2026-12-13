@@ -98,7 +98,7 @@ impl PlaygroundView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.database_hover.doc_rev != self.doc_rev
+        if !self.database_hover_is_current()
             || self.database_hover.block_id.as_deref() != Some(block_id)
         {
             return false;
@@ -107,10 +107,10 @@ impl PlaygroundView {
             return false;
         };
         let readonly = self.is_database_write_readonly();
-        let scroll_x = self
+        let code_scroll = self
             .flow_layout()
-            .and_then(|l| l.block(block_id).and_then(|b| b.body.code_scroll))
-            .map_or(0.0, |cs| self.overlays.code_scroll_x_for(block_id, cs));
+            .and_then(|l| l.block(block_id).and_then(|b| b.body.code_scroll));
+        let scroll_x = self.database_block_scroll_x(block_id, code_scroll);
         let sx = local_x + scroll_x;
 
         match target {
