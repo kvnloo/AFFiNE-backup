@@ -13,7 +13,12 @@ use ui::{point, px};
 use crate::rich_text::{CaretPosition, LaidOutRichParagraph, WrapAffinity};
 use crate::theme::PlaygroundTheme;
 
+mod lookup;
 mod paint;
+
+pub use lookup::FlowLookup;
+#[cfg(test)]
+pub(super) use lookup::LOOKUP_MIN_BLOCKS;
 
 pub use paint::paint_chevron;
 pub(super) use paint::patch_inline_latex_draft;
@@ -400,9 +405,13 @@ impl core::fmt::Display for BlockSnapshotId<'_> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BodyArgs {
     pub width: f32,
-    pub list_depth: usize,
+    /// Saturated at `u16::MAX`, which keeps `FlowBlock` at 56 bytes.
+    pub list_depth: u16,
     pub align: BlockAlign,
 }
+
+// One `FlowBlock` per block is built in every page pass.
+const _: () = assert!(std::mem::size_of::<FlowBlock>() <= 56);
 
 /// A block placed in world space.
 #[derive(Clone)]
@@ -580,6 +589,7 @@ pub struct FlowLayout {
     pub height: f32,
     pub direction: ui::Direction,
     pub stats: FlowStats,
+    pub lookup: FlowLookup,
 }
 
 impl FlowLayout {
@@ -592,10 +602,6 @@ impl FlowLayout {
             distance(a).total_cmp(&distance(b))
         })?;
         Some((block.block_id.clone(), block.hit_text(x, y)?))
-    }
-
-    pub fn block(&self, block_id: &str) -> Option<&FlowBlock> {
-        self.blocks.iter().find(|block| block.block_id == block_id)
     }
 }
 

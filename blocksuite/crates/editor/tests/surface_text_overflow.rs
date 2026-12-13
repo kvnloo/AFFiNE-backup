@@ -95,6 +95,7 @@ fn snapshot(elements: Vec<SurfaceElement>) -> PageSnapshot {
             }],
         }),
         detached: Vec::new(),
+        lookup: Default::default(),
     }
 }
 

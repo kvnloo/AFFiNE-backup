@@ -811,6 +811,7 @@ mod pane_dismissal_tests {
                 surface_ref_registration: Default::default(),
                 root: None,
                 detached: vec![],
+                lookup: Default::default(),
             };
             let layout = Rc::new(FlowLayout {
                 blocks: vec![crate::block_flow::FlowBlock {
@@ -828,6 +829,7 @@ mod pane_dismissal_tests {
                 height: 800.0,
                 direction: Direction::Ltr,
                 stats: FlowStats::default(),
+                lookup: Default::default(),
             });
             let scene = OverlayScene {
                 snapshot: &snapshot,

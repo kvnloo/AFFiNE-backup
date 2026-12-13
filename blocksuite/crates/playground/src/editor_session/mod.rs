@@ -534,14 +534,11 @@ impl PlaygroundView {
         // Drop any cached preedit base Rc before Rc::make_mut so commits mutate in place
         // instead of cloning the full PageSnapshot.
         self.preedit_snapshot_cache.borrow_mut().take();
-        let Some(root) = self
+        let Some(node) = self
             .snapshot
             .as_mut()
-            .and_then(|s| Rc::make_mut(s).root.as_mut())
+            .and_then(|s| Rc::make_mut(s).root_block_mut(id))
         else {
-            return false;
-        };
-        let Some(node) = node_mut(root, id) else {
             return false;
         };
         let old_has_math = node_has_math(node);

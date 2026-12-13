@@ -554,6 +554,7 @@ mod tests {
             root: Some(surface),
             detached: vec![],
             surface_ref_registration: Default::default(),
+            lookup: Default::default(),
         };
 
         for (id, icon) in [

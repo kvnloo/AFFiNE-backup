@@ -726,6 +726,7 @@ mod tests {
                 )],
             )),
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let deep_snap = PageSnapshot {
             doc_id: "deep".into(),
@@ -754,6 +755,7 @@ mod tests {
                 )],
             )),
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         dir.upsert_snapshot(EditorDocId::new("synced"), Arc::new(synced_snap));
         dir.upsert_snapshot(EditorDocId::new("deep"), Arc::new(deep_snap));
@@ -834,6 +836,7 @@ mod tests {
                 )],
             )),
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let text = |id: &str, plain: &str| {
             let content = BlockContent::Paragraph {

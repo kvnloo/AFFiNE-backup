@@ -45,8 +45,8 @@ pub use typography::{
 pub use attachment_block::format_attachment_byte_size;
 pub use body::{
     AttachmentPdfControls, BlockBody, BodyArgs, EmbedCardState, EquationDraft, FlowBlock,
-    FlowInput, FlowKind, FlowLayout, FlowStats, FlowText, FlowTextLayout, FormFactor, TableCellHit,
-    TableCells, paint_chevron,
+    FlowInput, FlowKind, FlowLayout, FlowLookup, FlowStats, FlowText, FlowTextLayout, FormFactor,
+    TableCellHit, TableCells, paint_chevron,
 };
 pub use code_preview::{
     CodePreviewKind, CodePreviewProvider, CodePreviewResult, CodePreviewSlot,
@@ -744,6 +744,7 @@ mod tests {
                 vec![note],
             )),
             detached: vec![],
+            lookup: Default::default(),
         };
 
         let page_width = 600.0;

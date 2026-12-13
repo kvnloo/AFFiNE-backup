@@ -579,6 +579,7 @@ mod tests {
                 vec![note],
             )),
             detached: vec![],
+            lookup: Default::default(),
         };
 
         let platform = HeadlessPlatform::new(1280, 800, 1.0);

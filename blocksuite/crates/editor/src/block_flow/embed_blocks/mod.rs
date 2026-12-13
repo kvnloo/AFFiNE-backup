@@ -676,6 +676,7 @@ mod tests {
                 children: vec![note],
             }),
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let platform = ui::HeadlessPlatform::new(800, 400, 1.0);
         let _ = ui::Application::with_platform(platform).run_embedded(move |cx| {

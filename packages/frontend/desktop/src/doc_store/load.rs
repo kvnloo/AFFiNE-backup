@@ -99,6 +99,7 @@ pub(crate) fn hydrated_doc_entry(
             root: None,
             detached: Vec::new(),
             surface_ref_registration: Default::default(),
+            lookup: Default::default(),
         },
         revision,
         hydration: DocHydrationState::Hydrated,

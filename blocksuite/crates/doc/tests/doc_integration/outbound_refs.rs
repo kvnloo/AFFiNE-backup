@@ -180,6 +180,7 @@ fn outbound_refs_table_driven_golden_fixtures() {
                     ],
                 }),
                 detached: Vec::new(),
+                lookup: Default::default(),
             },
             expected: vec![
                 ("b-para", "doc-target-a", OutboundRefKind::InlineMention),
@@ -233,6 +234,7 @@ fn outbound_refs_table_driven_golden_fixtures() {
                     ],
                 }),
                 detached: Vec::new(),
+                lookup: Default::default(),
             },
             expected: vec![
                 ("b-callout", "doc-x", OutboundRefKind::InlineMention),

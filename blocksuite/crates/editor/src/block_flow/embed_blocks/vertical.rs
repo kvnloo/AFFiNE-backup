@@ -355,6 +355,7 @@ mod tests {
             surface_ref_registration: Default::default(),
             root: Some(node("page", "affine:page", content, notes)),
             detached: Vec::new(),
+            lookup: Default::default(),
         }
     }
 

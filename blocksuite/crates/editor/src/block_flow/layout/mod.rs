@@ -398,6 +398,7 @@ impl<'a> FlowPass<'a> {
             height: self.y,
             direction: self.direction,
             stats: self.stats,
+            lookup: Default::default(),
         }
     }
 
@@ -437,7 +438,7 @@ impl<'a> FlowPass<'a> {
             };
             let args = BodyArgs {
                 width,
-                list_depth,
+                list_depth: u16::try_from(list_depth).unwrap_or(u16::MAX),
                 align,
             };
             let body = match self.reuse_clean_body(&node.id) {
@@ -772,7 +773,7 @@ pub(super) mod tests {
         }
     }
 
-    pub(super) fn node(
+    pub(in crate::block_flow) fn node(
         id: impl Into<String>,
         flavour: &str,
         content: BlockContent,
@@ -858,6 +859,7 @@ pub(super) mod tests {
             )),
             detached: vec![],
             surface_ref_registration: Default::default(),
+            lookup: Default::default(),
         }
     }
 

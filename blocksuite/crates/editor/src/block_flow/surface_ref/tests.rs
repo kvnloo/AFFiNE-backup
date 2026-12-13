@@ -489,6 +489,7 @@ fn relevant_surface_indices_preserve_cyclic_multi_parent_and_one_hop_connector_s
         }),
         detached: vec![],
         surface_ref_registration: Default::default(),
+        lookup: Default::default(),
     };
 
     let fp_1 = surface_ref_fingerprint(&snap, None, "frame-1", "sr-1");

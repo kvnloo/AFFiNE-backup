@@ -151,6 +151,7 @@ fn snapshot() -> PageSnapshot {
                 ),
             ],
         )),
+        lookup: Default::default(),
     }
 }
 

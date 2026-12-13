@@ -552,12 +552,14 @@ mod tests {
             height: 400.0,
             direction: Direction::Ltr,
             stats: FlowStats::default(),
+            lookup: Default::default(),
         });
         let snapshot = PageSnapshot {
             doc_id: "doc".into(),
             surface_ref_registration: Default::default(),
             root: None,
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let local_collapsed = BTreeSet::new();
         let scene = OverlayScene {
@@ -798,6 +800,7 @@ mod tests {
                         }],
                     }),
                     detached: Vec::new(),
+                    lookup: Default::default(),
                 };
                 let mut flow = BlockFlow::new();
                 let img_layout = flow.layout(
@@ -882,12 +885,14 @@ mod tests {
             height: 400_000.0,
             direction: Direction::Ltr,
             stats: FlowStats::default(),
+            lookup: Default::default(),
         });
         let snapshot = PageSnapshot {
             doc_id: "doc".into(),
             surface_ref_registration: Default::default(),
             root: None,
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let local_collapsed = BTreeSet::new();
 

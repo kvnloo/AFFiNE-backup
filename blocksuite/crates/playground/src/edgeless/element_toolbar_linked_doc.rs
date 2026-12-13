@@ -86,6 +86,7 @@ impl PlaygroundView {
             height: 0.0,
             direction: ui::Direction::Ltr,
             stats: Default::default(),
+            lookup: Default::default(),
         });
         let collapsed = Default::default();
         let mut scene = self.overlay_scene(snapshot, &layout, ui::Direction::Ltr, None, &collapsed);

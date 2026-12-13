@@ -30,9 +30,8 @@ impl BlockFlow {
             return Err(0);
         };
         let Some(idx) = layout
-            .blocks
-            .iter()
-            .position(|block| !block.is_title_block && block.block_id == *id)
+            .position(id)
+            .filter(|&idx| layout.blocks.get(idx).is_some_and(|b| !b.is_title_block))
         else {
             return Err(0);
         };
@@ -100,6 +99,7 @@ impl FlowPass<'_> {
             align,
         } = args;
         let env_fp = env.fingerprint_for(&node.content);
+        let list_depth = usize::from(list_depth);
         let fp = self.node_fingerprint_hash_with_env(node, width, list_depth, align, env_fp);
         self.body_with_hash(&node.id, fp, |pass| {
             pass.block_body(node, width, list_depth, align, env.phone_calendar_can_add)
@@ -263,7 +263,7 @@ mod tests {
         }
     }
 
-    /// Compare placement, body geometry, caret and hit geometry, and the cull index.
+    /// Compare placement, body geometry, caret and hit geometry, ID lookups, and the cull index.
     fn assert_same_layout(name: &str, got: FlowLayout, want: FlowLayout, target: &str) {
         assert_eq!(got.height, want.height, "{name}");
         assert_eq!(got.width, want.width, "{name}");
@@ -285,6 +285,11 @@ mod tests {
         };
         for (g, w) in got.blocks.iter().zip(&want.blocks) {
             assert_eq!(summary(g), summary(w), "{name}");
+            assert_eq!(
+                got.position(&g.block_id),
+                want.position(&w.block_id),
+                "{name}"
+            );
             let len = g.body.plain.encode_utf16().count() as u64;
             for offset in 0..=len {
                 assert_eq!(
@@ -322,7 +327,8 @@ mod tests {
     }
 
     #[test]
-    fn relayout_in_place_matches_a_full_pass_and_falls_back_on_placement_changes() {
+    fn relayout_in_place_matches_a_full_pass_keeps_its_indexes_and_falls_back_on_placement_changes()
+    {
         struct Case {
             name: &'static str,
             dirty: &'static [&'static str],
@@ -456,6 +462,10 @@ mod tests {
                         let mut flow = BlockFlow::new();
                         let mut layout = lay(&mut flow, &base, None, None);
                         let before: Vec<_> = layout.blocks.iter().map(|b| b.body.clone()).collect();
+                        // Build the indexes before the replacement.
+                        assert!(layout.position(case.dirty[0]).is_some() || !case.in_place);
+                        let cull = layout.cull_index().map(|index| index as *const _);
+                        assert!(cull.is_some(), "{name}");
                         let result = flow.relayout_in_place(
                             &mut layout,
                             &input(&edited, &titles, &images, case.direction),
@@ -474,6 +484,11 @@ mod tests {
                             "p20"
                         };
                         if done {
+                            assert_eq!(
+                                layout.cull_index().map(|index| index as *const _),
+                                cull,
+                                "{name}: the replacement keeps the cull index"
+                            );
                             assert_eq!(layout.stats.laid_out, 1, "{name}");
                             assert_eq!(layout.stats.reused, layout.blocks.len() - 1, "{name}");
                             assert_same_layout(name, layout, reference, target);

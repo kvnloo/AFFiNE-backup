@@ -31,17 +31,18 @@ impl BlockFlow {
     /// Incrementally re-lay out only the Page-visible `affine:image` blocks named in `dirty_ids`
     /// over `prev`, updating downstream block `y` offsets only when an image height changes.
     ///
-    /// Returns `None` if any target block cannot be patched linearly (caller falls back to
-    /// [`Self::layout_changed`]).
+    /// Returns an error if any target block cannot be patched linearly. Then the caller runs
+    /// the page pass, which reuses the image bodies laid out here. The error is the number of
+    /// bodies laid out here, which the caller adds to the `laid_out` count of that pass.
     pub fn relayout_image_blocks(
         &mut self,
         prev: &FlowLayout,
         input: &FlowInput<'_>,
         dirty_ids: &BTreeSet<String>,
         window: &Window,
-    ) -> Option<FlowLayout> {
+    ) -> Result<FlowLayout, usize> {
         if dirty_ids.is_empty() {
-            return Some(FlowLayout {
+            return Ok(FlowLayout {
                 blocks: prev.blocks.clone(),
                 width: prev.width,
                 height: prev.height,
@@ -50,10 +51,11 @@ impl BlockFlow {
                     laid_out: 0,
                     reused: prev.blocks.len(),
                 },
+                lookup: Default::default(),
             });
         }
 
-        let root = input.snapshot.root.as_ref()?;
+        let root = input.snapshot.root.as_ref().ok_or(0usize)?;
         let mut targets: HashMap<&str, &BlockNode> = HashMap::with_capacity(dirty_ids.len());
         for child in &root.children {
             if child.is_edgeless_only() {
@@ -83,18 +85,19 @@ impl BlockFlow {
                     if !dirty_ids.contains(&block.block_id) {
                         continue;
                     }
-                    let node = targets.get(block.block_id.as_str())?;
-                    if block.body.kind != FlowKind::Image
-                        || !matches!(node.content, BlockContent::Image { .. })
-                    {
-                        return None;
-                    }
+                    let Some(node) = targets
+                        .get(block.block_id.as_str())
+                        .filter(|node| matches!(node.content, BlockContent::Image { .. }))
+                        .filter(|_| block.body.kind == FlowKind::Image)
+                    else {
+                        return Err(pass.stats.laid_out);
+                    };
                     seen_visible.insert(block.block_id.as_str());
                     let new_body = pass.body_for(node, block.args, env);
                     let delta_h = new_body.height - block.body.height;
                     updates.push((idx, new_body, delta_h));
                 }
-                Some(())
+                Ok(())
             },
         );
         patched?;
@@ -111,7 +114,7 @@ impl BlockFlow {
         let reused = prev.blocks.len().saturating_sub(laid_out);
         let mut blocks: Vec<FlowBlock> = prev.blocks.clone();
         if updates.is_empty() {
-            return Some(FlowLayout {
+            return Ok(FlowLayout {
                 blocks,
                 width: prev.width,
                 height: prev.height,
@@ -120,6 +123,7 @@ impl BlockFlow {
                     laid_out: 0,
                     reused,
                 },
+                lookup: Default::default(),
             });
         }
 
@@ -128,12 +132,13 @@ impl BlockFlow {
             for (idx, new_body, _) in updates {
                 blocks[idx].body = new_body;
             }
-            return Some(FlowLayout {
+            return Ok(FlowLayout {
                 blocks,
                 width: prev.width,
                 height: prev.height,
                 direction: prev.direction,
                 stats: FlowStats { laid_out, reused },
+                lookup: Default::default(),
             });
         }
 
@@ -151,12 +156,112 @@ impl BlockFlow {
             }
         }
 
-        Some(FlowLayout {
+        Ok(FlowLayout {
             blocks,
             width: prev.width,
             height: prev.height + acc_dy,
             direction: prev.direction,
             stats: FlowStats { laid_out, reused },
+            lookup: Default::default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use blocksuite_playground_doc::read::PageSnapshot;
+    use ui::{AppContext as _, Application, HeadlessPlatform, WindowOptions};
+
+    use super::*;
+    use crate::block_flow::layout::tests::{large_page, node};
+    use crate::block_flow::{FormFactor, ImageSlot};
+    use crate::theme::{PlaygroundTheme, register_bundled_fonts};
+
+    fn input<'a>(
+        page: &'a PageSnapshot,
+        titles: &'a BTreeMap<String, String>,
+        images: &'a HashMap<String, ImageSlot>,
+    ) -> FlowInput<'a> {
+        FlowInput {
+            typography: None,
+            snapshot: page,
+            width: 450.0,
+            theme: PlaygroundTheme::Light,
+            page_titles: titles,
+            images,
+            pdf_previews: None,
+            doc_directory: None,
+            equation_draft: None,
+            env_rev: 0,
+            direction: ui::Direction::Ltr,
+            locale: ui_i18n::Locale::En,
+            form_factor: FormFactor::Desktop,
+            default_code_line_numbers: None,
+            utc_offset_minutes: 0,
+            utc_offset_at: None,
+        }
+    }
+
+    #[test]
+    fn refused_image_patch_reports_the_image_bodies_that_the_page_pass_reuses() {
+        let mut page = large_page();
+        page.root.as_mut().unwrap().children[0].children[20] = node(
+            "img",
+            "affine:image",
+            BlockContent::Image {
+                source_id: "blob".into(),
+                width: Some(200.0),
+                height: Some(100.0),
+                caption: String::new(),
+                text_align: None,
+            },
+            vec![],
+        );
+        // (dirty blocks, error): the patch stops at the first block that is no image.
+        let cases: [(&[&str], Result<(), usize>); 3] = [
+            (&["img"], Ok(())),
+            (&["img", "p30"], Err(1)),
+            (&["p10", "img"], Err(0)),
+        ];
+        let platform = HeadlessPlatform::new(800, 600, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            register_bundled_fonts(cx).unwrap();
+        });
+        app.update(|cx| {
+            let handle = cx
+                .open_window(WindowOptions::default(), |_, cx| cx.new(|_| ui::EmptyView))
+                .unwrap();
+            handle
+                .update(cx, |_, window, _| {
+                    let titles = BTreeMap::new();
+                    let loading = HashMap::new();
+                    let failed = HashMap::from([("blob".to_string(), ImageSlot::Unavailable)]);
+                    for (dirty, want) in cases {
+                        let dirty: BTreeSet<String> =
+                            dirty.iter().map(|id| (*id).to_string()).collect();
+                        let mut flow = BlockFlow::new();
+                        let prev = flow.layout(&input(&page, &titles, &loading), window);
+                        let edited = input(&page, &titles, &failed);
+                        let got = flow.relayout_image_blocks(&prev, &edited, &dirty, window);
+                        assert_eq!(got.as_ref().map(|_| ()).map_err(|n| *n), want, "{dirty:?}");
+                        let Err(refused) = got else {
+                            assert_eq!(got.unwrap().stats.laid_out, 1, "{dirty:?}");
+                            continue;
+                        };
+                        let pass = flow.layout_with_title_slot(
+                            &edited,
+                            window,
+                            Some(&dirty),
+                            None,
+                            false,
+                            None,
+                        );
+                        assert_eq!(pass.stats.laid_out + refused, 1, "{dirty:?}");
+                    }
+                })
+                .unwrap();
+        });
     }
 }

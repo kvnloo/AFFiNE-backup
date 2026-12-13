@@ -1299,6 +1299,7 @@ mod tests {
                 children,
             }),
             detached: vec![],
+            lookup: Default::default(),
         }
     }
 

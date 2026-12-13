@@ -648,6 +648,7 @@ mod tests {
             height: 2000.0,
             direction: ui::Direction::Ltr,
             stats: FlowStats::default(),
+            lookup: Default::default(),
         }
     }
 
@@ -673,12 +674,14 @@ mod tests {
             surface_ref_registration: Default::default(),
             root: Some(tree.clone()),
             detached: detached.clone(),
+            lookup: Default::default(),
         };
         let no_root_snap = PageSnapshot {
             doc_id: "test-doc".into(),
             surface_ref_registration: Default::default(),
             root: None,
             detached,
+            lookup: Default::default(),
         };
         let layout = make_layout(vec![
             make_block("p1", 10.0, 20.0, 200.0, 30.0),
@@ -771,6 +774,7 @@ mod tests {
                 surface_ref_registration: Default::default(),
                 root: Some(root),
                 detached: vec![make_node("n24", vec![make_node("n25", vec![])])],
+                lookup: Default::default(),
             };
             blocks.push(make_block("n24", 10.0, 20.0, 50.0, 20.0));
             blocks.push(make_block("n25", 30.0, 50.0, 60.0, 20.0));
@@ -810,6 +814,7 @@ mod tests {
             surface_ref_registration: Default::default(),
             root: None,
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let local_collapsed = BTreeSet::new();
         fn make_scene<'a>(

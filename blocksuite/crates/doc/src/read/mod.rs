@@ -94,6 +94,7 @@ impl TextAlign {
     }
 }
 
+mod block_lookup;
 mod cache;
 mod cache_assemble;
 mod database;
@@ -104,6 +105,7 @@ mod rich_blocks;
 pub(crate) use cache::SnapshotReadCache;
 pub(crate) use rich_blocks::detect_table_storage_mode;
 mod surface;
+pub use block_lookup::BlockLookup;
 pub use database::{
     DatabaseCellValue, DatabaseColumn, DatabaseData, DatabaseRow, DatabaseSelectOption,
 };
@@ -334,6 +336,7 @@ pub struct PageSnapshot {
     pub detached: Vec<BlockNode>,
     /// Session order for reference menus. Canvas elements carry their own paint order.
     pub surface_ref_registration: Arc<SurfaceRefRegistration>,
+    pub lookup: BlockLookup,
 }
 
 impl PageSnapshot {
@@ -344,15 +347,6 @@ impl PageSnapshot {
             .chain(self.detached.iter())
             .map(|node| node.walk().count())
             .sum()
-    }
-
-    /// Find a block by id anywhere in the snapshot.
-    pub fn block(&self, id: &str) -> Option<&BlockNode> {
-        self.root
-            .iter()
-            .chain(self.detached.iter())
-            .flat_map(BlockNode::walk)
-            .find(|node| node.id == id)
     }
 
     /// Plain title of the `affine:page` root (empty when missing).
@@ -422,6 +416,7 @@ impl PageDocSession {
             root,
             detached: Vec::new(),
             surface_ref_registration: Arc::default(),
+            lookup: Default::default(),
         })
     }
 }

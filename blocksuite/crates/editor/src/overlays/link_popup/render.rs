@@ -583,6 +583,7 @@ mod tests {
                 surface_ref_registration: Default::default(),
                 root: None,
                 detached: Vec::new(),
+                lookup: Default::default(),
             };
             let layout = std::rc::Rc::new(FlowLayout {
                 blocks: vec![crate::block_flow::FlowBlock {
@@ -600,6 +601,7 @@ mod tests {
                 height: 800.0,
                 direction: Direction::Ltr,
                 stats: FlowStats::default(),
+                lookup: Default::default(),
             });
             let local_collapsed = BTreeSet::new();
             let scene = OverlayScene {

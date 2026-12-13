@@ -739,6 +739,7 @@ mod tests {
                 children: vec![surface],
             }),
             detached: Vec::new(),
+            lookup: Default::default(),
         }
     }
 

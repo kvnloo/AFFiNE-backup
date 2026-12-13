@@ -329,6 +329,7 @@ impl PlaygroundView {
                 height: 0.0,
                 direction: window.layout_direction(),
                 stats: Default::default(),
+                lookup: Default::default(),
             });
             let scene = self.overlay_scene_with_transform(
                 &snapshot,

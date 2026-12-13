@@ -174,6 +174,7 @@ mod tests {
             surface_ref_registration: Default::default(),
             root: Some(node("page", BlockContent::Page { title }, children)),
             detached: vec![],
+            lookup: Default::default(),
         }
     }
 

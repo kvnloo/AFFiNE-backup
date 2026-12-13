@@ -663,6 +663,7 @@ mod tests {
                 children: notes,
             }),
             detached: Vec::new(),
+            lookup: Default::default(),
         }
     }
 

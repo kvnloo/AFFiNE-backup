@@ -805,6 +805,7 @@ mod tests {
                 children: vec![note],
             }),
             detached: Vec::new(),
+            lookup: Default::default(),
         }
     }
 

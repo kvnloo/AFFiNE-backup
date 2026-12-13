@@ -631,12 +631,14 @@ mod tests {
             height: 200_000.0,
             direction: Direction::Ltr,
             stats: FlowStats::default(),
+            lookup: Default::default(),
         });
         let snapshot = PageSnapshot {
             doc_id: "scroll-doc".into(),
             surface_ref_registration: Default::default(),
             root: None,
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let local_collapsed = BTreeSet::new();
         // Code block b1000 sits at world y 100_000..100_080; its code area bottom is at 100_064.

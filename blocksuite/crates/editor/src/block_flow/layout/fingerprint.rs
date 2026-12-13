@@ -883,6 +883,7 @@ mod tests {
                     root: None,
                     detached: Vec::new(),
                     surface_ref_registration: Default::default(),
+                    lookup: Default::default(),
                 };
                 let input = FlowInput {
                     typography: None,
@@ -1323,6 +1324,7 @@ mod tests {
                     root: None,
                     detached: Vec::new(),
                     surface_ref_registration: Default::default(),
+                    lookup: Default::default(),
                 };
                 let db_state = crate::database::DatabaseFlowState::default();
                 let empty_set = BTreeSet::new();
@@ -1704,6 +1706,7 @@ mod tests {
                             ],
                         }],
                     }),
+                    lookup: Default::default(),
                 };
                 let snap_a = make_snap("v1");
                 let snap_b = make_snap("v2");
@@ -1790,6 +1793,7 @@ mod tests {
                     root: None,
                     detached: Vec::new(),
                     surface_ref_registration: Default::default(),
+                    lookup: Default::default(),
                 };
                 let fp_of = |node: &BlockNode,
                              db_state: &crate::database::DatabaseFlowState,
@@ -2205,6 +2209,7 @@ mod tests {
             root: None,
             detached: Vec::new(),
             surface_ref_registration: Default::default(),
+            lookup: Default::default(),
         };
         let input = FlowInput {
             typography: None,

@@ -625,6 +625,7 @@ mod tests {
             surface_ref_registration: Default::default(),
             root: Some(root),
             detached: Vec::new(),
+            lookup: Default::default(),
         }
     }
 

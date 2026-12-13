@@ -96,6 +96,7 @@ impl PageSlotHeights {
             }
         }
         layout.height += self.above_title + self.below_title + self.below_blocks;
+        layout.lookup = Default::default();
     }
 }
 

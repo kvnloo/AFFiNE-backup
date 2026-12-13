@@ -1,11 +1,12 @@
 #![cfg(not(target_family = "wasm"))]
-//! Editor actions on a mounted shell driven by keys and clicks, and the lifecycle of
+//! Editor actions on a mounted shell driven by keys and clicks, typing in its editor, and the lifecycle of
 //! `EditorHandle`.
 
 mod anchored_panel;
 mod frame_sync;
 mod handle;
 mod surfaces;
+mod typing;
 mod visibility_and_sidebar;
 
 use std::cell::{Cell, RefCell};

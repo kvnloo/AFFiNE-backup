@@ -705,6 +705,7 @@ mod tests {
             surface_ref_registration: Default::default(),
             root: Some(root),
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let mut authoring = EdgelessAuthoringState::default();
         authoring.selection = BTreeSet::from(["s1".into(), "n1".into()]);

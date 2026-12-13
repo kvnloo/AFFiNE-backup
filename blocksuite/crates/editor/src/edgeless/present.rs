@@ -132,6 +132,7 @@ mod tests {
                 frame("D", Some("a9"), "a9"),
                 frame("E", Some("a0"), "a9"),
             ],
+            lookup: Default::default(),
         };
         let ids: Vec<_> = presentation_frames(&snapshot)
             .into_iter()

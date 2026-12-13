@@ -813,6 +813,7 @@ mod tests {
                             surface_ref_registration: Default::default(),
                             root: Some(root),
                             detached: Vec::new(),
+                            lookup: Default::default(),
                         };
                         let mut flow = BlockFlow::new();
                         let input = FlowInput {
@@ -946,6 +947,7 @@ mod tests {
                             surface_ref_registration: Default::default(),
                             root: Some(root),
                             detached: Vec::new(),
+                            lookup: Default::default(),
                         };
                         let mut flow = BlockFlow::new();
                         let input = FlowInput {

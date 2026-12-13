@@ -382,6 +382,7 @@ impl PageDocSession {
             root,
             detached,
             surface_ref_registration: self.surface_ref_registration(),
+            lookup: Default::default(),
         })
     }
 }

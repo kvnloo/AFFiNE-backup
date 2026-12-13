@@ -311,6 +311,7 @@ fn layout_cache_key_misses_new_rc_with_same_shape_and_duplicate_id_uses_first_ro
                         height: 200.0,
                         direction: Direction::Ltr,
                         stats: Default::default(),
+                        lookup: Default::default(),
                     });
                     let fmt_a = view.selection_format(&layout_a).expect("fmt a");
                     assert_eq!(fmt_a.align, Some(BlockAlign::Left));
@@ -325,6 +326,7 @@ fn layout_cache_key_misses_new_rc_with_same_shape_and_duplicate_id_uses_first_ro
                         height: 200.0,
                         direction: Direction::Ltr,
                         stats: Default::default(),
+                        lookup: Default::default(),
                     });
                     let fmt_b = view.selection_format(&layout_b).expect("fmt b");
                     assert!((fmt_b.anchor_world.x - 58.0).abs() < 0.01);
@@ -342,6 +344,7 @@ fn layout_cache_key_misses_new_rc_with_same_shape_and_duplicate_id_uses_first_ro
                         height: 200.0,
                         direction: Direction::Ltr,
                         stats: Default::default(),
+                        lookup: Default::default(),
                     });
                     let fmt_dup = view.selection_format(&layout_dup).expect("fmt dup");
                     assert!((fmt_dup.anchor_world.x - 58.0).abs() < 0.01);

@@ -676,17 +676,25 @@ impl PlaygroundView {
             }
             _ => (BTreeSet::new(), false),
         };
+        // The bodies that a refused image patch or in-place replacement laid out count in the
+        // `laid_out` of the page pass that reuses them.
+        let mut refused = 0;
         if images_only
             && can_fast_patch
             && let Some((_, old_layout)) = self.layout.as_ref()
-            && let Some(patched) =
-                self.flow
-                    .relayout_image_blocks(old_layout, &flow_input, &img_dirty, window)
         {
-            self.active_note_flow.invalidate();
-            let layout = Rc::new(patched);
-            self.layout = Some((key, layout.clone()));
-            return Some(layout);
+            match self
+                .flow
+                .relayout_image_blocks(old_layout, &flow_input, &img_dirty, window)
+            {
+                Ok(patched) => {
+                    self.active_note_flow.invalidate();
+                    let layout = Rc::new(patched);
+                    self.layout = Some((key, layout.clone()));
+                    return Some(layout);
+                }
+                Err(laid_out) => refused = laid_out,
+            }
         }
 
         crate::editor_session::ShownPreedit::advance(
@@ -732,7 +740,6 @@ impl PlaygroundView {
         // A layout that another holder shares (page find, a drop gap index) is not changed:
         // the full pass runs.
         let previous = self.layout.take().filter(|(old, _)| old.slots == key.slots);
-        let mut refused = 0;
         if let (Some(set), Some((_, previous))) = (&dirty, previous)
             && let Ok(mut layout) = Rc::try_unwrap(previous)
         {
@@ -750,7 +757,7 @@ impl PlaygroundView {
                     self.layout = Some((key, layout.clone()));
                     return Some(layout);
                 }
-                Err(laid_out) => refused = laid_out,
+                Err(laid_out) => refused += laid_out,
             }
         }
         let mut layout = self.flow.layout_with_title_slot(

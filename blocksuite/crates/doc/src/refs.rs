@@ -377,6 +377,7 @@ mod tests {
                 mentions(&["y", "src"]),
                 Vec::new(),
             )],
+            lookup: Default::default(),
         };
         let edge = |block: &str, target: &str, kind| DocRefEdge {
             source_doc_id: "src".into(),

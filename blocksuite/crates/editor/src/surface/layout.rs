@@ -918,6 +918,7 @@ mod incremental_tests {
                 vec![surface],
             )),
             detached: vec![],
+            lookup: Default::default(),
         }
     }
 

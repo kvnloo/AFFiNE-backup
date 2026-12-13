@@ -142,6 +142,7 @@ impl CachedNoteFlow {
                 height: 0.0,
                 direction,
                 stats: Default::default(),
+                lookup: Default::default(),
             }),
             order_badge: None,
         }
@@ -793,6 +794,7 @@ mod tests {
                 children: vec![note],
             }),
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let bounds = EdgelessCanvasState::new().scene_world_bounds(&snapshot);
         assert_eq!(bounds, WorldRect::new(60.0, 90.0, 460.0, 600.0));
@@ -866,6 +868,7 @@ mod tests {
             surface_ref_registration: Default::default(),
             root: Some(root),
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let state = EdgelessCanvasState::new();
         let bounds = state.scene_world_bounds(&snap);
@@ -907,6 +910,7 @@ mod tests {
                     .collect(),
             }),
             detached: Vec::new(),
+            lookup: Default::default(),
         })
     }
 

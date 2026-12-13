@@ -1558,6 +1558,7 @@ mod projection_tests {
             root: Some(root),
             detached: vec![paragraph("detached", "Detached text")],
             surface_ref_registration: Arc::default(),
+            lookup: Default::default(),
         }
     }
 

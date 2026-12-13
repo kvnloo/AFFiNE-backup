@@ -1301,6 +1301,7 @@ mod tests {
                             height: layout.height,
                             direction: layout.direction,
                             stats: Default::default(),
+                            lookup: Default::default(),
                         });
                         let moved = view.text_selection_geometry(&relaid).expect("moved");
                         let moved: Vec<FlowRect> = moved.visible(f32::MIN, f32::MAX).collect();

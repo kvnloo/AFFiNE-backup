@@ -413,6 +413,7 @@ mod tests {
                 children: Vec::new(),
             }),
             detached: Vec::new(),
+            lookup: Default::default(),
         }
     }
 

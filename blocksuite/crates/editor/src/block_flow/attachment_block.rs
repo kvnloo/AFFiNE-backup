@@ -658,6 +658,7 @@ mod tests {
                 }],
             }),
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         let platform = HeadlessPlatform::new(800, 600, 1.0);
         let app = Application::with_platform(platform).run_embedded(|cx| {

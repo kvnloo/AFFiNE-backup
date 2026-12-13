@@ -126,6 +126,7 @@ fn page() -> PageSnapshot {
         )),
         detached: vec![],
         surface_ref_registration: Default::default(),
+        lookup: Default::default(),
     }
 }
 

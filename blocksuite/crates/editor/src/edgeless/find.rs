@@ -493,6 +493,7 @@ mod tests {
             )),
             detached: Vec::new(),
             surface_ref_registration: std::sync::Arc::default(),
+            lookup: Default::default(),
         }
     }
 

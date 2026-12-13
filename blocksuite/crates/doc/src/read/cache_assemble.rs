@@ -220,6 +220,7 @@ pub(super) fn assemble_snapshot(
         root,
         detached,
         surface_ref_registration,
+        lookup: Default::default(),
     }
 }
 
@@ -711,5 +712,6 @@ pub(super) fn assemble_searchable_snapshot(
         root,
         detached: Vec::new(),
         surface_ref_registration: Arc::default(),
+        lookup: Default::default(),
     }
 }

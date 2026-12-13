@@ -99,5 +99,6 @@ pub fn seed_board(label: &str) -> PageSnapshot {
             children: vec![surface],
         }),
         detached: vec![],
+        lookup: Default::default(),
     }
 }

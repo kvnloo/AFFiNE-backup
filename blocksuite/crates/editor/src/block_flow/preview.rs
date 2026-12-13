@@ -716,6 +716,7 @@ mod tests {
             surface_ref_registration: Default::default(),
             root: Some(root),
             detached: Vec::new(),
+            lookup: Default::default(),
         }
     }
 
@@ -766,6 +767,7 @@ mod tests {
             surface_ref_registration: Default::default(),
             root: None,
             detached: Vec::new(),
+            lookup: Default::default(),
         };
         assert!(!snapshot_has_math(&empty));
     }

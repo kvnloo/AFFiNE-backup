@@ -69,9 +69,12 @@ impl DocumentSelection {
         &'a self,
         layout: &FlowLayout,
     ) -> Option<(&'a DocPoint, &'a DocPoint, usize, usize, bool)> {
-        let index = |p: &DocPoint| layout.blocks.iter().position(|b| b.block_id == p.block_id);
-        let a = index(&self.anchor)?;
-        let f = index(&self.focus)?;
+        let a = layout.position(&self.anchor.block_id)?;
+        let f = if self.focus.block_id == self.anchor.block_id {
+            a
+        } else {
+            layout.position(&self.focus.block_id)?
+        };
         Some(if (a, self.anchor.offset()) <= (f, self.focus.offset()) {
             (&self.anchor, &self.focus, a, f, false)
         } else {
