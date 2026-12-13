@@ -143,20 +143,37 @@ impl DatabaseFlowState {
         data: &DatabaseData,
         group_key: Option<&str>,
     ) {
-        let is_table = resolve_active_view(data, self, block_id).is_none_or(|v| {
-            !matches!(
-                v.mode,
-                DatabaseViewMode::Kanban | DatabaseViewMode::Calendar
-            )
-        });
-        let Some(entry) = self.ui_states.get_mut(block_id) else {
-            return;
-        };
-        let Some(ed) = entry.authoring.active_cell.as_ref() else {
+        let Some(ed) = self
+            .ui_states
+            .get(block_id)
+            .and_then(|entry| entry.authoring.active_cell.as_ref())
+        else {
             return;
         };
         let cell = (ed.row_id.clone(), ed.column_id.clone());
-        if is_table && (entry.focused_cell.as_ref() != Some(&cell) || entry.cell_range.is_some()) {
+        self.focus_table_cell(block_id, data, cell, group_key);
+    }
+
+    /// Focus the cell `(row_id, column_id)` of a Table view, as a press on a cell selects it
+    /// in BlockSuite. `group_key` is the group of the pressed cell when the Table is grouped.
+    /// A Kanban or Calendar view keeps no focused cell.
+    pub fn focus_table_cell(
+        &mut self,
+        block_id: &str,
+        data: &DatabaseData,
+        cell: (String, String),
+        group_key: Option<&str>,
+    ) {
+        if resolve_active_view(data, self, block_id).is_some_and(|v| {
+            matches!(
+                v.mode,
+                DatabaseViewMode::Kanban | DatabaseViewMode::Calendar
+            )
+        }) {
+            return;
+        }
+        let entry = self.ui_states.entry(block_id.to_string()).or_default();
+        if entry.focused_cell.as_ref() != Some(&cell) || entry.cell_range.is_some() {
             entry.cell_range = None;
             if group_key.is_some() || entry.focused_cell.as_ref() != Some(&cell) {
                 entry.focused_group = group_key.map(str::to_string);
@@ -623,16 +640,7 @@ pub fn handle_navigation_key(
         },
         scrolls_x: false,
     };
-    handle_authoring_hit(
-        page,
-        flow_state,
-        block_id,
-        data,
-        &hit,
-        0.0,
-        offset_at_ms,
-        now_ms,
-    )
+    handle_authoring_hit(page, flow_state, block_id, data, &hit, offset_at_ms, now_ms)
 }
 
 /// Mirror BlockSuite `rowsToArea`: return a single-group row selection to a cell/area selection

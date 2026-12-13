@@ -327,7 +327,7 @@ mod tests {
                 ));
                 assert!(has_title(&idle.prims));
                 handle_authoring_hit(
-                    &mut page, &mut flow, "db", &converted, title_hit, box_rect.x + 8.0, &|_| 0, 5,
+                    &mut page, &mut flow, "db", &converted, title_hit, &|_| 0, 5,
                 ).unwrap();
                 let editing = layout(&flow);
                 assert!(has_title(&editing.prims));

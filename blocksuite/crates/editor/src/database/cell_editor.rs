@@ -1,5 +1,5 @@
 //! In-place cell property editors for `affine:database` (Table & Kanban):
-//! validation/parsing for Number, Date, URL, Progress, RichText, Title;
+//! validation/parsing for Number, Date, Link, Progress, RichText, Title;
 //! rich-text cell layout helpers, and Tab / Shift+Tab navigation across editable cells.
 
 use std::sync::Arc;
@@ -12,6 +12,7 @@ use blocksuite_playground_doc::{
 use crate::{
     block_flow::{FlowRect, InlineAlign},
     i18n::Key,
+    overlays::database_link_url,
     rich_text::{LaidOutRichParagraph, RichParagraph, RichParagraphStyle},
     theme::TYPOGRAPHY,
 };
@@ -119,12 +120,9 @@ pub fn parse_cell_draft(
                 .chars()
                 .filter(|c| !matches!(c, ',' | '$' | '€' | '£' | '¥' | '₹' | ' '))
                 .collect();
-            let parsed = if let Some(pct) = cleaned.strip_suffix('%') {
-                pct.trim().parse::<f64>().ok().map(|v| v / 100.0)
-            } else {
-                cleaned.parse::<f64>().ok()
-            };
-            match parsed.filter(|n| n.is_finite()) {
+            // `parseNumber` drops a trailing `%`, so `50%` stores `50` as in BlockSuite.
+            let parsed = cleaned.strip_suffix('%').unwrap_or(&cleaned).parse::<f64>();
+            match parsed.ok().filter(|n| n.is_finite()) {
                 Some(n) => Ok(ParsedCellInput::Cell(DatabaseCellSpec::Number(n))),
                 None => Err(Key::EditorDatabaseCellInvalidNumber),
             }
@@ -149,14 +147,10 @@ pub fn parse_cell_draft(
                 .map(|ms| ParsedCellInput::Cell(DatabaseCellSpec::Integer(ms)))
                 .ok_or(Key::EditorDatabaseCellInvalidDate)
         }
-        "link" => {
-            if trimmed.is_empty() {
-                return Ok(ParsedCellInput::Cell(DatabaseCellSpec::Text(String::new())));
-            }
-            normalize_url_input(trimmed)
-                .map(|url| ParsedCellInput::Cell(DatabaseCellSpec::Text(url)))
-                .ok_or(Key::EditorDatabaseCellInvalidUrl)
-        }
+        // `LinkCell._setValue`: a valid URL is stored normalized, any other text as typed.
+        "link" => Ok(ParsedCellInput::Cell(DatabaseCellSpec::Text(
+            database_link_url(draft).unwrap_or_else(|| draft.to_string()),
+        ))),
         _ => Ok(ParsedCellInput::Cell(DatabaseCellSpec::Text(
             draft.to_string(),
         ))),
@@ -195,23 +189,6 @@ fn days_in_month_local(year: i32, month: u32) -> u32 {
         (year, month + 1)
     };
     (days_from_civil(ny, nm, 1) - days_from_civil(year, month, 1)) as u32
-}
-
-/// Validate and normalize a URL cell value (`http://`, `https://`, `mailto:`, or domain).
-pub fn normalize_url_input(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
-        return None;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
-    {
-        Some(trimmed.to_string())
-    } else if trimmed.contains('.') && !trimmed.starts_with('.') && !trimmed.ends_with('.') {
-        Some(format!("https://{trimmed}"))
-    } else {
-        None
-    }
 }
 
 /// Compute a `0..=100` progress value from a horizontal click/drag ratio inside a progress bar.
@@ -589,7 +566,7 @@ mod tests {
             },
             scrolls_x: true,
         };
-        handle_authoring_hit(&mut page, &mut states, "db1", &data, &hit, 10.0, &utc, 1).unwrap();
+        handle_authoring_hit(&mut page, &mut states, "db1", &data, &hit, &utc, 1).unwrap();
         assert_eq!(
             states
                 .state_for("db1")

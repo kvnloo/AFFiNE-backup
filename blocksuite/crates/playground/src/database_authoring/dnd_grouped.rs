@@ -22,12 +22,15 @@ pub(crate) enum DatabaseDragState {
         start_x: f32,
         start_width: f32,
     },
+    /// A press on a progress bar. The value follows the pointer only once it moves 4 px from
+    /// `press_x`, so a click selects the cell and writes nothing.
     ProgressScrub {
         block_id: String,
         row_id: String,
         column_id: String,
         bar_x: f32,
         bar_w: f32,
+        press_x: f32,
         scrolls_x: bool,
     },
     CalendarReschedule {

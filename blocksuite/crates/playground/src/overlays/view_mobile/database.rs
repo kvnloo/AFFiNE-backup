@@ -477,6 +477,14 @@ impl PlaygroundView {
             }
             return false;
         };
+        // A Table checkbox click also selects its cell, so `Enter` flips it again.
+        if let database::DatabaseHitKind::ToggleCheckbox {
+            row_id, column_id, ..
+        } = &target.kind
+            && !self.is_database_write_readonly()
+        {
+            self.focus_database_table_cell(block_id, row_id, column_id, target.rect.y + 1.0);
+        }
         // A hit owns the click even when its action cannot commit.
         self.dispatch_database_hit(block_id, &target.kind, window, cx);
         true

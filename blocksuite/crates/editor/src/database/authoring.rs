@@ -366,7 +366,6 @@ pub fn handle_authoring_key(
                             block_id,
                             data,
                             &hit,
-                            0.0,
                             offset_at_ms,
                             now_ms,
                         );
@@ -564,7 +563,6 @@ pub fn handle_authoring_key(
                     block_id,
                     data,
                     &hit,
-                    0.0,
                     offset_at_ms,
                     now_ms,
                 );
@@ -843,7 +841,7 @@ mod tests {
                     rect: FlowRect::new(0.0, 0.0, 10.0, 10.0),
                     scrolls_x: false,
                 };
-                handle_authoring_hit(page, state, &id, &data, &hit, 0.0, &|_| 0, 10).unwrap();
+                handle_authoring_hit(page, state, &id, &data, &hit, &|_| 0, 10).unwrap();
             }
         };
         let click = |page: &mut PageDocSession, state: &mut DatabaseFlowState, kind| {
@@ -853,7 +851,7 @@ mod tests {
                 rect: FlowRect::new(0.0, 0.0, 10.0, 10.0),
                 scrolls_x: false,
             };
-            handle_authoring_hit(page, state, &id, &data, &hit, 0.0, &|_| 0, 20).unwrap()
+            handle_authoring_hit(page, state, &id, &data, &hit, &|_| 0, 20).unwrap()
         };
         // 1. The menu opens on `Todo`; a peer renames the option before the swatch click.
         open_menu(&mut local, &mut state);
@@ -929,8 +927,7 @@ mod tests {
         };
         let mut state = DatabaseFlowState::default();
         let result =
-            handle_authoring_hit(&mut page, &mut state, &id, &before, &hit, 0.0, &|_| 0, 100)
-                .unwrap();
+            handle_authoring_hit(&mut page, &mut state, &id, &before, &hit, &|_| 0, 100).unwrap();
         assert!(result.doc_mutated);
         assert_eq!(tags(&snap_db(&page, &id)), ["t-x"]);
         page.undo().unwrap();
@@ -993,7 +990,7 @@ mod tests {
                 scrolls_x: false,
             };
             let result =
-                handle_authoring_hit(&mut page, &mut state, &id, &before, &hit, 0.0, &|_| 0, 100)
+                handle_authoring_hit(&mut page, &mut state, &id, &before, &hit, &|_| 0, 100)
                     .unwrap();
             assert!(result.doc_mutated, "{:?}", hit.kind);
             let after = snap_db(&page, &id);
@@ -1045,28 +1042,59 @@ mod tests {
     }
 
     #[test]
-    fn cell_draft_validation_and_formatting_table_driven() {
+    fn cell_draft_parsing_matches_blocksuite_stored_values_table_driven() {
+        use DatabaseCellSpec::{Integer, Number, RichText, Text};
+        use ParsedCellInput::{Cell, RowTitle};
         let utc = |_: i64| 0_i32;
-        let cases: [(&str, &str, bool); 10] = [
-            ("number", "$1,250.50", true),
-            ("number", "not-a-num", false),
-            ("progress", "120", true),
-            ("progress", "abc", false),
-            ("date", "2026-03-10", true),
-            ("date", "2026-13-45", false),
-            ("link", "affine.pro/docs", true),
-            ("link", "bad url with space", false),
-            ("rich-text", "Any text", true),
-            ("title", "New Title", true),
+        // `None` is a draft that the cell rejects with an inline message.
+        let cases: [(&str, &str, Option<ParsedCellInput>); 21] = [
+            ("number", "$1,250.50", Some(Cell(Number(1250.5)))),
+            ("number", "50%", Some(Cell(Number(50.0)))),
+            ("number", "12.5 %", Some(Cell(Number(12.5)))),
+            ("number", "1,234", Some(Cell(Number(1234.0)))),
+            ("number", "$12", Some(Cell(Number(12.0)))),
+            ("number", "1e3", Some(Cell(Number(1000.0)))),
+            ("number", "-3", Some(Cell(Number(-3.0)))),
+            ("number", "not-a-num", None),
+            ("number", "5a", None),
+            ("progress", "120", Some(Cell(Integer(100)))),
+            ("progress", "abc", None),
+            ("date", "2026-13-45", None),
+            (
+                "link",
+                "affine.pro/docs",
+                Some(Cell(Text("https://affine.pro/docs".into()))),
+            ),
+            (
+                "link",
+                "HTTPS://Example.com",
+                Some(Cell(Text("https://example.com".into()))),
+            ),
+            (
+                "link",
+                "mailto:lin@example.com",
+                Some(Cell(Text("mailto:lin@example.com".into()))),
+            ),
+            ("link", "5a", Some(Cell(Text("5a".into())))),
+            ("link", "N/A", Some(Cell(Text("N/A".into())))),
+            (
+                "link",
+                "bad url with space",
+                Some(Cell(Text("bad url with space".into()))),
+            ),
+            ("link", "", Some(Cell(Text(String::new())))),
+            (
+                "rich-text",
+                "Any text",
+                Some(Cell(RichText("Any text".into()))),
+            ),
+            ("title", "New Title", Some(RowTitle("New Title".into()))),
         ];
-        for (col_type, draft, expected_ok) in cases {
+        for (col_type, draft, expected) in cases {
             let res = parse_cell_draft(col_type, draft, &utc);
-            assert_eq!(
-                res.is_ok(),
-                expected_ok,
-                "col_type={col_type} draft={draft:?} -> {res:?}"
-            );
+            assert_eq!(res.ok(), expected, "col_type={col_type} draft={draft:?}");
         }
+        assert!(parse_cell_draft("date", "2026-03-10", &utc).is_ok());
     }
 
     #[test]
@@ -1092,7 +1120,6 @@ mod tests {
                 },
                 scrolls_x: true,
             },
-            0.0,
             &utc,
             100,
         )
@@ -1130,9 +1157,10 @@ mod tests {
             Some(420.0)
         );
 
-        // 2. Progress click sets value proportionally (75px of 100px = 75%).
+        // 2. A progress bar press writes nothing here: the host drives the press and the drag.
         let db = snap_db(&page, &db_id);
-        handle_authoring_hit(
+        let progress_before = db.cells.get(&("r1".into(), "c-prog".into())).cloned();
+        let click = handle_authoring_hit(
             &mut page,
             &mut flow_state,
             &db_id,
@@ -1145,14 +1173,17 @@ mod tests {
                 },
                 scrolls_x: true,
             },
-            75.0,
             &utc,
             102,
         )
         .unwrap();
+        assert!(click.handled && !click.doc_mutated);
         assert_eq!(
-            snap_db(&page, &db_id).cells[&("r1".into(), "c-prog".into())].as_i64(),
-            Some(75)
+            snap_db(&page, &db_id)
+                .cells
+                .get(&("r1".into(), "c-prog".into()))
+                .cloned(),
+            progress_before
         );
 
         // 3. Multi-select create new option + assign to row.
@@ -1172,7 +1203,6 @@ mod tests {
                 },
                 scrolls_x: false,
             },
-            0.0,
             &utc,
             103,
         )
@@ -1201,7 +1231,6 @@ mod tests {
                 kind: DatabaseAuthoringHitKind::FilterDraftApply,
                 scrolls_x: false,
             },
-            0.0,
             &utc,
             110,
         )
@@ -1219,7 +1248,6 @@ mod tests {
                 },
                 scrolls_x: false,
             },
-            0.0,
             &utc,
             111,
         )
@@ -1268,7 +1296,6 @@ mod tests {
                 },
                 scrolls_x: false,
             },
-            0.0,
             &utc,
             120,
         )
@@ -1295,7 +1322,6 @@ mod tests {
                 },
                 scrolls_x: false,
             },
-            0.0,
             &utc,
             121,
         )
@@ -1312,7 +1338,6 @@ mod tests {
                 },
                 scrolls_x: false,
             },
-            0.0,
             &utc,
             122,
         )
@@ -1365,7 +1390,6 @@ mod tests {
                 kind: DatabaseAuthoringHitKind::AddColumn,
                 scrolls_x: false,
             },
-            0.0,
             &utc,
             201,
         )
@@ -1405,7 +1429,6 @@ mod tests {
                 kind: DatabaseAuthoringHitKind::AddColumn,
                 scrolls_x: false,
             },
-            0.0,
             &utc,
             202,
         )

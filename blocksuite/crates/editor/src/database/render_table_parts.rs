@@ -7,7 +7,9 @@ use blocksuite_playground_doc::read::{DatabaseCellValue, DatabaseRow, DatabaseVi
 
 use crate::{
     block_flow::{FlowRect, InlineAlign, InlineStyle},
+    clipboard::sanitize::sanitize_url,
     i18n::{self, Key},
+    overlays::database_link_url,
     rich_text::LaidOutRichParagraph,
     theme::{FONT_SANS, IconPaint, TYPOGRAPHY},
 };
@@ -471,20 +473,23 @@ pub(super) fn render_table_cell_value<'a>(
                     }
                 }
                 "link" => {
-                    if let Some(url) = cell_val.and_then(DatabaseCellValue::as_str)
-                        && !url.is_empty()
+                    // `LinkCell.renderLink`: a valid URL is a link, any other text plain text.
+                    // Only a URL that the host may open (`sanitize_url`) gets a click target.
+                    if let Some(text) = cell_val.and_then(DatabaseCellValue::as_str)
+                        && !text.is_empty()
                     {
-                        let formatted = isolate_ltr(url);
-                        push_text(&formatted, TYPOGRAPHY.font_sm_px, ctx.palette.link, align);
-                        let trimmed = url.trim();
-                        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-                            authoring_hits.push(DatabaseAuthoringHit {
-                                rect: cell_rect,
-                                kind: DatabaseAuthoringHitKind::OpenLinkUrl {
-                                    url: trimmed.to_string(),
-                                },
-                                scrolls_x: true,
-                            });
+                        if let Some(url) = database_link_url(text) {
+                            let formatted = isolate_ltr(text);
+                            push_text(&formatted, TYPOGRAPHY.font_sm_px, ctx.palette.link, align);
+                            if let Some(url) = sanitize_url(&url) {
+                                authoring_hits.push(DatabaseAuthoringHit {
+                                    rect: cell_rect,
+                                    kind: DatabaseAuthoringHitKind::OpenLinkUrl { url },
+                                    scrolls_x: true,
+                                });
+                            }
+                        } else {
+                            push_text(text, TYPOGRAPHY.font_sm_px, ctx.palette.text_primary, align);
                         }
                     }
                 }

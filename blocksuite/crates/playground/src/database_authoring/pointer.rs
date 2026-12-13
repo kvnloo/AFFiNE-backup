@@ -129,6 +129,7 @@ impl PlaygroundView {
                 ref column_id,
                 bar_x,
                 bar_w,
+                press_x,
                 scrolls_x,
             } => {
                 if let Some((local_x, _)) =
@@ -157,16 +158,18 @@ impl PlaygroundView {
                             if preview.row_id == *row_id && preview.column_id == *column_id =>
                         {
                             preview.value = value;
+                            cx.notify();
                         }
+                        _ if (x - press_x).abs() < 4.0 => {}
                         slot => {
                             *slot = Some(ProgressScrubPreview {
                                 row_id: row_id.clone(),
                                 column_id: column_id.clone(),
                                 value,
                             });
+                            cx.notify();
                         }
                     }
-                    cx.notify();
                 }
                 self.database_drag = Some(drag);
                 true
@@ -428,7 +431,6 @@ impl PlaygroundView {
                 &block_id,
                 &db_data,
                 hit,
-                screen_x,
                 &offset_at,
                 now_ms,
             );

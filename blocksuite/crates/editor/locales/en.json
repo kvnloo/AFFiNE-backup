@@ -185,7 +185,6 @@
   "editor.database.cell.invalid_date": "Use YYYY-MM-DD",
   "editor.database.cell.invalid_number": "Enter a valid number",
   "editor.database.cell.invalid_progress": "Enter 0–100",
-  "editor.database.cell.invalid_url": "Enter a valid URL",
   "editor.database.column.title": "Title",
   "editor.database.column_menu.hide": "Hide in view",
   "editor.database.column_menu.insert_left": "Insert Left Column",

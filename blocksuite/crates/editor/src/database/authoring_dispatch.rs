@@ -15,7 +15,7 @@ use super::{
     },
     authoring_id::fresh_database_id,
     calendar_edit::{create_calendar_row_on_day, reschedule_calendar_row_to_day},
-    cell_editor::{is_editable_column_type, progress_from_bar_x},
+    cell_editor::is_editable_column_type,
     column_ops::{insert_column_relative, make_new_column_spec, resolve_visible_columns},
     filter_sort_bar::{
         build_group_by_for_column, default_operator_for_column_type, operators_for_column_type,
@@ -25,14 +25,12 @@ use super::{
 };
 
 /// Dispatch a click on one [`DatabaseAuthoringHit`] and commit any resulting CRDT mutation.
-#[allow(clippy::too_many_arguments)]
 pub fn handle_authoring_hit(
     page: &mut PageDocSession,
     flow_state: &mut DatabaseFlowState,
     block_id: &str,
     data: &DatabaseData,
     hit: &DatabaseAuthoringHit,
-    click_x: f32,
     offset_at_ms: &dyn Fn(i64) -> i32,
     now_ms: u64,
 ) -> DocResult<AuthoringActionResult> {
@@ -225,20 +223,6 @@ pub fn handle_authoring_hit(
             Ok(AuthoringActionResult {
                 handled: true,
                 doc_mutated: false,
-            })
-        }
-        DatabaseAuthoringHitKind::SetProgress { row_id, column_id } => {
-            let value = progress_from_bar_x(click_x, hit.rect.x, hit.rect.w);
-            let commit = page.set_database_cell_value(
-                block_id,
-                row_id,
-                column_id,
-                DatabaseCellSpec::Integer(value),
-                now_ms,
-            )?;
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: commit.is_some(),
             })
         }
         DatabaseAuthoringHitKind::SelectToggleOption {
@@ -715,6 +699,7 @@ pub fn handle_authoring_hit(
         DatabaseAuthoringHitKind::EditDatabaseTitle
         | DatabaseAuthoringHitKind::ColumnMenuRenameInput
         | DatabaseAuthoringHitKind::ResizeColumnHandle { .. }
+        | DatabaseAuthoringHitKind::SetProgress { .. }
         | DatabaseAuthoringHitKind::OpenRowPeek { .. }
         | DatabaseAuthoringHitKind::OpenLinkUrl { .. }
         | DatabaseAuthoringHitKind::CalendarResizeEvent { .. } => Ok(AuthoringActionResult {

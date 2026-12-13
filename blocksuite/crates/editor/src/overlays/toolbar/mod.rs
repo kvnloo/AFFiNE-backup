@@ -7,7 +7,7 @@ pub use types::{
     ActiveSelection, FormatAction, FormatMoreAction, LinkBar, LinkEditField, MarkState,
     ToolbarSubmenu, marks_in_range, normalize_url,
 };
-pub use url::normalize_link_url;
+pub use url::{database_link_url, normalize_link_url};
 
 use blocksuite_playground_doc::read::TextAlign as BlockAlign;
 

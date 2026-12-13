@@ -66,6 +66,8 @@ mod tests_title_menus_and_keys;
 #[cfg(test)]
 mod tests_touch_row_ops;
 #[cfg(test)]
+mod tests_typed_cell_edit;
+#[cfg(test)]
 mod tests_view_controls;
 #[cfg(test)]
 mod tests_view_controls_board;
@@ -518,6 +520,18 @@ impl PlaygroundView {
                 }
             }
             DatabaseAuthoringHitKind::SetProgress { row_id, column_id } => {
+                // The press ends the cell editor or popover that is open, as any other cell
+                // press does, before the progress cell takes the focus.
+                self.finish_inline_targets(
+                    crate::overlays::InlineTargetEnd::CommitPreedit,
+                    window.as_deref_mut(),
+                    Some(&mut *cx),
+                );
+                self.flow
+                    .database_state
+                    .authoring_mut(block_id)
+                    .dismiss_popovers();
+                self.sync_database_authoring_input(window.as_deref_mut(), cx);
                 self.start_database_progress_scrub(block_id, row_id, column_id, &hit, click_x, cx);
                 if let Some(w) = window {
                     self.editor_focus.focus(w, cx);
@@ -585,24 +599,55 @@ impl PlaygroundView {
         click_x: f32,
         cx: &mut Context<Self>,
     ) {
-        let value = database::progress_from_bar_x(click_x, hit.rect.x, hit.rect.w);
         self.database_drag = Some(DatabaseDragState::ProgressScrub {
             block_id: block_id.to_string(),
             row_id: row_id.to_string(),
             column_id: column_id.to_string(),
             bar_x: hit.rect.x,
             bar_w: hit.rect.w,
+            press_x: click_x,
             scrolls_x: hit.scrolls_x,
         });
-        self.flow
-            .database_state
-            .authoring_mut(block_id)
-            .progress_preview = Some(ProgressScrubPreview {
-            row_id: row_id.to_string(),
-            column_id: column_id.to_string(),
-            value,
-        });
+        if self.database_record_sheet.is_none() {
+            // A Table press selects the cell; only a drag sets the value.
+            self.focus_database_table_cell(block_id, row_id, column_id, hit.rect.y + 1.0);
+        } else {
+            // A record sheet field edits its value at once: the press sets the value.
+            self.flow
+                .database_state
+                .authoring_mut(block_id)
+                .progress_preview = Some(ProgressScrubPreview {
+                row_id: row_id.to_string(),
+                column_id: column_id.to_string(),
+                value: database::progress_from_bar_x(click_x, hit.rect.x, hit.rect.w),
+            });
+        }
         cx.notify();
+    }
+
+    /// Focus a Table cell that a press selects without an inline editor (a checkbox or a
+    /// progress bar), so that `Enter` and the arrow keys continue from it. The cell takes the
+    /// place of any checked rows, as a BlockSuite area selection replaces a row selection.
+    /// `local_y` is a block-local point of the cell, which picks its group in a grouped Table.
+    pub(crate) fn focus_database_table_cell(
+        &mut self,
+        block_id: &str,
+        row_id: &str,
+        column_id: &str,
+        local_y: f32,
+    ) {
+        let snap = self.snapshot.clone();
+        let Some(db_data) = snap.as_deref().and_then(|s| snapshot_database(s, block_id)) else {
+            return;
+        };
+        let group = self.table_group_at(block_id, local_y);
+        self.flow.database_state.clear_table_focus(block_id);
+        self.flow.database_state.focus_table_cell(
+            block_id,
+            &db_data,
+            (row_id.to_string(), column_id.to_string()),
+            group.as_deref(),
+        );
     }
 
     pub(crate) fn dispatch_database_authoring_hit(
@@ -652,7 +697,6 @@ impl PlaygroundView {
                 block_id,
                 &db_data,
                 hit,
-                click_x,
                 &offset_at,
                 now_ms,
             );
