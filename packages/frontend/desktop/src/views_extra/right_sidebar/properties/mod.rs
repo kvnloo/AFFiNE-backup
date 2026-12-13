@@ -29,7 +29,7 @@ use ui::{
 
 use super::{button, created_at, resolve_tag_color, update_tag};
 use crate::{
-    DesktopFlexExt, DesktopPalette,
+    DesktopPalette,
     doc_store::{DatabaseBacklink, DatabaseBacklinks},
     settings_modal::page_width_picker,
     split_view::PaneId,
@@ -45,7 +45,7 @@ pub(crate) use menu_scroll::PageHeaderMenuScroll;
 pub(crate) use page_header_date::render_page_header_journal_calendar;
 pub(crate) use page_header_edit::render_page_header_property_editor;
 pub(crate) use property_input::PropertyValueField;
-use row_layout::{CELL_PADDING, ROW_HEIGHT, icon_secondary, property, property_row};
+use row_layout::{CELL_PADDING, ROW_HEIGHT, icon_secondary, property, property_row, radio_value};
 use tag_picker::{TagEdit, Tags, apply_tag_edit};
 
 #[derive(Clone)]
@@ -579,14 +579,14 @@ impl RenderOnce for Properties {
                             "desktop.header.info.page_width.full",
                         ]
                     };
-                    div().min_w_0().child(page_width_picker(
+                    radio_value(page_width_picker(
                         &self.shell,
                         &self.doc,
                         &self.workspace,
                         (ids, parent_snapshot),
                         state_ref.state.effective_page_full_width(&self.doc),
                         writable,
-                        palette,
+                        locale,
                     ))
                 }
                 _ => continue,

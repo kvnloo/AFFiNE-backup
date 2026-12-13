@@ -2,12 +2,14 @@
 
 use std::{cell::Cell, rc::Rc};
 
+use affine_i18n::Key;
 use blocksuite_editor::scroll::{ScrollAxis, wheel_delta};
 use ui::{
     App, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     MouseButton, ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement,
     Styled, WeakEntity, Window, div, px,
 };
+use ui_i18n::Locale;
 
 use super::{MODAL_ID, SettingsTabInputs, text_input::SettingsTextInput};
 use crate::{
@@ -430,12 +432,16 @@ pub(crate) fn page_width_picker(
     ids: ([&'static str; 2], Option<&'static str>),
     full_width: bool,
     writable: bool,
-    _palette: DesktopPalette,
+    locale: Locale,
 ) -> impl IntoElement + use<> {
     let ([standard, full], parent) = ids;
     let items = [
-        (standard, "Standard", PageWidth::Standard),
-        (full, "Full width", PageWidth::Full),
+        (
+            standard,
+            Key::DocPageHeaderStandardWidth.t(locale),
+            PageWidth::Standard,
+        ),
+        (full, Key::DocPageHeaderFullWidth.t(locale), PageWidth::Full),
     ]
     .into_iter()
     .map(|(id, label, width)| {

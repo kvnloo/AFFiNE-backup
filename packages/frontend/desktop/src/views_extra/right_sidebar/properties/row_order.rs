@@ -289,7 +289,8 @@ impl Panel<'_> {
         writable: bool,
     ) -> Div {
         let theme = self.properties.shell.read(self.app).state.theme;
-        property_radio_group(
+        let prefix = self.properties.location.snapshot_prefix();
+        super::row_layout::radio_value(property_radio_group(
             theme,
             options.map(|(value, label)| {
                 let key = if row.id == "docPrimaryMode" {
@@ -306,7 +307,9 @@ impl Panel<'_> {
                         save(value.to_owned(), app);
                     })
                 } else {
-                    div().id(ui::SharedString::from(key.clone()))
+                    div()
+                        .id(ui::SharedString::from(key.clone()))
+                        .snapshot(ui::snap_id!("{prefix}.custom.{key}"), None)
                 };
                 PropertyRadioOption {
                     group: key.into(),
@@ -316,7 +319,7 @@ impl Panel<'_> {
                     control,
                 }
             }),
-        )
+        ))
     }
 
     pub(super) fn metadata_commit(&self, key: &'static str) -> Commit {
