@@ -188,6 +188,7 @@ fn press_frames_follow_touch_and_mouse_lifecycles_and_settle_when_idle() {
             position,
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
     };
     for (id, start, end, x, target) in [
@@ -314,6 +315,7 @@ fn touch_gestures_opt_in_off_wasm_and_double_tap_dispatches_two_clicks_not_three
             position: tap_pos,
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         headless.dispatch_input(PlatformInput::Touch(TouchEvent {
             id: TouchId(id),
@@ -321,6 +323,7 @@ fn touch_gestures_opt_in_off_wasm_and_double_tap_dispatches_two_clicks_not_three
             position: tap_pos,
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
     };
 
@@ -345,4 +348,106 @@ fn touch_gestures_opt_in_off_wasm_and_double_tap_dispatches_two_clicks_not_three
 
     assert_eq!(*downs.borrow(), vec![1, 2]);
     assert_eq!(*ups.borrow(), vec![1, 2]);
+}
+
+#[test]
+fn touch_event_timestamp_keeps_tap_across_scheduler_stall_and_anchors_long_press_tick() {
+    let platform = HeadlessPlatform::new(390, 844, 1.0);
+    let downs = Rc::new(RefCell::new(Vec::new()));
+    let ups = Rc::new(RefCell::new(Vec::new()));
+    let handle_cell: Rc<RefCell<Option<WindowHandle<TouchProbeView>>>> =
+        Rc::new(RefCell::new(None));
+    let handle_out = handle_cell.clone();
+    let d = downs.clone();
+    let u = ups.clone();
+    let app = Application::with_platform(platform.clone()).run_embedded(move |cx| {
+        let window = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.0), px(0.0)),
+                        size(px(390.0), px(844.0)),
+                    ))),
+                    ..WindowOptions::default()
+                },
+                |_, cx| cx.new(|_| TouchProbeView { downs: d, ups: u }),
+            )
+            .expect("open headless window");
+        *handle_out.borrow_mut() = Some(window);
+    });
+    let window = handle_cell.borrow_mut().take().expect("window handle");
+    let headless = platform.windows().into_iter().next().expect("headless win");
+    headless.request_frame();
+    app.update(|cx| {
+        window
+            .update(cx, |_, window, _| {
+                window.set_touch_gestures_enabled(true);
+            })
+            .expect("enable touch gestures");
+    });
+
+    let tap_pos = point(px(120.0), px(200.0));
+    let send_at = |id: u64, phase: TouchPhase, position, ts: u64| {
+        headless.dispatch_input(PlatformInput::Touch(TouchEvent {
+            id: TouchId(id),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+            timestamp_ms: Some(ts),
+        }));
+    };
+
+    // 1. A 16 ms tap with explicit event timestamps stays a Tap even if the scheduler clock
+    //    advances past the 500 ms long-press threshold before Ended arrives (without running
+    //    intermediate timers).
+    send_at(1, TouchPhase::Started, tap_pos, 10_000);
+    platform
+        .scheduler()
+        .clock()
+        .advance(Duration::from_millis(600));
+    send_at(1, TouchPhase::Ended, tap_pos, 10_016);
+    assert_eq!(*downs.borrow(), vec![1]);
+    assert_eq!(*ups.borrow(), vec![1]);
+
+    // 2. Holding still with a large hardware timestamp anchors tick_touch_gestures so 500 ms on
+    //    the scheduler clock fires LongPress accurately.
+    send_at(2, TouchPhase::Started, tap_pos, 10_100);
+    platform
+        .scheduler()
+        .clock()
+        .advance(Duration::from_millis(500));
+    let ticked = app.update(|cx| {
+        window
+            .update(cx, |_, window, cx| window.tick_touch_gestures(cx))
+            .expect("tick touch gestures")
+    });
+    assert!(
+        matches!(ticked.as_slice(), [ui::TouchGesture::LongPress { position }] if *position == tap_pos),
+        "expected anchored LongPress after 500 ms hold, got {ticked:?}"
+    );
+    send_at(2, TouchPhase::Ended, tap_pos, 10_600);
+
+    // 3. Sub-slop Moved jitter with extra delivery lag (20 ms scheduler vs 16 ms event delta)
+    //    must not push back the Started anchor, so the single 500 ms timer still fires LongPress.
+    let jitter_pos = point(px(122.0), px(200.0));
+    send_at(3, TouchPhase::Started, tap_pos, 11_000);
+    platform
+        .scheduler()
+        .clock()
+        .advance(Duration::from_millis(20));
+    send_at(3, TouchPhase::Moved, jitter_pos, 11_016);
+    platform
+        .scheduler()
+        .clock()
+        .advance(Duration::from_millis(480));
+    let jitter_ticked = app.update(|cx| {
+        window
+            .update(cx, |_, window, cx| window.tick_touch_gestures(cx))
+            .expect("tick touch gestures after jitter")
+    });
+    assert!(
+        matches!(jitter_ticked.as_slice(), [ui::TouchGesture::LongPress { position }] if *position == jitter_pos),
+        "sub-slop Moved lag must not swallow LongPress, got {jitter_ticked:?}"
+    );
 }

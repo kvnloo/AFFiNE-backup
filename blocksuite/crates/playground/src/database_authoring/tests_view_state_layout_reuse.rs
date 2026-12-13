@@ -382,6 +382,7 @@ fn touch_swipe_on_rtl_view_tabs_lays_out_only_the_database_among_10k_paragraphs(
             position: point(px(x), px(strip_y)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         tick();
     };

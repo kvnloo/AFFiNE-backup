@@ -140,12 +140,13 @@ pub unsafe extern "C" fn affine_ios_host_touch_event(
     phase: u8,
     x: f32,
     y: f32,
+    timestamp_ms: u64,
 ) {
     let Some(host) = (unsafe { host.as_mut() }) else {
         return;
     };
     if let Some(editor) = host.editor.borrow_mut().as_mut() {
-        editor.dispatch_touch(touch_id, phase, x, y);
+        editor.dispatch_touch_at(touch_id, phase, x, y, Some(timestamp_ms));
     }
     flush_text_input_changes(host);
     host.state.request_frame();

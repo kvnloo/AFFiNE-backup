@@ -23,6 +23,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.text.InputType
 import android.text.Layout
 import android.text.StaticLayout
@@ -410,6 +411,7 @@ object NativeBridge {
     phase: Int,
     xDp: Float,
     yDp: Float,
+    eventTimeMs: Long,
   )
   external fun nativeOnScrollWheel(
     handle: Long,
@@ -2816,8 +2818,9 @@ internal class AffineSurfaceView(
         -1 -> {
           val x = node.x + node.width / 2f
           val y = node.y + node.height / 2f
-          NativeBridge.nativeOnTouchEvent(handle, ACCESSIBILITY_POINTER_ID, 0, x, y)
-          NativeBridge.nativeOnTouchEvent(handle, ACCESSIBILITY_POINTER_ID, 2, x, y)
+          val tapStartMs = SystemClock.uptimeMillis()
+          NativeBridge.nativeOnTouchEvent(handle, ACCESSIBILITY_POINTER_ID, 0, x, y, tapStartMs)
+          NativeBridge.nativeOnTouchEvent(handle, ACCESSIBILITY_POINTER_ID, 2, x, y, tapStartMs + 16L)
         }
         else -> return false
       }
@@ -2864,6 +2867,7 @@ internal class AffineSurfaceView(
           0,
           event.getX(idx) / density,
           event.getY(idx) / density,
+          event.eventTime,
         )
       }
       MotionEvent.ACTION_MOVE -> {
@@ -2877,6 +2881,7 @@ internal class AffineSurfaceView(
         // Forward historical touch samples before the current sample so inertial
         // fling velocity stays smooth on 60/120 Hz Android displays.
         for (h in 0 until event.historySize) {
+          val historicalTimeMs = event.getHistoricalEventTime(h)
           for (idx in 0 until event.pointerCount) {
             NativeBridge.nativeOnTouchEvent(
               handle,
@@ -2884,6 +2889,7 @@ internal class AffineSurfaceView(
               1,
               event.getHistoricalX(idx, h) / density,
               event.getHistoricalY(idx, h) / density,
+              historicalTimeMs,
             )
           }
         }
@@ -2894,6 +2900,7 @@ internal class AffineSurfaceView(
             1,
             event.getX(idx) / density,
             event.getY(idx) / density,
+            event.eventTime,
           )
         }
       }
@@ -2905,6 +2912,7 @@ internal class AffineSurfaceView(
           2,
           event.getX(idx) / density,
           event.getY(idx) / density,
+          event.eventTime,
         )
         if (event.actionMasked == MotionEvent.ACTION_UP) {
           drainPendingOpenUrl(context, handle)
@@ -2930,6 +2938,7 @@ internal class AffineSurfaceView(
             3,
             event.getX(idx) / density,
             event.getY(idx) / density,
+            event.eventTime,
           )
         }
       }

@@ -363,7 +363,8 @@ void affine_ios_host_touch_event(
     uint64_t touch_id,
     uint8_t phase,
     float x,
-    float y);
+    float y,
+    uint64_t timestamp_ms);
 
 void affine_ios_host_key_down(
     AffineIosHost *host,

@@ -655,6 +655,7 @@ mod tests {
                         position: point(px(x), px(y)),
                         predicted_position: None,
                         force: None,
+                        timestamp_ms: None,
                     }));
                 session.frame()
             };
@@ -876,6 +877,7 @@ mod tests {
                         position: point(px(x), px(y)),
                         predicted_position: None,
                         force: None,
+                        timestamp_ms: None,
                     }));
             };
             let tap = |id, x, y| {
@@ -1114,6 +1116,7 @@ mod tests {
                                 position: ui::point(ui::px(x), ui::px(y)),
                                 predicted_position: None,
                                 force: None,
+                                timestamp_ms: None,
                             }));
                     }
                     session.frame();
@@ -2131,6 +2134,7 @@ mod tests {
                                 position: point(px(x), px(y)),
                                 predicted_position: None,
                                 force: None,
+                                timestamp_ms: None,
                             }));
                         session.frame();
                     }

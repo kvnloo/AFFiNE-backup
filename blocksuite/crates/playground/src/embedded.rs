@@ -723,6 +723,7 @@ mod tests {
                             position: point(px(x), px(y)),
                             predicted_position: None,
                             force: None,
+                            timestamp_ms: None,
                         }));
                         h.hw.request_frame();
                     }
@@ -2720,6 +2721,7 @@ mod tests {
                         position: target,
                         predicted_position: None,
                         force: None,
+                        timestamp_ms: None,
                     }));
                 }
                 h.hw.request_frame();

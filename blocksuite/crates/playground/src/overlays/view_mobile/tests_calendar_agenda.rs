@@ -179,6 +179,7 @@ fn tap_calendar_agenda(s: &MobileSession, predicate: impl Fn(&DatabaseHitKind) -
             position,
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
     }
     s.platform.run_until_parked();

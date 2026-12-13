@@ -645,6 +645,7 @@ mod tests {
                 position: point(px(target_x), px(target_y)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
             platform.advance_clock(std::time::Duration::from_millis(600));
             hw.request_frame();
@@ -654,6 +655,7 @@ mod tests {
                 position: point(px(target_x), px(target_y)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
             hw.request_frame();
         };
@@ -696,6 +698,7 @@ mod tests {
             position: point(px(target_x), px(target_y)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         platform.advance_clock(std::time::Duration::from_millis(600));
         hw.request_frame();
@@ -705,6 +708,7 @@ mod tests {
             position: point(px(target_x), px(target_y)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         hw.request_frame();
         app.update(|cx| {
@@ -915,6 +919,7 @@ mod tests {
             position: point(px(tx), px(ty)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         platform.advance_clock(std::time::Duration::from_millis(600));
         hw.request_frame();
@@ -924,6 +929,7 @@ mod tests {
             position: point(px(tx), px(ty)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         hw.request_frame();
 

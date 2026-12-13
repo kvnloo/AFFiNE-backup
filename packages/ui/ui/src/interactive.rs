@@ -134,6 +134,8 @@ pub struct TouchEvent {
     pub predicted_position: Option<Point<Pixels>>,
     /// Normalized touch force in `0.0..=1.0`, if the hardware reports it.
     pub force: Option<f32>,
+    /// Monotonic platform event timestamp in milliseconds, when the host supplies it.
+    pub timestamp_ms: Option<u64>,
 }
 
 impl Sealed for TouchEvent {}

@@ -1956,6 +1956,7 @@ mod tests {
                         position: ui::point(ui::px(180.0), ui::px(y)),
                         predicted_position: None,
                         force: None,
+                        timestamp_ms: None,
                     }));
                 let _ = phone.frame();
             }
@@ -1988,6 +1989,7 @@ mod tests {
                         position: ui::point(ui::px(180.0), ui::px(y)),
                         predicted_position: None,
                         force: None,
+                        timestamp_ms: None,
                     }));
             }
             let _ = phone.frame();

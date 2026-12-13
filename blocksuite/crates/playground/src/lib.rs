@@ -7080,6 +7080,7 @@ pub(crate) mod tests {
                 position: target_pos,
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         session
             .headless
@@ -7089,6 +7090,7 @@ pub(crate) mod tests {
                 position: target_pos,
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         let sel_block =
             session.view(|view, _| view.document_selection().map(|s| s.focus.block_id.clone()));
@@ -7104,6 +7106,7 @@ pub(crate) mod tests {
                 position: point(px(195.0), px(400.0)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         for y in [360.0_f32, 300.0, 240.0, 200.0] {
             session
@@ -7114,6 +7117,7 @@ pub(crate) mod tests {
                     position: point(px(195.0), px(y)),
                     predicted_position: None,
                     force: None,
+                    timestamp_ms: None,
                 }));
         }
         session
@@ -7124,6 +7128,7 @@ pub(crate) mod tests {
                 position: point(px(195.0), px(200.0)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         let scroll_after = session.view(|view, _| view.scroll_offset());
         assert!(
@@ -8458,6 +8463,7 @@ pub(crate) mod tests {
                 position: target_pos,
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         session.platform.advance_clock(Duration::from_millis(550));
         let _ = session.frame();

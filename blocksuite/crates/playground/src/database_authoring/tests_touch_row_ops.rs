@@ -19,6 +19,7 @@ fn touch(window: &HeadlessWindow, phase: TouchPhase, position: Point<Pixels>) {
         position,
         predicted_position: None,
         force: None,
+        timestamp_ms: None,
     }));
 }
 

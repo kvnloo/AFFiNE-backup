@@ -1,4 +1,4 @@
-//! Portable touch gesture recognizer driven strictly by scheduler timestamps.
+//! Portable touch gesture recognizer driven strictly by caller-supplied monotonic timestamps.
 //!
 //! Zero wall-clock reads: every transition is a deterministic function of
 //! `TouchEvent` inputs and monotonic millisecond timestamps (`now_ms: u64`).

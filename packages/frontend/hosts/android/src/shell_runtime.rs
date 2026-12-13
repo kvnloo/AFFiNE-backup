@@ -745,6 +745,33 @@ mod tests {
     }
 
     #[test]
+    fn new_page_tap_with_event_timestamp_survives_slow_scheduler_clock() {
+        let mut rt =
+            AndroidEditorRuntime::new_shell(412.0, 915.0, 2.625, FormFactor::Phone, &launch())
+                .expect("shell runtime");
+        with_shell(&mut rt, |shell| {
+            let locale = shell.state.locale();
+            let theme = shell.state.resolved_theme();
+            let date = &shell.state.today_date;
+            shell.state.workspace_store =
+                affine_mobile::seed_showcase_state(locale, theme, date).workspace_store;
+        });
+        assert_eq!(rt.shell_route(), 1, "launch shows Home");
+
+        let (x, y) = node_center(&rt, "mobile.tab.new_page").expect("new_page node");
+        rt.dispatch_touch_at(10, 0, x, y, Some(10_000));
+        rt.dispatcher
+            .advance_test_clock(std::time::Duration::from_millis(600));
+        rt.dispatch_touch_at(10, 2, x, y, Some(10_016));
+        let _ = rt.render_frame();
+        assert_eq!(
+            rt.shell_route(),
+            5,
+            "16 ms event-timestamped tap must open Page even after a 600 ms scheduler stall"
+        );
+    }
+
+    #[test]
     fn new_shell_runs_configure_once_on_the_new_shell() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 

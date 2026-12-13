@@ -44,6 +44,7 @@ fn touch_axis_lock_calendar_month_and_record_sheet_scroll_escape() {
                 position: point(px(195.0), px(y)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         touch.platform.run_until_parked();
         let _ = touch.frame();
@@ -67,6 +68,7 @@ fn touch_axis_lock_calendar_month_and_record_sheet_scroll_escape() {
                 position: point(px(x), px(400.0)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         touch.platform.run_until_parked();
     }
@@ -83,6 +85,7 @@ fn touch_axis_lock_calendar_month_and_record_sheet_scroll_escape() {
             position: point(px(190.0), px(400.0)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
     touch.platform.run_until_parked();
     let _ = touch.frame();
@@ -619,6 +622,7 @@ fn touch_axis_lock_calendar_month_and_record_sheet_scroll_escape() {
             position: point(px(195.0), px(y)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         let _ = t.frame();
     };

@@ -3844,8 +3844,9 @@ fun main() {
         ?: throw AssertionError("seq33 shell node $prefix must have bounds")
       val x = node[0] + node[2] / 2f
       val y = node[1] + node[3] / 2f
-      NativeBridge.nativeOnTouchEvent(h, id, 0, x, y)
-      NativeBridge.nativeOnTouchEvent(h, id, 2, x, y)
+      val tapStartMs = id * 1000L
+      NativeBridge.nativeOnTouchEvent(h, id, 0, x, y, tapStartMs)
+      NativeBridge.nativeOnTouchEvent(h, id, 2, x, y, tapStartMs + 16L)
       NativeBridge.nativeOnFrameTick(h, id * 16_000_000L)
     }
 

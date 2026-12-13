@@ -451,6 +451,7 @@ mod tests {
                     position: point(px(lx), px(ly)),
                     predicted_position: None,
                     force: None,
+                    timestamp_ms: None,
                 }));
             mobile
                 .headless
@@ -460,6 +461,7 @@ mod tests {
                     position: point(px(lx), px(ly)),
                     predicted_position: None,
                     force: None,
+                    timestamp_ms: None,
                 }));
         };
         tap(1);

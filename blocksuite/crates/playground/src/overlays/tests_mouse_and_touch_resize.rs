@@ -192,6 +192,7 @@ fn touch_image_toolbar_and_corner_handle_resize_plus_banner_and_bmp() {
             position: tap_pt,
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         tick();
     }
@@ -220,6 +221,7 @@ fn touch_image_toolbar_and_corner_handle_resize_plus_banner_and_bmp() {
             position: point(px(x), px(y)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         tick();
     }

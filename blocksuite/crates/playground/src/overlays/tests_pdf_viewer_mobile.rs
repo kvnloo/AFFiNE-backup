@@ -142,6 +142,7 @@ fn phone_360_pdf_viewer_44pt_controls_back_edgeless_and_corrupt_fallback() {
                 position: ui::point(ui::px(180.0), ui::px(y)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         let _ = phone.frame();
     }
@@ -210,6 +211,7 @@ fn phone_360_pdf_viewer_44pt_controls_back_edgeless_and_corrupt_fallback() {
                     position: ui::point(ui::px(anchor_x), ui::px(y)),
                     predicted_position: None,
                     force: None,
+                    timestamp_ms: None,
                 }));
         }
         let _ = phone.frame();
@@ -231,6 +233,7 @@ fn phone_360_pdf_viewer_44pt_controls_back_edgeless_and_corrupt_fallback() {
                 position: ui::point(ui::px(anchor_x), ui::px(y)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
     }
     let _ = phone.frame();
@@ -297,6 +300,7 @@ fn phone_360_pdf_viewer_44pt_controls_back_edgeless_and_corrupt_fallback() {
                 position: ui::point(ui::px(180.0), ui::px(y)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         let _ = phone.frame();
     }

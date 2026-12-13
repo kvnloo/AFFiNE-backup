@@ -784,6 +784,27 @@ mod tests {
     }
 
     #[test]
+    fn new_page_tap_with_event_timestamp_survives_slow_scheduler_clock() {
+        let mut rt = IosEditorRuntime::new_shell(390.0, 844.0, 3.0, FormFactor::Phone, &launch())
+            .expect("shell runtime");
+        show_test_pages(&mut rt);
+        let _ = rt.render_frame(0.1);
+        assert_eq!(rt.shell_route(), 1, "launch shows Home");
+
+        let (_, x, y) = node_center(&rt, "mobile.tab.new_page").expect("new_page node");
+        rt.dispatch_touch_at(10, 0, x, y, Some(10_000));
+        rt.dispatcher
+            .advance_test_clock(std::time::Duration::from_millis(600));
+        rt.dispatch_touch_at(10, 2, x, y, Some(10_016));
+        let _ = rt.render_frame(10.0);
+        assert_eq!(
+            rt.shell_route(),
+            5,
+            "16 ms event-timestamped tap must open Page even after a 600 ms scheduler stall"
+        );
+    }
+
+    #[test]
     fn shell_routes_page_ime_search_ime_and_back_coordinator() {
         let mut rt = IosEditorRuntime::new_shell(390.0, 844.0, 3.0, FormFactor::Phone, &launch())
             .expect("shell runtime");

@@ -124,6 +124,7 @@ mod tests {
                     position,
                     predicted_position: None,
                     force: None,
+                    timestamp_ms: None,
                 }));
             session.platform.run_until_parked();
         }

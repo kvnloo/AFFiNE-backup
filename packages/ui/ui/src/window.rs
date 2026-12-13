@@ -1236,6 +1236,7 @@ pub struct Window {
     pub(crate) touch_gestures_enabled: bool,
     pub(crate) touch_gestures: crate::TouchGestureRecognizer,
     pub(crate) touch_gesture_epoch: Option<crate::scheduler::Instant>,
+    pub(crate) touch_clock_anchor: Option<(u64, crate::scheduler::Instant)>,
     pub(crate) last_touch_gestures: SmallVec<[crate::TouchGesture; 2]>,
     pub(crate) fast_pointer_outside: bool,
     modifiers: Modifiers,
@@ -2206,6 +2207,7 @@ impl Window {
             touch_gestures_enabled: cfg!(target_arch = "wasm32"),
             touch_gestures: crate::TouchGestureRecognizer::default(),
             touch_gesture_epoch: None,
+            touch_clock_anchor: None,
             last_touch_gestures: SmallVec::new(),
             fast_pointer_outside: false,
             modifiers,
@@ -5736,20 +5738,33 @@ impl Window {
         self.touch_gestures_enabled = enabled;
         if !enabled {
             self.touch_gestures.reset();
+            self.touch_clock_anchor = None;
             self.last_touch_gestures.clear();
         }
     }
 
-    /// Feeds a raw touch event into the portable gesture recognizer using the
-    /// scheduler clock and queues resolved gestures for frame consumption.
+    /// Feeds a raw touch event into the portable gesture recognizer using the host's
+    /// monotonic `timestamp_ms` when provided (falling back to the scheduler clock) and
+    /// queues resolved gestures for frame consumption.
+    ///
+    /// Note: if the main thread stalls longer than `long_press_duration_ms` and the run loop
+    /// dispatches the 500 ms timer before a queued `Ended` event, `LongPress` can fire first.
     fn dispatch_touch_event(&mut self, event: &TouchEvent, cx: &mut App) {
         if !self.touch_gestures_enabled {
             return;
         }
         self.mouse_position = event.position;
         let now = cx.background_executor().now();
-        let epoch = *self.touch_gesture_epoch.get_or_insert(now);
-        let now_ms = now.saturating_duration_since(epoch).as_millis() as u64;
+        let now_ms = if let Some(ts) = event.timestamp_ms {
+            if event.phase == crate::TouchPhase::Started || self.touch_clock_anchor.is_none() {
+                self.touch_clock_anchor = Some((ts, now));
+            }
+            ts
+        } else {
+            self.touch_clock_anchor = None;
+            let epoch = *self.touch_gesture_epoch.get_or_insert(now);
+            now.saturating_duration_since(epoch).as_millis() as u64
+        };
         let (dir, vw) = (self.root_layout_direction, self.viewport_size.width);
         let contacts = self.active_touch_count();
         let gestures = self.touch_gestures.feed(event, now_ms, dir, vw);
@@ -5834,11 +5849,16 @@ impl Window {
         self.touch_gestures.active_touch_count()
     }
 
-    /// Evaluates time-based touch gestures (such as `LongPress`) against the scheduler clock.
+    /// Evaluates time-based touch gestures (such as `LongPress`) in the active touch clock
+    /// domain (event timestamp anchored to the scheduler clock, or the scheduler clock alone).
     pub fn tick_touch_gestures(&mut self, cx: &App) -> SmallVec<[crate::TouchGesture; 2]> {
         let now = cx.background_executor().now();
-        let epoch = *self.touch_gesture_epoch.get_or_insert(now);
-        let now_ms = now.saturating_duration_since(epoch).as_millis() as u64;
+        let now_ms = if let Some((event_ts, sched_now)) = self.touch_clock_anchor {
+            event_ts.saturating_add(now.saturating_duration_since(sched_now).as_millis() as u64)
+        } else {
+            let epoch = *self.touch_gesture_epoch.get_or_insert(now);
+            now.saturating_duration_since(epoch).as_millis() as u64
+        };
         self.touch_gestures.tick(now_ms)
     }
 

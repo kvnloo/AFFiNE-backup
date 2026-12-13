@@ -185,6 +185,7 @@ mod select_touch {
                     position,
                     predicted_position: None,
                     force: None,
+                    timestamp_ms: None,
                 }));
                 s.platform.run_until_parked();
                 s.frame()

@@ -862,6 +862,7 @@ mod tests {
                     position: point(px(x), px(y)),
                     predicted_position: None,
                     force: None,
+                    timestamp_ms: None,
                 }));
             }
             hw.request_frame();

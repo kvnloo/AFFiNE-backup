@@ -410,7 +410,19 @@ impl IosEditorRuntime {
         self.window.request_frame_now();
     }
 
+    #[cfg(test)]
     pub(crate) fn dispatch_touch(&mut self, touch_id: u64, phase: u8, x: f32, y: f32) {
+        self.dispatch_touch_at(touch_id, phase, x, y, None);
+    }
+
+    pub(crate) fn dispatch_touch_at(
+        &mut self,
+        touch_id: u64,
+        phase: u8,
+        x: f32,
+        y: f32,
+        timestamp_ms: Option<u64>,
+    ) {
         if phase == 0 {
             self.window.state.borrow_mut().soft_keyboard_requested = false;
         }
@@ -426,10 +438,13 @@ impl IosEditorRuntime {
             position: point(px(x), px(y)),
             predicted_position: None,
             force: None,
+            timestamp_ms,
         };
         let _ = self.window.dispatch_input(PlatformInput::Touch(event));
-        self.sync_shell_workspace();
-        self.window.request_frame_now();
+        if !matches!(touch_phase, TouchPhase::Started) {
+            self.sync_shell_workspace();
+            self.window.request_frame_now();
+        }
         if matches!(touch_phase, TouchPhase::Ended) {
             self.request_keyboard_for_search_focus();
         }

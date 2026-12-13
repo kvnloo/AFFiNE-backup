@@ -1236,8 +1236,10 @@ struct IosHostS3SmokeTest {
           !vcSafe.shouldLetTextInteractionOwnTouch(at: tailPoint),
           "round \(round): empty page tail tap must forward immediately to Rust"
         )
-        affine_ios_host_touch_event(safeHandle, UInt64(900 + round), 0, Float(tailPoint.x), Float(tailPoint.y))
-        affine_ios_host_touch_event(safeHandle, UInt64(900 + round), 2, Float(tailPoint.x), Float(tailPoint.y))
+        let touchId = UInt64(900 + round)
+        let tapStartMs = touchId * 1000
+        affine_ios_host_touch_event(safeHandle, touchId, 0, Float(tailPoint.x), Float(tailPoint.y), tapStartMs)
+        affine_ios_host_touch_event(safeHandle, touchId, 2, Float(tailPoint.x), Float(tailPoint.y), tapStartMs + 16)
         vcSafe.textHostView.handleForwardedTouchCompletion(endedEditableTap: true)
         requireS3(
           affine_ios_host_wants_software_keyboard(safeHandle)
@@ -2130,8 +2132,9 @@ struct IosHostS3SmokeTest {
       affine_ios_host_should_forward_touch_immediately(host, Float(point.x), Float(point.y)) != ownedByText,
       "shell tap on \(prefix) must go to \(ownedByText ? "UITextInteraction" : "Rust") first"
     )
-    affine_ios_host_touch_event(host, id, 0, Float(point.x), Float(point.y))
-    affine_ios_host_touch_event(host, id, 2, Float(point.x), Float(point.y))
+    let tapStartMs = id * 1000
+    affine_ios_host_touch_event(host, id, 0, Float(point.x), Float(point.y), tapStartMs)
+    affine_ios_host_touch_event(host, id, 2, Float(point.x), Float(point.y), tapStartMs + 16)
     view.handleForwardedTouchCompletion()
     _ = affine_ios_host_render_frame(host, Double(id))
   }
@@ -3022,8 +3025,9 @@ extension IosHostS3SmokeTest {
       requireS3(false, "shell node \(prefix) must be published with bounds, shown: \(ids)")
       return
     }
-    affine_ios_host_touch_event(host, id, 0, Float(point.x), Float(point.y))
-    affine_ios_host_touch_event(host, id, 2, Float(point.x), Float(point.y))
+    let tapStartMs = id * 1000
+    affine_ios_host_touch_event(host, id, 0, Float(point.x), Float(point.y), tapStartMs)
+    affine_ios_host_touch_event(host, id, 2, Float(point.x), Float(point.y), tapStartMs + 16)
     for frame in 0..<12 {
       _ = affine_ios_host_render_frame(host, Double(id) + Double(frame) * 0.05)
       try await Task.sleep(nanoseconds: 50_000_000)

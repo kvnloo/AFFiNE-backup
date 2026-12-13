@@ -747,6 +747,7 @@ fn mobile_edgeless_readonly_hides_toolbar_blocks_mutations_and_supports_touch_pa
             position: point(px(130.0), px(420.0)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         },
         TouchEvent {
             id: TouchId(2),
@@ -754,6 +755,7 @@ fn mobile_edgeless_readonly_hides_toolbar_blocks_mutations_and_supports_touch_pa
             position: point(px(250.0), px(420.0)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         },
         TouchEvent {
             id: TouchId(1),
@@ -761,6 +763,7 @@ fn mobile_edgeless_readonly_hides_toolbar_blocks_mutations_and_supports_touch_pa
             position: point(px(80.0), px(440.0)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         },
         TouchEvent {
             id: TouchId(2),
@@ -768,6 +771,7 @@ fn mobile_edgeless_readonly_hides_toolbar_blocks_mutations_and_supports_touch_pa
             position: point(px(320.0), px(440.0)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         },
     ] {
         hw.dispatch_input(PlatformInput::Touch(ev));

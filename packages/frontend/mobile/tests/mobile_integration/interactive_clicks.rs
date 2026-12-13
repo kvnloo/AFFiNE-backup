@@ -1132,6 +1132,7 @@ fn journal_tab_opens_first_entry_and_cross_month_create_keeps_the_old_journal_in
                 ),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
     }
     t.platform.run_until_parked();
@@ -1499,6 +1500,7 @@ fn touch_swipe_scrolls_30_docs_without_accidental_click_and_back_restores_scroll
                 position: point(px(100.0), px(600.0)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         for step in 1..=8 {
             let y = 600.0 - (step as f32) * 55.0;
@@ -1509,6 +1511,7 @@ fn touch_swipe_scrolls_30_docs_without_accidental_click_and_back_restores_scroll
                     position: point(px(100.0), px(y)),
                     predicted_position: None,
                     force: None,
+                    timestamp_ms: None,
                 }));
         }
         t.headless_win
@@ -1518,6 +1521,7 @@ fn touch_swipe_scrolls_30_docs_without_accidental_click_and_back_restores_scroll
                 position: point(px(100.0), px(160.0)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         t.platform.run_until_parked();
         t.headless_win.request_frame();
@@ -1567,6 +1571,7 @@ fn touch_swipe_scrolls_30_docs_without_accidental_click_and_back_restores_scroll
             position: tap_pos,
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
     t.headless_win
         .dispatch_input(PlatformInput::Touch(ui::TouchEvent {
@@ -1575,6 +1580,7 @@ fn touch_swipe_scrolls_30_docs_without_accidental_click_and_back_restores_scroll
             position: tap_pos,
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
     t.platform.run_until_parked();
     t.headless_win.request_frame();
@@ -3447,6 +3453,7 @@ fn sheet_header_drag_dismisses_or_returns_after_an_interruption() {
                     position: point(px(x), px(y)),
                     predicted_position: None,
                     force: None,
+                    timestamp_ms: None,
                 }));
             t.platform.run_until_parked();
             t.headless_win.request_frame();
@@ -3761,6 +3768,7 @@ fn explorer_card_swipe_opens_actions_and_duplicate_keeps_document_content() {
                 position: point(px(origin + offset), px(y + height * 0.6)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         t.platform.run_until_parked();
         t.headless_win.request_frame();
@@ -3982,6 +3990,7 @@ fn tall_landscape_card_has_clipped_semantic_bounds_and_a_swipe_action() {
                 position: point(px(x + offset), px(y)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         t.platform.run_until_parked();
         t.headless_win.request_frame();
@@ -4551,6 +4560,7 @@ fn tap_first_semantic_body_at(t: &TestApp, stage: &str) {
                 ),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
     }
     t.platform.run_until_parked();
@@ -4610,6 +4620,7 @@ fn journals_week_strip_touch_swipe_switches_weeks_in_ltr_and_rtl() {
                         position: point(px(start_x + dx), px(y)),
                         predicted_position: None,
                         force: None,
+                        timestamp_ms: None,
                     }));
                 t.platform.run_until_parked();
                 t.headless_win.request_frame();

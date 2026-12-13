@@ -124,9 +124,16 @@ pub extern "C" fn Java_app_affine_pro_host_NativeBridge_nativeOnTouchEvent(
     phase: JInt,
     x_dp: JFloat,
     y_dp: JFloat,
+    event_time_ms: JLong,
 ) {
     let _ = with_editor_mut(handle, |ed| {
-        ed.dispatch_touch(pointer_id as u64, phase.clamp(0, 3) as u8, x_dp, y_dp);
+        ed.dispatch_touch_at(
+            pointer_id as u64,
+            phase.clamp(0, 3) as u8,
+            x_dp,
+            y_dp,
+            Some(event_time_ms.max(0) as u64),
+        );
     });
     let _ = with_host_mut(handle, |host| host.surface.request_frame());
 }

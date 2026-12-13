@@ -99,6 +99,7 @@ impl TestHarness {
             position: point(px(x), px(y)),
             predicted_position: None,
             force: None,
+            timestamp_ms: None,
         }));
         self.platform.run_until_parked();
         self.pump();

@@ -10,6 +10,7 @@ fn touch(id: u64, phase: TouchPhase, x: f32, y: f32) -> TouchEvent {
         position: point(px(x), px(y)),
         predicted_position: None,
         force: None,
+        timestamp_ms: None,
     }
 }
 

@@ -1675,6 +1675,10 @@ final class MetalHostView: UIView, UITextInput {
     onDidMoveToWindow?()
   }
 
+  private static func touchTimestampMs(_ timestamp: TimeInterval) -> UInt64 {
+    UInt64(max(0.0, (timestamp * 1000.0).rounded()))
+  }
+
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     guard let handle = hostHandle else { return }
     let now = CACurrentMediaTime()
@@ -1684,12 +1688,14 @@ final class MetalHostView: UIView, UITextInput {
       let loc = touch.location(in: self)
       let id = touchId(for: touch, remove: false)
       touchStartPoints[id] = loc
-      touchStartTimes[id] = now
+      touchStartTimes[id] = touch.timestamp
       touchExceededPanThreshold.remove(id)
       touchForwardedToRust.remove(id)
       if !(onQueryShouldLetTextInteractionOwnTouch?(loc) ?? true) {
         touchForwardedToRust.insert(id)
-        affine_ios_host_touch_event(handle, id, 0, Float(loc.x), Float(loc.y))
+        affine_ios_host_touch_event(
+          handle, id, 0, Float(loc.x), Float(loc.y), Self.touchTimestampMs(touch.timestamp)
+        )
       }
     }
     onInteractionWake?()
@@ -1701,8 +1707,9 @@ final class MetalHostView: UIView, UITextInput {
     for touch in touches {
       let loc = touch.location(in: self)
       let id = touchId(for: touch, remove: false)
+      let tsMs = Self.touchTimestampMs(touch.timestamp)
       if touchForwardedToRust.contains(id) {
-        affine_ios_host_touch_event(handle, id, 1, Float(loc.x), Float(loc.y))
+        affine_ios_host_touch_event(handle, id, 1, Float(loc.x), Float(loc.y), tsMs)
         continue
       }
       if let start = touchStartPoints[id] {
@@ -1712,8 +1719,9 @@ final class MetalHostView: UIView, UITextInput {
           touchExceededPanThreshold.insert(id)
           if !systemGestureActive {
             touchForwardedToRust.insert(id)
-            affine_ios_host_touch_event(handle, id, 0, Float(start.x), Float(start.y))
-            affine_ios_host_touch_event(handle, id, 1, Float(loc.x), Float(loc.y))
+            let startTsMs = Self.touchTimestampMs(touchStartTimes[id] ?? touch.timestamp)
+            affine_ios_host_touch_event(handle, id, 0, Float(start.x), Float(start.y), startTsMs)
+            affine_ios_host_touch_event(handle, id, 1, Float(loc.x), Float(loc.y), tsMs)
           }
         }
       }
@@ -1732,7 +1740,9 @@ final class MetalHostView: UIView, UITextInput {
       touchStartTimes.removeValue(forKey: id)
       let exceededPan = touchExceededPanThreshold.remove(id) != nil
       if touchForwardedToRust.remove(id) != nil {
-        affine_ios_host_touch_event(handle, id, 2, Float(loc.x), Float(loc.y))
+        affine_ios_host_touch_event(
+          handle, id, 2, Float(loc.x), Float(loc.y), Self.touchTimestampMs(touch.timestamp)
+        )
       } else if !exceededPan {
         hadUnforwardedEditableTap = true
       }
@@ -1757,7 +1767,9 @@ final class MetalHostView: UIView, UITextInput {
       touchStartTimes.removeValue(forKey: id)
       touchExceededPanThreshold.remove(id)
       if touchForwardedToRust.remove(id) != nil {
-        affine_ios_host_touch_event(handle, id, 3, Float(loc.x), Float(loc.y))
+        affine_ios_host_touch_event(
+          handle, id, 3, Float(loc.x), Float(loc.y), Self.touchTimestampMs(touch.timestamp)
+        )
       }
     }
     onInteractionWake?()

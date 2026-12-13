@@ -320,6 +320,7 @@ fn database_keyboard_reveals_existing_cells_and_keeps_picker_scrollable() {
                 position: point(px(x), px(y - dy)),
                 predicted_position: None,
                 force: None,
+                timestamp_ms: None,
             }));
         session.frame();
     }
@@ -812,6 +813,7 @@ mod picker {
                                 position: point(px(x), px(y)),
                                 predicted_position: None,
                                 force: None,
+                                timestamp_ms: None,
                             }));
                     }
                     session.frame();
