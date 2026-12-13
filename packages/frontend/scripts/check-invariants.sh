@@ -754,11 +754,14 @@ print("Playground TOPBAR_HEIGHT single-source check passed.")
 PY
 
 echo "==> Checking Rust module structure, visibility, orphaned files, and per-file LOC"
-MEMBER_LINES="$MEMBER_LINES" python3 - <<'PY'
+SCRIPT_DIR="$SCRIPT_DIR" MEMBER_LINES="$MEMBER_LINES" python3 -B - <<'PY'
 import os
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, os.environ["SCRIPT_DIR"])
+from rust_sloc import strip_cfg_test_mods
 
 errors = []
 roots = []
@@ -775,33 +778,6 @@ for line in os.environ["MEMBER_LINES"].splitlines():
 if len(roots) < 2:
     print(f"ERROR: Expected at least 2 non-vendored client crate src roots, found {roots}", file=sys.stderr)
     sys.exit(1)
-
-def strip_cfg_test_mods(src: str) -> str:
-    """Remove `#[cfg(test)] mod <name> { ... }` blocks while preserving line numbers."""
-    lines = src.splitlines()
-    out = []
-    i = 0
-    n = len(lines)
-    while i < n:
-        s = lines[i].strip()
-        if s == "#[cfg(test)]" and i + 1 < n and re.match(r"^(pub(\([^)]*\))?\s+)?mod\s+\w+\s*\{", lines[i + 1].strip()):
-            depth = 0
-            started = False
-            out.append("<TEST>")
-            i += 1
-            while i < n:
-                line = lines[i]
-                if "{" in line:
-                    started = True
-                depth += line.count("{") - line.count("}")
-                out.append("<TEST>")
-                i += 1
-                if started and depth <= 0:
-                    break
-            continue
-        out.append(lines[i])
-        i += 1
-    return "\n".join(out)
 
 for src_root in roots:
     rs_files = sorted(src_root.rglob("*.rs"))
@@ -864,23 +840,12 @@ print("Rust module structure & LOC checks passed.")
 PY
 
 echo "==> Checking packages/ui/ui SLOC ceiling"
-UI_SLOC_CEILING=74000
-read -r UI_RAW_LOC UI_SLOC < <(UI_DIR="$UI_DIR" python3 - <<'PY'
-import os
-from pathlib import Path
-raw = sloc = 0
-for p in Path(os.environ["UI_DIR"], "src").rglob("*.rs"):
-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-        raw += 1
-        s = line.strip()
-        if s and not s.startswith("//"):
-            sloc += 1
-print(f"{raw} {sloc}")
-PY
-)
-echo "packages/ui/ui/src raw lines: $UI_RAW_LOC, code lines (non-blank, non-comment): $UI_SLOC (ceiling: $UI_SLOC_CEILING)"
+python3 -B "$SCRIPT_DIR/rust_sloc_test.py"
+UI_SLOC_CEILING=71400
+read -r UI_RAW_LOC UI_EXCLUDED_SLOC UI_SLOC < <(python3 -B "$SCRIPT_DIR/rust_sloc.py" "$UI_DIR/src")
+echo "packages/ui/ui/src raw lines: $UI_RAW_LOC, excluded test/harness-module SLOC: $UI_EXCLUDED_SLOC, shipping UI_SLOC: $UI_SLOC (ceiling: $UI_SLOC_CEILING)"
 if [ "$UI_SLOC" -gt "$UI_SLOC_CEILING" ]; then
-  fail "packages/ui/ui/src SLOC ($UI_SLOC) exceeds ceiling ($UI_SLOC_CEILING)"
+  fail "packages/ui/ui/src shipping UI_SLOC ($UI_SLOC) exceeds ceiling ($UI_SLOC_CEILING)"
 fi
 
 echo "==> Checking the playground Wasm font dependencies"
