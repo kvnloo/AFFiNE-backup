@@ -596,6 +596,11 @@ fn surface_keys_resolve_local_ids_and_report_duplicates_ambiguity_and_misses() {
     assert!(frame.elements.get_key("pane.0/twice").is_some());
     assert!(frame.elements.contains_key("twice"));
     assert_eq!(frame.elements.keys().filter(|key| key.ends_with("twice")).count(), 1);
+    let mut single = FrameSnapshot::new(VIEW.width, VIEW.height, 1.0);
+    for (_, snap) in frame.elements.iter() {
+      single.record(snap.clone());
+    }
+    assert_ne!(frame.elements, single.elements);
   }
   assert!(
     !serde_json::to_string(&frame(vec![], &[]))

@@ -958,4 +958,7 @@ echo "==> Checking hardcoded English UI literals ratchet"
 node --test "$SCRIPT_DIR/check-i18n-literals.test.mjs"
 node "$SCRIPT_DIR/check-i18n-literals.mjs"
 
+echo "==> Checking RIIR parity harness tests"
+node --test "$REPO_ROOT/scripts/riir/"*.test.mjs
+
 echo "All invariants passed."

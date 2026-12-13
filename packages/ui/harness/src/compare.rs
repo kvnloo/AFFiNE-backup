@@ -235,6 +235,8 @@ impl CompareOptions {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PairReport {
     pub title: String,
+    pub left_label: String,
+    pub right_label: String,
     pub left: [u32; 2],
     pub right: [u32; 2],
     #[serde(flatten)]
@@ -347,6 +349,8 @@ pub fn compose_pair(
     }
     let report = PairReport {
         title: report_title,
+        left_label: options.left_label.clone(),
+        right_label: options.right_label.clone(),
         left: [left.width(), left.height()],
         right: [right.width(), right.height()],
         diff: stats,
@@ -391,6 +395,12 @@ fn open_png(path: &Path) -> Result<RgbaImage> {
 
 /// Runs the `compare` command and prints a JSON report.
 pub fn run_compare_cli(args: &[String]) -> Result<()> {
+    let report = run_compare_report(args)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+fn run_compare_report(args: &[String]) -> Result<serde_json::Value> {
     let mut options = CompareOptions::default();
     let (mut out, mut grid, mut inputs) = (None, None, Vec::new());
     let mut args = args.iter();
@@ -487,8 +497,7 @@ pub fn run_compare_cli(args: &[String]) -> Result<()> {
         "height": image.height(),
         "pairs": reports,
     });
-    println!("{}", serde_json::to_string_pretty(&report)?);
-    Ok(())
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -668,15 +677,46 @@ mod tests {
             path("pair.png"),
             arg("--diff"),
         ];
-        run_compare_cli(&pair).unwrap();
+        let pair_report = run_compare_report(&pair).unwrap();
+        assert_eq!(pair_report["pairs"][0]["left_label"], "JS 0.27.5");
+        assert_eq!(pair_report["pairs"][0]["right_label"], "Native");
+        assert_eq!(pair_report["pairs"][0]["title"], "JS 0.27.5 vs Native");
+
+        let custom_labels = [
+            path("js.png"),
+            path("native.png"),
+            arg("--out"),
+            path("before-after.png"),
+            arg("--left-label"),
+            arg("Native before"),
+            arg("--right-label"),
+            arg("Native after"),
+            arg("--diff"),
+        ];
+        let custom_report = run_compare_report(&custom_labels).unwrap();
+        assert_eq!(custom_report["pairs"][0]["left_label"], "Native before");
+        assert_eq!(custom_report["pairs"][0]["right_label"], "Native after");
+        assert_eq!(
+            custom_report["pairs"][0]["title"],
+            "Native before vs Native after"
+        );
+
         let grid = [
             arg("--grid"),
             path("pairs.json"),
             arg("--out"),
             path("out/grid.png"),
+            arg("--left-label"),
+            arg("Before"),
+            arg("--right-label"),
+            arg("After"),
             arg("--diff"),
         ];
-        run_compare_cli(&grid).unwrap();
+        let grid_report = run_compare_report(&grid).unwrap();
+        assert_eq!(grid_report["pairs"][0]["left_label"], "Before");
+        assert_eq!(grid_report["pairs"][0]["right_label"], "After");
+        assert_eq!(grid_report["pairs"][1]["left_label"], "Before");
+        assert_eq!(grid_report["pairs"][1]["right_label"], "B");
         let pair_image = image::open(dir.join("pair.png")).unwrap();
         let grid_image = image::open(dir.join("out/grid.png")).unwrap();
         assert_eq!(pair_image.width(), 2 * MARGIN + 3 * 1282 + 2 * GAP);

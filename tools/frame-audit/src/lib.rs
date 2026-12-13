@@ -508,7 +508,7 @@ pub struct FrameElements {
 
 impl PartialEq for FrameElements {
   fn eq(&self, other: &Self) -> bool {
-    self.entries == other.entries
+    self.entries == other.entries && self.repeated == other.repeated
   }
 }
 
