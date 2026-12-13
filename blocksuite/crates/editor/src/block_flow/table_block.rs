@@ -98,10 +98,10 @@ impl FlowPass<'_> {
                 let id = crate::directory::EditorDocId::from(page_id);
                 let dir = self.input.doc_directory;
                 let display = || dir.and_then(|d| d.doc_display(&id)).unwrap_or_default();
-                if let Some(title) = self.input.page_titles.get(page_id) {
-                    crate::rich_text::ReferenceResolution::Found(title.clone(), display())
-                } else if let Some(preview) = dir.and_then(|d| d.doc_preview(&id)) {
+                if let Some(preview) = dir.and_then(|d| d.doc_preview(&id)) {
                     crate::rich_text::ReferenceResolution::Found(preview.title, display())
+                } else if let Some(title) = self.input.page_titles.get(page_id) {
+                    crate::rich_text::ReferenceResolution::Found(title.clone(), display())
                 } else if has_workspace_index {
                     crate::rich_text::ReferenceResolution::Deleted
                 } else {

@@ -466,6 +466,14 @@ impl PlaygroundView {
         self.edgeless.cached_note_layout(block_id)
     }
 
+    /// Layout used to paint a surface-parented media or embed block on the last Edgeless frame.
+    pub fn edgeless_surface_block_layout(
+        &self,
+        block_id: &str,
+    ) -> Option<std::rc::Rc<crate::block_flow::FlowLayout>> {
+        self.edgeless.cached_surface_block_layout(block_id)
+    }
+
     /// Set image states from the host. A pending image keeps its placeholder.
     pub fn set_embedded_image_blobs(
         &mut self,

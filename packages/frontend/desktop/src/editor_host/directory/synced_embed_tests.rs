@@ -390,3 +390,170 @@ fn mounted_desktop_split_synced_embed_refreshes_nested_table_inline_and_card_ico
 
     drop((platform, app, handle, window));
 }
+
+#[test]
+fn embedded_synced_doc_resolves_host_reference_title_and_refreshes_on_rename() {
+    use crate::split_view::DocViewMode;
+
+    for mode in [DocViewMode::Edgeless, DocViewMode::Page] {
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, TODAY);
+        state.sidebar.open = false;
+
+        // Embed `doc-arch` (which links inline to `doc-sync` and `doc-board`) inside `doc-sync`.
+        let embed_id = "embed-arch-self-ref";
+        {
+            let entry = state.store.get_doc("doc-sync").expect("doc-sync");
+            let parent_id = match mode {
+                DocViewMode::Edgeless => entry
+                    .snapshot
+                    .root
+                    .as_ref()
+                    .and_then(|r| {
+                        r.children
+                            .iter()
+                            .find(|c| c.flavour == "affine:surface")
+                            .map(|c| c.id.clone())
+                    })
+                    .expect("doc-sync surface"),
+                DocViewMode::Page => entry.note_id.clone(),
+            };
+            let mut page = PageDocSession::new("doc-sync", 920).unwrap();
+            let base = entry.session.encode_update_v1().unwrap();
+            page.apply_remote_update_v1(&base).unwrap();
+            let sv = page.encode_state_vector_v1().unwrap();
+            let spec = BlockSpec::EmbedSyncedDoc {
+                page_id: "doc-arch".into(),
+                caption: String::new(),
+            };
+            page.add_block(embed_id, spec, Some(&parent_id), None, 3_500)
+                .expect("add synced embed");
+            if mode == DocViewMode::Edgeless {
+                page.set_block_xywh(embed_id, [40.0, 40.0, 640.0, 360.0], 3_500)
+                    .expect("set synced embed xywh");
+            }
+            let diff = page.encode_diff_v1(&sv).unwrap();
+            assert!(state.store.apply_remote_doc_update("doc-sync", &diff));
+        }
+
+        state.open_doc_in_active_pane_with_mode("doc-sync", Some(mode));
+        let (platform, app, handle, window) = open_test_shell(state, 1280, 800);
+        let settle = || {
+            for _ in 0..3 {
+                window.request_frame();
+                platform.run_until_parked();
+            }
+        };
+        settle();
+
+        let read_embed_text = || {
+            app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, cx| {
+                        let pane = shell.state.split.active().id;
+                        let editor = shell.editor_host.pane_entity(pane).expect("editor");
+                        let view = editor.read(cx);
+                        let layout = match mode {
+                            DocViewMode::Edgeless => view
+                                .edgeless_surface_block_layout(embed_id)
+                                .expect("edgeless synced embed layout"),
+                            DocViewMode::Page => view.flow_layout().expect("page flow layout"),
+                        };
+                        let blk = layout.block(embed_id).expect("embed block");
+                        block_drawn_link_snapshot(&blk.body).1.join("\n")
+                    })
+                    .unwrap()
+            })
+        };
+
+        let before = read_embed_text();
+        assert!(
+            before.contains("Offline Sync Protocol v1"),
+            "{mode:?}: expected host doc title in embedded doc-arch, got: {before:?}"
+        );
+        assert!(
+            !before.contains("Untitled"),
+            "{mode:?}: embedded self-reference must not render as Untitled: {before:?}"
+        );
+
+        let arch_rev_before = app.update(|cx| {
+            handle
+                .update(cx, |shell, _, _| {
+                    shell.state.store.get_doc("doc-arch").unwrap().revision
+                })
+                .unwrap()
+        });
+
+        // Rename host doc `doc-sync` and verify embedded `doc-arch` updates with zero CRDT writes
+        // to `doc-arch`.
+        app.update(|cx| {
+            handle
+                .update(cx, |shell, _, cx| {
+                    assert!(
+                        shell
+                            .state
+                            .store
+                            .rename_doc("doc-sync", "Sync Protocol v2", 4_500)
+                    );
+                    cx.notify();
+                })
+                .unwrap();
+        });
+        settle();
+
+        let after = read_embed_text();
+        assert!(
+            after.contains("Sync Protocol v2"),
+            "{mode:?}: expected renamed host doc title in embedded doc-arch, got: {after:?}"
+        );
+        assert!(
+            !after.contains("Offline Sync Protocol v1"),
+            "{mode:?}: stale host title remained after rename: {after:?}"
+        );
+        let arch_rev_after = app.update(|cx| {
+            handle
+                .update(cx, |shell, _, _| {
+                    shell.state.store.get_doc("doc-arch").unwrap().revision
+                })
+                .unwrap()
+        });
+        assert_eq!(
+            arch_rev_before, arch_rev_after,
+            "{mode:?}: renaming host doc must not write to embedded doc-arch CRDT"
+        );
+
+        // Clearing the host doc title to empty must show `Untitled` instead of resurrecting any
+        // prior title, still with zero CRDT writes to `doc-arch`.
+        app.update(|cx| {
+            handle
+                .update(cx, |shell, _, cx| {
+                    assert!(shell.state.store.rename_doc("doc-sync", "", 5_000));
+                    cx.notify();
+                })
+                .unwrap();
+        });
+        settle();
+
+        let cleared = read_embed_text();
+        assert!(
+            cleared.contains("Untitled"),
+            "{mode:?}: expected Untitled after clearing host doc title, got: {cleared:?}"
+        );
+        assert!(
+            !cleared.contains("Sync Protocol v2") && !cleared.contains("Offline Sync Protocol v1"),
+            "{mode:?}: stale host title resurrected after clearing title: {cleared:?}"
+        );
+        let arch_rev_cleared = app.update(|cx| {
+            handle
+                .update(cx, |shell, _, _| {
+                    shell.state.store.get_doc("doc-arch").unwrap().revision
+                })
+                .unwrap()
+        });
+        assert_eq!(
+            arch_rev_before, arch_rev_cleared,
+            "{mode:?}: clearing host doc title must not write to embedded doc-arch CRDT"
+        );
+
+        drop((platform, app, handle, window));
+    }
+}
