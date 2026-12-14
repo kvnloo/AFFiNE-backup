@@ -2203,6 +2203,12 @@ impl Interactivity {
                     .and_then(|group_hover| GroupHitboxes::get(&group_hover.group, cx))
                 {
                     let was_hovered = group_hitbox.is_hovered(window);
+                    if let Some(hover_state) = element_state
+                        .as_ref()
+                        .and_then(|state| state.hover_state.as_ref())
+                    {
+                        hover_state.borrow_mut().group = was_hovered;
+                    }
                     window.watch_hover(group_hitbox, HoverWatchTarget::Stateless { was_hovered });
                 }
 
@@ -2516,11 +2522,13 @@ impl Interactivity {
             .and_then(|state| state.hover_state.as_ref())
         {
             if self.hover_style.is_some() {
+                hover_state.borrow_mut().element = hitbox.is_hovered(window);
                 window.watch_hover(hitbox.id, HoverWatchTarget::Element(hover_state.clone()));
             }
             if let Some(group_hover) = self.group_hover_style.as_ref()
                 && let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx)
             {
+                hover_state.borrow_mut().group = group_hitbox_id.is_hovered(window);
                 window.watch_hover(
                     group_hitbox_id,
                     HoverWatchTarget::Group(hover_state.clone()),
@@ -3769,5 +3777,277 @@ mod arena_or_heap_tests {
         let after = ArenaOrHeap::arena(|| 7usize);
         assert!(matches!(after, ArenaOrHeap::Heap(_)));
         assert_eq!(*after, 7);
+    }
+}
+
+#[cfg(test)]
+mod hover_watch_tests {
+    use super::*;
+    use crate::{
+        AppContext, Application, Bounds, HeadlessPlatform, IntoElement, Modifiers, MouseButton,
+        MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, WindowBounds, WindowOptions,
+        point, px, rgb, size,
+    };
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    const HOVER_COLOR: u32 = 0xff3366;
+
+    #[derive(Clone, Copy)]
+    enum WatchKind {
+        Element,
+        Group,
+    }
+
+    #[derive(Clone, Copy)]
+    enum EntryKind {
+        ClickWithoutMove,
+        MountUnderPointer,
+    }
+
+    struct HoverView {
+        kind: WatchKind,
+        mounted: bool,
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl crate::Render for HoverView {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            cx: &mut crate::Context<Self>,
+        ) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            let mut root = div().size_full().relative();
+            if self.mounted {
+                let target = match self.kind {
+                    WatchKind::Element => div()
+                        .id("hover-target")
+                        .absolute()
+                        .left(px(10.0))
+                        .top(px(10.0))
+                        .w(px(40.0))
+                        .h(px(40.0))
+                        .hover(|s| s.bg(rgb(HOVER_COLOR)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| {
+                                cx.notify();
+                            }),
+                        )
+                        .into_any_element(),
+                    WatchKind::Group => div()
+                        .group("hover-group")
+                        .absolute()
+                        .left(px(10.0))
+                        .top(px(10.0))
+                        .w(px(40.0))
+                        .h(px(40.0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| {
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .id("group-hover-target")
+                                .size_full()
+                                .group_hover("hover-group", |s| s.bg(rgb(HOVER_COLOR))),
+                        )
+                        .into_any_element(),
+                };
+                root = root.child(target);
+            }
+            root
+        }
+    }
+
+    #[test]
+    fn hover_watch_leaves_after_click_or_mount_under_pointer_without_idle_redraws()
+    -> crate::Result<()> {
+        let cases = [
+            (
+                "element-click",
+                WatchKind::Element,
+                EntryKind::ClickWithoutMove,
+            ),
+            (
+                "element-mount",
+                WatchKind::Element,
+                EntryKind::MountUnderPointer,
+            ),
+            ("group-click", WatchKind::Group, EntryKind::ClickWithoutMove),
+            (
+                "group-mount",
+                WatchKind::Group,
+                EntryKind::MountUnderPointer,
+            ),
+        ];
+
+        for (label, kind, entry) in cases {
+            let platform = HeadlessPlatform::new(128, 96, 1.0);
+            let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+            let renders = Rc::new(Cell::new(0));
+            let wakes = Rc::new(Cell::new(0));
+            let handle = app.update(|cx| {
+                let handle = cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            point(px(0.0), px(0.0)),
+                            size(px(128.0), px(96.0)),
+                        ))),
+                        ..WindowOptions::default()
+                    },
+                    |_, cx| {
+                        cx.new(|_| HoverView {
+                            kind,
+                            mounted: matches!(entry, EntryKind::ClickWithoutMove),
+                            renders: renders.clone(),
+                        })
+                    },
+                )?;
+                let wakes = wakes.clone();
+                handle.update(cx, |_, window, _| {
+                    window.invalidator.set_platform_waker(Some(Rc::new(move || {
+                        wakes.set(wakes.get() + 1);
+                    })));
+                })?;
+                Ok::<_, anyhow::Error>(handle)
+            })?;
+            let window = &platform.windows()[0];
+            let has_hover_paint = |app: &crate::ApplicationHandle| -> crate::Result<bool> {
+                app.update(|cx| {
+                    handle.update(cx, |_, window, _| {
+                        window
+                            .rendered_frame
+                            .scene
+                            .quads
+                            .iter()
+                            .any(|quad| quad.background == rgb(HOVER_COLOR).into())
+                    })
+                })
+            };
+            let is_dirty = |app: &crate::ApplicationHandle| -> crate::Result<bool> {
+                app.update(|cx| handle.update(cx, |_, window, _| window.invalidator.is_dirty()))
+            };
+            let watched_state = |app: &crate::ApplicationHandle| -> crate::Result<bool> {
+                app.update(|cx| {
+                    handle.update(cx, |_, window, _| {
+                        window
+                            .rendered_frame
+                            .hover_watches
+                            .iter()
+                            .find_map(|watch| match (&kind, &watch.target) {
+                                (WatchKind::Element, HoverWatchTarget::Element(s)) => {
+                                    Some(s.borrow().element)
+                                }
+                                (WatchKind::Group, HoverWatchTarget::Group(s)) => {
+                                    Some(s.borrow().group)
+                                }
+                                _ => None,
+                            })
+                            .expect("expected hover watch for target")
+                    })
+                })
+            };
+
+            // Initial frame with pointer at (0, 0), outside the target.
+            window.request_frame();
+            assert!(
+                !has_hover_paint(&app)?,
+                "{label}: initial frame not hovered"
+            );
+
+            let inside = point(px(25.0), px(25.0));
+            match entry {
+                EntryKind::ClickWithoutMove => {
+                    window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: inside,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }));
+                    window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: inside,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }));
+                }
+                EntryKind::MountUnderPointer => {
+                    window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                        position: inside,
+                        pressed_button: None,
+                        modifiers: Modifiers::none(),
+                    }));
+                    app.update(|cx| {
+                        handle.update(cx, |view, _, cx| {
+                            view.mounted = true;
+                            cx.notify();
+                        })
+                    })?;
+                }
+            }
+
+            window.request_frame();
+            assert!(
+                has_hover_paint(&app)?,
+                "{label}: target paints hovered when pointer is over it"
+            );
+            assert!(
+                watched_state(&app)?,
+                "{label}: hover watch state matches hovered paint"
+            );
+            assert!(!is_dirty(&app)?, "{label}: clean after hovered paint");
+
+            // Move pointer straight to empty canvas with no hover watches.
+            let renders_before_leave = renders.get();
+            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(110.0), px(80.0)),
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            }));
+            assert!(
+                is_dirty(&app)?,
+                "{label}: moving to empty canvas must mark window dirty"
+            );
+            window.request_frame();
+            assert_eq!(
+                renders.get(),
+                renders_before_leave + 1,
+                "{label}: leaving hover triggers exactly one redraw"
+            );
+            assert!(
+                !has_hover_paint(&app)?,
+                "{label}: hover style clears after moving to empty canvas"
+            );
+            assert!(
+                !watched_state(&app)?,
+                "{label}: hover watch state clears after leaving"
+            );
+            assert!(!is_dirty(&app)?, "{label}: clean after leave redraw");
+
+            // Moving around on empty canvas must not trigger any extra redraws.
+            let wakes_after_leave = wakes.get();
+            for pos in [point(px(115.0), px(80.0)), point(px(120.0), px(85.0))] {
+                window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: pos,
+                    pressed_button: None,
+                    modifiers: Modifiers::none(),
+                }));
+                assert!(
+                    !is_dirty(&app)?,
+                    "{label}: empty canvas move at {pos:?} must stay clean"
+                );
+            }
+            assert_eq!(
+                wakes.get(),
+                wakes_after_leave,
+                "{label}: zero extra platform wakes on empty canvas"
+            );
+        }
+        Ok(())
     }
 }
