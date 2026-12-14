@@ -55,7 +55,7 @@ pub(super) struct ResolvedTableCol<'a> {
     pub schema: Option<&'a DatabaseColumn>,
 }
 
-fn has_title_column(data: &DatabaseData, view: &DatabaseView) -> bool {
+pub(super) fn has_title_column(data: &DatabaseData, view: &DatabaseView) -> bool {
     view.header
         .as_ref()
         .and_then(|h| h.title_column.as_deref())

@@ -16,11 +16,7 @@ use super::{
     authoring_id::fresh_database_id,
     calendar_edit::reschedule_calendar_row_to_day,
     cell_editor::is_editable_column_type,
-    filter_sort_bar::{
-        build_group_by_for_column, default_operator_for_column_type, operators_for_column_type,
-        remove_filter_condition_json, remove_sort_rule_json, toggle_sort_rule_dir_json,
-        upsert_sort_rule_json,
-    },
+    filter_sort_bar::build_group_by_for_column,
 };
 
 /// Dispatch a click on one [`DatabaseAuthoringHit`] and commit any resulting CRDT mutation.
@@ -380,38 +376,10 @@ pub fn handle_authoring_hit(
                 doc_mutated: commit.is_some(),
             })
         }
-        DatabaseAuthoringHitKind::ToolbarToggleFilter => {
-            let first_col = data.columns.first();
-            let first_col_id = first_col
-                .map(|c| c.id.clone())
-                .unwrap_or_else(|| "title".to_string());
-            let first_col_type = first_col.map_or("title", |c| c.column_type.as_str());
-            let renamed = super::view_settings::commit_name(page, flow_state, block_id, now_ms)?;
-            let auth = flow_state.authoring_mut(block_id);
-            let from_settings = auth.view_menu.as_ref().is_some_and(|menu| menu.settings);
-            if auth.toolbar_panel == Some(ActiveToolbarPanel::Filter) {
-                auth.dismiss_popovers();
-            } else {
-                auth.dismiss_popovers();
-                auth.toolbar_panel = Some(ActiveToolbarPanel::Filter);
-                auth.toolbar_from_settings = from_settings;
-                if auth.filter_draft.column_id.is_empty() {
-                    auth.filter_draft.column_id = first_col_id;
-                    auth.filter_draft.function =
-                        default_operator_for_column_type(first_col_type).to_string();
-                }
-            }
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: renamed,
-            })
-        }
-        DatabaseAuthoringHitKind::ToolbarToggleSort
-        | DatabaseAuthoringHitKind::ToolbarToggleGroupBy
+        DatabaseAuthoringHitKind::ToolbarToggleGroupBy
         | DatabaseAuthoringHitKind::ToolbarProperties
         | DatabaseAuthoringHitKind::AddView => {
             let panel = match hit.kind {
-                DatabaseAuthoringHitKind::ToolbarToggleSort => ActiveToolbarPanel::Sort,
                 DatabaseAuthoringHitKind::ToolbarToggleGroupBy => ActiveToolbarPanel::GroupBy,
                 DatabaseAuthoringHitKind::ToolbarProperties => ActiveToolbarPanel::Properties,
                 _ => ActiveToolbarPanel::NewView,
@@ -433,122 +401,43 @@ pub fn handle_authoring_hit(
         | DatabaseAuthoringHitKind::ReorderProperty { .. } => {
             super::view_settings::handle_properties(page, block_id, data, &view, &hit.kind, now_ms)
         }
-        DatabaseAuthoringHitKind::FilterDraftCycleColumn => {
-            if !data.columns.is_empty() {
-                let auth = flow_state.authoring_mut(block_id);
-                let cur = data
-                    .columns
-                    .iter()
-                    .position(|c| c.id == auth.filter_draft.column_id)
-                    .unwrap_or(0);
-                let next = (cur + 1) % data.columns.len();
-                let next_col = &data.columns[next];
-                auth.filter_draft.column_id = next_col.id.clone();
-                auth.filter_draft.function =
-                    default_operator_for_column_type(&next_col.column_type).to_string();
-                auth.filter_draft.value.clear();
-            }
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: false,
-            })
-        }
-        DatabaseAuthoringHitKind::FilterDraftCycleOp => {
-            let auth = flow_state.authoring_mut(block_id);
-            let col_type = data
-                .columns
-                .iter()
-                .find(|c| c.id == auth.filter_draft.column_id)
-                .map_or("title", |c| c.column_type.as_str());
-            let ops = operators_for_column_type(col_type);
-            let cur = ops
-                .iter()
-                .position(|id| *id == auth.filter_draft.function)
-                .unwrap_or(0);
-            let next = (cur + 1) % ops.len();
-            auth.filter_draft.function = ops[next].to_string();
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: false,
-            })
-        }
-        DatabaseAuthoringHitKind::FilterDraftToggleOption { option_id } => {
-            let auth = flow_state.authoring_mut(block_id);
-            let mut selected: Vec<String> = auth
-                .filter_draft
-                .value
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect();
-            if let Some(pos) = selected.iter().position(|id| id == option_id) {
-                selected.remove(pos);
-            } else {
-                selected.push(option_id.clone());
-            }
-            auth.filter_draft.value = selected.join(", ");
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: false,
-            })
-        }
-        DatabaseAuthoringHitKind::FilterDraftApply => super::filter_actions::apply_filter_draft(
-            page,
-            flow_state.authoring_mut(block_id),
-            block_id,
-            data,
-            &view,
-            offset_at_ms,
-            now_ms,
-        ),
-        DatabaseAuthoringHitKind::ToolbarRemoveFilter { index } => {
-            if let Some(json) = remove_filter_condition_json(view.filter.as_ref(), *index) {
-                let commit =
-                    page.set_database_view_filter(block_id, &view.id, Some(json), now_ms)?;
-                return Ok(AuthoringActionResult {
-                    handled: true,
-                    doc_mutated: commit.is_some(),
-                });
-            }
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: false,
-            })
-        }
-        DatabaseAuthoringHitKind::ToolbarAddOrFlipSort { column_id } => {
-            let json = upsert_sort_rule_json(view.sort.as_ref(), column_id);
-            let commit = page.set_database_view_sort(block_id, &view.id, Some(json), now_ms)?;
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: commit.is_some(),
-            })
-        }
-        DatabaseAuthoringHitKind::ToolbarToggleSortDir { index } => {
-            if let Some(json) = toggle_sort_rule_dir_json(view.sort.as_ref(), *index) {
-                let commit = page.set_database_view_sort(block_id, &view.id, Some(json), now_ms)?;
-                return Ok(AuthoringActionResult {
-                    handled: true,
-                    doc_mutated: commit.is_some(),
-                });
-            }
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: false,
-            })
-        }
-        DatabaseAuthoringHitKind::ToolbarRemoveSort { index } => {
-            if let Some(json) = remove_sort_rule_json(view.sort.as_ref(), *index) {
-                let commit = page.set_database_view_sort(block_id, &view.id, Some(json), now_ms)?;
-                return Ok(AuthoringActionResult {
-                    handled: true,
-                    doc_mutated: commit.is_some(),
-                });
-            }
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: false,
-            })
+        DatabaseAuthoringHitKind::ToolbarSearchInput
+        | DatabaseAuthoringHitKind::ToolbarToggleFilter
+        | DatabaseAuthoringHitKind::ToolbarAddFilter
+        | DatabaseAuthoringHitKind::ToolbarOpenFilterGroup { .. }
+        | DatabaseAuthoringHitKind::ToolbarToggleSort
+        | DatabaseAuthoringHitKind::ToolbarOpenSortRoot
+        | DatabaseAuthoringHitKind::FilterPickColumn { .. }
+        | DatabaseAuthoringHitKind::FilterPickGroup
+        | DatabaseAuthoringHitKind::FilterPanelBack
+        | DatabaseAuthoringHitKind::FilterGroupToggleOp { .. }
+        | DatabaseAuthoringHitKind::FilterGroupRemoveChild { .. }
+        | DatabaseAuthoringHitKind::FilterGroupStartAddRule { .. }
+        | DatabaseAuthoringHitKind::FilterGroupDelete { .. }
+        | DatabaseAuthoringHitKind::FilterDraftCycleColumn
+        | DatabaseAuthoringHitKind::FilterDraftCycleOp
+        | DatabaseAuthoringHitKind::FilterDraftToggleOption { .. }
+        | DatabaseAuthoringHitKind::FilterDraftApply
+        | DatabaseAuthoringHitKind::ToolbarRemoveFilter { .. }
+        | DatabaseAuthoringHitKind::ToolbarAddOrFlipSort { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortOpenColumnMenu { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortOpenOrderMenu { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortSetColumn { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortSetOrder { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortStartAdd
+        | DatabaseAuthoringHitKind::ToolbarClearAllSorts
+        | DatabaseAuthoringHitKind::ToolbarClosePanel
+        | DatabaseAuthoringHitKind::ToolbarRemoveSort { .. } => {
+            super::filter_actions::handle_filter_sort_hit(
+                page,
+                flow_state,
+                block_id,
+                data,
+                &view,
+                &hit.kind,
+                offset_at_ms,
+                now_ms,
+            )
         }
         DatabaseAuthoringHitKind::ToolbarSetGroupBy { column_id } => {
             let group_by = column_id.as_deref().and_then(|cid| {

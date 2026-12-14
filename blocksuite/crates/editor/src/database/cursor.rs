@@ -74,7 +74,8 @@ pub fn database_authoring_hit_cursor(
             }
         }
         DatabaseAuthoringHitKind::ColumnMenuRenameInput
-        | DatabaseAuthoringHitKind::EditDatabaseTitle => {
+        | DatabaseAuthoringHitKind::EditDatabaseTitle
+        | DatabaseAuthoringHitKind::ToolbarSearchInput => {
             if readonly {
                 CursorStyle::Arrow
             } else {
@@ -122,13 +123,29 @@ pub fn database_authoring_hit_cursor(
         | DatabaseAuthoringHitKind::SelectSaveOption { .. }
         | DatabaseAuthoringHitKind::SelectDeleteOption { .. }
         | DatabaseAuthoringHitKind::ToolbarToggleFilter
+        | DatabaseAuthoringHitKind::ToolbarAddFilter
+        | DatabaseAuthoringHitKind::ToolbarOpenFilterGroup { .. }
         | DatabaseAuthoringHitKind::ToolbarToggleSort
+        | DatabaseAuthoringHitKind::ToolbarOpenSortRoot
         | DatabaseAuthoringHitKind::ToolbarToggleGroupBy
         | DatabaseAuthoringHitKind::ToolbarRemoveFilter { .. }
-        | DatabaseAuthoringHitKind::ToolbarToggleSortDir { .. }
         | DatabaseAuthoringHitKind::ToolbarRemoveSort { .. }
         | DatabaseAuthoringHitKind::ToolbarAddOrFlipSort { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortOpenColumnMenu { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortOpenOrderMenu { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortSetColumn { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortSetOrder { .. }
+        | DatabaseAuthoringHitKind::ToolbarSortStartAdd
+        | DatabaseAuthoringHitKind::ToolbarClearAllSorts
+        | DatabaseAuthoringHitKind::ToolbarClosePanel
         | DatabaseAuthoringHitKind::ToolbarSetGroupBy { .. }
+        | DatabaseAuthoringHitKind::FilterPickColumn { .. }
+        | DatabaseAuthoringHitKind::FilterPickGroup
+        | DatabaseAuthoringHitKind::FilterPanelBack
+        | DatabaseAuthoringHitKind::FilterGroupToggleOp { .. }
+        | DatabaseAuthoringHitKind::FilterGroupRemoveChild { .. }
+        | DatabaseAuthoringHitKind::FilterGroupStartAddRule { .. }
+        | DatabaseAuthoringHitKind::FilterGroupDelete { .. }
         | DatabaseAuthoringHitKind::FilterDraftCycleColumn
         | DatabaseAuthoringHitKind::FilterDraftCycleOp
         | DatabaseAuthoringHitKind::FilterDraftToggleOption { .. }

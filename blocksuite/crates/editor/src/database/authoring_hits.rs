@@ -83,12 +83,15 @@ pub enum DatabaseAuthoringHitKind {
         mode: blocksuite_playground_doc::read::DatabaseViewMode,
     },
     ToolbarToggleFilter,
-    ToolbarToggleSort,
-    ToolbarToggleGroupBy,
-    ToolbarRemoveFilter {
+    ToolbarAddFilter,
+    ToolbarOpenFilterGroup {
         index: usize,
     },
-    ToolbarToggleSortDir {
+    ToolbarToggleSort,
+    ToolbarOpenSortRoot,
+    ToolbarToggleGroupBy,
+    ToolbarSearchInput,
+    ToolbarRemoveFilter {
         index: usize,
     },
     ToolbarRemoveSort {
@@ -97,8 +100,43 @@ pub enum DatabaseAuthoringHitKind {
     ToolbarAddOrFlipSort {
         column_id: String,
     },
+    ToolbarSortOpenColumnMenu {
+        index: usize,
+    },
+    ToolbarSortOpenOrderMenu {
+        index: usize,
+    },
+    ToolbarSortSetColumn {
+        index: usize,
+        column_id: String,
+    },
+    ToolbarSortSetOrder {
+        index: usize,
+        descending: bool,
+    },
+    ToolbarSortStartAdd,
+    ToolbarClearAllSorts,
+    ToolbarClosePanel,
     ToolbarSetGroupBy {
         column_id: Option<String>,
+    },
+    FilterPickColumn {
+        column_id: String,
+    },
+    FilterPickGroup,
+    FilterPanelBack,
+    FilterGroupToggleOp {
+        index: usize,
+    },
+    FilterGroupRemoveChild {
+        index: usize,
+        child_index: usize,
+    },
+    FilterGroupStartAddRule {
+        index: usize,
+    },
+    FilterGroupDelete {
+        index: usize,
     },
     FilterDraftCycleColumn,
     FilterDraftCycleOp,

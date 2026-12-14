@@ -21,7 +21,7 @@ use super::{
     popover_snapshots::{PopoverScope, push_popover_snapshots, toolbar_panel_scope},
     render::{DatabasePrim, DbRenderCtx},
     row_ops::{ROW_MENU_ITEM_H, ROW_MENU_PAD, RowMenuState, push_menu_item},
-    search, select_popover,
+    select_popover,
     view_tabs::tab_label_for,
 };
 
@@ -360,10 +360,6 @@ pub fn layout_database_popover_overlay(
         let submenu =
             calculate::render_calc_menu_at(&ctx, menu, placed, viewport, &mut prims, &mut hits);
         (placed, submenu, None, Some("calc_menu"))
-    } else if !mobile_readonly && auth.toolbar_panel == Some(ActiveToolbarPanel::Search) {
-        let placed = place(search::measure_search_panel());
-        let field = search::render_search_panel_at(&ctx, placed, &mut prims, &mut hits);
-        (placed, None, Some(field), Some("search"))
     } else if !mobile_readonly && auth.toolbar_panel == Some(ActiveToolbarPanel::AddGroup) {
         let placed = place(add_group::measure_add_group_panel());
         let field = add_group::render_add_group_panel_at(&ctx, placed, &mut prims, &mut hits);
@@ -386,9 +382,39 @@ pub fn layout_database_popover_overlay(
             &mut prims,
             &mut hits,
         );
+        let submenu = filter_sort_bar::measure_toolbar_submenu_size(&ctx, active_view, panel).map(
+            |(sub_w, sub_h)| {
+                let start = hits.len();
+                let fits_right =
+                    viewport.right() - POPOVER_MARGIN - placed.rect.right() >= sub_w + 4.0;
+                let fits_left = placed.rect.x - viewport.x - POPOVER_MARGIN >= sub_w + 4.0;
+                let sub_x = if (direction == ui::Direction::Rtl && fits_left) || !fits_right {
+                    if fits_left {
+                        placed.rect.x - sub_w - 4.0
+                    } else {
+                        (viewport.right() - POPOVER_MARGIN - sub_w).max(viewport.x + POPOVER_MARGIN)
+                    }
+                } else {
+                    placed.rect.right() + 4.0
+                };
+                let max_y =
+                    (viewport.bottom() - POPOVER_MARGIN - sub_h).max(viewport.y + POPOVER_MARGIN);
+                let sub_y = placed.rect.y.clamp(viewport.y + POPOVER_MARGIN, max_y);
+                let sub_rect = FlowRect::new(sub_x, sub_y, sub_w, sub_h);
+                filter_sort_bar::render_toolbar_submenu_at(
+                    &ctx,
+                    active_view,
+                    panel,
+                    sub_rect,
+                    &mut prims,
+                    &mut hits,
+                );
+                (sub_rect, start)
+            },
+        );
         (
             placed.rect,
-            None,
+            submenu,
             input_rect,
             Some(toolbar_panel_scope(panel)),
         )
@@ -427,6 +453,7 @@ pub fn layout_database_popover_overlay(
             submenu: submenu_bounds,
             number_format_open: auth.number_format_open,
             calc_group: auth.calc_menu.as_ref().and_then(|menu| menu.open_group),
+            sort_step: auth.sort_step,
             menu_column: auth
                 .column_menu
                 .as_ref()

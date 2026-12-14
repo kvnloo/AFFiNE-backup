@@ -347,6 +347,8 @@ impl PlaygroundView {
         let block = layout.block(block_id)?;
         let rect = if session.target.is_popover_field() {
             self.flow.database_popover_anchor(block_id)?.rect
+        } else if session.target.is_inline_search() {
+            self.database_search_local_rect(block_id)?
         } else if matches!(session.target, DatabaseInlineTarget::DatabaseTitle { .. }) {
             self.database_title_local_rect(block_id)?
         } else {
@@ -356,6 +358,14 @@ impl PlaygroundView {
                 .0
         };
         Some(rect.translated(block.x, block.y))
+    }
+
+    pub(super) fn database_search_local_rect(&self, block_id: &str) -> Option<FlowRect> {
+        self.flow
+            .database_authoring_hits(block_id)
+            .iter()
+            .find(|hit| hit.kind == database::DatabaseAuthoringHitKind::ToolbarSearchInput)
+            .map(|hit| hit.rect)
     }
 
     fn database_title_local_rect(&self, block_id: &str) -> Option<FlowRect> {
@@ -386,6 +396,13 @@ impl PlaygroundView {
     /// scroll.
     pub(crate) fn database_inline_screen_box(&self, w: &Window) -> Option<(FlowRect, (f32, f32))> {
         let session = self.database_input.as_ref()?;
+        if session.target.is_inline_search() {
+            let block_id = session.target.block_id();
+            let local = self.database_search_local_rect(block_id)?;
+            let rect = self.database_local_rect_to_screen(block_id, local, false, w)?;
+            let (font, weight) = POPOVER_FIELD_FONT;
+            return Some((rect, (font * rect.h / local.h, weight)));
+        }
         if matches!(session.target, DatabaseInlineTarget::DatabaseTitle { .. }) {
             let block_id = session.target.block_id();
             let local = self.database_title_local_rect(block_id)?;

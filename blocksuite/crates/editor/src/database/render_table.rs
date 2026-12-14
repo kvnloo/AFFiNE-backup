@@ -311,27 +311,6 @@ pub(super) fn render_table_view<'a>(
                 }
             }
         }
-    } else if ctx.rows.is_empty() {
-        let empty_rect = FlowRect::new(0.0, y, rule_w, ROW_HEIGHT);
-        prims.push(DbRenderCtx::hairline(
-            FlowRect::new(empty_rect.x, empty_rect.bottom() - 1.0, empty_rect.w, 1.0),
-            border_col,
-        ));
-        prims.push(ctx.single_line_clipped(
-            Key::EditorDatabaseTableNoRecords.t(ctx.locale),
-            InlineStyle::new(
-                FONT_SANS,
-                TYPOGRAPHY.font_xs_px + 1.0,
-                400.0,
-                ctx.palette.text_secondary,
-            ),
-            empty_rect.x + 10.0,
-            empty_rect.y,
-            (empty_rect.w - 20.0).max(1.0),
-            ROW_HEIGHT,
-            InlineAlign::Left,
-        ));
-        y += ROW_HEIGHT;
     } else {
         for row in ctx.rows {
             y += render_table_row(

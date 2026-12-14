@@ -106,13 +106,10 @@ pub(crate) use date_picker::{
     measure_date_picker, month_grid, step_month, year_page,
 };
 pub use filter_sort_bar::{
-    FilterDraftState, FilterRuleItem, SortRuleItem, append_filter_rule_json,
-    build_group_by_for_column, default_operator_for_column_type, filter_op_label,
-    filter_op_takes_no_arg, normalize_operator_for_column_type, operators_for_column_type,
-    panel_row_count, parse_sort_rules, remove_filter_condition_json, remove_sort_rule_json,
-    rule_to_condition_json, toggle_sort_rule_dir_json, upsert_sort_rule_json,
+    FilterDraftState, FilterPanelStep, SortPanelStep, default_operator_for_column_type,
+    desktop_view_tools_hover_only, filter_op_takes_no_arg, normalize_operator_for_column_type,
+    toolbar_panel_scroll_limit, view_toolbar_active_rules,
 };
-pub use filter_sort_bar::{desktop_view_tools_hover_only, view_toolbar_active_rules};
 pub use format::{
     BidiIsolation, column_icon_name, format_database_created_time, format_database_date,
     format_database_number, format_database_progress, format_number_cell, isolate_bidi,
@@ -385,6 +382,7 @@ impl DatabaseFlowState {
             entry.cell_range = None;
             entry.focused_group = None;
             entry.search_query.clear();
+            entry.authoring.search_open = false;
         }
         entry.more_views_open = false;
         self.mark_dirty(block_id);
@@ -654,7 +652,7 @@ pub fn group_view_rows_with_titles(
     offset_at_ms: &dyn Fn(i64) -> i32,
     page_titles: &std::collections::BTreeMap<String, String>,
 ) -> Vec<DatabaseGroupBucket> {
-    let has_active_sort = !parse_sort_rules(view.sort.as_ref()).is_empty();
+    let has_active_sort = !filter_sort_bar::parse_sort_rules(view.sort.as_ref()).is_empty();
     let sort_stripped_props;
     let effective_group_props = if has_active_sort {
         sort_stripped_props = view
@@ -760,7 +758,7 @@ pub fn resolve_grouped_view_buckets(
             sort_database_rows_with_titles(&data.rows, view.sort.as_ref(), data, page_titles);
         let mut full_group_by = group_by.clone();
         full_group_by.hide_empty = Some(false);
-        let has_active_sort = !parse_sort_rules(view.sort.as_ref()).is_empty();
+        let has_active_sort = !filter_sort_bar::parse_sort_rules(view.sort.as_ref()).is_empty();
         let unhidden_props: Vec<blocksuite_playground_doc::read::DatabaseGroupProperty> = view
             .group_properties
             .iter()
@@ -1149,7 +1147,6 @@ mod tests {
             ActiveToolbarPanel::Properties,
             ActiveToolbarPanel::NewView,
             ActiveToolbarPanel::NewProperty,
-            ActiveToolbarPanel::Search,
             ActiveToolbarPanel::AddGroup,
         ] {
             add("toolbar panel", &|s| {
@@ -1240,9 +1237,9 @@ mod tests {
     #[test]
     fn take_dirty_blocks_drops_entries_back_at_the_default_state() {
         let mut state = DatabaseFlowState::default();
-        state.authoring_mut("open").toolbar_panel = Some(ActiveToolbarPanel::Search);
+        state.authoring_mut("open").toolbar_panel = Some(ActiveToolbarPanel::AddGroup);
         state.toggle_group("collapsed", "g");
-        state.authoring_mut("closed").toolbar_panel = Some(ActiveToolbarPanel::Search);
+        state.authoring_mut("closed").toolbar_panel = Some(ActiveToolbarPanel::AddGroup);
         state.authoring_mut("closed").dismiss_popovers();
         state.toggle_more_views("toggled");
         state.toggle_more_views("toggled");

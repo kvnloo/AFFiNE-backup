@@ -427,6 +427,22 @@ pub fn remove_filter_condition_json(
     Some(JsonValue::Object(next))
 }
 
+/// Remove `conditions[condition_index]` only if it still targets a nested filter `"group"`,
+/// guarding concurrent peer updates that may have replaced or removed that index.
+pub fn remove_filter_group_json(
+    existing: Option<&JsonValue>,
+    condition_index: usize,
+) -> Option<JsonValue> {
+    let target = existing
+        .and_then(|v| v.get("conditions"))
+        .and_then(JsonValue::as_array)?
+        .get(condition_index)?;
+    if target.get("type").and_then(JsonValue::as_str) != Some("group") {
+        return None;
+    }
+    remove_filter_condition_json(existing, condition_index)
+}
+
 /// Parse sort rules from `view.sort` (`{ sortBy: [{ ref: { name }, desc }] }`).
 pub fn parse_sort_rules(sort: Option<&JsonValue>) -> Vec<SortRuleItem> {
     sort_rule_entries(sort)
@@ -491,16 +507,122 @@ pub fn upsert_sort_rule_json(existing: Option<&JsonValue>, column_id: &str) -> J
     JsonValue::Object(map)
 }
 
-/// Toggle `sortBy[index].desc` in place while preserving `manuallySort` and all other fields.
-pub fn toggle_sort_rule_dir_json(existing: Option<&JsonValue>, index: usize) -> Option<JsonValue> {
+/// Replace `sortBy[index].ref.name` with `column_id` while preserving `desc` and other fields.
+pub fn set_sort_rule_column_json(
+    existing: Option<&JsonValue>,
+    index: usize,
+    column_id: &str,
+) -> Option<JsonValue> {
     let (mut map, mut arr) = clone_sort_map_and_array(existing);
     let obj = arr.get_mut(index)?.as_object_mut()?;
-    let cur = obj
-        .get("desc")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false);
-    obj.insert("desc".to_string(), JsonValue::Bool(!cur));
+    obj.insert(
+        "ref".to_string(),
+        json!({ "type": "ref", "name": column_id }),
+    );
     map.insert("sortBy".to_string(), JsonValue::Array(arr));
+    Some(JsonValue::Object(map))
+}
+
+/// Set `sortBy[index].desc` explicitly while preserving `manuallySort` and all other fields.
+pub fn set_sort_rule_dir_json(
+    existing: Option<&JsonValue>,
+    index: usize,
+    desc: bool,
+) -> Option<JsonValue> {
+    let (mut map, mut arr) = clone_sort_map_and_array(existing);
+    let obj = arr.get_mut(index)?.as_object_mut()?;
+    obj.insert("desc".to_string(), JsonValue::Bool(desc));
+    map.insert("sortBy".to_string(), JsonValue::Array(arr));
+    Some(JsonValue::Object(map))
+}
+
+/// Clear all `sortBy` entries while preserving extra properties such as `manuallySort`.
+pub fn clear_sort_rules_json(existing: Option<&JsonValue>) -> JsonValue {
+    let (mut map, _) = clone_sort_map_and_array(existing);
+    map.insert("sortBy".to_string(), JsonValue::Array(Vec::new()));
+    JsonValue::Object(map)
+}
+
+/// Append a nested `"and"` filter group seeded with `default_cond`, returning `(filter, index)`.
+pub(in crate::database) fn append_filter_group_json(
+    existing: Option<&JsonValue>,
+    default_cond: JsonValue,
+) -> (JsonValue, usize) {
+    let new_group = json!({
+        "type": "group",
+        "op": "and",
+        "conditions": [default_cond],
+    });
+    let next = insert_filter_condition(existing, new_group, false);
+    let index = next
+        .get("conditions")
+        .and_then(JsonValue::as_array)
+        .map_or(0, |arr| arr.len().saturating_sub(1));
+    (next, index)
+}
+
+/// Flip root `conditions[index].op` between `"and"` and `"or"` when that entry is a group.
+pub fn toggle_filter_group_op_json(
+    existing: Option<&JsonValue>,
+    index: usize,
+) -> Option<JsonValue> {
+    let mut map = existing?.as_object()?.clone();
+    let mut conds = map.get("conditions")?.as_array()?.clone();
+    let obj = conds.get_mut(index)?.as_object_mut()?;
+    if obj.get("type").and_then(JsonValue::as_str) != Some("group") {
+        return None;
+    }
+    let next_op = match obj.get("op").and_then(JsonValue::as_str) {
+        Some("or") => "and",
+        _ => "or",
+    };
+    obj.insert("op".to_string(), JsonValue::String(next_op.to_string()));
+    map.insert("conditions".to_string(), JsonValue::Array(conds));
+    Some(JsonValue::Object(map))
+}
+
+/// Append a child condition into root `conditions[index]` when that entry is a group.
+pub(in crate::database) fn append_filter_condition_to_group_json(
+    existing: Option<&JsonValue>,
+    index: usize,
+    new_cond: JsonValue,
+) -> Option<JsonValue> {
+    let mut map = existing?.as_object()?.clone();
+    let mut conds = map.get("conditions")?.as_array()?.clone();
+    let obj = conds.get_mut(index)?.as_object_mut()?;
+    if obj.get("type").and_then(JsonValue::as_str) != Some("group") {
+        return None;
+    }
+    let mut inner = obj
+        .get("conditions")
+        .and_then(JsonValue::as_array)
+        .cloned()
+        .unwrap_or_default();
+    inner.push(new_cond);
+    obj.insert("conditions".to_string(), JsonValue::Array(inner));
+    map.insert("conditions".to_string(), JsonValue::Array(conds));
+    Some(JsonValue::Object(map))
+}
+
+/// Remove `child_index` from root `conditions[index].conditions` when that entry is a group.
+pub fn remove_filter_child_from_group_json(
+    existing: Option<&JsonValue>,
+    index: usize,
+    child_index: usize,
+) -> Option<JsonValue> {
+    let mut map = existing?.as_object()?.clone();
+    let mut conds = map.get("conditions")?.as_array()?.clone();
+    let obj = conds.get_mut(index)?.as_object_mut()?;
+    if obj.get("type").and_then(JsonValue::as_str) != Some("group") {
+        return None;
+    }
+    let mut inner = obj.get("conditions")?.as_array()?.clone();
+    if child_index >= inner.len() {
+        return None;
+    }
+    inner.remove(child_index);
+    obj.insert("conditions".to_string(), JsonValue::Array(inner));
+    map.insert("conditions".to_string(), JsonValue::Array(conds));
     Some(JsonValue::Object(map))
 }
 
@@ -747,12 +869,65 @@ mod tests {
         assert_eq!(added["manuallySort"], json!(["r3", "r1", "r2"]));
         assert_eq!(added["sortBy"].as_array().unwrap().len(), 2);
 
-        let flipped = toggle_sort_rule_dir_json(Some(&added), 0).unwrap();
+        let flipped = set_sort_rule_dir_json(Some(&added), 0, true).unwrap();
         assert_eq!(flipped["manuallySort"], json!(["r3", "r1", "r2"]));
         assert_eq!(flipped["sortBy"][0]["desc"], json!(true));
 
         let removed = remove_sort_rule_json(Some(&flipped), 1).unwrap();
         assert_eq!(removed["manuallySort"], json!(["r3", "r1", "r2"]));
         assert_eq!(removed["sortBy"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sort_and_filter_group_helpers_table() {
+        let sort = json!({
+            "manuallySort": ["r1"],
+            "sortBy": [{ "ref": { "type": "ref", "name": "title" }, "desc": false }]
+        });
+        let dir_cases = [(0, true, true), (0, false, false)];
+        for (idx, desc, expected) in dir_cases {
+            let next = set_sort_rule_dir_json(Some(&sort), idx, desc).unwrap();
+            assert_eq!(next["sortBy"][idx]["desc"], json!(expected));
+            assert_eq!(next["manuallySort"], json!(["r1"]));
+        }
+        let col_changed = set_sort_rule_column_json(Some(&sort), 0, "c-due").unwrap();
+        assert_eq!(col_changed["sortBy"][0]["ref"]["name"], json!("c-due"));
+        assert_eq!(col_changed["sortBy"][0]["desc"], json!(false));
+
+        let cleared = clear_sort_rules_json(Some(&sort));
+        assert_eq!(cleared["sortBy"], json!([]));
+        assert_eq!(cleared["manuallySort"], json!(["r1"]));
+
+        let default_cond = json!({
+            "type": "filter",
+            "left": { "type": "ref", "name": "title" },
+            "function": "contains",
+            "args": []
+        });
+        let (grouped, g_idx) = append_filter_group_json(None, default_cond.clone());
+        assert_eq!(g_idx, 0);
+        assert_eq!(grouped["conditions"][0]["op"], json!("and"));
+
+        let or_grouped = toggle_filter_group_op_json(Some(&grouped), 0).unwrap();
+        assert_eq!(or_grouped["conditions"][0]["op"], json!("or"));
+
+        let with_child =
+            append_filter_condition_to_group_json(Some(&or_grouped), 0, default_cond).unwrap();
+        assert_eq!(
+            with_child["conditions"][0]["conditions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let trimmed = remove_filter_child_from_group_json(Some(&with_child), 0, 1).unwrap();
+        assert_eq!(
+            trimmed["conditions"][0]["conditions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }

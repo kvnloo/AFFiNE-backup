@@ -83,6 +83,8 @@ mod tests_view_controls_board;
 #[cfg(test)]
 mod tests_view_controls_calc;
 #[cfg(test)]
+mod tests_view_controls_parity;
+#[cfg(test)]
 mod tests_view_state_layout_reuse;
 
 pub(crate) use dnd::DatabaseDropSettle;
@@ -158,6 +160,7 @@ impl PlaygroundView {
                 || a.calc_menu.is_some()
                 || a.active_cell.is_some()
                 || a.toolbar_panel.is_some()
+                || a.search_open
                 || a.calendar_drag.is_some()
                 || a.kanban_drag.is_some()
                 || a.column_resize.is_some()
@@ -382,6 +385,7 @@ impl PlaygroundView {
                 || st.authoring.calc_menu.is_some()
                 || st.authoring.active_cell.is_some()
                 || st.authoring.toolbar_panel.is_some()
+                || st.authoring.search_open
             {
                 self.flow
                     .database_state
@@ -751,6 +755,12 @@ impl PlaygroundView {
                     .database_state
                     .follow_active_cell(block_id, &db_data, group.as_deref());
                 let mut window = window;
+                if matches!(
+                    hit.kind,
+                    DatabaseAuthoringHitKind::View(database::DatabaseViewAction::ClearSearch)
+                ) {
+                    self.clear_database_search_hover(cx);
+                }
                 if self.database_block_has_popover(block_id) {
                     // The control under the pointer can change size once its popover opens.
                     self.overlays.hide_hover();

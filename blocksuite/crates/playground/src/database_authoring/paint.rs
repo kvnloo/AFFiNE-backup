@@ -152,7 +152,7 @@ pub(super) fn paint_inline_box_elements(
     font_weight: f32,
     palette: &Palette,
     caret_alpha: f32,
-    snapshot_caret_id: Option<&'static str>,
+    snapshot_caret_id: Option<ui::SnapshotId>,
     window: &Window,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
@@ -300,6 +300,9 @@ impl PlaygroundView {
         let Some(block) = layout.block(block_id) else {
             return out;
         };
+        if session.target.is_inline_search() {
+            return self.paint_inline_search_elements(layout, v, palette, caret_alpha, window);
+        }
         let Some((cell_rect, scrolls_x)) = self.flow.database_active_cell_rect(block_id) else {
             return out;
         };
@@ -435,7 +438,7 @@ impl PlaygroundView {
                     weight,
                     palette,
                     caret_alpha,
-                    Some("page.database_cell_caret"),
+                    Some(ui::snap_id!("page.database_cell_caret")),
                     window,
                 ));
             }
@@ -454,29 +457,13 @@ impl PlaygroundView {
         if self.database_record_sheet.is_some() {
             return Vec::new();
         }
-        if self.mode == crate::PlaygroundMode::Edgeless
-            && let Some(session) = self.database_input.as_ref()
-            && matches!(
-                session.target,
-                super::inline::DatabaseInlineTarget::DatabaseTitle { .. }
-            )
-            && let Some((rect, (font, weight))) = self.database_inline_screen_box(window)
-        {
-            let (dx, dy) = self.view_window_offset();
-            return paint_inline_box_elements(
-                &session.anchored.input,
-                &session.scroll_x,
-                &session.laid_cache,
-                rect.translated(-dx, -dy),
-                font,
-                weight,
-                &self.theme.palette(),
-                self.caret_blink_alpha(self.now_ms(cx)),
-                None,
-                window,
-            );
-        }
-        self.record_picker_elements(layout, window, cx)
+        let mut out = if self.mode == crate::PlaygroundMode::Edgeless {
+            self.paint_edgeless_inline_box_elements(window, cx)
+        } else {
+            Vec::new()
+        };
+        out.extend(self.record_picker_elements(layout, window, cx));
+        out
     }
 
     pub(crate) fn record_picker_elements(

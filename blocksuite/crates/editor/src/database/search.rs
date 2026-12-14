@@ -5,21 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use blocksuite_playground_doc::read::{DatabaseCellValue, DatabaseData, DatabaseRow};
 
-use crate::{
-    block_flow::{FlowRect, InlineAlign, InlineStyle},
-    i18n::Key,
-    theme::{FONT_SANS, IconPaint, TYPOGRAPHY},
-};
-
-use super::{
-    DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabaseViewAction, format_database_progress,
-    format_number_cell,
-    render::{DatabasePrim, DbRenderCtx},
-    resolve_rich_text_plain,
-};
-
-const FIELD_H: f32 = 28.0;
-const PAD: f32 = 8.0;
+use super::{format_database_progress, format_number_cell, resolve_rich_text_plain};
 
 /// Whether `row` shows `query` (case-insensitive) in its title or in the displayed value of a
 /// text, number, progress, select, or link cell. Numbers match as the column formats them. An
@@ -171,74 +157,6 @@ fn cell_shows(
         (_, DatabaseCellValue::Text(s)) => needle.shows(s),
         _ => false,
     }
-}
-
-pub(super) fn measure_search_panel() -> (f32, f32) {
-    (260.0, FIELD_H + 2.0 * PAD)
-}
-
-/// Paint the open search field popover at `rect` (screen space). Returns the rect of its text
-/// field.
-pub(super) fn render_search_panel_at(
-    ctx: &DbRenderCtx<'_>,
-    rect: FlowRect,
-    prims: &mut Vec<DatabasePrim>,
-    hits: &mut Vec<DatabaseAuthoringHit>,
-) -> FlowRect {
-    prims.push(DatabasePrim::Quad {
-        rect,
-        fill: Some(ctx.palette.panel),
-        border: Some(ctx.palette.border),
-        radius: 8.0,
-        dashed: false,
-    });
-    let clear_w = 24.0;
-    let field = FlowRect::new(
-        rect.x + PAD,
-        rect.y + PAD,
-        rect.w - 2.0 * PAD - clear_w - 4.0,
-        FIELD_H,
-    );
-    prims.push(DatabasePrim::Quad {
-        rect: field,
-        fill: Some(ctx.palette.background),
-        border: Some(ctx.palette.brand),
-        radius: 4.0,
-        dashed: false,
-    });
-    if ctx.ui_state.search_query.is_empty() {
-        prims.push(ctx.single_line_clipped(
-            Key::EditorDatabaseSearchPlaceholder.t(ctx.locale),
-            InlineStyle::new(
-                FONT_SANS,
-                TYPOGRAPHY.font_xs_px + 1.0,
-                400.0,
-                ctx.palette.placeholder,
-            ),
-            field.x + 8.0,
-            field.y,
-            field.w - 16.0,
-            FIELD_H,
-            InlineAlign::Left,
-        ));
-    }
-    let clear = FlowRect::new(
-        field.right() + 4.0,
-        field.y + (FIELD_H - clear_w) * 0.5,
-        clear_w,
-        clear_w,
-    );
-    prims.push(DatabasePrim::Icon {
-        rect: FlowRect::new(clear.x + 4.0, clear.y + 4.0, 16.0, 16.0),
-        icon: IconPaint::from_def(&ui_tokens::icons::CLOSE),
-        color: ctx.palette.icon,
-    });
-    hits.push(DatabaseAuthoringHit {
-        rect: clear,
-        kind: DatabaseAuthoringHitKind::View(DatabaseViewAction::ClearSearch),
-        scrolls_x: false,
-    });
-    field
 }
 
 #[cfg(test)]

@@ -39,11 +39,8 @@ impl PlaygroundView {
                 height,
                 self.form_factor.is_touch_form_factor(),
             )
-        } else if let Some(panel) = state.authoring.toolbar_panel
-            && panel != database::ActiveToolbarPanel::Filter
-        {
-            (36.0 + 28.0 * database::panel_row_count(db.columns.len(), panel) as f32 - height)
-                .max(0.0)
+        } else if state.authoring.toolbar_panel.is_some() {
+            database::toolbar_panel_scroll_limit(db, &state, height)
         } else {
             return false;
         };

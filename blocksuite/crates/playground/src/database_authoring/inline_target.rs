@@ -159,7 +159,20 @@ impl DatabaseInlineTarget {
                 | Self::SelectFilter { .. }
                 | Self::FilterValue { .. }
                 | Self::RecordTitle { .. }
-                | Self::ViewField { .. }
+                | Self::ViewField {
+                    field: ViewTextField::GroupName,
+                    ..
+                }
+        )
+    }
+
+    pub(crate) fn is_inline_search(&self) -> bool {
+        matches!(
+            self,
+            Self::ViewField {
+                field: ViewTextField::Search,
+                ..
+            }
         )
     }
 

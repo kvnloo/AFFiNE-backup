@@ -52,7 +52,6 @@ fn search(f: &Fixture, query: &str) {
 }
 
 fn clear_search(f: &Fixture) {
-    f.view_action(DatabaseViewAction::ToggleSearch);
     f.view_action(DatabaseViewAction::ClearSearch);
 }
 

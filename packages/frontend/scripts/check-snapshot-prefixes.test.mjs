@@ -319,6 +319,7 @@ const DESKTOP_SECTION11_RATCHET_312_PREFIXES = [
 ];
 const DESKTOP_NOTIFY_CARD_PREFIXES = ['desktop.notify.card.'];
 const LINKED_DOC_DATE_PICKER_PREFIXES = ['overlay.linked_doc_date_picker'];
+const DATABASE_SEARCH_CARET_PREFIXES = ['page.database_search_caret'];
 const RATCHET_312_BROAD_PARENTS = new Set([
   'desktop.settings.appearance.',
   'desktop.settings.delete_workspace_confirm',
@@ -442,8 +443,8 @@ test('rejects bare snapshot container IDs in Wasm Data segments', () => {
   }
 });
 
-test('verifies all 314 live prefixes including desktop production sources', () => {
-  assert.equal(ZERO_IN_PRODUCTION.length, 314);
+test('verifies all 315 live prefixes including desktop production sources', () => {
+  assert.equal(ZERO_IN_PRODUCTION.length, 315);
   const firstBatchAdditions = ZERO_IN_PRODUCTION.slice(81, 175);
   assert.deepEqual(
     firstBatchAdditions,
@@ -538,9 +539,14 @@ test('verifies all 314 live prefixes including desktop production sources', () =
     'Desktop notification card prefixes must match appended order'
   );
   assert.deepEqual(
-    ZERO_IN_PRODUCTION.slice(313),
+    ZERO_IN_PRODUCTION.slice(313, 314),
     LINKED_DOC_DATE_PICKER_PREFIXES,
     'Linked-doc date picker prefixes must match appended order'
+  );
+  assert.deepEqual(
+    ZERO_IN_PRODUCTION.slice(314),
+    DATABASE_SEARCH_CARET_PREFIXES,
+    'Database search caret prefix must match appended order'
   );
   assert.equal(
     new Set(ZERO_IN_PRODUCTION).size,
@@ -641,7 +647,7 @@ test('verifies all 314 live prefixes including desktop production sources', () =
     true,
     `Missing prefixes in repo: ${result.missing.join(', ')}`
   );
-  assert.equal(Object.keys(result.counts).length, 314);
+  assert.equal(Object.keys(result.counts).length, 315);
   for (const prefix of [
     ...DESKTOP_PREFIXES,
     ...NEW_DESKTOP_PREFIXES,
@@ -659,6 +665,7 @@ test('verifies all 314 live prefixes including desktop production sources', () =
     ...DESKTOP_SECTION11_RATCHET_312_PREFIXES,
     ...DESKTOP_NOTIFY_CARD_PREFIXES,
     ...LINKED_DOC_DATE_PICKER_PREFIXES,
+    ...DATABASE_SEARCH_CARET_PREFIXES,
   ]) {
     assert.ok(
       result.counts[prefix] >= 1,
@@ -866,7 +873,7 @@ test('fails CLI gate on desktop prefixes in Section 11 and ignores custom/code s
       encoding: 'utf8',
     });
     assert.equal(passRun.status, 0, passRun.stderr);
-    assert.match(passRun.stdout, /314\/314 prefixes at 0/);
+    assert.match(passRun.stdout, /315\/315 prefixes at 0/);
 
     const desktopOnlyOptWasm = join(dir, 'affine_desktop_bg.opt.wasm');
     writeFileSync(
@@ -879,7 +886,7 @@ test('fails CLI gate on desktop prefixes in Section 11 and ignores custom/code s
       { encoding: 'utf8' }
     );
     assert.equal(singleRun.status, 0, singleRun.stderr);
-    assert.match(singleRun.stdout, /314\/314 prefixes at 0/);
+    assert.match(singleRun.stdout, /315\/315 prefixes at 0/);
     assert.match(singleRun.stdout, /affine_desktop_bg\.opt\.wasm/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

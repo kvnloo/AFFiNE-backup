@@ -1,44 +1,141 @@
 //! Database toolbar and screen-space rule popovers
 //! for `affine:database`, persisting rules losslessly to `DataView` JSON (`0.27.5` wire format).
 
+mod filter_panel;
 mod json_ops;
+mod panel_chrome;
 mod panels;
+mod sort_panel;
 mod toolbar;
 
-use blocksuite_playground_doc::read::DatabaseView;
+use blocksuite_playground_doc::read::{DatabaseData, DatabaseView};
 
 use crate::{
     block_flow::{FlowRect, InlineAlign, InlineStyle},
-    i18n::Key,
+    i18n::{Key, Locale},
     theme::{FONT_SANS, IconPaint, TYPOGRAPHY},
 };
 
-use super::{
+pub(super) use super::render::{DatabasePrim, DbRenderCtx};
+pub(super) use super::{
     COLUMN_TYPES, DatabaseUiState, DatabaseViewAction, InlineAxis,
     authoring::{ActiveToolbarPanel, DatabaseAuthoringHit, DatabaseAuthoringHitKind},
     calendar_edit::resolve_calendar_date_columns,
     cell_editor::parse_date_input_ms,
     column_icon_name,
-    column_ops::ordered_properties,
-    format_database_date,
-    render::{DatabasePrim, DbRenderCtx},
-    resolve_tag_color,
+    column_ops::{has_title_column, implicit_title_col_id, ordered_properties},
+    format_database_date, resolve_tag_color,
+    row_ops::{ROW_MENU_ITEM_H, push_menu_item},
     view_settings::property_hidden,
 };
 
-pub(super) use json_ops::insert_filter_condition;
+pub(in crate::database) use json_ops::append_filter_group_json;
 use json_ops::parse_filter_chips;
 pub use json_ops::{
-    FilterRuleItem, SortRuleItem, append_filter_rule_json, build_group_by_for_column,
+    FilterRuleItem, append_filter_rule_json, build_group_by_for_column, clear_sort_rules_json,
     default_operator_for_column_type, filter_op_label, filter_op_takes_no_arg,
     normalize_operator_for_column_type, operators_for_column_type, parse_sort_rules,
-    remove_filter_condition_json, remove_sort_rule_json, rule_to_condition_json,
-    toggle_sort_rule_dir_json, upsert_sort_rule_json,
+    remove_filter_child_from_group_json, remove_filter_condition_json, remove_filter_group_json,
+    remove_sort_rule_json, rule_to_condition_json, set_sort_rule_column_json,
+    set_sort_rule_dir_json, toggle_filter_group_op_json, upsert_sort_rule_json,
 };
+pub(super) use json_ops::{append_filter_condition_to_group_json, insert_filter_condition};
 pub use toolbar::{desktop_view_tools_hover_only, view_toolbar_active_rules};
 pub(super) use toolbar::{
     render_active_rule_chips, render_inline_toolbar_triggers, render_view_toolbar,
 };
+
+/// Active step inside the Sort toolbar panel (`0.27.5` `popCreateSort` vs `popSortRoot`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortPanelStep {
+    #[default]
+    Root,
+    AddSort,
+    EditColumn {
+        index: usize,
+    },
+    EditOrder {
+        index: usize,
+    },
+}
+
+/// Active step inside the Filter toolbar panel (`0.27.5` `New filter` vs condition/group editor).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FilterPanelStep {
+    #[default]
+    ConditionDraft,
+    NewFilter {
+        target_group: Option<usize>,
+    },
+    GroupEditor {
+        index: usize,
+    },
+}
+
+/// Resolved sortable / filterable column variable (including implicit `Title`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::database) struct ViewVariable {
+    pub id: String,
+    pub name: String,
+    pub col_type: String,
+}
+
+/// Collect all user-facing column variables in view order, ensuring the implicit `Title` column
+/// is present even when `data.columns` omits an explicit `title` entry.
+pub(in crate::database) fn resolve_view_variables(
+    data: &DatabaseData,
+    view: &DatabaseView,
+    locale: Locale,
+) -> Vec<ViewVariable> {
+    let mut out = Vec::new();
+    let title_fallback = Key::EditorDatabaseColumnTitle.t(locale).to_string();
+    let title_id = has_title_column(data, view).then(|| implicit_title_col_id(data, view));
+
+    if let Some(tid) = title_id {
+        let schema = data.columns.iter().find(|c| c.id == tid);
+        let name = schema
+            .map(|c| c.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| title_fallback.clone());
+        let col_type = schema.map_or_else(|| "title".to_string(), |c| c.column_type.clone());
+        out.push(ViewVariable {
+            id: tid.to_string(),
+            name,
+            col_type,
+        });
+    }
+
+    for vc in &view.columns {
+        if vc.id == "type" || title_id == Some(vc.id.as_str()) {
+            continue;
+        }
+        if let Some(col) = data.columns.iter().find(|c| c.id == vc.id)
+            && !out.iter().any(|v| v.id == col.id)
+        {
+            out.push(ViewVariable {
+                id: col.id.clone(),
+                name: col.name.clone(),
+                col_type: col.column_type.clone(),
+            });
+        }
+    }
+
+    for col in &data.columns {
+        if col.id == "type"
+            || title_id == Some(col.id.as_str())
+            || out.iter().any(|v| v.id == col.id)
+        {
+            continue;
+        }
+        out.push(ViewVariable {
+            id: col.id.clone(),
+            name: col.name.clone(),
+            col_type: col.column_type.clone(),
+        });
+    }
+
+    out
+}
 
 /// Transient draft rule inside the Filter panel before clicking Apply.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -66,31 +163,44 @@ pub(super) fn measure_toolbar_panel_size(
     panel: ActiveToolbarPanel,
 ) -> (f32, f32) {
     match panel {
-        ActiveToolbarPanel::Filter => {
-            let draft = &ctx.ui_state.authoring.filter_draft;
-            let col = ctx.data.columns.iter().find(|c| c.id == draft.column_id);
-            let col_type = col.map_or("rich-text", |c| c.column_type.as_str());
-            let is_select = matches!(col_type, "select" | "multi-select");
-            let opts_count = if is_select {
-                col.map_or(0, |c| c.select_options().len())
-            } else {
-                0
-            };
-            let extra_chips_h =
-                if is_select && !filter_op_takes_no_arg(&draft.function) && opts_count > 0 {
-                    30.0
+        ActiveToolbarPanel::Sort => sort_panel::measure_sort_panel_size(ctx, view, ctx.data),
+        ActiveToolbarPanel::Filter => match ctx.ui_state.authoring.filter_step {
+            FilterPanelStep::NewFilter { target_group } => {
+                filter_panel::measure_new_filter_panel_size(ctx, view, ctx.data, target_group)
+            }
+            FilterPanelStep::GroupEditor { index } => {
+                filter_panel::measure_group_editor_size(ctx, view, index)
+            }
+            FilterPanelStep::ConditionDraft => {
+                let draft = &ctx.ui_state.authoring.filter_draft;
+                let col = ctx.data.columns.iter().find(|c| c.id == draft.column_id);
+                let col_type = if draft.column_id == "title" && col.is_none() {
+                    "title"
                 } else {
-                    0.0
+                    col.map_or("rich-text", |c| c.column_type.as_str())
                 };
-            let existing = parse_filter_chips(
-                view.filter.as_ref(),
-                &ctx.data.columns,
-                ctx.offset_at_ms,
-                ctx.locale,
-            );
-            let rows_h = existing.len().min(5) as f32 * 24.0;
-            (310.0, 96.0 + extra_chips_h + rows_h)
-        }
+                let is_select = matches!(col_type, "select" | "multi-select");
+                let opts_count = if is_select {
+                    col.map_or(0, |c| c.select_options().len())
+                } else {
+                    0
+                };
+                let extra_chips_h =
+                    if is_select && !filter_op_takes_no_arg(&draft.function) && opts_count > 0 {
+                        30.0
+                    } else {
+                        0.0
+                    };
+                let existing = parse_filter_chips(
+                    view.filter.as_ref(),
+                    &ctx.data.columns,
+                    ctx.offset_at_ms,
+                    ctx.locale,
+                );
+                let rows_h = existing.len().min(5) as f32 * 24.0;
+                (310.0, 108.0 + extra_chips_h + rows_h)
+            }
+        },
         _ => {
             let count = if matches!(
                 panel,
@@ -112,6 +222,18 @@ pub(super) fn measure_toolbar_panel_size(
     }
 }
 
+/// Measure optional floating submenu size for an active toolbar panel (`Sort` add/column/order).
+pub(super) fn measure_toolbar_submenu_size(
+    ctx: &DbRenderCtx<'_>,
+    view: &DatabaseView,
+    panel: ActiveToolbarPanel,
+) -> Option<(f32, f32)> {
+    match panel {
+        ActiveToolbarPanel::Sort => sort_panel::measure_sort_submenu_size(ctx, view, ctx.data),
+        _ => None,
+    }
+}
+
 /// Paint an open toolbar popover at `panel_rect` (screen space) and return the screen-space rect
 /// of its Filter value text input box when active.
 pub(super) fn render_toolbar_panel_at(
@@ -123,11 +245,76 @@ pub(super) fn render_toolbar_panel_at(
     hits: &mut Vec<DatabaseAuthoringHit>,
 ) -> Option<FlowRect> {
     match panel {
-        ActiveToolbarPanel::Filter => render_filter_panel_at(ctx, view, panel_rect, prims, hits),
+        ActiveToolbarPanel::Sort => {
+            prims.push(DatabasePrim::Quad {
+                rect: panel_rect,
+                fill: Some(ctx.palette.background),
+                border: Some(ctx.palette.border),
+                radius: 8.0,
+                dashed: false,
+            });
+            sort_panel::render_sort_panel_at(ctx, view, panel_rect, prims, hits);
+            None
+        }
+        ActiveToolbarPanel::Filter => match ctx.ui_state.authoring.filter_step {
+            FilterPanelStep::NewFilter { target_group } => {
+                prims.push(DatabasePrim::Quad {
+                    rect: panel_rect,
+                    fill: Some(ctx.palette.background),
+                    border: Some(ctx.palette.border),
+                    radius: 8.0,
+                    dashed: false,
+                });
+                filter_panel::render_new_filter_panel_at(
+                    ctx,
+                    view,
+                    panel_rect,
+                    target_group,
+                    prims,
+                    hits,
+                );
+                None
+            }
+            FilterPanelStep::GroupEditor { index } => {
+                prims.push(DatabasePrim::Quad {
+                    rect: panel_rect,
+                    fill: Some(ctx.palette.background),
+                    border: Some(ctx.palette.border),
+                    radius: 8.0,
+                    dashed: false,
+                });
+                filter_panel::render_group_editor_at(ctx, view, panel_rect, index, prims, hits);
+                None
+            }
+            FilterPanelStep::ConditionDraft => {
+                render_filter_panel_at(ctx, view, panel_rect, prims, hits)
+            }
+        },
         _ => {
             panels::render_column_list(ctx, view, panel, panel_rect, prims, hits);
             None
         }
+    }
+}
+
+/// Paint the floating submenu card for `panel` at `submenu_rect`.
+pub(super) fn render_toolbar_submenu_at(
+    ctx: &DbRenderCtx<'_>,
+    view: &DatabaseView,
+    panel: ActiveToolbarPanel,
+    submenu_rect: FlowRect,
+    prims: &mut Vec<DatabasePrim>,
+    hits: &mut Vec<DatabaseAuthoringHit>,
+) {
+    if panel == ActiveToolbarPanel::Sort {
+        prims.push(DatabasePrim::Quad {
+            rect: submenu_rect,
+            fill: Some(ctx.palette.background),
+            border: Some(ctx.palette.border),
+            radius: 8.0,
+            dashed: false,
+        });
+        sort_panel::render_sort_submenu_at(ctx, view, submenu_rect, prims, hits);
     }
 }
 
@@ -139,17 +326,17 @@ fn render_filter_panel_at(
     hits: &mut Vec<DatabaseAuthoringHit>,
 ) -> Option<FlowRect> {
     let draft = &ctx.ui_state.authoring.filter_draft;
-    let col = ctx
-        .data
-        .columns
+    let vars = resolve_view_variables(ctx.data, view, ctx.locale);
+    let picked = vars
         .iter()
-        .find(|c| c.id == draft.column_id)
-        .or_else(|| ctx.data.columns.first());
-    let col_id = col.map_or("title", |c| c.id.as_str());
-    let col_name = col.map_or(Key::EditorDatabaseColumnTitle.t(ctx.locale), |c| {
-        c.name.as_str()
+        .find(|v| v.id == draft.column_id)
+        .or_else(|| vars.first());
+    let col_id = picked.map_or("title", |v| v.id.as_str());
+    let col = ctx.data.columns.iter().find(|c| c.id == col_id);
+    let col_name = picked.map_or(Key::EditorDatabaseColumnTitle.t(ctx.locale), |v| {
+        v.name.as_str()
     });
-    let col_type = col.map_or("title", |c| c.column_type.as_str());
+    let col_type = picked.map_or("title", |v| v.col_type.as_str());
     let op_func = normalize_operator_for_column_type(col_type, &draft.function, &draft.value);
     let op_label = filter_op_label(&op_func, ctx.locale);
     let needs_arg = !filter_op_takes_no_arg(&op_func);
@@ -162,12 +349,36 @@ fn render_filter_panel_at(
         radius: 8.0,
         dashed: false,
     });
-    let mut py = panel_rect.y + 8.0;
+    let py = panel_rect.y + 8.0;
     let title_inset = if ctx.ui_state.authoring.toolbar_from_settings {
         panels::push_back(ctx, panel_rect.x + 6.0, panel_rect.y + 4.0, prims, hits);
         34.0
     } else {
-        10.0
+        let header_bottom = panel_chrome::render_panel_header(
+            ctx,
+            panel_rect,
+            Key::EditorDatabaseFilterAddRule.t(ctx.locale),
+            Some(DatabaseAuthoringHitKind::FilterPanelBack),
+            true,
+            prims,
+            hits,
+        );
+        return render_filter_draft_body(
+            ctx,
+            view,
+            panel_rect,
+            header_bottom - 14.0,
+            draft,
+            col,
+            col_id,
+            col_name,
+            col_type,
+            op_label,
+            needs_arg,
+            is_select,
+            prims,
+            hits,
+        );
     };
     prims.push(ctx.single_line_clipped(
         Key::EditorDatabaseFilterAddRule.t(ctx.locale),
@@ -183,6 +394,41 @@ fn render_filter_panel_at(
         18.0,
         InlineAlign::Left,
     ));
+    render_filter_draft_body(
+        ctx,
+        view,
+        panel_rect,
+        py + 12.0,
+        draft,
+        col,
+        col_id,
+        col_name,
+        col_type,
+        op_label,
+        needs_arg,
+        is_select,
+        prims,
+        hits,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_filter_draft_body(
+    ctx: &DbRenderCtx<'_>,
+    view: &DatabaseView,
+    panel_rect: FlowRect,
+    mut py: f32,
+    draft: &FilterDraftState,
+    col: Option<&blocksuite_playground_doc::read::DatabaseColumn>,
+    col_id: &str,
+    col_name: &str,
+    col_type: &str,
+    op_label: &str,
+    needs_arg: bool,
+    is_select: bool,
+    prims: &mut Vec<DatabasePrim>,
+    hits: &mut Vec<DatabaseAuthoringHit>,
+) -> Option<FlowRect> {
     py += 22.0;
 
     // Row 1: [Column v] [Operator v]
@@ -435,8 +681,72 @@ pub fn panel_row_count(cols: usize, panel: ActiveToolbarPanel) -> usize {
     match panel {
         ActiveToolbarPanel::NewView => 3,
         ActiveToolbarPanel::NewProperty => COLUMN_TYPES.len() - 1,
-        ActiveToolbarPanel::GroupBy | ActiveToolbarPanel::CalendarStart => cols + 1,
+        ActiveToolbarPanel::Sort
+        | ActiveToolbarPanel::GroupBy
+        | ActiveToolbarPanel::CalendarStart => cols + 1,
         ActiveToolbarPanel::CalendarEnd => cols + 2,
         _ => cols,
+    }
+}
+
+/// Vertical scroll limit for an open toolbar popover (`New sort`, `New filter`, `GroupBy`, `Properties`).
+pub fn toolbar_panel_scroll_limit(
+    data: &DatabaseData,
+    ui_state: &DatabaseUiState,
+    panel_height: f32,
+) -> f32 {
+    let Some(panel) = ui_state.authoring.toolbar_panel else {
+        return 0.0;
+    };
+    let Some(view) =
+        super::column_ops::active_render_view(data, ui_state.active_view_id.as_deref())
+    else {
+        return 0.0;
+    };
+    match panel {
+        ActiveToolbarPanel::Sort => {
+            if parse_sort_rules(view.sort.as_ref()).is_empty()
+                && ui_state.authoring.sort_step == SortPanelStep::AddSort
+                && !ui_state.authoring.toolbar_from_settings
+            {
+                let h = sort_panel::new_sort_content_height(data, view, Locale::En);
+                (h - panel_height).max(0.0)
+            } else {
+                match ui_state.authoring.sort_step {
+                    SortPanelStep::AddSort | SortPanelStep::EditColumn { .. } => {
+                        sort_panel::sort_submenu_content_height(
+                            ui_state.authoring.sort_step,
+                            view,
+                            data,
+                            Locale::En,
+                        )
+                        .map_or(0.0, |(_, h)| {
+                            (h - h.min(sort_panel::SORT_PANEL_MAX_H)).max(0.0)
+                        })
+                    }
+                    SortPanelStep::Root => {
+                        let h = sort_panel::sort_root_content_height(data, view, Locale::En);
+                        (h - panel_height).max(0.0)
+                    }
+                    SortPanelStep::EditOrder { .. } => 0.0,
+                }
+            }
+        }
+        ActiveToolbarPanel::Filter => {
+            if let FilterPanelStep::NewFilter { target_group } = ui_state.authoring.filter_step {
+                let vars = resolve_view_variables(data, view, Locale::En);
+                let footer_h = if target_group.is_none() {
+                    9.0 + super::row_ops::ROW_MENU_ITEM_H
+                } else {
+                    0.0
+                };
+                let h = 38.0 + vars.len() as f32 * super::row_ops::ROW_MENU_ITEM_H + footer_h;
+                (h - panel_height).max(0.0)
+            } else {
+                0.0
+            }
+        }
+        _ => (36.0 + 28.0 * panel_row_count(data.columns.len(), panel) as f32 - panel_height)
+            .max(0.0),
     }
 }

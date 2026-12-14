@@ -10,7 +10,7 @@ use std::{
 use blocksuite_editor::{
     block_flow::InlineLayout,
     database::{
-        self, ActiveToolbarPanel, ParsedCellInput, filter_op_takes_no_arg,
+        self, ActiveToolbarPanel, FilterPanelStep, ParsedCellInput, filter_op_takes_no_arg,
         normalize_operator_for_column_type, parse_cell_draft,
     },
     inline_input::{AnchoredInlineInput, TextSplice},
@@ -117,6 +117,7 @@ impl PlaygroundView {
                 || a.calc_menu.is_some()
                 || a.active_cell.is_some()
                 || a.toolbar_panel.is_some()
+                || a.search_open
             {
                 return Some(block_id.clone());
             }
@@ -243,12 +244,12 @@ impl PlaygroundView {
                     false,
                 ));
             }
-            let field = match a.toolbar_panel {
-                Some(ActiveToolbarPanel::Search) => Some((ViewTextField::Search, &st.search_query)),
-                Some(ActiveToolbarPanel::AddGroup) => {
-                    Some((ViewTextField::GroupName, &a.group_name_draft))
-                }
-                _ => None,
+            let field = if a.search_open {
+                Some((ViewTextField::Search, &st.search_query))
+            } else if a.toolbar_panel == Some(ActiveToolbarPanel::AddGroup) {
+                Some((ViewTextField::GroupName, &a.group_name_draft))
+            } else {
+                None
             };
             if let Some((field, text)) = field {
                 let block_id = block_id.clone();
@@ -258,7 +259,9 @@ impl PlaygroundView {
                     false,
                 ));
             }
-            if a.toolbar_panel == Some(ActiveToolbarPanel::Filter) {
+            if a.toolbar_panel == Some(ActiveToolbarPanel::Filter)
+                && a.filter_step == FilterPanelStep::ConditionDraft
+            {
                 let col_type = self
                     .snapshot
                     .as_ref()

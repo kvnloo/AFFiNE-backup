@@ -164,9 +164,9 @@ impl PlaygroundView {
             self.caret_blink_alpha(self.now_ms(cx)),
             Some(match session.target {
                 DatabaseInlineTarget::RecordTitle { .. } => {
-                    "overlay.database_record_sheet.title_caret"
+                    ui::snap_id!("overlay.database_record_sheet.title_caret")
                 }
-                _ => "overlay.database_record_sheet.property_caret",
+                _ => ui::snap_id!("overlay.database_record_sheet.property_caret"),
             }),
             window,
         )

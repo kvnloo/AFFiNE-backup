@@ -138,18 +138,21 @@ Each database popover that draws its rows as paint primitives has the node
 `overlay.database_popover.<scope>` and one node for each control,
 `overlay.database_popover.<scope>.<item>`, with the text that it paints inside the control.
 The scopes are `column_menu`, `row_menu`, `view_menu`, `lane_menu`, `calc_menu`, `database_menu`,
-`date_picker`, `more_views`, `search`, `add_group`, and the toolbar panels `filter`, `sort`,
+`date_picker`, `more_views`, `add_group`, and the toolbar panels `filter`, `sort`,
 `group_by`, `properties`, `view_settings`, `new_view`, `new_property`, `calendar_start`, and
-`calendar_end`. `<item>` names the action, for example `sort.rule.0.direction`,
+`calendar_end`. `<item>` names the action, for example `sort.rule.0.order`,
 `sort.column.<column-id>`, or `row_menu.delete`, and a field is `<scope>.input`. A repeated
 item adds `_<n>` from 2, so it stays at the same level. An open submenu has its card
 (`column_menu.type_menu`, `column_menu.number_format_menu`, `row_menu.move_to_menu`,
-`calc_menu.count_menu`, `calc_menu.percent_menu`, or `calc_menu.more_menu`) and
-its rows under it, such as `column_menu.number_format_menu.percent`. Each control has the
-states `disabled` (`false`) and `submenu`: the ID of the submenu that it opens, open or not,
-else `false`. A submenu trigger also has `expanded`, and a control that shows a value (a view,
-a layout, a column type, a number format, the group-by column, a calculation, a calendar date
-column) has `selected`. The cards and the inputs have the state `menu_item` (`false`), so menu checks skip them. The tag picker keeps its own
+`calc_menu.count_menu`, `calc_menu.percent_menu`, `calc_menu.more_menu`, `sort.add_sort_menu`,
+`sort.rule_<n>_column_menu`, or `sort.rule_<n>_order_menu`) and its rows under it, such as
+`column_menu.number_format_menu.percent`. Each control has the states `disabled` (`false`) and
+`submenu`: the ID of the submenu that it opens, open or not, else `false`. A submenu trigger also
+has `expanded`, and a control that shows a value (a view, a layout, a column type, a number format,
+the group-by column, a calculation, a calendar date column, a sort column or direction) has
+`selected`. The cards, the inputs, and the close, back, and remove buttons have the state
+`menu_item` (`false`), so menu checks skip them; they have no `disabled` or `submenu` state.
+The tag picker keeps its own
 `overlay.database_popover.select` IDs.
 
 The calendar empty month hint is `calendar.empty_hint` (with `.new_record` and `.dismiss`),

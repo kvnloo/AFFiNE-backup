@@ -286,8 +286,7 @@ impl PlaygroundView {
             .database_state
             .state_for(&block_id)
             .authoring
-            .toolbar_panel
-            == Some(database::ActiveToolbarPanel::Search);
+            .search_open;
         if !self.dispatch_database_authoring_key(&block_id, DatabaseAuthoringKey::Escape, cx) {
             return false;
         }
@@ -405,6 +404,7 @@ impl PlaygroundView {
             && a.calc_menu.is_none()
             && a.active_cell.is_none()
             && a.toolbar_panel.is_none()
+            && !a.search_open
     }
 
     /// Run a navigation key on the focused Table cell of `block_id` (see

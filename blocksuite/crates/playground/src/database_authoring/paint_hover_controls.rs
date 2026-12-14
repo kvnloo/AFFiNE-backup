@@ -1,7 +1,7 @@
 //! Auxiliary hover controls and markers for `affine:database` overlays.
 
 use blocksuite_editor::{
-    block_flow::FlowRect,
+    block_flow::{FlowLayout, FlowRect, PageViewport},
     database::{
         DatabaseAuthoringHitKind, DatabaseHitKind, DatabaseViewAction,
         desktop_view_tools_hover_only, view_toolbar_active_rules,
@@ -16,8 +16,115 @@ use crate::PlaygroundView;
 
 use super::{
     dnd_table::{collect_table_column_rects, collect_table_row_rects},
+    geometry::POPOVER_FIELD_FONT,
     hover::{DatabaseHoverTargetKind, KanbanLaneOpHover, kanban_lane_header_ops_rects},
+    paint::paint_inline_box_elements,
 };
+
+impl PlaygroundView {
+    pub(super) fn paint_inline_search_elements(
+        &self,
+        layout: &FlowLayout,
+        v: PageViewport,
+        palette: &Palette,
+        caret_alpha: f32,
+        window: &Window,
+    ) -> Vec<AnyElement> {
+        let Some(session) = self.database_input.as_ref() else {
+            return Vec::new();
+        };
+        let block_id = session.target.block_id();
+        let Some(block) = layout.block(block_id) else {
+            return Vec::new();
+        };
+        let Some(local) = self.database_search_local_rect(block_id) else {
+            return Vec::new();
+        };
+        let box_world = local.translated(block.x, block.y);
+        if box_world.y < v.scroll_y || box_world.bottom() > v.scroll_y + v.height {
+            return Vec::new();
+        }
+        let page_local_rect = FlowRect::new(
+            v.column_x + box_world.x,
+            box_world.y - v.scroll_y,
+            box_world.w,
+            box_world.h,
+        );
+        let (font_px, weight) = POPOVER_FIELD_FONT;
+        paint_inline_box_elements(
+            &session.anchored.input,
+            &session.scroll_x,
+            &session.laid_cache,
+            page_local_rect,
+            font_px,
+            weight,
+            palette,
+            caret_alpha,
+            Some(ui::snap_id!("page.database_search_caret")),
+            window,
+        )
+    }
+
+    pub(super) fn paint_edgeless_inline_box_elements(
+        &self,
+        window: &Window,
+        cx: &ui::Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(session) = self.database_input.as_ref() else {
+            return Vec::new();
+        };
+        if !(matches!(
+            session.target,
+            super::inline::DatabaseInlineTarget::DatabaseTitle { .. }
+        ) || session.target.is_inline_search())
+        {
+            return Vec::new();
+        }
+        let Some((rect, (font, weight))) = self.database_inline_screen_box(window) else {
+            return Vec::new();
+        };
+        let (origin, canvas_size) = self.canvas_rect(window);
+        let mut vis = FlowRect::new(
+            f32::from(origin.x),
+            f32::from(origin.y),
+            f32::from(canvas_size.width),
+            f32::from(canvas_size.height),
+        );
+        if let Some(t) = self.active_overlay_target_with_bounds()
+            && let (Some(cb), Some(tr)) = (t.content_bounds, t.transform)
+        {
+            let pad = blocksuite_editor::edgeless::NOTE_CARD_PADDING;
+            let note = tr.rect_to_screen(&FlowRect::new(cb.x - pad, cb.y, cb.w + pad, cb.h));
+            let x = vis.x.max(note.x);
+            let y = vis.y.max(note.y);
+            let r = vis.right().min(note.right());
+            let b = vis.bottom().min(note.bottom());
+            vis = FlowRect::new(x, y, (r - x).max(0.0), (b - y).max(0.0));
+        }
+        if vis.w <= 0.0
+            || vis.h <= 0.0
+            || rect.x < vis.x
+            || rect.y < vis.y
+            || rect.right() > vis.right()
+            || rect.bottom() > vis.bottom()
+        {
+            return Vec::new();
+        }
+        let (dx, dy) = self.view_window_offset();
+        paint_inline_box_elements(
+            &session.anchored.input,
+            &session.scroll_x,
+            &session.laid_cache,
+            rect.translated(-dx, -dy),
+            font,
+            weight,
+            &self.theme.palette(),
+            self.caret_blink_alpha(self.now_ms(cx)),
+            None,
+            window,
+        )
+    }
+}
 
 /// Shared floating 24×24 icon op button (mirrors JS `.row-op` / `.card-op` / `.group-header-op`).
 pub(super) fn paint_op_button(

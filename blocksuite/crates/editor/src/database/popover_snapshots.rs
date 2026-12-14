@@ -1,7 +1,7 @@
 //! Semantic snapshot IDs for the controls of database popovers that draw their rows as paint
 //! primitives: the column, row, view, lane, and calculation menus, the date picker, and the
 //! toolbar panels (`Filter`, `Sort`, `Group by`, `Properties`, view settings, `New view`,
-//! `New property`, search, and `+ Add Group`).
+//! `New property`, and `+ Add Group`).
 //!
 //! A popover gets the node `<scope>` over its card, and each hit target gets
 //! `<scope>.<item>` with the text that the popover paints inside it. `<item>` names what the
@@ -19,7 +19,8 @@ use ui_kit::SnapshotState;
 
 use super::{
     ActiveToolbarPanel, CalcMenuGroup, ColumnAction, DatabaseAuthoringHit,
-    DatabaseAuthoringHitKind, DatabaseViewAction, ViewMenuAction, calculate::canonical_stat_calc,
+    DatabaseAuthoringHitKind, DatabaseViewAction, SortPanelStep, ViewMenuAction,
+    calculate::canonical_stat_calc, filter_sort_bar::parse_sort_rules,
     popover_overlay::DatabasePopoverSnapshotNode, render::DatabasePrim, snapshot_id_component,
 };
 use crate::block_flow::FlowRect;
@@ -54,7 +55,6 @@ pub(super) fn toolbar_panel_scope(panel: ActiveToolbarPanel) -> &'static str {
         ActiveToolbarPanel::Properties => "properties",
         ActiveToolbarPanel::NewView => "new_view",
         ActiveToolbarPanel::NewProperty => "new_property",
-        ActiveToolbarPanel::Search => "search",
         ActiveToolbarPanel::AddGroup => "add_group",
     }
 }
@@ -105,17 +105,41 @@ fn hit_item(kind: &DatabaseAuthoringHitKind) -> Cow<'static, str> {
         K::ColumnMenuDelete { .. } => "delete".into(),
         K::SetViewLayout { mode } => format!("layout.{}", mode_key(mode)).into(),
         K::ToolbarToggleFilter => "filter".into(),
+        K::ToolbarAddFilter => "add_filter".into(),
+        K::ToolbarOpenFilterGroup { index } => format!("rule.{index}.group").into(),
         K::ToolbarToggleSort => "sort".into(),
+        K::ToolbarOpenSortRoot => "sort_root".into(),
         K::ToolbarToggleGroupBy => "group_by".into(),
         K::ToolbarProperties => "properties".into(),
         K::ToolbarRemoveFilter { index } => format!("rule.{index}.remove").into(),
-        K::ToolbarToggleSortDir { index } => format!("rule.{index}.direction").into(),
         K::ToolbarRemoveSort { index } => format!("rule.{index}.remove").into(),
         K::ToolbarAddOrFlipSort { column_id } => format!("column.{}", key(column_id)).into(),
+        K::ToolbarSortOpenColumnMenu { index } => format!("rule.{index}.column").into(),
+        K::ToolbarSortOpenOrderMenu { index } => format!("rule.{index}.order").into(),
+        K::ToolbarSortSetColumn { index, column_id } => {
+            format!("rule.{index}.column.{}", key(column_id)).into()
+        }
+        K::ToolbarSortSetOrder { index, descending } => format!(
+            "rule.{index}.order.{}",
+            if *descending { "desc" } else { "asc" }
+        )
+        .into(),
+        K::ToolbarSortStartAdd => "add_sort".into(),
+        K::ToolbarClearAllSorts => "delete".into(),
+        K::ToolbarClosePanel => "close".into(),
         K::ToolbarSetGroupBy { column_id } => match column_id {
             Some(column_id) => format!("column.{}", key(column_id)).into(),
             None => "none".into(),
         },
+        K::FilterPickColumn { column_id } => format!("column.{}", key(column_id)).into(),
+        K::FilterPickGroup => "add_group".into(),
+        K::FilterPanelBack => "back".into(),
+        K::FilterGroupToggleOp { index } => format!("group.{index}.op").into(),
+        K::FilterGroupRemoveChild { index, child_index } => {
+            format!("group.{index}.rule.{child_index}.remove").into()
+        }
+        K::FilterGroupStartAddRule { index } => format!("group.{index}.add_rule").into(),
+        K::FilterGroupDelete { index } => format!("group.{index}.delete").into(),
         K::FilterDraftCycleColumn => "draft.column".into(),
         K::FilterDraftCycleOp => "draft.op".into(),
         K::FilterDraftToggleOption { option_id } => {
@@ -272,6 +296,12 @@ fn selected(
             });
             Some(current == column_id.as_deref())
         }
+        K::ToolbarSortSetColumn { index, column_id } => parse_sort_rules(view.sort.as_ref())
+            .get(*index)
+            .map(|rule| rule.column_id == *column_id),
+        K::ToolbarSortSetOrder { index, descending } => parse_sort_rules(view.sort.as_ref())
+            .get(*index)
+            .map(|rule| rule.desc == *descending),
         _ => None,
     }
 }
@@ -286,6 +316,7 @@ pub(super) struct PopoverScope<'a> {
     pub submenu: Option<(FlowRect, usize)>,
     pub number_format_open: bool,
     pub calc_group: Option<CalcMenuGroup>,
+    pub sort_step: SortPanelStep,
     /// The column of an open column menu.
     pub menu_column: Option<&'a str>,
     pub input: Option<FlowRect>,
@@ -294,15 +325,24 @@ pub(super) struct PopoverScope<'a> {
 }
 
 /// The submenu that a trigger opens, as `(scope, segment)`.
-fn opens(kind: &DatabaseAuthoringHitKind) -> Option<(&'static str, &'static str)> {
+fn opens(kind: &DatabaseAuthoringHitKind) -> Option<(&'static str, Cow<'static, str>)> {
     match kind {
-        DatabaseAuthoringHitKind::ColumnMenuToggleTypeSubmenu => Some(("column_menu", "type_menu")),
-        DatabaseAuthoringHitKind::ColumnAction(ColumnAction::ToggleNumberFormat) => {
-            Some(("column_menu", "number_format_menu"))
+        DatabaseAuthoringHitKind::ColumnMenuToggleTypeSubmenu => {
+            Some(("column_menu", "type_menu".into()))
         }
-        DatabaseAuthoringHitKind::RowMenuOpenMoveTo => Some(("row_menu", "move_to_menu")),
+        DatabaseAuthoringHitKind::ColumnAction(ColumnAction::ToggleNumberFormat) => {
+            Some(("column_menu", "number_format_menu".into()))
+        }
+        DatabaseAuthoringHitKind::RowMenuOpenMoveTo => Some(("row_menu", "move_to_menu".into())),
+        DatabaseAuthoringHitKind::ToolbarSortStartAdd => Some(("sort", "add_sort_menu".into())),
+        DatabaseAuthoringHitKind::ToolbarSortOpenColumnMenu { index } => {
+            Some(("sort", format!("rule_{index}_column_menu").into()))
+        }
+        DatabaseAuthoringHitKind::ToolbarSortOpenOrderMenu { index } => {
+            Some(("sort", format!("rule_{index}_order_menu").into()))
+        }
         DatabaseAuthoringHitKind::View(DatabaseViewAction::OpenCalcGroup { group }) => {
-            Some(("calc_menu", group.submenu_segment()))
+            Some(("calc_menu", group.submenu_segment().into()))
         }
         _ => None,
     }
@@ -324,15 +364,23 @@ pub(super) fn push_popover_snapshots(
         return;
     };
     let (scope, submenu) = match (raw_scope.split_once('.'), popover.submenu) {
-        (Some((scope, segment)), _) => (scope, Some((segment, popover.bounds, 0))),
+        (Some((scope, segment)), _) => (scope, Some((Cow::Borrowed(segment), popover.bounds, 0))),
         (None, Some((rect, start))) => {
-            let segment = match raw_scope {
-                "column_menu" if popover.number_format_open => "number_format_menu",
-                "column_menu" => "type_menu",
+            let segment: Cow<'static, str> = match raw_scope {
+                "column_menu" if popover.number_format_open => "number_format_menu".into(),
+                "column_menu" => "type_menu".into(),
                 "calc_menu" => popover
                     .calc_group
-                    .map_or("count_menu", CalcMenuGroup::submenu_segment),
-                _ => "move_to_menu",
+                    .map_or("count_menu", CalcMenuGroup::submenu_segment)
+                    .into(),
+                "sort" => match popover.sort_step {
+                    SortPanelStep::AddSort | SortPanelStep::Root => "add_sort_menu".into(),
+                    SortPanelStep::EditColumn { index } => {
+                        format!("rule_{index}_column_menu").into()
+                    }
+                    SortPanelStep::EditOrder { index } => format!("rule_{index}_order_menu").into(),
+                },
+                _ => "move_to_menu".into(),
             };
             (raw_scope, Some((segment, rect, start)))
         }
@@ -340,10 +388,10 @@ pub(super) fn push_popover_snapshots(
     };
     // The submenu paints its card after the rows of its menu, so its rows take their text only
     // from the primitives from its card on. Without the card both read every primitive.
-    let prim_start = submenu.and_then(|(_, rect, _)| {
+    let prim_start = submenu.as_ref().and_then(|(_, rect, _)| {
         prims
             .iter()
-            .position(|prim| matches!(prim, DatabasePrim::Quad { rect: r, .. } if *r == rect))
+            .position(|prim| matches!(prim, DatabasePrim::Quad { rect: r, .. } if *r == *rect))
     });
     // A card or an input: a node that menu checks skip.
     let node = |suffix: String, rect| DatabasePopoverSnapshotNode {
@@ -353,8 +401,8 @@ pub(super) fn push_popover_snapshots(
         ..Default::default()
     };
     snapshots.push(node(scope.to_owned(), popover.bounds));
-    if let Some((segment, rect, _)) = submenu {
-        snapshots.push(node(format!("{scope}.{segment}"), rect));
+    if let Some((segment, rect, _)) = &submenu {
+        snapshots.push(node(format!("{scope}.{segment}"), *rect));
     }
     if let Some(rect) = popover.input {
         snapshots.push(DatabasePopoverSnapshotNode {
@@ -364,8 +412,10 @@ pub(super) fn push_popover_snapshots(
     }
     let mut seen = HashMap::<String, usize>::new();
     for (index, hit) in hits.iter().enumerate() {
-        let in_submenu = submenu.is_some_and(|(_, _, start)| index >= start);
-        let parent = match submenu {
+        let in_submenu = submenu
+            .as_ref()
+            .is_some_and(|(_, _, start)| index >= *start);
+        let parent = match &submenu {
             Some((segment, ..)) if in_submenu => format!("{scope}.{segment}"),
             _ => scope.to_owned(),
         };
@@ -380,8 +430,17 @@ pub(super) fn push_popover_snapshots(
             Some(start) => &prims[..start],
             None => prims,
         };
+        let non_menu_item = matches!(
+            hit.kind,
+            DatabaseAuthoringHitKind::ColumnMenuRenameInput
+                | DatabaseAuthoringHitKind::ToolbarClosePanel
+                | DatabaseAuthoringHitKind::FilterPanelBack
+                | DatabaseAuthoringHitKind::ToolbarRemoveSort { .. }
+                | DatabaseAuthoringHitKind::ToolbarRemoveFilter { .. }
+                | DatabaseAuthoringHitKind::FilterGroupRemoveChild { .. }
+        );
         let mut states = Vec::new();
-        if hit.kind == DatabaseAuthoringHitKind::ColumnMenuRenameInput {
+        if non_menu_item {
             states.push(("menu_item", SnapshotState::Flag(false)));
         } else {
             let target = opens(&hit.kind);
@@ -389,14 +448,16 @@ pub(super) fn push_popover_snapshots(
             states.push((
                 "submenu",
                 match target {
-                    Some((scope, segment)) => {
+                    Some((scope, ref segment)) => {
                         SnapshotState::Text(format!("{POPOVER}.{scope}.{segment}").into())
                     }
                     None => SnapshotState::Flag(false),
                 },
             ));
             if let Some((_, segment)) = target {
-                let open = submenu.is_some_and(|(open, ..)| open == segment);
+                let open = submenu
+                    .as_ref()
+                    .is_some_and(|(open, ..)| open.as_ref() == segment.as_ref());
                 states.push(("expanded", SnapshotState::Flag(open)));
             }
             if let Some(flag) = selected(&hit.kind, popover.data, popover.view, popover.menu_column)
@@ -420,7 +481,7 @@ mod tests {
     fn hit_items_name_the_action_and_escape_model_keys() {
         use DatabaseAuthoringHitKind as K;
         let cases = [
-            (K::ToolbarToggleSortDir { index: 1 }, "rule.1.direction"),
+            (K::ToolbarSortOpenOrderMenu { index: 1 }, "rule.1.order"),
             (
                 K::ToolbarAddOrFlipSort {
                     column_id: "col.a".into(),
@@ -453,5 +514,101 @@ mod tests {
         for (kind, expected) in cases {
             assert_eq!(hit_item(&kind), expected, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn sort_submenu_triggers_and_rows_report_distinct_menus_and_selected_state() {
+        use std::collections::BTreeMap;
+
+        use DatabaseAuthoringHitKind as K;
+
+        assert_eq!(
+            opens(&K::ToolbarSortStartAdd),
+            Some(("sort", Cow::Borrowed("add_sort_menu")))
+        );
+        assert_eq!(
+            opens(&K::ToolbarSortOpenColumnMenu { index: 1 }),
+            Some(("sort", Cow::Owned("rule_1_column_menu".into())))
+        );
+        assert_eq!(
+            opens(&K::ToolbarSortOpenOrderMenu { index: 0 }),
+            Some(("sort", Cow::Owned("rule_0_order_menu".into())))
+        );
+
+        let data = DatabaseData {
+            title: Default::default(),
+            columns: vec![],
+            views: vec![],
+            rows: vec![],
+            cells: BTreeMap::new(),
+        };
+        let view = DatabaseView {
+            id: "v".into(),
+            name: "Table".into(),
+            mode: DatabaseViewMode::Table,
+            columns: vec![],
+            filter: None,
+            sort: Some(serde_json::json!({
+                "sortBy": [
+                    { "ref": { "type": "ref", "name": "col-a" }, "desc": false },
+                    { "ref": { "type": "ref", "name": "col-b" }, "desc": true },
+                ]
+            })),
+            group_by: None,
+            group_properties: vec![],
+            header: None,
+            date: None,
+            card: None,
+            ui: None,
+            extra: BTreeMap::new(),
+        };
+        assert_eq!(
+            selected(
+                &K::ToolbarSortSetColumn {
+                    index: 1,
+                    column_id: "col-b".into(),
+                },
+                &data,
+                &view,
+                None,
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            selected(
+                &K::ToolbarSortSetColumn {
+                    index: 1,
+                    column_id: "col-a".into(),
+                },
+                &data,
+                &view,
+                None,
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            selected(
+                &K::ToolbarSortSetOrder {
+                    index: 1,
+                    descending: true,
+                },
+                &data,
+                &view,
+                None,
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            selected(
+                &K::ToolbarSortSetOrder {
+                    index: 0,
+                    descending: true,
+                },
+                &data,
+                &view,
+                None,
+            ),
+            Some(false)
+        );
     }
 }

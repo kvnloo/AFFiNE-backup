@@ -168,8 +168,12 @@ fn database_popovers_record_unique_item_ids_with_text_and_states() {
             .filter(|el| !el.local_id()[root.len() + 1..].contains('.'))
         {
             let local = el.local_id();
-            let structural =
-                local.ends_with(".input") || local.ends_with(".rename") || local.ends_with("_menu");
+            let structural = local.ends_with(".input")
+                || local.ends_with(".rename")
+                || local.ends_with("_menu")
+                || local.ends_with(".close")
+                || local.ends_with(".back")
+                || local.ends_with(".remove");
             if structural {
                 assert_eq!(state(&el.id)["menu_item"], false, "{local}");
                 continue;

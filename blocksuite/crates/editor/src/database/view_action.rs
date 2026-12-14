@@ -338,12 +338,21 @@ pub(super) fn handle_view_action(
             Ok(done(changed))
         }
         DatabaseViewAction::ToggleSearch => {
-            toggle_panel(flow_state, block_id, ActiveToolbarPanel::Search);
+            let st = flow_state.state_for(block_id);
+            let was_open = st.authoring.search_open;
+            let empty_query = st.search_query.is_empty();
+            let auth = flow_state.authoring_mut(block_id);
+            auth.dismiss_popovers();
+            auth.search_open = !(was_open && empty_query);
             Ok(done(false))
         }
         DatabaseViewAction::ClearSearch => {
+            let st = flow_state.state_for(block_id);
+            let keep_open = st.authoring.search_open && !st.search_query.is_empty();
             flow_state.set_search_query(block_id, "");
-            flow_state.authoring_mut(block_id).dismiss_popovers();
+            let auth = flow_state.authoring_mut(block_id);
+            auth.dismiss_popovers();
+            auth.search_open = keep_open;
             Ok(done(false))
         }
         DatabaseViewAction::OpenCalcMenu {
@@ -422,18 +431,26 @@ pub fn handle_view_popover_key(
     offset_at_ms: &dyn Fn(i64) -> i32,
     now_ms: u64,
 ) -> DocResult<Option<AuthoringActionResult>> {
-    let auth = flow_state.state_for(block_id).authoring;
-    let action = match (auth.toolbar_panel, key) {
-        (Some(ActiveToolbarPanel::Search), DatabaseAuthoringKey::Escape) => {
-            DatabaseViewAction::ClearSearch
+    let auth = &flow_state.state_for(block_id).authoring;
+    if auth.search_open {
+        match key {
+            DatabaseAuthoringKey::Escape => {
+                flow_state.set_search_query(block_id, "");
+                flow_state.authoring_mut(block_id).dismiss_popovers();
+                return Ok(Some(done(false)));
+            }
+            DatabaseAuthoringKey::Enter => {
+                flow_state.authoring_mut(block_id).search_open = false;
+                return Ok(Some(done(false)));
+            }
+            _ => return Ok(None),
         }
+    }
+    let action = match (auth.toolbar_panel, key) {
         (Some(ActiveToolbarPanel::AddGroup), DatabaseAuthoringKey::Enter) => {
             DatabaseViewAction::CreateGroup
         }
-        (
-            Some(ActiveToolbarPanel::Search | ActiveToolbarPanel::AddGroup),
-            DatabaseAuthoringKey::Enter | DatabaseAuthoringKey::Escape,
-        ) => {
+        (Some(ActiveToolbarPanel::AddGroup), DatabaseAuthoringKey::Escape) => {
             flow_state.authoring_mut(block_id).dismiss_popovers();
             return Ok(Some(done(false)));
         }

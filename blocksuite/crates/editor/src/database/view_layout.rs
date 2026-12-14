@@ -10,7 +10,8 @@ use serde_json::json;
 use y_octo::{Any, SessionReadValue, SessionValue, TypeTarget};
 
 use super::{
-    AuthoringActionResult, DatabaseFlowState, build_group_by_for_column,
+    AuthoringActionResult, DatabaseFlowState,
+    filter_sort_bar::build_group_by_for_column,
     wire_entries::{database_field, field, find_entry},
 };
 
@@ -480,7 +481,7 @@ mod tests {
         let mut page = seed();
         let original = data(&page).views[1].clone();
         let sort = original.sort.as_ref().unwrap();
-        let rules = super::super::parse_sort_rules(Some(sort));
+        let rules = super::super::filter_sort_bar::parse_sort_rules(Some(sort));
         assert_eq!(
             rules
                 .iter()

@@ -597,18 +597,19 @@ fn desktop_playground_mouse_drag_key_ime_and_undo_e2e_database_authoring() {
             .unwrap();
     });
 
-    // 7. Click Filter toolbar -> type filter value via replace_text_in_range + Enter.
-    let filter_btn_pt = app.update(|cx| {
-        window_handle
-            .update(cx, |v, w, _| {
+    // 7. Click Filter toolbar -> pick Title -> type filter value via replace_text_in_range + Enter.
+    for is_pick in [false, true] {
+        let pt = app.update(|cx| {
+            window_handle.update(cx, |v, w, _| {
                 screen_pt_for_auth_hit(v, w, &db_id, |k| {
-                    matches!(k, DatabaseAuthoringHitKind::ToolbarToggleFilter)
+                    if !is_pick { matches!(k, DatabaseAuthoringHitKind::ToolbarToggleFilter) }
+                    else { matches!(k, DatabaseAuthoringHitKind::FilterPickColumn { column_id } if column_id == "title") }
                 })
-            })
-            .unwrap()
-    });
-    headless.simulate_click(filter_btn_pt);
-    tick();
+            }).unwrap()
+        });
+        headless.simulate_click(pt);
+        tick();
+    }
     app.update(|cx| {
         window_handle
             .update(cx, |v, w, cx| {

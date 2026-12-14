@@ -24,6 +24,7 @@ pub(super) fn column_name_for<'a>(
         return view_cols
             .iter()
             .find(|c| c.id == "title" || c.column_type == "title")
+            .filter(|c| !c.name.is_empty())
             .map_or(Key::EditorDatabaseColumnTitle.t(locale), |c| {
                 c.name.as_str()
             });

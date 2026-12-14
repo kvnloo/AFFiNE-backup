@@ -79,8 +79,6 @@ pub enum ActiveToolbarPanel {
     Properties,
     NewView,
     NewProperty,
-    /// Live row search field (`0.27.5` toolbar `Search`).
-    Search,
     /// Name field of a new Kanban group (`+ Add Group`).
     AddGroup,
 }
@@ -133,6 +131,9 @@ pub struct DatabaseAuthoringState {
     pub toolbar_scroll_y: f32,
     pub toolbar_from_settings: bool,
     pub toolbar_panel: Option<ActiveToolbarPanel>,
+    pub search_open: bool,
+    pub sort_step: super::filter_sort_bar::SortPanelStep,
+    pub filter_step: super::filter_sort_bar::FilterPanelStep,
     pub filter_draft: FilterDraftState,
     pub(super) pending_filter: Option<serde_json::Value>,
     pub calendar_drag: Option<CalendarDragState>,
@@ -169,6 +170,9 @@ impl DatabaseAuthoringState {
         self.toolbar_scroll_y = 0.0;
         self.toolbar_panel = None;
         self.toolbar_from_settings = false;
+        self.search_open = false;
+        self.sort_step = super::filter_sort_bar::SortPanelStep::default();
+        self.filter_step = super::filter_sort_bar::FilterPanelStep::default();
         self.pending_filter = None;
         self.date_picker_month = None;
         self.date_picker_mode = DatePickerMode::Days;
