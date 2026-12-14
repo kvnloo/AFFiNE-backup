@@ -116,6 +116,34 @@ impl Controls {
             });
         }
     }
+
+    pub(super) fn new_doc_with_tag(
+        &self,
+        tag_id: String,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let this = self.clone();
+        move |_, _, app| {
+            app.stop_propagation();
+            this.state.update(app, |state, cx| {
+                state.popup = None;
+                cx.notify();
+            });
+            this.shell.update(app, |shell, cx| {
+                if shell.is_workspace_readonly() {
+                    return;
+                }
+                let Some(index) = this.location.pane_index(shell) else {
+                    return;
+                };
+                let mode = crate::settings_modal::new_doc_default_mode(&shell.state);
+                shell.sync_editors(cx);
+                shell.state.split.focus_pane(index);
+                let doc_id = shell.state.create_new_doc(mode);
+                super::update_tag(&mut shell.state, &doc_id, &tag_id, true);
+                cx.notify();
+            });
+        }
+    }
 }
 
 fn finish(

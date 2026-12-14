@@ -127,17 +127,15 @@ pub(super) fn render(
     let selecting = state.selecting && writable;
     let language = &controls.shell.read(app).state.display_language;
     let locale = Locale::parse(language);
-    let (title, create, empty) = if collections {
+    let (title, create) = if collections {
         (
             Key::ShellWorkbenchCollections.t(locale),
             Key::ShellWorkbenchNewCollection.t(locale),
-            Key::ShellWorkbenchNoCollections.t(locale),
         )
     } else {
         (
             Key::ShellWorkbenchTags.t(locale),
             Key::ShellWorkbenchNewTag.t(locale),
-            Key::ShellWorkbenchNoTags.t(locale),
         )
     };
     let add = {
@@ -198,51 +196,53 @@ pub(super) fn render(
     let body = div().flex().flex_col().flex_1().min_h_0().relative();
     let popup = render_delete(controls, (palette, theme, writable), window, app);
     if rows.is_empty() {
-        let illustration_id = if collections {
-            ui_tokens::illustrations::IllustrationId::CollectionList
-        } else {
-            ui_tokens::illustrations::IllustrationId::TagList
-        };
-        let (illustrations, now_ms) = {
-            let shell_ref = controls.shell.read(app);
+        let (illustration, empty_title, empty_desc, actions) = if collections {
+            let add_btn = super::empty_action_button(
+                "desktop.explorer.overview.empty_create",
+                ROOT,
+                icons::VIEW_LAYERS,
+                Key::ShellEmptyCollectionsAdd.t(locale),
+                palette,
+                theme,
+                writable,
+            )
+            .when(writable, |b| b.on_click(add.clone()))
+            .into_any_element();
             (
-                shell_ref.illustrations.clone(),
-                super::shell_clock_ms(shell_ref),
+                ui_tokens::illustrations::IllustrationId::CollectionList,
+                Key::ShellEmptyCollectionsTitle.t(locale),
+                Key::ShellEmptyCollectionsDescription.t(locale),
+                vec![add_btn],
+            )
+        } else {
+            (
+                ui_tokens::illustrations::IllustrationId::TagList,
+                Key::ShellEmptyTagsTitle.t(locale),
+                Key::ShellEmptyTagsDescription.t(locale),
+                Vec::new(),
             )
         };
-        let image = illustrations.borrow_mut().resolve(
-            illustration_id,
-            theme,
-            now_ms,
+        let empty_view = super::render_empty_layout(
+            super::EmptyLayoutSpec {
+                illustration,
+                title: empty_title,
+                description: empty_desc,
+                illustration_snapshot: "desktop.explorer.overview.empty_illustration",
+                title_snapshot: "desktop.explorer.overview.empty_title",
+                description_snapshot: "desktop.explorer.overview.empty_description",
+                snapshot_parent: ROOT,
+                actions,
+            },
             &controls.shell,
+            palette,
+            theme,
             window,
             app,
-        );
-        let illustration = super::render_empty_illustration(
-            illustration_id,
-            theme,
-            image,
-            "desktop.explorer.overview.empty_illustration",
-            ROOT,
         );
         return body
             .child(head)
             .children(create_form)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(16.))
-                    .pb(px(35.))
-                    .child(illustration)
-                    .child(div().text_color(palette.text_secondary).child(empty))
-                    .when(collections, |body| {
-                        body.child(action("desktop.explorer.overview.empty_create"))
-                    }),
-            )
+            .child(empty_view)
             .children(popup);
     }
     let toolbar = if writable {

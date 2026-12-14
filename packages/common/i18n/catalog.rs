@@ -3038,560 +3038,574 @@ pub enum Key {
     ShellCalendarWeekdaysWed = 1655,
     /// `shell.delete_docs.permanent_single_description`: This document will be permanently deleted. This action cannot be undone.
     ShellDeleteDocsPermanentSingleDescription = 1659,
+    /// `shell.empty.collection_detail_description`: Collection is a smart folder where you can manually add docs or automatically add docs through rules.
+    ShellEmptyCollectionDetailDescription = 1662,
+    /// `shell.empty.collections_add`: Add collection
+    ShellEmptyCollectionsAdd = 1663,
+    /// `shell.empty.collections_description`: Create your first collection here.
+    ShellEmptyCollectionsDescription = 1664,
+    /// `shell.empty.collections_title`: Collection management
+    ShellEmptyCollectionsTitle = 1665,
+    /// `shell.empty.docs_all_description`: Create your first doc here.
+    ShellEmptyDocsAllDescription = 1666,
+    /// `shell.empty.docs_title`: Docs management
+    ShellEmptyDocsTitle = 1667,
+    /// `shell.empty.docs_trash_description`: Deleted docs will appear here.
+    ShellEmptyDocsTrashDescription = 1668,
+    /// `shell.empty.tags_description`: Create a new tag for your documents.
+    ShellEmptyTagsDescription = 1669,
+    /// `shell.empty.tags_title`: Tag management
+    ShellEmptyTagsTitle = 1670,
     /// `shell.filter.collection_create_tips`: Collection is a smart folder where you can manually add docs or automatically add docs through rules.
-    ShellFilterCollectionCreateTips = 1662,
+    ShellFilterCollectionCreateTips = 1671,
     /// `shell.filter.collection_name_placeholder`: Collection name
-    ShellFilterCollectionNamePlaceholder = 1663,
+    ShellFilterCollectionNamePlaceholder = 1672,
     /// `shell.filter.op_after`: after
-    ShellFilterOpAfter = 1664,
+    ShellFilterOpAfter = 1673,
     /// `shell.filter.op_before`: before
-    ShellFilterOpBefore = 1665,
+    ShellFilterOpBefore = 1674,
     /// `shell.filter.op_between`: between
-    ShellFilterOpBetween = 1666,
+    ShellFilterOpBetween = 1675,
     /// `shell.filter.op_contains`: contains
-    ShellFilterOpContains = 1667,
+    ShellFilterOpContains = 1676,
     /// `shell.filter.op_contains_all`: contains all
-    ShellFilterOpContainsAll = 1668,
+    ShellFilterOpContainsAll = 1677,
     /// `shell.filter.op_contains_one_of`: contains one of
-    ShellFilterOpContainsOneOf = 1669,
+    ShellFilterOpContainsOneOf = 1678,
     /// `shell.filter.op_does_not_contain_all`: does not contain all
-    ShellFilterOpDoesNotContainAll = 1670,
+    ShellFilterOpDoesNotContainAll = 1679,
     /// `shell.filter.op_does_not_contain_one_of`: does not contain one of
-    ShellFilterOpDoesNotContainOneOf = 1671,
+    ShellFilterOpDoesNotContainOneOf = 1680,
     /// `shell.filter.op_is_empty`: is empty
-    ShellFilterOpIsEmpty = 1672,
+    ShellFilterOpIsEmpty = 1681,
     /// `shell.filter.op_is_not_empty`: is not empty
-    ShellFilterOpIsNotEmpty = 1673,
+    ShellFilterOpIsNotEmpty = 1682,
     /// `shell.filter.op_last_15_days`: last 15 days
-    ShellFilterOpLast15Days = 1674,
+    ShellFilterOpLast15Days = 1683,
     /// `shell.filter.op_last_30_days`: last 30 days
-    ShellFilterOpLast30Days = 1675,
+    ShellFilterOpLast30Days = 1684,
     /// `shell.filter.op_last_3_days`: last 3 days
-    ShellFilterOpLast3Days = 1676,
+    ShellFilterOpLast3Days = 1685,
     /// `shell.filter.op_last_7_days`: last 7 days
-    ShellFilterOpLast7Days = 1677,
+    ShellFilterOpLast7Days = 1686,
     /// `shell.filter.op_this_month`: this month
-    ShellFilterOpThisMonth = 1678,
+    ShellFilterOpThisMonth = 1687,
     /// `shell.filter.op_this_quarter`: this quarter
-    ShellFilterOpThisQuarter = 1679,
+    ShellFilterOpThisQuarter = 1688,
     /// `shell.filter.op_this_week`: this week
-    ShellFilterOpThisWeek = 1680,
+    ShellFilterOpThisWeek = 1689,
     /// `shell.filter.op_this_year`: this year
-    ShellFilterOpThisYear = 1681,
+    ShellFilterOpThisYear = 1690,
     /// `shell.filter.save_as_new_collection`: Save as new collection
-    ShellFilterSaveAsNewCollection = 1682,
+    ShellFilterSaveAsNewCollection = 1691,
     /// `shell.filter.save_collection_failed`: Could not save the collection. Try again.
-    ShellFilterSaveCollectionFailed = 1683,
+    ShellFilterSaveCollectionFailed = 1692,
     /// `shell.filter.workspace_readonly`: This workspace is read-only.
-    ShellFilterWorkspaceReadonly = 1684,
+    ShellFilterWorkspaceReadonly = 1693,
     /// `shell.import.html`: HTML
-    ShellImportHtml = 1685,
+    ShellImportHtml = 1694,
     /// `shell.import.html_help`: This is an experimental feature that is not perfect and may cause your data to be missing after import.
-    ShellImportHtmlHelp = 1686,
+    ShellImportHtmlHelp = 1695,
     /// `shell.import.markdown`: Markdown files (.md)
-    ShellImportMarkdown = 1687,
+    ShellImportMarkdown = 1696,
     /// `shell.import.markdown_zip_help`: Please upload a markdown zip file with attachments, experimental function, there may be data loss.
-    ShellImportMarkdownZipHelp = 1688,
+    ShellImportMarkdownZipHelp = 1697,
     /// `shell.import.modal_tip`: If you'd like to request support for additional file types, feel free to let us know on
-    ShellImportModalTip = 1689,
+    ShellImportModalTip = 1698,
     /// `shell.import.notion_help`: Import your Notion data. Supported import formats: HTML with subpages.
-    ShellImportNotionHelp = 1690,
+    ShellImportNotionHelp = 1699,
     /// `shell.import.snapshot`: Snapshot
-    ShellImportSnapshot = 1691,
+    ShellImportSnapshot = 1700,
     /// `shell.import.snapshot_help`: Import your AFFiNE workspace and page snapshot file.
-    ShellImportSnapshotHelp = 1692,
+    ShellImportSnapshotHelp = 1701,
     /// `shell.import.title`: Import
-    ShellImportTitle = 1693,
+    ShellImportTitle = 1702,
     /// `shell.journal.create_journal`: Create journal
-    ShellJournalCreateJournal = 1694,
+    ShellJournalCreateJournal = 1703,
     /// `shell.journal.created`: Created
-    ShellJournalCreated = 1695,
+    ShellJournalCreated = 1704,
     /// `shell.journal.created_empty`: You haven't created anything yet
-    ShellJournalCreatedEmpty = 1696,
+    ShellJournalCreatedEmpty = 1705,
     /// `shell.journal.duplicated`: Duplicated
-    ShellJournalDuplicated = 1697,
+    ShellJournalDuplicated = 1706,
     /// `shell.journal.journal_description`: Create one to start writing.
-    ShellJournalJournalDescription = 1698,
+    ShellJournalJournalDescription = 1707,
     /// `shell.journal.no_journal`: No journal for this day
-    ShellJournalNoJournal = 1700,
+    ShellJournalNoJournal = 1709,
     /// `shell.journal.remove_journal`: Remove journal mark
-    ShellJournalRemoveJournal = 1701,
+    ShellJournalRemoveJournal = 1710,
     /// `shell.journal.today`: Today
-    ShellJournalToday = 1702,
+    ShellJournalToday = 1711,
     /// `shell.journal.trash`: Move to trash
-    ShellJournalTrash = 1703,
+    ShellJournalTrash = 1712,
     /// `shell.journal.updated`: Updated
-    ShellJournalUpdated = 1704,
+    ShellJournalUpdated = 1713,
     /// `shell.journal.updated_empty`: You haven't updated anything yet
-    ShellJournalUpdatedEmpty = 1705,
+    ShellJournalUpdatedEmpty = 1714,
     /// `shell.labels.add_rules`: Add rules
-    ShellLabelsAddRules = 1706,
+    ShellLabelsAddRules = 1715,
     /// `shell.labels.bool_false`: False
-    ShellLabelsBoolFalse = 1707,
+    ShellLabelsBoolFalse = 1716,
     /// `shell.labels.bool_true`: True
-    ShellLabelsBoolTrue = 1708,
+    ShellLabelsBoolTrue = 1717,
     /// `shell.labels.card_view_options`: Card view options
-    ShellLabelsCardViewOptions = 1709,
+    ShellLabelsCardViewOptions = 1718,
     /// `shell.labels.cmd_color_dark`: Change colour mode to Dark
-    ShellLabelsCmdColorDark = 1710,
+    ShellLabelsCmdColorDark = 1719,
     /// `shell.labels.cmd_color_light`: Change colour mode to Light
-    ShellLabelsCmdColorLight = 1711,
+    ShellLabelsCmdColorLight = 1720,
     /// `shell.labels.cmd_color_system`: Change colour mode to System
-    ShellLabelsCmdColorSystem = 1712,
+    ShellLabelsCmdColorSystem = 1721,
     /// `shell.labels.cmd_filter_tag`: Filter docs by tag
-    ShellLabelsCmdFilterTag = 1713,
+    ShellLabelsCmdFilterTag = 1722,
     /// `shell.labels.cmd_today_journal`: Open today's journal
-    ShellLabelsCmdTodayJournal = 1714,
+    ShellLabelsCmdTodayJournal = 1723,
     /// `shell.labels.display`: Display
-    ShellLabelsDisplay = 1715,
+    ShellLabelsDisplay = 1724,
     /// `shell.labels.done`: Done
-    ShellLabelsDone = 1716,
-    /// `shell.labels.explorer_no_documents`: No documents
-    ShellLabelsExplorerNoDocuments = 1717,
+    ShellLabelsDone = 1725,
     /// `shell.labels.found_zero_results`: Found 0 results
-    ShellLabelsFoundZeroResults = 1718,
+    ShellLabelsFoundZeroResults = 1726,
     /// `shell.labels.icon`: Icon
-    ShellLabelsIcon = 1719,
+    ShellLabelsIcon = 1727,
     /// `shell.labels.journal`: Journal
-    ShellLabelsJournal = 1720,
+    ShellLabelsJournal = 1728,
     /// `shell.labels.list_view_options`: List view options
-    ShellLabelsListViewOptions = 1721,
+    ShellLabelsListViewOptions = 1729,
     /// `shell.labels.no_rules`: No rules
-    ShellLabelsNoRules = 1722,
+    ShellLabelsNoRules = 1730,
     /// `shell.labels.no_workspace_tags`: No workspace tags
-    ShellLabelsNoWorkspaceTags = 1723,
+    ShellLabelsNoWorkspaceTags = 1731,
     /// `shell.labels.none`: None
-    ShellLabelsNone = 1724,
+    ShellLabelsNone = 1732,
     /// `shell.labels.not_journal`: Not Journal
-    ShellLabelsNotJournal = 1725,
+    ShellLabelsNotJournal = 1733,
     /// `shell.labels.ordering`: Ordering
-    ShellLabelsOrdering = 1726,
+    ShellLabelsOrdering = 1734,
     /// `shell.labels.quick_actions`: Quick actions
-    ShellLabelsQuickActions = 1727,
+    ShellLabelsQuickActions = 1735,
     /// `shell.labels.sort`: Sort
-    ShellLabelsSort = 1728,
+    ShellLabelsSort = 1736,
     /// `shell.labels.tag_singular`: Tag
-    ShellLabelsTagSingular = 1729,
+    ShellLabelsTagSingular = 1737,
     /// `shell.labels.title_asc`: Title ascending
-    ShellLabelsTitleAsc = 1730,
+    ShellLabelsTitleAsc = 1738,
     /// `shell.labels.title_desc`: Title descending
-    ShellLabelsTitleDesc = 1731,
+    ShellLabelsTitleDesc = 1739,
     /// `shell.labels.trash_delete_confirm_title`: Permanently delete
-    ShellLabelsTrashDeleteConfirmTitle = 1732,
+    ShellLabelsTrashDeleteConfirmTitle = 1740,
     /// `shell.labels.trash_delete_failed`: Some documents could not be deleted.
-    ShellLabelsTrashDeleteFailed = 1733,
+    ShellLabelsTrashDeleteFailed = 1741,
     /// `shell.labels.trash_footer_hint`: This doc has been moved to the trash, you can either restore or permanently delete it.
-    ShellLabelsTrashFooterHint = 1734,
+    ShellLabelsTrashFooterHint = 1742,
     /// `shell.menu.choose_color`: Choose color
-    ShellMenuChooseColor = 1735,
+    ShellMenuChooseColor = 1743,
     /// `shell.menu.dark_background`: Dark background
-    ShellMenuDarkBackground = 1736,
+    ShellMenuDarkBackground = 1744,
     /// `shell.menu.deleted`: Deleted
-    ShellMenuDeleted = 1737,
+    ShellMenuDeleted = 1745,
     /// `shell.menu.fill_screen`: Fill Screen
-    ShellMenuFillScreen = 1738,
+    ShellMenuFillScreen = 1746,
     /// `shell.menu.filter`: Filter…
-    ShellMenuFilter = 1739,
+    ShellMenuFilter = 1747,
     /// `shell.menu.hide_toolbar`: Hide toolbar
-    ShellMenuHideToolbar = 1740,
+    ShellMenuHideToolbar = 1748,
     /// `shell.menu.icons`: Icons
-    ShellMenuIcons = 1741,
+    ShellMenuIcons = 1749,
     /// `shell.menu.journal_template`: Journal Template
-    ShellMenuJournalTemplate = 1742,
+    ShellMenuJournalTemplate = 1750,
     /// `shell.menu.learn_more`: Learn more
-    ShellMenuLearnMore = 1743,
+    ShellMenuLearnMore = 1751,
     /// `shell.menu.new_template`: Create new template
-    ShellMenuNewTemplate = 1744,
+    ShellMenuNewTemplate = 1752,
     /// `shell.menu.no_templates`: No template
-    ShellMenuNoTemplates = 1745,
+    ShellMenuNoTemplates = 1753,
     /// `shell.menu.outline`: Table of Contents
-    ShellMenuOutline = 1746,
+    ShellMenuOutline = 1754,
     /// `shell.menu.playback_settings`: Playback Settings
-    ShellMenuPlaybackSettings = 1747,
+    ShellMenuPlaybackSettings = 1755,
     /// `shell.menu.recent`: Recent
-    ShellMenuRecent = 1748,
+    ShellMenuRecent = 1756,
     /// `shell.menu.remove`: Remove
-    ShellMenuRemove = 1749,
+    ShellMenuRemove = 1757,
     /// `shell.menu.skin_tone`: Skin tone
-    ShellMenuSkinTone = 1750,
+    ShellMenuSkinTone = 1758,
     /// `shell.surface.anyone_with_link`: Anyone with the link
-    ShellSurfaceAnyoneWithLink = 1753,
+    ShellSurfaceAnyoneWithLink = 1761,
     /// `shell.surface.general_access`: General access
-    ShellSurfaceGeneralAccess = 1754,
+    ShellSurfaceGeneralAccess = 1762,
     /// `shell.surface.import_failed`: Import failed
-    ShellSurfaceImportFailed = 1755,
+    ShellSurfaceImportFailed = 1763,
     /// `shell.surface.joined_workspace`: Joined Workspace
-    ShellSurfaceJoinedWorkspace = 1756,
+    ShellSurfaceJoinedWorkspace = 1764,
     /// `shell.surface.local_workspace`: Local
-    ShellSurfaceLocalWorkspace = 1757,
+    ShellSurfaceLocalWorkspace = 1765,
     /// `shell.surface.markdown_zip`: Markdown with media files (.zip)
-    ShellSurfaceMarkdownZip = 1758,
+    ShellSurfaceMarkdownZip = 1766,
     /// `shell.surface.no_access`: No access
-    ShellSurfaceNoAccess = 1759,
+    ShellSurfaceNoAccess = 1767,
     /// `shell.surface.notion`: Notion (Experimental)
-    ShellSurfaceNotion = 1760,
+    ShellSurfaceNotion = 1768,
     /// `shell.surface.outline_empty`: Use headings to create a table of contents.
-    ShellSurfaceOutlineEmpty = 1761,
+    ShellSurfaceOutlineEmpty = 1769,
     /// `shell.surface.peek_close`: Close
-    ShellSurfacePeekClose = 1762,
+    ShellSurfacePeekClose = 1770,
     /// `shell.surface.peek_copy`: Copy link
-    ShellSurfacePeekCopy = 1763,
+    ShellSurfacePeekCopy = 1771,
     /// `shell.surface.peek_expand`: Expand to full page
-    ShellSurfacePeekExpand = 1764,
+    ShellSurfacePeekExpand = 1772,
     /// `shell.surface.peek_info`: Open doc info
-    ShellSurfacePeekInfo = 1765,
+    ShellSurfacePeekInfo = 1773,
     /// `shell.surface.peek_new_tab`: Open in new tab
-    ShellSurfacePeekNewTab = 1766,
+    ShellSurfacePeekNewTab = 1774,
     /// `shell.surface.peek_split`: Open in split view
-    ShellSurfacePeekSplit = 1767,
+    ShellSurfacePeekSplit = 1775,
     /// `shell.surface.read_only`: Read only
-    ShellSurfaceReadOnly = 1768,
+    ShellSurfaceReadOnly = 1776,
     /// `shell.surface.self_hosted_server`: Self-Hosted Server
-    ShellSurfaceSelfHostedServer = 1769,
+    ShellSurfaceSelfHostedServer = 1777,
     /// `shell.surface.sign_out_desc`: Securely sign out of your account.
-    ShellSurfaceSignOutDesc = 1770,
+    ShellSurfaceSignOutDesc = 1778,
     /// `shell.surface.storage_desc`: View storage for the current workspace.
-    ShellSurfaceStorageDesc = 1771,
+    ShellSurfaceStorageDesc = 1779,
     /// `shell.surface.tag_error`: Could not update tags.
-    ShellSurfaceTagError = 1772,
+    ShellSurfaceTagError = 1780,
     /// `shell.surface.team_workspace`: Team Workspace
-    ShellSurfaceTeamWorkspace = 1773,
+    ShellSurfaceTeamWorkspace = 1781,
     /// `shell.user_info.not_signed_in`: Not signed in
-    ShellUserInfoNotSignedIn = 1774,
+    ShellUserInfoNotSignedIn = 1782,
     /// `shell.workbench.add_account`: Add account
-    ShellWorkbenchAddAccount = 1775,
+    ShellWorkbenchAddAccount = 1783,
     /// `shell.workbench.add_collections`: Add Collections
-    ShellWorkbenchAddCollections = 1776,
+    ShellWorkbenchAddCollections = 1784,
     /// `shell.workbench.add_docs`: Add docs
-    ShellWorkbenchAddDocs = 1777,
+    ShellWorkbenchAddDocs = 1785,
     /// `shell.workbench.add_filter_rule`: Add Filter Rule
-    ShellWorkbenchAddFilterRule = 1778,
+    ShellWorkbenchAddFilterRule = 1786,
     /// `shell.workbench.add_linked_doc`: Add linked doc
-    ShellWorkbenchAddLinkedDoc = 1779,
+    ShellWorkbenchAddLinkedDoc = 1787,
     /// `shell.workbench.add_server`: Add Server
-    ShellWorkbenchAddServer = 1780,
+    ShellWorkbenchAddServer = 1788,
     /// `shell.workbench.add_tag`: Add tag
-    ShellWorkbenchAddTag = 1781,
+    ShellWorkbenchAddTag = 1789,
     /// `shell.workbench.add_tags`: Add tags
-    ShellWorkbenchAddTags = 1782,
+    ShellWorkbenchAddTags = 1790,
     /// `shell.workbench.add_to_favorites`: Add to favorites
-    ShellWorkbenchAddToFavorites = 1783,
+    ShellWorkbenchAddToFavorites = 1791,
     /// `shell.workbench.add_to_favourites`: Add to favorites
-    ShellWorkbenchAddToFavourites = 1784,
+    ShellWorkbenchAddToFavourites = 1792,
     /// `shell.workbench.all`: All
-    ShellWorkbenchAll = 1785,
+    ShellWorkbenchAll = 1793,
     /// `shell.workbench.all_docs`: All docs
-    ShellWorkbenchAllDocs = 1786,
+    ShellWorkbenchAllDocs = 1794,
     /// `shell.workbench.all_docs_header`: All docs
-    ShellWorkbenchAllDocsHeader = 1787,
+    ShellWorkbenchAllDocsHeader = 1795,
     /// `shell.workbench.all_types`: All types
-    ShellWorkbenchAllTypes = 1788,
+    ShellWorkbenchAllTypes = 1796,
     /// `shell.workbench.body`: Body
-    ShellWorkbenchBody = 1789,
+    ShellWorkbenchBody = 1797,
     /// `shell.workbench.cancel`: Cancel
-    ShellWorkbenchCancel = 1790,
+    ShellWorkbenchCancel = 1798,
     /// `shell.workbench.checked`: Checked
-    ShellWorkbenchChecked = 1791,
+    ShellWorkbenchChecked = 1799,
     /// `shell.workbench.clear`: Clear
-    ShellWorkbenchClear = 1792,
+    ShellWorkbenchClear = 1800,
     /// `shell.workbench.clear_selection`: Clear selection
-    ShellWorkbenchClearSelection = 1793,
+    ShellWorkbenchClearSelection = 1801,
     /// `shell.workbench.cmd_close_pane`: Close Active Pane
-    ShellWorkbenchCmdClosePane = 1794,
+    ShellWorkbenchCmdClosePane = 1802,
     /// `shell.workbench.cmd_goto_all`: Go to all docs
-    ShellWorkbenchCmdGotoAll = 1795,
+    ShellWorkbenchCmdGotoAll = 1803,
     /// `shell.workbench.cmd_goto_collection_list`: Go to Collection List
-    ShellWorkbenchCmdGotoCollectionList = 1796,
+    ShellWorkbenchCmdGotoCollectionList = 1804,
     /// `shell.workbench.cmd_goto_journals`: Go to Journals
-    ShellWorkbenchCmdGotoJournals = 1797,
+    ShellWorkbenchCmdGotoJournals = 1805,
     /// `shell.workbench.cmd_goto_tag_list`: Go to Tag List
-    ShellWorkbenchCmdGotoTagList = 1798,
+    ShellWorkbenchCmdGotoTagList = 1806,
     /// `shell.workbench.cmd_goto_trash`: Go to trash
-    ShellWorkbenchCmdGotoTrash = 1799,
+    ShellWorkbenchCmdGotoTrash = 1807,
     /// `shell.workbench.cmd_goto_workspace`: Go to workspace
-    ShellWorkbenchCmdGotoWorkspace = 1800,
+    ShellWorkbenchCmdGotoWorkspace = 1808,
     /// `shell.workbench.cmd_new_edgeless`: New edgeless
-    ShellWorkbenchCmdNewEdgeless = 1801,
+    ShellWorkbenchCmdNewEdgeless = 1809,
     /// `shell.workbench.cmd_new_page`: New page
-    ShellWorkbenchCmdNewPage = 1802,
+    ShellWorkbenchCmdNewPage = 1810,
     /// `shell.workbench.cmd_open_settings`: Go to Settings
-    ShellWorkbenchCmdOpenSettings = 1803,
+    ShellWorkbenchCmdOpenSettings = 1811,
     /// `shell.workbench.cmd_page_width_full`: Change current page width to full width
-    ShellWorkbenchCmdPageWidthFull = 1804,
+    ShellWorkbenchCmdPageWidthFull = 1812,
     /// `shell.workbench.cmd_page_width_standard`: Change current page width to standard
-    ShellWorkbenchCmdPageWidthStandard = 1805,
+    ShellWorkbenchCmdPageWidthStandard = 1813,
     /// `shell.workbench.cmd_split_view`: Toggle Split View
-    ShellWorkbenchCmdSplitView = 1806,
+    ShellWorkbenchCmdSplitView = 1814,
     /// `shell.workbench.collection`: Collection
-    ShellWorkbenchCollection = 1807,
+    ShellWorkbenchCollection = 1815,
     /// `shell.workbench.collection_add_doc_desc`: Do you want to add a document to the current collection? If it is filtered based on rules, this will add a set of included rules.
-    ShellWorkbenchCollectionAddDocDesc = 1808,
+    ShellWorkbenchCollectionAddDocDesc = 1816,
     /// `shell.workbench.collection_add_doc_title`: Add new doc to this collection
-    ShellWorkbenchCollectionAddDocTitle = 1809,
+    ShellWorkbenchCollectionAddDocTitle = 1817,
     /// `shell.workbench.collection_new_page`: New doc
-    ShellWorkbenchCollectionNewPage = 1810,
+    ShellWorkbenchCollectionNewPage = 1818,
     /// `shell.workbench.collections`: Collections
-    ShellWorkbenchCollections = 1811,
+    ShellWorkbenchCollections = 1819,
     /// `shell.workbench.confirm`: Confirm
-    ShellWorkbenchConfirm = 1812,
+    ShellWorkbenchConfirm = 1820,
     /// `shell.workbench.create`: Create
-    ShellWorkbenchCreate = 1813,
+    ShellWorkbenchCreate = 1821,
     /// `shell.workbench.create_folder_default`: New Folder
-    ShellWorkbenchCreateFolderDefault = 1814,
+    ShellWorkbenchCreateFolderDefault = 1822,
     /// `shell.workbench.create_subfolder`: Create a subfolder
-    ShellWorkbenchCreateSubfolder = 1817,
+    ShellWorkbenchCreateSubfolder = 1825,
     /// `shell.workbench.create_workspace`: Create workspace
-    ShellWorkbenchCreateWorkspace = 1818,
+    ShellWorkbenchCreateWorkspace = 1826,
     /// `shell.workbench.created`: Created
-    ShellWorkbenchCreated = 1819,
+    ShellWorkbenchCreated = 1827,
     /// `shell.workbench.created_ascending`: Created ascending
-    ShellWorkbenchCreatedAscending = 1820,
+    ShellWorkbenchCreatedAscending = 1828,
     /// `shell.workbench.created_descending`: Created descending
-    ShellWorkbenchCreatedDescending = 1821,
+    ShellWorkbenchCreatedDescending = 1829,
     /// `shell.workbench.delete`: Delete
-    ShellWorkbenchDelete = 1822,
+    ShellWorkbenchDelete = 1830,
     /// `shell.workbench.delete_doc_title`: Delete doc?
-    ShellWorkbenchDeleteDocTitle = 1823,
+    ShellWorkbenchDeleteDocTitle = 1831,
     /// `shell.workbench.delete_permanently`: Delete permanently
-    ShellWorkbenchDeletePermanently = 1824,
+    ShellWorkbenchDeletePermanently = 1832,
     /// `shell.workbench.display_properties`: Display Properties
-    ShellWorkbenchDisplayProperties = 1825,
+    ShellWorkbenchDisplayProperties = 1833,
     /// `shell.workbench.display_view`: View
-    ShellWorkbenchDisplayView = 1826,
+    ShellWorkbenchDisplayView = 1834,
     /// `shell.workbench.doc_label`: Doc
-    ShellWorkbenchDocLabel = 1827,
+    ShellWorkbenchDocLabel = 1835,
     /// `shell.workbench.doc_mode`: Doc mode
-    ShellWorkbenchDocMode = 1828,
+    ShellWorkbenchDocMode = 1836,
     /// `shell.workbench.doc_not_found`: Document not found
-    ShellWorkbenchDocNotFound = 1829,
+    ShellWorkbenchDocNotFound = 1837,
     /// `shell.workbench.docs_header`: Docs
-    ShellWorkbenchDocsHeader = 1830,
+    ShellWorkbenchDocsHeader = 1838,
     /// `shell.workbench.duplicate`: Duplicate
-    ShellWorkbenchDuplicate = 1831,
+    ShellWorkbenchDuplicate = 1839,
     /// `shell.workbench.earlier`: Earlier
-    ShellWorkbenchEarlier = 1832,
+    ShellWorkbenchEarlier = 1840,
     /// `shell.workbench.edgeless`: Edgeless
-    ShellWorkbenchEdgeless = 1833,
+    ShellWorkbenchEdgeless = 1841,
     /// `shell.workbench.edit`: Edit
-    ShellWorkbenchEdit = 1834,
+    ShellWorkbenchEdit = 1842,
     /// `shell.workbench.edit_collection`: Edit collection
-    ShellWorkbenchEditCollection = 1835,
+    ShellWorkbenchEditCollection = 1843,
     /// `shell.workbench.edit_collection_rules`: Edit collection rules
-    ShellWorkbenchEditCollectionRules = 1836,
+    ShellWorkbenchEditCollectionRules = 1844,
     /// `shell.workbench.empty_collection`: Empty collection
-    ShellWorkbenchEmptyCollection = 1837,
+    ShellWorkbenchEmptyCollection = 1845,
     /// `shell.workbench.empty_folder`: Empty folder
-    ShellWorkbenchEmptyFolder = 1838,
+    ShellWorkbenchEmptyFolder = 1846,
     /// `shell.workbench.empty_value`: Empty
-    ShellWorkbenchEmptyValue = 1839,
+    ShellWorkbenchEmptyValue = 1847,
     /// `shell.workbench.enable_cloud`: Enable AFFiNE Sync
-    ShellWorkbenchEnableCloud = 1840,
+    ShellWorkbenchEnableCloud = 1848,
     /// `shell.workbench.enable_cloud_card`: Enable Cloud
-    ShellWorkbenchEnableCloudCard = 1841,
+    ShellWorkbenchEnableCloudCard = 1849,
     /// `shell.workbench.favorite_action`: Favorite
-    ShellWorkbenchFavoriteAction = 1842,
+    ShellWorkbenchFavoriteAction = 1850,
     /// `shell.workbench.favorites`: Favorites
-    ShellWorkbenchFavorites = 1843,
+    ShellWorkbenchFavorites = 1851,
     /// `shell.workbench.favourited`: Favourited
-    ShellWorkbenchFavourited = 1844,
+    ShellWorkbenchFavourited = 1852,
     /// `shell.workbench.filter`: Filter
-    ShellWorkbenchFilter = 1845,
+    ShellWorkbenchFilter = 1853,
     /// `shell.workbench.full_width`: Full width
-    ShellWorkbenchFullWidth = 1846,
+    ShellWorkbenchFullWidth = 1854,
     /// `shell.workbench.grouping`: Grouping
-    ShellWorkbenchGrouping = 1847,
+    ShellWorkbenchGrouping = 1855,
     /// `shell.workbench.import`: Import
-    ShellWorkbenchImport = 1848,
+    ShellWorkbenchImport = 1856,
     /// `shell.workbench.include_tips`: “Selected docs” refers to manually adding docs rather than automatically adding them through rule matching. You can manually add docs through the “Add selected docs” option or by dragging and dropping.
-    ShellWorkbenchIncludeTips = 1849,
+    ShellWorkbenchIncludeTips = 1857,
     /// `shell.workbench.include_tips_title`: What is "Selected docs"？
-    ShellWorkbenchIncludeTipsTitle = 1850,
+    ShellWorkbenchIncludeTipsTitle = 1858,
     /// `shell.workbench.is_label`: is
-    ShellWorkbenchIsLabel = 1851,
+    ShellWorkbenchIsLabel = 1859,
     /// `shell.workbench.is_not_label`: is-not
-    ShellWorkbenchIsNotLabel = 1852,
+    ShellWorkbenchIsNotLabel = 1860,
     /// `shell.workbench.journals`: Journals
-    ShellWorkbenchJournals = 1853,
+    ShellWorkbenchJournals = 1861,
     /// `shell.workbench.last_30_days`: Last 30 days
-    ShellWorkbenchLast30Days = 1854,
+    ShellWorkbenchLast30Days = 1862,
     /// `shell.workbench.last_7_days`: Last 7 days
-    ShellWorkbenchLast7Days = 1855,
+    ShellWorkbenchLast7Days = 1863,
     /// `shell.workbench.loading_doc`: Loading document…
-    ShellWorkbenchLoadingDoc = 1856,
+    ShellWorkbenchLoadingDoc = 1864,
     /// `shell.workbench.local_scratchpad_draft`: Local scratchpad draft
-    ShellWorkbenchLocalScratchpadDraft = 1857,
+    ShellWorkbenchLocalScratchpadDraft = 1865,
     /// `shell.workbench.local_workspaces`: Local storage
-    ShellWorkbenchLocalWorkspaces = 1858,
+    ShellWorkbenchLocalWorkspaces = 1866,
     /// `shell.workbench.move_to_trash`: Move to trash
-    ShellWorkbenchMoveToTrash = 1859,
+    ShellWorkbenchMoveToTrash = 1867,
     /// `shell.workbench.name_label`: Name
-    ShellWorkbenchNameLabel = 1860,
+    ShellWorkbenchNameLabel = 1868,
     /// `shell.workbench.never_updated`: Never updated
-    ShellWorkbenchNeverUpdated = 1861,
+    ShellWorkbenchNeverUpdated = 1869,
     /// `shell.workbench.new_collection`: New collection
-    ShellWorkbenchNewCollection = 1862,
+    ShellWorkbenchNewCollection = 1870,
     /// `shell.workbench.new_doc`: New doc
-    ShellWorkbenchNewDoc = 1863,
+    ShellWorkbenchNewDoc = 1871,
     /// `shell.workbench.new_doc_edgeless`: New edgeless
-    ShellWorkbenchNewDocEdgeless = 1864,
+    ShellWorkbenchNewDocEdgeless = 1872,
     /// `shell.workbench.new_doc_edgeless_desc`: Draw with a blank whiteboard
-    ShellWorkbenchNewDocEdgelessDesc = 1865,
+    ShellWorkbenchNewDocEdgelessDesc = 1873,
     /// `shell.workbench.new_doc_import_desc`: Support Markdown/Notion
-    ShellWorkbenchNewDocImportDesc = 1866,
+    ShellWorkbenchNewDocImportDesc = 1874,
     /// `shell.workbench.new_doc_page`: New page
-    ShellWorkbenchNewDocPage = 1867,
+    ShellWorkbenchNewDocPage = 1875,
     /// `shell.workbench.new_doc_page_desc`: Write with a blank page
-    ShellWorkbenchNewDocPageDesc = 1868,
+    ShellWorkbenchNewDocPageDesc = 1876,
     /// `shell.workbench.new_edgeless`: New Edgeless
-    ShellWorkbenchNewEdgeless = 1869,
-    /// `shell.workbench.new_folder`: New Folder
-    ShellWorkbenchNewFolder = 1870,
+    ShellWorkbenchNewEdgeless = 1877,
+    /// `shell.workbench.new_folder`: New folder
+    ShellWorkbenchNewFolder = 1878,
     /// `shell.workbench.new_page`: New Page
-    ShellWorkbenchNewPage = 1871,
+    ShellWorkbenchNewPage = 1879,
     /// `shell.workbench.new_tag`: New tag
-    ShellWorkbenchNewTag = 1872,
+    ShellWorkbenchNewTag = 1880,
     /// `shell.workbench.new_workspace`: New workspace
-    ShellWorkbenchNewWorkspace = 1873,
+    ShellWorkbenchNewWorkspace = 1881,
     /// `shell.workbench.no_collections`: No collections
-    ShellWorkbenchNoCollections = 1874,
+    ShellWorkbenchNoCollections = 1882,
     /// `shell.workbench.no_date`: No Date
-    ShellWorkbenchNoDate = 1875,
+    ShellWorkbenchNoDate = 1883,
     /// `shell.workbench.no_docs`: No docs
-    ShellWorkbenchNoDocs = 1876,
+    ShellWorkbenchNoDocs = 1884,
     /// `shell.workbench.no_favorites`: No favorites
-    ShellWorkbenchNoFavorites = 1877,
+    ShellWorkbenchNoFavorites = 1885,
     /// `shell.workbench.no_folders`: No folders
-    ShellWorkbenchNoFolders = 1878,
+    ShellWorkbenchNoFolders = 1886,
     /// `shell.workbench.no_grouping`: No grouping
-    ShellWorkbenchNoGrouping = 1879,
+    ShellWorkbenchNoGrouping = 1887,
     /// `shell.workbench.no_linked_docs`: No linked docs
-    ShellWorkbenchNoLinkedDocs = 1880,
+    ShellWorkbenchNoLinkedDocs = 1888,
     /// `shell.workbench.no_results`: No results
-    ShellWorkbenchNoResults = 1881,
+    ShellWorkbenchNoResults = 1889,
     /// `shell.workbench.no_tags`: No tags
-    ShellWorkbenchNoTags = 1882,
+    ShellWorkbenchNoTags = 1890,
     /// `shell.workbench.no_value`: No value
-    ShellWorkbenchNoValue = 1883,
+    ShellWorkbenchNoValue = 1891,
     /// `shell.workbench.not_favourited`: Not favourited
-    ShellWorkbenchNotFavourited = 1884,
+    ShellWorkbenchNotFavourited = 1892,
     /// `shell.workbench.open`: Open
-    ShellWorkbenchOpen = 1885,
+    ShellWorkbenchOpen = 1893,
     /// `shell.workbench.open_in_new_tab`: Open in new tab
-    ShellWorkbenchOpenInNewTab = 1886,
+    ShellWorkbenchOpenInNewTab = 1894,
     /// `shell.workbench.open_in_split_view`: Open in split view
-    ShellWorkbenchOpenInSplitView = 1887,
+    ShellWorkbenchOpenInSplitView = 1895,
     /// `shell.workbench.organize`: Organize
-    ShellWorkbenchOrganize = 1888,
+    ShellWorkbenchOrganize = 1896,
     /// `shell.workbench.others`: Others
-    ShellWorkbenchOthers = 1889,
+    ShellWorkbenchOthers = 1897,
     /// `shell.workbench.page`: Page
-    ShellWorkbenchPage = 1890,
+    ShellWorkbenchPage = 1898,
     /// `shell.workbench.page_not_found`: Page not found
-    ShellWorkbenchPageNotFound = 1891,
+    ShellWorkbenchPageNotFound = 1899,
     /// `shell.workbench.page_width`: Page width
-    ShellWorkbenchPageWidth = 1892,
+    ShellWorkbenchPageWidth = 1900,
     /// `shell.workbench.pages`: Docs
-    ShellWorkbenchPages = 1893,
+    ShellWorkbenchPages = 1901,
     /// `shell.workbench.preview`: Preview
-    ShellWorkbenchPreview = 1894,
+    ShellWorkbenchPreview = 1902,
     /// `shell.workbench.property`: Property
-    ShellWorkbenchProperty = 1895,
+    ShellWorkbenchProperty = 1903,
     /// `shell.workbench.qs_filter_tag_placeholder`: Filter docs by tag...
-    ShellWorkbenchQsFilterTagPlaceholder = 1896,
+    ShellWorkbenchQsFilterTagPlaceholder = 1904,
     /// `shell.workbench.qs_group_actions`: Actions
-    ShellWorkbenchQsGroupActions = 1897,
+    ShellWorkbenchQsGroupActions = 1905,
     /// `shell.workbench.qs_group_collections`: Collections
-    ShellWorkbenchQsGroupCollections = 1898,
+    ShellWorkbenchQsGroupCollections = 1906,
     /// `shell.workbench.qs_group_docs`: Docs
-    ShellWorkbenchQsGroupDocs = 1899,
+    ShellWorkbenchQsGroupDocs = 1907,
     /// `shell.workbench.qs_group_recent`: Recent
-    ShellWorkbenchQsGroupRecent = 1900,
+    ShellWorkbenchQsGroupRecent = 1908,
     /// `shell.workbench.qs_group_tags`: Tags
-    ShellWorkbenchQsGroupTags = 1901,
+    ShellWorkbenchQsGroupTags = 1909,
     /// `shell.workbench.qs_no_matches`: No matches
-    ShellWorkbenchQsNoMatches = 1902,
+    ShellWorkbenchQsNoMatches = 1910,
     /// `shell.workbench.qs_placeholder`: Type a command or search anything...
-    ShellWorkbenchQsPlaceholder = 1903,
+    ShellWorkbenchQsPlaceholder = 1911,
     /// `shell.workbench.qs_switch_off`: OFF
-    ShellWorkbenchQsSwitchOff = 1904,
+    ShellWorkbenchQsSwitchOff = 1912,
     /// `shell.workbench.qs_switch_on`: ON
-    ShellWorkbenchQsSwitchOn = 1905,
+    ShellWorkbenchQsSwitchOn = 1913,
     /// `shell.workbench.read_only`: Read-only
-    ShellWorkbenchReadOnly = 1906,
+    ShellWorkbenchReadOnly = 1914,
     /// `shell.workbench.remove_from_favorites`: Remove from favorites
-    ShellWorkbenchRemoveFromFavorites = 1907,
+    ShellWorkbenchRemoveFromFavorites = 1915,
     /// `shell.workbench.remove_from_favourites`: Remove from favorites
-    ShellWorkbenchRemoveFromFavourites = 1908,
+    ShellWorkbenchRemoveFromFavourites = 1916,
     /// `shell.workbench.remove_from_folder`: Remove from folder
-    ShellWorkbenchRemoveFromFolder = 1909,
+    ShellWorkbenchRemoveFromFolder = 1917,
     /// `shell.workbench.remove_group`: Remove group
-    ShellWorkbenchRemoveGroup = 1910,
+    ShellWorkbenchRemoveGroup = 1918,
     /// `shell.workbench.rename`: Rename
-    ShellWorkbenchRename = 1911,
+    ShellWorkbenchRename = 1919,
     /// `shell.workbench.reset`: Reset
-    ShellWorkbenchReset = 1912,
+    ShellWorkbenchReset = 1920,
     /// `shell.workbench.restore`: Restore
-    ShellWorkbenchRestore = 1913,
+    ShellWorkbenchRestore = 1921,
     /// `shell.workbench.restore_it`: Restore it
-    ShellWorkbenchRestoreIt = 1914,
+    ShellWorkbenchRestoreIt = 1922,
     /// `shell.workbench.rules`: Rules
-    ShellWorkbenchRules = 1915,
+    ShellWorkbenchRules = 1923,
     /// `shell.workbench.save`: Save
-    ShellWorkbenchSave = 1916,
+    ShellWorkbenchSave = 1924,
     /// `shell.workbench.search`: Search
-    ShellWorkbenchSearch = 1917,
+    ShellWorkbenchSearch = 1925,
     /// `shell.workbench.search_doc_placeholder`: Search doc...
-    ShellWorkbenchSearchDocPlaceholder = 1918,
+    ShellWorkbenchSearchDocPlaceholder = 1926,
     /// `shell.workbench.select_all`: Select all
-    ShellWorkbenchSelectAll = 1919,
+    ShellWorkbenchSelectAll = 1927,
     /// `shell.workbench.select_checkbox`: Select checkbox
-    ShellWorkbenchSelectCheckbox = 1920,
+    ShellWorkbenchSelectCheckbox = 1928,
     /// `shell.workbench.selected`: Selected
-    ShellWorkbenchSelected = 1921,
+    ShellWorkbenchSelected = 1929,
     /// `shell.workbench.selected_docs`: Selected docs
-    ShellWorkbenchSelectedDocs = 1922,
+    ShellWorkbenchSelectedDocs = 1930,
     /// `shell.workbench.settings`: Settings
-    ShellWorkbenchSettings = 1923,
+    ShellWorkbenchSettings = 1931,
     /// `shell.workbench.share`: Share
-    ShellWorkbenchShare = 1924,
+    ShellWorkbenchShare = 1932,
     /// `shell.workbench.sign_in`: Sign in
-    ShellWorkbenchSignIn = 1925,
+    ShellWorkbenchSignIn = 1933,
     /// `shell.workbench.standard_width`: Standard
-    ShellWorkbenchStandardWidth = 1926,
+    ShellWorkbenchStandardWidth = 1934,
     /// `shell.workbench.tag_name_placeholder`: Type tag name here...
-    ShellWorkbenchTagNamePlaceholder = 1927,
+    ShellWorkbenchTagNamePlaceholder = 1935,
     /// `shell.workbench.tags`: Tags
-    ShellWorkbenchTags = 1928,
+    ShellWorkbenchTags = 1936,
     /// `shell.workbench.template`: Template
-    ShellWorkbenchTemplate = 1929,
+    ShellWorkbenchTemplate = 1937,
     /// `shell.workbench.title`: Title
-    ShellWorkbenchTitle = 1930,
+    ShellWorkbenchTitle = 1938,
     /// `shell.workbench.today`: Today
-    ShellWorkbenchToday = 1931,
+    ShellWorkbenchToday = 1939,
     /// `shell.workbench.trash`: Trash
-    ShellWorkbenchTrash = 1932,
-    /// `shell.workbench.trash_empty`: Trash is empty.
-    ShellWorkbenchTrashEmpty = 1933,
+    ShellWorkbenchTrash = 1940,
     /// `shell.workbench.unchecked`: Unchecked
-    ShellWorkbenchUnchecked = 1934,
+    ShellWorkbenchUnchecked = 1941,
     /// `shell.workbench.untagged`: Untagged
-    ShellWorkbenchUntagged = 1935,
+    ShellWorkbenchUntagged = 1942,
     /// `shell.workbench.untitled`: Untitled
-    ShellWorkbenchUntitled = 1936,
+    ShellWorkbenchUntitled = 1943,
     /// `shell.workbench.updated`: Updated
-    ShellWorkbenchUpdated = 1937,
+    ShellWorkbenchUpdated = 1944,
     /// `shell.workbench.updated_ascending`: Updated ascending
-    ShellWorkbenchUpdatedAscending = 1938,
+    ShellWorkbenchUpdatedAscending = 1945,
     /// `shell.workbench.updated_descending`: Updated descending
-    ShellWorkbenchUpdatedDescending = 1939,
+    ShellWorkbenchUpdatedDescending = 1946,
     /// `shell.workbench.view_grid`: Grid
-    ShellWorkbenchViewGrid = 1940,
+    ShellWorkbenchViewGrid = 1947,
     /// `shell.workbench.view_info`: View Info
-    ShellWorkbenchViewInfo = 1941,
+    ShellWorkbenchViewInfo = 1948,
     /// `shell.workbench.view_list`: List
-    ShellWorkbenchViewList = 1942,
+    ShellWorkbenchViewList = 1949,
     /// `shell.workbench.yesterday`: Yesterday
-    ShellWorkbenchYesterday = 1943,
+    ShellWorkbenchYesterday = 1950,
 }
 
 impl Key {
@@ -4273,27 +4287,27 @@ pub fn shell_doc_meta_created(locale: Locale, date: &dyn Display) -> String {
 
 /// `shell.journal.more_articles`: {count} more articles
 pub fn shell_journal_more_articles(locale: Locale, count: &dyn Display) -> String {
-    fill(CATALOG.text(locale, 1699), &[("count", count)])
+    fill(CATALOG.text(locale, 1708), &[("count", count)])
 }
 
 /// `shell.selection.count`: {count} selected
 pub fn shell_selection_count(locale: Locale, count: &dyn Display) -> String {
-    fill(CATALOG.text(locale, 1751), &[("count", count)])
+    fill(CATALOG.text(locale, 1759), &[("count", count)])
 }
 
 /// `shell.selection.filtered_counts`: Selected {selected}, filtered {filtered}
 pub fn shell_selection_filtered_counts(locale: Locale, selected: &dyn Display, filtered: &dyn Display) -> String {
-    fill(CATALOG.text(locale, 1752), &[("selected", selected), ("filtered", filtered)])
+    fill(CATALOG.text(locale, 1760), &[("selected", selected), ("filtered", filtered)])
 }
 
 /// `shell.workbench.create_new_edgeless`: New "{query}" edgeless
 pub fn shell_workbench_create_new_edgeless(locale: Locale, query: &dyn Display) -> String {
-    fill(CATALOG.text(locale, 1815), &[("query", query)])
+    fill(CATALOG.text(locale, 1823), &[("query", query)])
 }
 
 /// `shell.workbench.create_new_page`: New "{query}" page
 pub fn shell_workbench_create_new_page(locale: Locale, query: &dyn Display) -> String {
-    fill(CATALOG.text(locale, 1816), &[("query", query)])
+    fill(CATALOG.text(locale, 1824), &[("query", query)])
 }
 
 /// `desktop.selection.collection_count`: {count} collection(s) selected
@@ -4339,7 +4353,7 @@ pub fn mobile_doc_info_more_properties(locale: Locale, count: u64) -> String {
 }
 
 /// ID of the key list. A pool file must carry the same ID to load.
-pub const CATALOG_ID: u64 = 0x07ebae66c2b9e8d0;
+pub const CATALOG_ID: u64 = 0x56098dc9cadfe538;
 
 /// Load the pool file `bytes` as the pool of `locale` (see `ui_i18n::Catalog::install_pool`).
 pub fn install_pool(locale: Locale, bytes: &[u8]) -> Result<(), PoolError> {
@@ -4352,7 +4366,7 @@ pub fn missing_pools(locale: Locale) -> impl Iterator<Item = Locale> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-static CATALOG: Catalog = Catalog::new(1944, CATALOG_ID, [
+static CATALOG: Catalog = Catalog::new(1951, CATALOG_ID, [
     Pool::new(TEXT_EN, &PRESENT_EN),
     Pool::new(TEXT_KO, &PRESENT_KO),
     Pool::new(TEXT_PT_BR, &PRESENT_PT_BR),
@@ -4384,7 +4398,7 @@ static CATALOG: Catalog = Catalog::new(1944, CATALOG_ID, [
 
 // The Web bundles `en` only and loads the other pools at run time.
 #[cfg(target_arch = "wasm32")]
-static CATALOG: Catalog = Catalog::new(1944, CATALOG_ID, [
+static CATALOG: Catalog = Catalog::new(1951, CATALOG_ID, [
     Pool::new(TEXT_EN, &PRESENT_EN),
     Pool::remote(),
     Pool::remote(),
@@ -4414,7 +4428,7 @@ static CATALOG: Catalog = Catalog::new(1944, CATALOG_ID, [
     Pool::remote(),
 ]);
 
-// en: 1944 of 1944 texts.
+// en: 1951 of 1951 texts.
 const TEXT_EN: &str = concat!(
     "Manage your billing information and invoices\0",
     "Billing period\0",
@@ -6079,6 +6093,15 @@ const TEXT_EN: &str = concat!(
     "Delete {count} docs?\0",
     "Created {date}\0",
     "Collection is a smart folder where you can manually add docs or automatically add docs through rules.\0",
+    "Add collection\0",
+    "Create your first collection here.\0",
+    "Collection management\0",
+    "Create your first doc here.\0",
+    "Docs management\0",
+    "Deleted docs will appear here.\0",
+    "Create a new tag for your documents.\0",
+    "Tag management\0",
+    "Collection is a smart folder where you can manually add docs or automatically add docs through rules.\0",
     "Collection name\0",
     "after\0",
     "before\0",
@@ -6133,7 +6156,6 @@ const TEXT_EN: &str = concat!(
     "Open today's journal\0",
     "Display\0",
     "Done\0",
-    "No documents\0",
     "Found 0 results\0",
     "Icon\0",
     "Journal\0",
@@ -6286,7 +6308,7 @@ const TEXT_EN: &str = concat!(
     "New page\0",
     "Write with a blank page\0",
     "New Edgeless\0",
-    "New Folder\0",
+    "New folder\0",
     "New Page\0",
     "New tag\0",
     "New workspace\0",
@@ -6349,7 +6371,6 @@ const TEXT_EN: &str = concat!(
     "Title\0",
     "Today\0",
     "Trash\0",
-    "Trash is empty.\0",
     "Unchecked\0",
     "Untagged\0",
     "Untitled\0",
@@ -6361,7 +6382,7 @@ const TEXT_EN: &str = concat!(
     "List\0",
     "Yesterday\0",
 );
-const PRESENT_EN: [u8; 243] = [
+const PRESENT_EN: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -6377,10 +6398,10 @@ const PRESENT_EN: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0x7f,
 ];
 
-// ko: 1340 of 1944 texts.
+// ko: 1338 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_KO: &str = concat!(
     "결제 정보와 청구서를 관리합니다\0",
@@ -7511,7 +7532,6 @@ const TEXT_KO: &str = concat!(
     "오늘의 저널 열기\0",
     "표시\0",
     "완료\0",
-    "문서 없음\0",
     "0개 결과 찾음\0",
     "아이콘\0",
     "저널\0",
@@ -7712,7 +7732,6 @@ const TEXT_KO: &str = concat!(
     "제목\0",
     "오늘\0",
     "휴지통\0",
-    "휴지통이 비어 있습니다.\0",
     "체크 안 됨\0",
     "태그 없음\0",
     "제목 없음\0",
@@ -7725,7 +7744,7 @@ const TEXT_KO: &str = concat!(
     "어제\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_KO: [u8; 243] = [
+const PRESENT_KO: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -7738,13 +7757,13 @@ const PRESENT_KO: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8f, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xfc, 0xff, 0xe1, 0xfd, 0xff, 0xff, 0xd7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// pt-BR: 1342 of 1944 texts.
+// pt-BR: 1340 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_PT_BR: &str = concat!(
     "Gerencie suas informações de cobrança e suas faturas\0",
@@ -8877,7 +8896,6 @@ const TEXT_PT_BR: &str = concat!(
     "Abrir diário de hoje\0",
     "Exibir\0",
     "Feito\0",
-    "Nenhum documento\0",
     "Nenhum resultado encontrado\0",
     "Ícone\0",
     "Diário\0",
@@ -9078,7 +9096,6 @@ const TEXT_PT_BR: &str = concat!(
     "Título\0",
     "Hoje\0",
     "Lixeira\0",
-    "A lixeira está vazia.\0",
     "Desmarcado\0",
     "Sem tag\0",
     "Sem título\0",
@@ -9091,7 +9108,7 @@ const TEXT_PT_BR: &str = concat!(
     "Ontem\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_PT_BR: [u8; 243] = [
+const PRESENT_PT_BR: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -9104,13 +9121,13 @@ const PRESENT_PT_BR: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8f, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xfc, 0xff, 0xe1, 0xfd, 0xff, 0xff, 0xd7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// zh-Hans: 1937 of 1944 texts.
+// zh-Hans: 1944 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_ZH_HANS: &str = concat!(
     "管理你的账单信息和发票\0",
@@ -10768,6 +10785,15 @@ const TEXT_ZH_HANS: &str = concat!(
     "此文档将被永久删除，此操作无法撤销。\0",
     "确认删除 {count} 篇文档吗？\0",
     "创建于 {date}\0",
+    "精选是一个智能文件夹，您可以手动添加文档或通过规则自动添加文档。\0",
+    "添加精选\0",
+    "在这里创建您的第一个精选。\0",
+    "精选管理\0",
+    "在这里创建你的第一个文档。\0",
+    "文档管理\0",
+    "已删除的文档将显示在此处。\0",
+    "为您的文档创建一个新标签。\0",
+    "标签管理\0",
     "精选是一个智能文件夹，您可以手动添加页面或通过规则自动添加文档。\0",
     "精选名称\0",
     "晚于\0",
@@ -10823,7 +10849,6 @@ const TEXT_ZH_HANS: &str = concat!(
     "打开今日 Journal\0",
     "显示\0",
     "已完成\0",
-    "没有文档\0",
     "找到 0 个结果\0",
     "图标\0",
     "是 Journal\0",
@@ -11039,7 +11064,6 @@ const TEXT_ZH_HANS: &str = concat!(
     "标题\0",
     "今天\0",
     "回收站\0",
-    "回收站为空。\0",
     "未勾选\0",
     "未有标签\0",
     "未命名\0",
@@ -11052,7 +11076,7 @@ const TEXT_ZH_HANS: &str = concat!(
     "昨天\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_ZH_HANS: [u8; 243] = [
+const PRESENT_ZH_HANS: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0x5f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -11068,10 +11092,10 @@ const PRESENT_ZH_HANS: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0x7f,
 ];
 
-// zh-HK: 1937 of 1944 texts.
+// zh-HK: 1944 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_ZH_HK: &str = concat!(
     "管理你的帳單資訊和發票\0",
@@ -12729,6 +12753,15 @@ const TEXT_ZH_HK: &str = concat!(
     "此文件將被永久刪除，此操作無法還原。\0",
     "確認刪除 {count} 份文件嗎？\0",
     "建立於 {date}\0",
+    "精選是一個智能資料夾，你可以手動新增文件或透過規則自動加入文件。\0",
+    "新增精選\0",
+    "在這裡建立你的第一個精選。\0",
+    "精選管理\0",
+    "在這裡建立你的第一個文件。\0",
+    "文件管理\0",
+    "已刪除的文件將顯示在這裡。\0",
+    "為你的文件建立一個新標籤。\0",
+    "標籤管理\0",
     "精選是一個智能資料夾，您可以手動加入頁面或透過規則自動加入文件。\0",
     "精選名稱\0",
     "晚於\0",
@@ -12784,7 +12817,6 @@ const TEXT_ZH_HK: &str = concat!(
     "開啟今日 Journal\0",
     "顯示\0",
     "完成\0",
-    "沒有文件\0",
     "發現 0 個結果\0",
     "圖標\0",
     "日誌\0",
@@ -12904,7 +12936,7 @@ const TEXT_ZH_HK: &str = concat!(
     "編輯\0",
     "編輯精選\0",
     "編輯精選規則\0",
-    "空的收藏\0",
+    "空精選\0",
     "空資料夾\0",
     "空\0",
     "啟用 AFFiNE 同步\0",
@@ -13000,7 +13032,6 @@ const TEXT_ZH_HK: &str = concat!(
     "標題\0",
     "今天\0",
     "回收站\0",
-    "回收站是空的。\0",
     "未勾選\0",
     "未有標籤\0",
     "未命名\0",
@@ -13013,7 +13044,7 @@ const TEXT_ZH_HK: &str = concat!(
     "昨天\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_ZH_HK: [u8; 243] = [
+const PRESENT_ZH_HK: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0x5f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -13029,10 +13060,10 @@ const PRESENT_ZH_HK: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0x7f,
 ];
 
-// zh-TW: 1937 of 1944 texts.
+// zh-TW: 1944 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_ZH_TW: &str = concat!(
     "管理你的帳單資訊和發票\0",
@@ -14690,6 +14721,15 @@ const TEXT_ZH_TW: &str = concat!(
     "此文件將被永久刪除，此操作無法復原。\0",
     "確認刪除 {count} 份文件嗎？\0",
     "建立於 {date}\0",
+    "精選是一個智慧資料夾，您可以手動新增文件或透過規則自動加入文件。\0",
+    "新增精選\0",
+    "在這裡建立您的第一個精選。\0",
+    "精選管理\0",
+    "在這裡建立您的第一個文件。\0",
+    "文件管理\0",
+    "已刪除的文件將顯示在這裡。\0",
+    "為您的文件建立一個新標籤。\0",
+    "標籤管理\0",
     "精選是一個智慧型資料夾，您可以手動加入頁面或透過規則自動加入文件。\0",
     "精選名稱\0",
     "晚於\0",
@@ -14745,7 +14785,6 @@ const TEXT_ZH_TW: &str = concat!(
     "開啟今日 Journal\0",
     "顯示\0",
     "完成\0",
-    "沒有文件\0",
     "發現 0 個結果\0",
     "圖標\0",
     "日誌\0",
@@ -14865,7 +14904,7 @@ const TEXT_ZH_TW: &str = concat!(
     "編輯\0",
     "編輯精選\0",
     "編輯精選規則\0",
-    "空的收藏\0",
+    "空精選\0",
     "空資料夾\0",
     "空\0",
     "啟用 AFFiNE 同步\0",
@@ -14961,7 +15000,6 @@ const TEXT_ZH_TW: &str = concat!(
     "標題\0",
     "今天\0",
     "垃圾桶\0",
-    "垃圾桶是空的。\0",
     "未勾選\0",
     "未有標籤\0",
     "未命名\0",
@@ -14974,7 +15012,7 @@ const TEXT_ZH_TW: &str = concat!(
     "昨天\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_ZH_TW: [u8; 243] = [
+const PRESENT_ZH_TW: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0x5f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -14990,10 +15028,10 @@ const PRESENT_ZH_TW: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0x7f,
 ];
 
-// fr: 1944 of 1944 texts.
+// fr: 1951 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_FR: &str = concat!(
     "Gérez vos informations de facturation et vos factures\0",
@@ -16659,6 +16697,15 @@ const TEXT_FR: &str = concat!(
     "Supprimer {count} documents ?\0",
     "Créé {date}\0",
     "La collection est un dossier intelligent auquel vous pouvez ajouter des documents manuellement ou automatiquement à l'aide de règles.\0",
+    "Ajouter une collection\0",
+    "Créez votre première collection ici.\0",
+    "Gestion de collection\0",
+    "Créez votre premier document ici.\0",
+    "Gestion des documents\0",
+    "Les documents supprimés apparaîtront ici.\0",
+    "Créez un nouveau tag pour vos documents.\0",
+    "Gestion des balises\0",
+    "La collection est un dossier intelligent auquel vous pouvez ajouter des documents manuellement ou automatiquement à l'aide de règles.\0",
     "Nom de la Collection\0",
     "après\0",
     "avant\0",
@@ -16713,7 +16760,6 @@ const TEXT_FR: &str = concat!(
     "Ouvrir le journal du jour\0",
     "Afficher\0",
     "Terminé\0",
-    "Aucun document\0",
     "Aucun résultat trouvé\0",
     "Icône\0",
     "Journal\0",
@@ -16929,7 +16975,6 @@ const TEXT_FR: &str = concat!(
     "Titre\0",
     "Aujourd'hui\0",
     "Corbeille\0",
-    "La corbeille est vide.\0",
     "Non coché\0",
     "Non tagué\0",
     "Sans titre\0",
@@ -16942,7 +16987,7 @@ const TEXT_FR: &str = concat!(
     "Hier\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_FR: [u8; 243] = [
+const PRESENT_FR: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -16958,10 +17003,10 @@ const PRESENT_FR: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0x7f,
 ];
 
-// es: 1342 of 1944 texts.
+// es: 1340 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_ES: &str = concat!(
     "Gestiona tu información de facturación y tus facturas\0",
@@ -18094,7 +18139,6 @@ const TEXT_ES: &str = concat!(
     "Abrir diario de hoy\0",
     "Mostrar\0",
     "Hecho\0",
-    "Sin documentos\0",
     "Se encontraron 0 resultados\0",
     "Icono\0",
     "Diario\0",
@@ -18295,7 +18339,6 @@ const TEXT_ES: &str = concat!(
     "Título\0",
     "Hoy\0",
     "Papelera de reciclaje\0",
-    "La papelera está vacía.\0",
     "No marcado\0",
     "Sin etiqueta\0",
     "Sin título\0",
@@ -18308,7 +18351,7 @@ const TEXT_ES: &str = concat!(
     "Ayer\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_ES: [u8; 243] = [
+const PRESENT_ES: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -18321,13 +18364,13 @@ const PRESENT_ES: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8f, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xfc, 0xff, 0xe1, 0xfd, 0xff, 0xff, 0xd7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// es-AR: 61 of 1944 texts.
+// es-AR: 61 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_ES_AR: &str = concat!(
     "Continuar\0",
@@ -18393,7 +18436,7 @@ const TEXT_ES_AR: &str = concat!(
     "Colleciones\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_ES_AR: [u8; 243] = [
+const PRESENT_ES_AR: [u8; 244] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x40, 0x05, 0x00, 0x00, 0x00, 0x20, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xb8, 0x00, 0x00, 0x00, 0x00,
@@ -18407,12 +18450,12 @@ const PRESENT_ES_AR: [u8; 243] = [
     0x00, 0x10, 0x10, 0x80, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x18,
     0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4c,
-    0x00, 0x00, 0x38, 0x48, 0x00, 0x06, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00,
-    0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x4c, 0x00, 0x00, 0x38, 0x48, 0x00, 0x06, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00,
+    0x00, 0x00, 0x00, 0x00,
 ];
 
-// es-CL: 17 of 1944 texts.
+// es-CL: 17 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_ES_CL: &str = concat!(
     "Borrar\0",
@@ -18434,7 +18477,7 @@ const TEXT_ES_CL: &str = concat!(
     "Borrar\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_ES_CL: [u8; 243] = [
+const PRESENT_ES_CL: [u8; 244] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -18448,12 +18491,12 @@ const PRESENT_ES_CL: [u8; 243] = [
     0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c,
-    0x00, 0x00, 0x20, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x0c, 0x00, 0x00, 0x20, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
 ];
 
-// pl: 1082 of 1944 texts.
+// pl: 1080 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_PL: &str = concat!(
     "Zarządzaj swoimi informacjami o rozliczeniach i fakturach\0",
@@ -19328,7 +19371,6 @@ const TEXT_PL: &str = concat!(
     "Otwórz dzisiejszy dziennik\0",
     "Wyświetlanie\0",
     "Gotowe\0",
-    "Brak dokumentów\0",
     "Znaleziono 0 wyników\0",
     "Ikona\0",
     "Dziennik\0",
@@ -19527,7 +19569,6 @@ const TEXT_PL: &str = concat!(
     "Tytuł\0",
     "Dzisiaj\0",
     "Kosz\0",
-    "Usunięte dokumenty pojawią się tutaj.\0",
     "Niezaznaczone\0",
     "Bez tagów\0",
     "Bez tytułu\0",
@@ -19540,7 +19581,7 @@ const TEXT_PL: &str = concat!(
     "Wczoraj\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_PL: [u8; 243] = [
+const PRESENT_PL: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -19553,13 +19594,13 @@ const PRESENT_PL: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xcf, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x70, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xf9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0x8b, 0x01, 0x3b, 0xa2, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// de: 1944 of 1944 texts.
+// de: 1951 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_DE: &str = concat!(
     "Verwalte deine Abrechnungsdaten und Rechnungen\0",
@@ -21225,6 +21266,15 @@ const TEXT_DE: &str = concat!(
     "{count} Dokumente löschen?\0",
     "Erstellt {date}\0",
     "Sammlung ist ein intelligenter Ordner, in dem du Seiten manuell oder automatisch durch Regeln hinzufügen kannst.\0",
+    "Sammlung hinzufügen\0",
+    "Erstelle hier deine erste Sammlung.\0",
+    "Sammlungsverwaltung\0",
+    "Erstelle hier deine erste Seite.\0",
+    "Seitenverwaltung\0",
+    "Gelöschte Seiten werden hier angezeigt.\0",
+    "Ein neues Tag für deine Seiten erstellen.\0",
+    "Tag-Verwaltung\0",
+    "Sammlung ist ein intelligenter Ordner, in dem du Seiten manuell oder automatisch durch Regeln hinzufügen kannst.\0",
     "Sammlungsname\0",
     "danach\0",
     "bevor\0",
@@ -21279,7 +21329,6 @@ const TEXT_DE: &str = concat!(
     "Heutiges Journal öffnen\0",
     "Anzeige\0",
     "Fertig\0",
-    "Keine Dokumente\0",
     "0 Ergebnisse gefunden\0",
     "Icon\0",
     "Journal\0",
@@ -21495,7 +21544,6 @@ const TEXT_DE: &str = concat!(
     "Titel\0",
     "Heute\0",
     "Papierkorb\0",
-    "Papierkorb ist leer.\0",
     "Nicht markiert\0",
     "Ohne Tag\0",
     "Unbenannt\0",
@@ -21508,7 +21556,7 @@ const TEXT_DE: &str = concat!(
     "Gestern\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_DE: [u8; 243] = [
+const PRESENT_DE: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -21524,10 +21572,10 @@ const PRESENT_DE: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0x7f,
 ];
 
-// ru: 1087 of 1944 texts.
+// ru: 1085 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_RU: &str = concat!(
     "Управляйте своей платёжной информацией и счетами.\0",
@@ -22406,7 +22454,6 @@ const TEXT_RU: &str = concat!(
     "Открыть сегодняшний журнал\0",
     "Вид\0",
     "Готово\0",
-    "Нет документов\0",
     "Найдено 0 результатов\0",
     "Иконка\0",
     "Журнал\0",
@@ -22606,7 +22653,6 @@ const TEXT_RU: &str = concat!(
     "Название\0",
     "Сегодня\0",
     "Корзина\0",
-    "Корзина пуста.\0",
     "Не отмечено\0",
     "без тега\0",
     "Без названия\0",
@@ -22619,7 +22665,7 @@ const TEXT_RU: &str = concat!(
     "Вчера\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_RU: [u8; 243] = [
+const PRESENT_RU: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -22632,13 +22678,13 @@ const PRESENT_RU: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xff, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x70, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xf9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0x8b, 0x01, 0xfb, 0xa2, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xff, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xff,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// ja: 1937 of 1944 texts.
+// ja: 1944 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_JA: &str = concat!(
     "請求情報と請求書を管理します\0",
@@ -24297,6 +24343,15 @@ const TEXT_JA: &str = concat!(
     "{count} 件のドキュメントを削除しますか？\0",
     "作成日 {date}\0",
     "コレクションは、ドキュメントを手動で追加するか、ルールを介して自動的に追加できるスマートフォルダーです。\0",
+    "コレクションを追加\0",
+    "ここで最初のコレクションを作成します。\0",
+    "コレクション管理\0",
+    "ここで最初のドキュメントを作成します。\0",
+    "ドキュメント管理\0",
+    "削除済みのドキュメントはここに表示されます。\0",
+    "ドキュメント用に新しいタグを作成します。\0",
+    "タグ管理\0",
+    "コレクションは、ドキュメントを手動で追加するか、ルールを介して自動的に追加できるスマートフォルダーです。\0",
     "コレクション名\0",
     "以降\0",
     "以前\0",
@@ -24351,7 +24406,6 @@ const TEXT_JA: &str = concat!(
     "今日の日記を開く\0",
     "表示\0",
     "完了\0",
-    "ドキュメントがありません\0",
     "検索結果 0 件\0",
     "アイコン\0",
     "ジャーナル\0",
@@ -24504,7 +24558,7 @@ const TEXT_JA: &str = concat!(
     "新しいページ\0",
     "空白ページから書き始める\0",
     "新しいエッジレス\0",
-    "新規フォルダー\0",
+    "新しいフォルダー\0",
     "新しいページ\0",
     "新規タグ\0",
     "新規ワークスペース\0",
@@ -24567,7 +24621,6 @@ const TEXT_JA: &str = concat!(
     "タイトル\0",
     "今日\0",
     "ゴミ箱\0",
-    "ゴミ箱は空です。\0",
     "未チェック\0",
     "タグなし\0",
     "無題\0",
@@ -24580,7 +24633,7 @@ const TEXT_JA: &str = concat!(
     "昨日\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_JA: [u8; 243] = [
+const PRESENT_JA: [u8; 244] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0x5f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -24596,10 +24649,10 @@ const PRESENT_JA: [u8; 243] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0x7f,
 ];
 
-// it: 1081 of 1944 texts.
+// it: 1079 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_IT: &str = concat!(
     "Gestisci le tue informazioni di fatturazione e le fatture\0",
@@ -25473,7 +25526,6 @@ const TEXT_IT: &str = concat!(
     "Apri il diario di oggi\0",
     "Visualizza\0",
     "Fatto\0",
-    "Nessun documento\0",
     "Nessun risultato trovato\0",
     "Icona\0",
     "Giornale\0",
@@ -25672,7 +25724,6 @@ const TEXT_IT: &str = concat!(
     "Titolo\0",
     "Oggi\0",
     "Cestino\0",
-    "I documenti eliminati appariranno qui.\0",
     "Non selezionato\0",
     "Senza tag\0",
     "Senza titolo\0",
@@ -25685,7 +25736,7 @@ const TEXT_IT: &str = concat!(
     "Ieri\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_IT: [u8; 243] = [
+const PRESENT_IT: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -25698,13 +25749,13 @@ const PRESENT_IT: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xcf, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x70, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xf9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0x8b, 0x01, 0x3b, 0xa2, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// ca: 1082 of 1944 texts.
+// ca: 1080 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_CA: &str = concat!(
     "Gestiona la teva informació i factures de facturació\0",
@@ -26579,7 +26630,6 @@ const TEXT_CA: &str = concat!(
     "Obre el diari d'avui\0",
     "Mostra\0",
     "Fet\0",
-    "No hi ha documents\0",
     "S'han trobat 0 resultats\0",
     "Icona\0",
     "Diari\0",
@@ -26778,7 +26828,6 @@ const TEXT_CA: &str = concat!(
     "Títol\0",
     "Avui\0",
     "Paperera de reciclatge\0",
-    "Els documents suprimits apareixeran aquí.\0",
     "No marcat\0",
     "Sense etiqueta\0",
     "Sense títol\0",
@@ -26791,7 +26840,7 @@ const TEXT_CA: &str = concat!(
     "Ahir\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_CA: [u8; 243] = [
+const PRESENT_CA: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -26804,13 +26853,13 @@ const PRESENT_CA: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xcf, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x70, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xf9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0x8b, 0x01, 0x3b, 0xa2, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// da: 745 of 1944 texts.
+// da: 743 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_DA: &str = concat!(
     "Annuller upload\0",
@@ -27349,7 +27398,6 @@ const TEXT_DA: &str = concat!(
     "Åbn dagens dagbog\0",
     "Vis\0",
     "Færdig\0",
-    "Ingen dokumenter\0",
     "0 resultater fundet\0",
     "Ikon\0",
     "Dagbog\0",
@@ -27547,7 +27595,6 @@ const TEXT_DA: &str = concat!(
     "Titel\0",
     "I dag\0",
     "Papirkurv\0",
-    "Trash is empty.\0",
     "Unchecked\0",
     "Untagged\0",
     "Unavnet\0",
@@ -27560,7 +27607,7 @@ const TEXT_DA: &str = concat!(
     "I går\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_DA: [u8; 243] = [
+const PRESENT_DA: [u8; 244] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -27573,13 +27620,13 @@ const PRESENT_DA: [u8; 243] = [
     0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x50, 0x00, 0x00, 0x00, 0x04, 0x08, 0x00, 0x00, 0x00, 0x07,
     0x00, 0x00, 0x10, 0x00, 0x00, 0x20, 0x17, 0x10, 0x00, 0x01, 0x01, 0x00, 0x20, 0x41, 0x40, 0x80,
     0x08, 0x00, 0xf8, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xfb, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xfb, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// hi: 722 of 1944 texts.
+// hi: 720 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_HI: &str = concat!(
     "अपलोड रद्द करें\0",
@@ -28094,7 +28141,6 @@ const TEXT_HI: &str = concat!(
     "आज का जर्नल खोलें\0",
     "प्रदर्शन\0",
     "पूर्ण\0",
-    "कोई दस्तावेज़ नहीं\0",
     "0 परिणाम मिले\0",
     "आइकन\0",
     "जर्नल\0",
@@ -28293,7 +28339,6 @@ const TEXT_HI: &str = concat!(
     "Title\0",
     "Today\0",
     "Trash\0",
-    "हटाए गए डॉक यहाँ दिखेंगे।\0",
     "चेक नहीं किया गया\0",
     "बिना टैग\0",
     "Untitled\0",
@@ -28306,7 +28351,7 @@ const TEXT_HI: &str = concat!(
     "Yesterday\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_HI: [u8; 243] = [
+const PRESENT_HI: [u8; 244] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -28319,13 +28364,13 @@ const PRESENT_HI: [u8; 243] = [
     0x24, 0x08, 0x0c, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
     0x60, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x01, 0x00, 0x00, 0x01, 0x80, 0x00,
     0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0x80, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// sv-SE: 1080 of 1944 texts.
+// sv-SE: 1078 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_SV_SE: &str = concat!(
     "Hantera din faktureringsinformation och dina fakturor\0",
@@ -29198,7 +29243,6 @@ const TEXT_SV_SE: &str = concat!(
     "Öppna dagens dagbok\0",
     "Visa\0",
     "Klar\0",
-    "Inga dokument\0",
     "Hittade 0 resultat\0",
     "Ikon\0",
     "Dagbok\0",
@@ -29397,7 +29441,6 @@ const TEXT_SV_SE: &str = concat!(
     "Titel\0",
     "Idag\0",
     "Papperskorg\0",
-    "Raderade dokument visas här.\0",
     "Omarkerad\0",
     "Otaggad\0",
     "Utan titel\0",
@@ -29410,7 +29453,7 @@ const TEXT_SV_SE: &str = concat!(
     "Igår\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_SV_SE: [u8; 243] = [
+const PRESENT_SV_SE: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -29423,13 +29466,13 @@ const PRESENT_SV_SE: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xcf, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x70, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xe9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0x8b, 0x01, 0x3b, 0xa2, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// ur: 1094 of 1944 texts.
+// ur: 1092 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_UR: &str = concat!(
     "اپنی بلنگ کی معلومات اور رسیدوں کا نظم کریں۔\0",
@@ -30316,7 +30359,6 @@ const TEXT_UR: &str = concat!(
     "آج کا جرنل کھولیں\0",
     "ڈسپلے\0",
     "ہو گیا\0",
-    "کوئی دستاویزات نہیں۔\0",
     "کوئی نتیجہ نہیں ملا\0",
     "آئیکن\0",
     "جرنل\0",
@@ -30515,7 +30557,6 @@ const TEXT_UR: &str = concat!(
     "عنوان\0",
     "آج\0",
     "ردی کی ٹوکری\0",
-    "حذف شدہ دستاویزات یہاں ظاہر ہوں گی۔\0",
     "غیر نشان زد\0",
     "غیر ٹیگ شدہ\0",
     "بلا عنوان\0",
@@ -30528,7 +30569,7 @@ const TEXT_UR: &str = concat!(
     "کل\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_UR: [u8; 243] = [
+const PRESENT_UR: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -30541,13 +30582,13 @@ const PRESENT_UR: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xff, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x74, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xf9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0xeb, 0x19, 0xfb, 0xa3, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// ar: 1348 of 1944 texts.
+// ar: 1346 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_AR: &str = concat!(
     "إدارة معلومات الدفع والفواتير.\0",
@@ -31688,7 +31729,6 @@ const TEXT_AR: &str = concat!(
     "فتح مجلة اليوم\0",
     "عرض\0",
     "تم\0",
-    "لا توجد مستندات\0",
     "لم يتم العثور على نتائج\0",
     "رمز\0",
     "مجلة\0",
@@ -31887,7 +31927,6 @@ const TEXT_AR: &str = concat!(
     "العنوان\0",
     "اليوم\0",
     "سلة المهملات\0",
-    "سيتم عرض المستندات المحذوفة هنا.\0",
     "غير محددة\0",
     "بدون علامة\0",
     "بدون عنوان\0",
@@ -31900,7 +31939,7 @@ const TEXT_AR: &str = concat!(
     "أمس\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_AR: [u8; 243] = [
+const PRESENT_AR: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -31913,13 +31952,13 @@ const PRESENT_AR: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xff, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x70, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xf9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0x8b, 0x01, 0xfb, 0xa3, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// fa: 1076 of 1944 texts.
+// fa: 1074 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_FA: &str = concat!(
     "مدیریت اطلاعات و صورتحساب‌های خود\0",
@@ -32788,7 +32827,6 @@ const TEXT_FA: &str = concat!(
     "باز کردن ژورنال امروز\0",
     "نمایش\0",
     "انجام شد\0",
-    "هیچ سندی وجود ندارد\0",
     "هیچ نتیجه‌ای پیدا نشد\0",
     "آیکون\0",
     "ژورنال\0",
@@ -32987,7 +33025,6 @@ const TEXT_FA: &str = concat!(
     "عنوان\0",
     "امروز\0",
     "سطل زباله\0",
-    "اسناد حذف شده اینجا ظاهر خواهند شد.\0",
     "علامت‌نزده\0",
     "بدون برچسب\0",
     "بدون عنوان\0",
@@ -33000,7 +33037,7 @@ const TEXT_FA: &str = concat!(
     "دیروز\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_FA: [u8; 243] = [
+const PRESENT_FA: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -33013,13 +33050,13 @@ const PRESENT_FA: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xcf, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x70, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0x89, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0x8b, 0x01, 0x3b, 0xa2, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// uk: 1078 of 1944 texts.
+// uk: 1076 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_UK: &str = concat!(
     "Керуйте своєю платіжною інформацією та рахунками\0",
@@ -33890,7 +33927,6 @@ const TEXT_UK: &str = concat!(
     "Відкрити сьогоднішній журнал\0",
     "Відображення\0",
     "Готово\0",
-    "Немає документів\0",
     "Знайдено 0 результатів\0",
     "Іконка\0",
     "Журнал\0",
@@ -34089,7 +34125,6 @@ const TEXT_UK: &str = concat!(
     "Назва\0",
     "Сьогодні\0",
     "Смітник\0",
-    "Видалені документи з'являться тут.\0",
     "Не позначено\0",
     "Без тегу\0",
     "Без назви\0",
@@ -34102,7 +34137,7 @@ const TEXT_UK: &str = concat!(
     "Вчора\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_UK: [u8; 243] = [
+const PRESENT_UK: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -34115,13 +34150,13 @@ const PRESENT_UK: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xcf, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x70, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0x89, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0x8b, 0x01, 0x3b, 0xa2, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// nb-NO: 954 of 1944 texts.
+// nb-NO: 952 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_NB_NO: &str = concat!(
     "Åpne\0",
@@ -34868,7 +34903,6 @@ const TEXT_NB_NO: &str = concat!(
     "Åpne dagens dagbok\0",
     "Visning\0",
     "Ferdig\0",
-    "Ingen dokumenter\0",
     "Fant 0 treff\0",
     "Ikon\0",
     "Dagbok\0",
@@ -35067,7 +35101,6 @@ const TEXT_NB_NO: &str = concat!(
     "Tittel\0",
     "I dag\0",
     "Papirkurv\0",
-    "Slettede dokumenter vil vises her.\0",
     "Ikke merket\0",
     "Untagged\0",
     "Uten navn\0",
@@ -35080,7 +35113,7 @@ const TEXT_NB_NO: &str = concat!(
     "I går\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_NB_NO: [u8; 243] = [
+const PRESENT_NB_NO: [u8; 244] = [
     0x00, 0x28, 0x20, 0x01, 0x40, 0x0a, 0x05, 0x00, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -35093,13 +35126,13 @@ const PRESENT_NB_NO: [u8; 243] = [
     0xa5, 0x46, 0xa5, 0x8d, 0x6f, 0x00, 0x5a, 0x18, 0x0d, 0xe8, 0x87, 0x8b, 0xcc, 0xe7, 0x51, 0x87,
     0x70, 0x32, 0x34, 0x28, 0x00, 0x30, 0xd7, 0x98, 0x01, 0x79, 0x51, 0x78, 0x10, 0x51, 0xc4, 0x86,
     0x88, 0x91, 0xfe, 0x0b, 0x00, 0x01, 0xa2, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0x80, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// kk: 1092 of 1944 texts.
+// kk: 1090 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_KK: &str = concat!(
     "Төлем ақпараты мен шоттарды басқар.\0",
@@ -35984,7 +36017,6 @@ const TEXT_KK: &str = concat!(
     "Бүгінгі журналды ашу\0",
     "Көрініс\0",
     "Дайын\0",
-    "Құжаттар жоқ\0",
     "0 нәтиже табылды\0",
     "Иконка\0",
     "Журнал\0",
@@ -36183,7 +36215,6 @@ const TEXT_KK: &str = concat!(
     "Атауы\0",
     "Бүгін\0",
     "Себет\0",
-    "Жойылған құжаттар осында көрсетіледі.\0",
     "Белгіленбеген\0",
     "Тегсіз\0",
     "Атаусыз\0",
@@ -36196,7 +36227,7 @@ const TEXT_KK: &str = concat!(
     "Кеше\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_KK: [u8; 243] = [
+const PRESENT_KK: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0x8a, 0x05, 0xa0, 0x80, 0x09, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -36209,13 +36240,13 @@ const PRESENT_KK: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xff, 0xff, 0x3d, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x74, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xf9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0xeb, 0x19, 0xfb, 0xa3, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x80, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfc, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// tr: 1110 of 1944 texts.
+// tr: 1108 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_TR: &str = concat!(
     "Fatura bilgilerinizi ve faturalarınızı yönetin\0",
@@ -37117,7 +37148,6 @@ const TEXT_TR: &str = concat!(
     "Bugünün günlüğünü aç\0",
     "Görüntüle\0",
     "Tamam\0",
-    "Doküman yok\0",
     "0 sonuç bulundu\0",
     "Simge\0",
     "Günlük\0",
@@ -37317,7 +37347,6 @@ const TEXT_TR: &str = concat!(
     "Başlık\0",
     "Bugün\0",
     "Çöp\0",
-    "Silinen dokümanlar burada görünecektir.\0",
     "İşaretlenmemiş\0",
     "Etiketsiz\0",
     "Başlıksız\0",
@@ -37330,7 +37359,7 @@ const TEXT_TR: &str = concat!(
     "Dün\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_TR: [u8; 243] = [
+const PRESENT_TR: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0xaa, 0x05, 0xa0, 0x80, 0x49, 0x20, 0xff, 0xff, 0xfd, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x80, 0xff,
     0xff, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfc, 0x9f, 0xff, 0xff, 0xff,
@@ -37343,13 +37372,13 @@ const PRESENT_TR: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xff, 0xff, 0x3f, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x74, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xf9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0xeb, 0x39, 0xfb, 0xbb, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x90, 0x24, 0xa0, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0xff,
-    0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef, 0xff,
-    0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfd, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff, 0xff,
-    0x7f, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03, 0xfe, 0x3f,
+    0x80, 0xff, 0xff, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0xef,
+    0xff, 0xaf, 0xfe, 0xff, 0xf9, 0xbf, 0xff, 0xfd, 0xff, 0xff, 0xe0, 0xff, 0xff, 0xf7, 0xff, 0xff,
+    0xff, 0x7f, 0xff, 0x7f,
 ];
 
-// hu: 804 of 1944 texts.
+// hu: 804 of 1951 texts.
 #[cfg(not(target_arch = "wasm32"))]
 const TEXT_HU: &str = concat!(
     "Kezeld a számlázási adataidat és a számláidat\0",
@@ -38158,7 +38187,7 @@ const TEXT_HU: &str = concat!(
     "Tegnap\0",
 );
 #[cfg(not(target_arch = "wasm32"))]
-const PRESENT_HU: [u8; 243] = [
+const PRESENT_HU: [u8; 244] = [
     0x89, 0x28, 0x28, 0x03, 0x60, 0xaa, 0x05, 0xa0, 0x80, 0x49, 0x20, 0xd0, 0x14, 0x5c, 0xad, 0x9f,
     0xfe, 0x5d, 0x35, 0x00, 0x82, 0x0b, 0xe0, 0xff, 0x1f, 0x4d, 0x00, 0x40, 0x04, 0x00, 0x00, 0xf7,
     0xeb, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xb8, 0x9e, 0x33, 0x21, 0x00,
@@ -38171,8 +38200,8 @@ const PRESENT_HU: [u8; 243] = [
     0xed, 0x7f, 0xfd, 0xff, 0xff, 0x3f, 0xfa, 0xf9, 0x1f, 0xfe, 0x8f, 0x8f, 0xfc, 0xff, 0xfd, 0xc7,
     0x74, 0x36, 0x34, 0xec, 0x00, 0x34, 0xff, 0x98, 0x41, 0xf9, 0xf1, 0x7c, 0x36, 0x53, 0xcc, 0x8e,
     0xfe, 0xfb, 0xfe, 0xeb, 0x39, 0xfb, 0xbb, 0x8f, 0x40, 0x00, 0x08, 0x00, 0x90, 0x24, 0xa0, 0x1f,
-    0x0a, 0x83, 0x90, 0xfe, 0xff, 0xb5, 0x20, 0xe4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0,
-    0x37, 0xff, 0xe7, 0xfd, 0xf7, 0x07, 0xd8, 0xf7, 0x52, 0xa2, 0x33, 0xf6, 0xed, 0x27, 0xef, 0xef,
-    0x8a, 0xbc, 0x3f, 0xc8, 0x9f, 0xff, 0xfc, 0xff, 0xfc, 0xa0, 0xf7, 0xf7, 0x77, 0xbe, 0xfb, 0xff,
-    0x7f, 0xdf, 0xc3,
+    0x0a, 0x83, 0x90, 0xfe, 0xff, 0xb5, 0x20, 0xe4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x6f, 0xfe, 0xcf, 0xfb, 0xef, 0x0f, 0xf0, 0xf7, 0x52, 0xa2, 0x33, 0xf6, 0xed, 0x27, 0xef,
+    0xef, 0x8a, 0xbc, 0x3f, 0xc8, 0x9f, 0xff, 0xfc, 0xff, 0xfc, 0xa0, 0xf7, 0xf7, 0x77, 0xbe, 0xfb,
+    0xff, 0x7f, 0xff, 0x61,
 ];

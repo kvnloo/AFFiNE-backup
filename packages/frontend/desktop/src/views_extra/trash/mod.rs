@@ -11,7 +11,7 @@ use ui::{
     IntoElement, KeyDownEvent, ParentElement, RenderOnce, StatefulInteractiveElement, Styled,
     WeakEntity, WeakFocusHandle, Window, div, px,
 };
-use ui_tokens::{FONT_SANS, icons};
+use ui_tokens::{FONT_SANS, icons, illustrations::IllustrationId};
 
 mod footer;
 mod header;
@@ -25,8 +25,8 @@ use row::trash_row;
 use super::{
     PaneLocation,
     docs_explorer::floating_toolbar::FloatingToolbar,
+    illustrations::{EmptyLayoutSpec, render_empty_layout},
     scroll::{DocRowKey, RowStyle, virtual_scroll_at_width},
-    vertical_scroll,
 };
 use crate::{
     DesktopPalette,
@@ -594,14 +594,22 @@ impl RenderOnce for TrashView {
                 },
             ))
         } else {
-            root.child(vertical_scroll(
-                scroll_key,
-                div()
-                    .py(px(64.0))
-                    .flex()
-                    .justify_center()
-                    .text_color(palette.text_muted)
-                    .child(Key::ShellWorkbenchTrashEmpty.t(locale)),
+            root.child(render_empty_layout(
+                EmptyLayoutSpec {
+                    illustration: IllustrationId::Docs,
+                    title: Key::ShellEmptyDocsTitle.t(locale),
+                    description: Key::ShellEmptyDocsTrashDescription.t(locale),
+                    illustration_snapshot: "desktop.trash.empty_illustration",
+                    title_snapshot: "desktop.trash.empty_title",
+                    description_snapshot: "desktop.trash.empty_description",
+                    snapshot_parent: "desktop.trash.view",
+                    actions: Vec::new(),
+                },
+                &self.shell,
+                palette,
+                theme,
+                window,
+                app,
             ))
         };
         root = root.children(toolbar);
@@ -773,6 +781,19 @@ mod tests {
                 .contains_key("desktop.trash.row.doc-legacy-draft")
         );
         assert!(!empty.elements.contains_key(SELECT_ALL));
+        let empty_img = &empty.elements["desktop.trash.empty_illustration"];
+        assert_eq!(empty_img.bounds.width, 300.0);
+        assert!((empty_img.bounds.height - 220.5).abs() <= 0.5);
+        assert_eq!(
+            empty.elements["desktop.trash.empty_title"].text.as_deref(),
+            Some(Key::ShellEmptyDocsTitle.t(locale))
+        );
+        assert_eq!(
+            empty.elements["desktop.trash.empty_description"]
+                .text
+                .as_deref(),
+            Some(Key::ShellEmptyDocsTrashDescription.t(locale))
+        );
         assert!(audit_frame_snapshot(&empty).is_empty());
     }
 

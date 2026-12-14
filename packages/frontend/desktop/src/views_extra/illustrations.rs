@@ -14,16 +14,17 @@ use std::{
 };
 
 use ui::{
-    App, Div, Entity, InteractiveElement, ObjectFit, ParentElement, RenderImage, SharedString,
-    Styled, StyledImage, Window, div, px,
+    AnyElement, App, Div, Entity, FontWeight, InteractiveElement, ObjectFit, ParentElement,
+    RenderImage, SharedString, Stateful, Styled, StyledImage, TextAlign, Window, div,
+    prelude::FluentBuilder as _, px, svg,
 };
 use ui_kit::raster_cache::{DecodedImageCache, FetchDirective, FetchFailure};
 use ui_tokens::{
-    ThemeMode,
+    ThemeMode, icons,
     illustrations::{IllustrationId, illustration_asset},
 };
 
-use crate::{DesktopFlexExt, workbench::DesktopShellView};
+use crate::{DesktopFlexExt, DesktopPalette, workbench::DesktopShellView};
 
 const SCOPE: &str = "illustrations";
 #[cfg(target_arch = "wasm32")]
@@ -34,7 +35,7 @@ static NEXT_SHELL_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Returns the current scheduler-clock timestamp in milliseconds for `shell`.
-pub(crate) fn shell_clock_ms(shell: &DesktopShellView) -> f64 {
+fn shell_clock_ms(shell: &DesktopShellView) -> f64 {
     shell
         .cloud_clock
         .0
@@ -308,9 +309,162 @@ impl IllustrationCache {
     }
 }
 
+/// Configuration for a shared `0.27.5` `EmptyLayout` empty-state view.
+pub(crate) struct EmptyLayoutSpec {
+    pub(crate) illustration: IllustrationId,
+    pub(crate) title: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) illustration_snapshot: &'static str,
+    pub(crate) title_snapshot: &'static str,
+    pub(crate) description_snapshot: &'static str,
+    pub(crate) snapshot_parent: &'static str,
+    pub(crate) actions: Vec<AnyElement>,
+}
+
+/// Resolves `(spec.illustration, theme)` on demand through `shell.illustrations` and renders
+/// the shared `0.27.5` `EmptyLayout`: illustration, centered title/description, and optional
+/// action row (`gap: 16px`, `paddingBottom: 35px`).
+pub(crate) fn render_empty_layout(
+    spec: EmptyLayoutSpec,
+    shell: &Entity<DesktopShellView>,
+    palette: DesktopPalette,
+    theme: ThemeMode,
+    window: &mut Window,
+    app: &mut App,
+) -> Div {
+    let (illustrations, now_ms) = {
+        let shell_ref = shell.read(app);
+        (shell_ref.illustrations.clone(), shell_clock_ms(shell_ref))
+    };
+    let image =
+        illustrations
+            .borrow_mut()
+            .resolve(spec.illustration, theme, now_ms, shell, window, app);
+    let illustration = render_empty_illustration(
+        spec.illustration,
+        theme,
+        image,
+        spec.illustration_snapshot,
+        spec.snapshot_parent,
+    );
+    let mut root = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .items_center()
+        .justify_center()
+        .gap(px(16.0))
+        .pb(px(35.0))
+        .child(illustration)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(
+                    div()
+                        .snapshot(spec.title_snapshot, Some(spec.snapshot_parent))
+                        .snapshot_text(spec.title)
+                        .text_size(px(15.0))
+                        .line_height(px(24.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text_primary)
+                        .text_align(TextAlign::Center)
+                        .mb(px(4.0))
+                        .child(spec.title),
+                )
+                .child(super::max_width(
+                    div()
+                        .snapshot(spec.description_snapshot, Some(spec.snapshot_parent))
+                        .snapshot_text(spec.description)
+                        .text_size(px(14.0))
+                        .line_height(px(22.0))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(palette.text_secondary)
+                        .text_align(TextAlign::Center)
+                        .child(spec.description),
+                    px(300.0),
+                )),
+        );
+    if !spec.actions.is_empty() {
+        root = root.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_center()
+                .gap(px(16.0))
+                .children(spec.actions),
+        );
+    }
+    root
+}
+
+/// Renders a `0.27.5` `EmptyLayout` `ActionButton` (`size="large"`, 20 px prefix icon + label).
+pub(crate) fn empty_action_button(
+    id: &'static str,
+    parent: &'static str,
+    icon: icons::IconDef,
+    label: &'static str,
+    palette: DesktopPalette,
+    theme: ThemeMode,
+    enabled: bool,
+) -> Stateful<Div> {
+    let tokens = crate::theme_tokens_for(theme);
+    let bg = crate::theme_color(
+        tokens,
+        "--affine-v2-button-secondary",
+        tokens.background_primary,
+    );
+    let icon_color = if enabled {
+        crate::theme_color(tokens, "--affine-v2-icon-primary", tokens.icon)
+    } else {
+        palette.text_muted
+    };
+    div()
+        .id(id)
+        .snapshot(id, Some(parent))
+        .snapshot_text(label)
+        .flex()
+        .flex_shrink(0.0)
+        .items_center()
+        .justify_center()
+        .h(px(32.0))
+        .px(px(12.0))
+        .gap(px(4.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(palette.border)
+        .bg(bg)
+        .text_size(px(15.0))
+        .line_height(px(24.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if enabled {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        })
+        .child(
+            svg()
+                .data(icon.svg.as_bytes())
+                .size(px(20.0))
+                .flex_shrink(0.0)
+                .text_color(icon_color),
+        )
+        .child(div().px(px(4.0)).child(label))
+        .when(enabled, |b| {
+            b.tab_stop(true)
+                .cursor_pointer()
+                .hover(move |s| s.bg(palette.hover_overlay))
+        })
+        .when(!enabled, |b| b.opacity(0.55))
+}
+
 /// Renders an empty-state illustration container with locked `300 × 220` / `300 × 220.5` logical
 /// dimensions so loading, offline, and failed states produce zero vertical layout shift.
-pub(crate) fn render_empty_illustration(
+fn render_empty_illustration(
     id: IllustrationId,
     theme: ThemeMode,
     image: Option<Arc<RenderImage>>,

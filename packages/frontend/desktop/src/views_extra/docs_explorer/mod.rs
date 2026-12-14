@@ -8,6 +8,8 @@ mod confirm;
 mod controls;
 mod display_menu;
 mod display_sections;
+#[cfg(test)]
+mod empty_state_tests;
 mod filters;
 pub(super) mod floating_toolbar;
 #[cfg(test)]
@@ -26,7 +28,7 @@ mod save_filters;
 mod tests;
 pub(super) mod text_field;
 
-use super::illustrations::{render_empty_illustration, shell_clock_ms};
+use super::illustrations::{EmptyLayoutSpec, empty_action_button, render_empty_layout};
 
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -36,10 +38,10 @@ use std::{
 
 use affine_i18n::Key;
 use ui::{
-    App, Context, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div, px,
+    App, Context, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use ui_tokens::{FONT_SANS, icons};
+use ui_tokens::{FONT_SANS, icons, illustrations::IllustrationId};
 
 use cache::ExplorerOrderCache;
 pub(super) use confirm::{TrashPrompt, render_trash_prompt};
@@ -48,13 +50,13 @@ use controls::{Controls, ControlsInner, DocAction, ExplorerState, Menu, Popup};
 use display_menu::{DisplayMenuState, render_display_menu};
 use floating_toolbar::FloatingToolbar;
 use header::{
-    DocsExplorerTopbarHeader, collection_actions, collection_header, collection_is_unconfigured,
-    tag_breadcrumb,
+    DocsExplorerTopbarHeader, collection_empty_actions, collection_header,
+    collection_is_unconfigured, tag_breadcrumb,
 };
 use menu::{render_menu, render_selection_controls};
 use pinned_collections::{render_add_pinned_menu, render_pinned_collections};
 use popup_anchor::{MenuAnchor, MenuPlacement};
-use rows::{doc_card, doc_row, empty};
+use rows::{doc_card, doc_row};
 
 use super::{
     PaneLocation, button, display_time,
@@ -474,24 +476,65 @@ impl RenderOnce for DocsExplorer {
             ));
         }
 
-        let mut content = div().flex().flex_col().pb(px(20.0)).w_full();
-        if cached
+        let empty_view = cached
             .as_ref()
             .is_some_and(|cached| cached.order_ids.is_empty())
-        {
-            content = content
-                .child(empty(
-                    Key::ShellLabelsExplorerNoDocuments.t(locale),
+            .then(|| {
+                let (illustration, title, description, actions) = if placeholder {
+                    (
+                        IllustrationId::CollectionDetail,
+                        Key::ShellWorkbenchEmptyCollection.t(locale),
+                        Key::ShellEmptyCollectionDetailDescription.t(locale),
+                        collection_empty_actions(
+                            &on_route, &controls, palette, theme, writable, app,
+                        ),
+                    )
+                } else if let DesktopRoute::Tag(tag_id) = &on_route {
+                    let new_doc_btn = empty_action_button(
+                        "desktop.explorer.tag.new_doc",
+                        "desktop.workbench",
+                        icons::ALL_DOCS,
+                        Key::ShellWorkbenchNewDoc.t(locale),
+                        palette,
+                        theme,
+                        writable,
+                    )
+                    .when(writable, |b| {
+                        b.on_click(controls.new_doc_with_tag(tag_id.clone()))
+                    })
+                    .into_any_element();
+                    (
+                        IllustrationId::Docs,
+                        Key::ShellEmptyDocsTitle.t(locale),
+                        Key::ShellEmptyDocsAllDescription.t(locale),
+                        vec![new_doc_btn],
+                    )
+                } else {
+                    (
+                        IllustrationId::Docs,
+                        Key::ShellEmptyDocsTitle.t(locale),
+                        Key::ShellEmptyDocsAllDescription.t(locale),
+                        Vec::new(),
+                    )
+                };
+                render_empty_layout(
+                    EmptyLayoutSpec {
+                        illustration,
+                        title,
+                        description,
+                        illustration_snapshot: "desktop.explorer.empty_illustration",
+                        title_snapshot: "desktop.explorer.empty_title",
+                        description_snapshot: "desktop.explorer.empty_description",
+                        snapshot_parent: "desktop.workbench",
+                        actions,
+                    },
+                    &self.shell,
                     palette,
-                ))
-                .children(
-                    placeholder
-                        .then(|| {
-                            collection_actions(&on_route, &controls, palette, writable, true, app)
-                        })
-                        .flatten(),
-                );
-        }
+                    theme,
+                    window,
+                    app,
+                )
+            });
 
         let toolbar = if writable && !overview {
             let selection = cached.as_ref().filter(|_| selecting);
@@ -691,8 +734,10 @@ impl RenderOnce for DocsExplorer {
                     },
                 ))
             }
+        } else if let Some(empty_view) = empty_view {
+            root.child(empty_view)
         } else {
-            root.child(vertical_scroll(scroll_key, content))
+            root
         };
 
         root = root

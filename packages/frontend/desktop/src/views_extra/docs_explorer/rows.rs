@@ -114,15 +114,6 @@ pub(super) fn doc_title(doc: &DesktopDocMeta, untitled: &'static str) -> SharedS
     }
 }
 
-pub(super) fn empty(label: &'static str, palette: DesktopPalette) -> Div {
-    div()
-        .flex()
-        .justify_center()
-        .py(px(64.0))
-        .text_color(palette.text_muted)
-        .child(label)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn doc_item(
     doc: &DesktopDocMeta,

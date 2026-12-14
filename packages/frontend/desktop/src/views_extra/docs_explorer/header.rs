@@ -162,6 +162,7 @@ fn placeholder_breadcrumb(controls: &Controls, palette: DesktopPalette, app: &Ap
                     Some("desktop.workbench"),
                 )
                 .flex()
+                .min_h(px(24.))
                 .items_center()
                 .gap(px(4.))
                 .tab_stop(true)
@@ -482,6 +483,9 @@ pub(super) fn tag_breadcrumb(
                     "desktop.explorer.breadcrumb.tags",
                     Some("desktop.workbench"),
                 )
+                .flex()
+                .items_center()
+                .min_h(px(24.0))
                 .block_mouse_except_scroll()
                 .cursor_pointer()
                 .child(Key::ShellWorkbenchTags.t(locale))
@@ -641,12 +645,11 @@ pub(super) fn collection_header(
                 .flex()
                 .items_center()
                 .gap(px(16.0))
-                .children(collection_actions(
+                .children(collection_edit_action(
                     &controls.location.route,
                     controls,
                     palette,
                     writable,
-                    false,
                     app,
                 ))
                 .child(new_doc_button(
@@ -659,75 +662,98 @@ pub(super) fn collection_header(
         )
 }
 
-/// `Edit` on the header of a collection (`CollectionListHeader`), or `Add docs` and
-/// `Add rules` under an empty collection (`EmptyCollectionDetail`). Each one opens the
-/// collection editor.
-pub(super) fn collection_actions(
+fn open_collection_editor_click(
+    controls: &Controls,
+    id: &str,
+    rules: Option<bool>,
+) -> impl Fn(&ui::ClickEvent, &mut ui::Window, &mut ui::App) + 'static {
+    let (shell, id) = (controls.shell.clone(), id.to_owned());
+    move |_, _, app| {
+        app.stop_propagation();
+        shell.update(app, |shell, cx| {
+            shell.state.open_collection_editor(&id, rules);
+            cx.notify();
+        });
+    }
+}
+
+/// `Edit` on the header of a non-empty collection (`CollectionListHeader`).
+fn collection_edit_action(
     route: &DesktopRoute,
     controls: &Controls,
     palette: DesktopPalette,
     writable: bool,
-    empty: bool,
     app: &App,
-) -> Option<Div> {
+) -> Option<ui::Stateful<Div>> {
     let DesktopRoute::Collection(id) = route else {
         return None;
     };
-    let open = |rules: Option<bool>| {
-        let (shell, id) = (controls.shell.clone(), id.clone());
-        move |_: &ui::ClickEvent, _: &mut ui::Window, app: &mut ui::App| {
-            app.stop_propagation();
-            shell.update(app, |shell, cx| {
-                shell.state.open_collection_editor(&id, rules);
-                cx.notify();
-            });
-        }
-    };
-    let action = |id: &'static str, label: &'static str, rules: Option<bool>| {
-        button(id, label, palette, writable)
-            .snapshot(id, Some("desktop.workbench"))
-            .border_1()
-            .border_color(palette.border)
-            .when(rules.is_some(), |mut b| {
-                b.style().flex_direction = Some(ui::FlexDirection::RowReverse);
-                b.gap(px(6.))
-            })
-            .children(rules.map(|rules| {
-                svg()
-                    .data(
-                        if rules {
-                            icons::FILTER.svg
-                        } else {
-                            icons::ALL_DOCS.svg
-                        }
-                        .as_bytes(),
-                    )
-                    .size(px(16.))
-                    .text_color(palette.text_secondary)
-            }))
-            .when(writable, |button| {
-                button.block_mouse_except_scroll().on_click(open(rules))
-            })
-    };
-    let language = &controls.shell.read(app).state.display_language;
-    let locale = Locale::parse(language);
-    let row = div().flex().flex_shrink(0.0).justify_center().gap(px(8.0));
-    Some(if empty {
-        row.child(action(
-            "desktop.explorer.collection.add_docs",
-            Key::ShellWorkbenchAddDocs.t(locale),
-            Some(false),
-        ))
-        .child(action(
-            "desktop.explorer.collection.add_rules",
-            Key::ShellLabelsAddRules.t(locale),
-            Some(true),
-        ))
-    } else {
-        row.child(action(
+    let locale = controls.shell.read(app).state.locale();
+    Some(
+        button(
             "desktop.explorer.collection.edit",
             Key::ShellWorkbenchEdit.t(locale),
-            None,
-        ))
-    })
+            palette,
+            writable,
+        )
+        .snapshot(
+            "desktop.explorer.collection.edit",
+            Some("desktop.workbench"),
+        )
+        .border_1()
+        .border_color(palette.border)
+        .when(writable, |button| {
+            button
+                .block_mouse_except_scroll()
+                .on_click(open_collection_editor_click(controls, id, None))
+        }),
+    )
+}
+
+/// `Add docs` and `Add rules` under an empty collection (`EmptyCollectionDetail`). Each one opens
+/// the collection editor in its mode.
+pub(super) fn collection_empty_actions(
+    route: &DesktopRoute,
+    controls: &Controls,
+    palette: DesktopPalette,
+    theme: ThemeMode,
+    writable: bool,
+    app: &App,
+) -> Vec<AnyElement> {
+    let DesktopRoute::Collection(id) = route else {
+        return Vec::new();
+    };
+    let locale = controls.shell.read(app).state.locale();
+    let action =
+        |button_id: &'static str, icon: icons::IconDef, label: &'static str, rules: bool| {
+            super::empty_action_button(
+                button_id,
+                "desktop.workbench",
+                icon,
+                label,
+                palette,
+                theme,
+                writable,
+            )
+            .when(writable, |button| {
+                button
+                    .block_mouse_except_scroll()
+                    .on_click(open_collection_editor_click(controls, id, Some(rules)))
+            })
+            .into_any_element()
+        };
+    vec![
+        action(
+            "desktop.explorer.collection.add_docs",
+            icons::ALL_DOCS,
+            Key::ShellWorkbenchAddDocs.t(locale),
+            false,
+        ),
+        action(
+            "desktop.explorer.collection.add_rules",
+            icons::FILTER,
+            Key::ShellLabelsAddRules.t(locale),
+            true,
+        ),
+    ]
 }

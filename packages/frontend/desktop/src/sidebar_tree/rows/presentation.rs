@@ -95,6 +95,7 @@ impl RowPresentation<'_, '_> {
                 let el = div()
                     .id(id)
                     .snapshot(id, Some("desktop.sidebar.scroll"))
+                    .snapshot_text(label)
                     .mt(px(8.0))
                     .h(px(30.0))
                     .px(px(8.0))
