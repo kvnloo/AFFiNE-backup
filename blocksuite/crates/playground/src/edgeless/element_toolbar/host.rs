@@ -100,13 +100,36 @@ impl PlaygroundView {
     ) -> Option<(AnyElement, Vec<FlowRect>)> {
         self.sync_element_panel(viewport);
         if self.edgeless_readonly
-            || self.form_factor == FormFactor::Phone
             || self.edgeless.drag_pan_anchor.is_some()
             || self.overlays.card_alias_prompt().is_some()
         {
             return None;
         }
         let snapshot = self.snapshot.as_ref()?;
+        let viewport_width = f32::from(viewport.width);
+        let viewport_height = f32::from(viewport.height);
+        let is_touch = self.form_factor.is_touch_form_factor();
+        let [creation_bar, zoom_bar] = super::edgeless_bottom_bar_bounds(
+            viewport_width,
+            viewport_height,
+            !self.edgeless_readonly,
+            is_touch,
+            window.layout_direction(),
+            window.insets().safe_area,
+        );
+        let creation_top = creation_bar.map_or(viewport_height, |rect| rect.y);
+        let bottom_bounds = if is_touch {
+            let ime_top = (viewport_height - self.effective_ime_bottom(window)).max(0.0);
+            let host_bottom_top = (viewport_height - self.ime_insets.host_bottom_inset).max(0.0);
+            (creation_top.min(ime_top).min(host_bottom_top), zoom_bar)
+        } else {
+            (creation_top, None)
+        };
+        let host_actions = if self.form_factor == FormFactor::Phone && self.hide_chrome {
+            &[][..]
+        } else {
+            &self.host_actions.actions.edgeless_selection
+        };
         let more_doc_actions = self.edgeless_more_doc_actions(snapshot, window);
         let can_reload_attachment = self.edgeless.authoring.open_sub_menu
             == Some(ElementSubMenu::More)
@@ -119,8 +142,10 @@ impl PlaygroundView {
             snapshot,
             &self.edgeless.authoring,
             self.edgeless.camera,
-            f32::from(viewport.width),
-            f32::from(viewport.height),
+            viewport_width,
+            viewport_height,
+            bottom_bounds,
+            is_touch,
             self.edgeless_element_color_picker(),
             palette,
             self.theme,
@@ -128,7 +153,7 @@ impl PlaygroundView {
             self.can_pick_attachments(),
             can_reload_attachment,
             more_doc_actions,
-            &self.host_actions.actions.edgeless_selection,
+            host_actions,
             self.locale,
             window,
             cx,

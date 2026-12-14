@@ -9,7 +9,10 @@ use ui_i18n::Locale;
 use ui_kit::LogicalStyled;
 use ui_tokens::icons;
 
-use crate::contributions::{DocScope, KeyboardToolbarAction, MobileEditorAction};
+use crate::contributions::{
+    DocScope, EDGELESS_SELECTION_CONTRIB_BORDER_PX, EDGELESS_SELECTION_CONTRIB_BOTTOM_PX,
+    EDGELESS_SELECTION_CONTRIB_BTN_HEIGHT_PX, KeyboardToolbarAction, MobileEditorAction,
+};
 
 use super::{
     A11yBoundsMap, MobilePalette, MobileShellView, a11y_bounds_probe, a11y_bounds_probe_border,
@@ -33,10 +36,14 @@ fn contrib_floating_bar(
         .occlude()
         .rounded(px(12.0))
         .bg(palette.bg_elevated)
-        .border_1()
+        .border(px(EDGELESS_SELECTION_CONTRIB_BORDER_PX))
         .border_color(palette.border)
         .gap(px(2.0))
-        .child(a11y_bounds_probe_border(id, a11y_bounds.clone(), 1.0))
+        .child(a11y_bounds_probe_border(
+            id,
+            a11y_bounds.clone(),
+            EDGELESS_SELECTION_CONTRIB_BORDER_PX,
+        ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -105,7 +112,7 @@ pub(super) fn render_edgeless_selection_contrib_bar(
     }
     let mut bar = contrib_floating_bar(
         "mobile.edgeless_selection.contrib",
-        80.0,
+        EDGELESS_SELECTION_CONTRIB_BOTTOM_PX,
         12.0,
         palette,
         dir,
@@ -134,8 +141,8 @@ pub(super) fn render_edgeless_selection_contrib_bar(
             .snapshot(a11y_id.clone(), Some("mobile.edgeless_selection.contrib"))
             .snapshot_text(label)
             .relative()
-            .min_w(px(44.0))
-            .h(px(44.0))
+            .min_w(px(EDGELESS_SELECTION_CONTRIB_BTN_HEIGHT_PX))
+            .h(px(EDGELESS_SELECTION_CONTRIB_BTN_HEIGHT_PX))
             .px(px(10.0))
             .flex()
             .items_center()

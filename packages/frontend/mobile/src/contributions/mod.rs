@@ -40,7 +40,11 @@ pub use doc_directory::{
 };
 use editor_actions::BoundEditorActions;
 pub use editor_actions::MobileEditorAction;
-pub(crate) use editor_actions::{EDGELESS_SELECTION_A11Y_PREFIX, edgeless_selection_a11y_id};
+pub(crate) use editor_actions::{
+    EDGELESS_SELECTION_A11Y_PREFIX, EDGELESS_SELECTION_CONTRIB_BORDER_PX,
+    EDGELESS_SELECTION_CONTRIB_BOTTOM_PX, EDGELESS_SELECTION_CONTRIB_BTN_HEIGHT_PX,
+    edgeless_selection_a11y_id,
+};
 pub use editor_handle::{EditorError, MobileEditorHandle, MobileEditors};
 pub(crate) use editor_handle::{LiveEditorState, LiveMobileEditor};
 pub use navigation::ShellNavigation;

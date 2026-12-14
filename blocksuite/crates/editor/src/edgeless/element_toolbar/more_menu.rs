@@ -4,12 +4,11 @@
 
 use ui::{
     AnyElement, ClickEvent, Context, FontWeight, Hsla, MouseButton, ScrollEvent, SharedString,
-    canvas, div, prelude::*, px,
+    canvas, div, point, prelude::*, px,
 };
 
 use crate::{
     block_flow::FlowRect,
-    edgeless::toolbar::edgeless_toolbar_top,
     i18n::{Key, Locale},
     overlays::{Placement, place_popover},
     theme::{IconPaint, Palette, PlaygroundTheme, TYPOGRAPHY},
@@ -39,6 +38,7 @@ pub struct EdgelessMoreDocActions {
 
 const MENU_MIN_W: f32 = 220.0;
 const ROW_H: f32 = 30.0;
+const TOUCH_ROW_H: f32 = 44.0;
 const MENU_PAD: f32 = 6.0;
 const ROW_GAP: f32 = 2.0;
 const SEP_H: f32 = 9.0;
@@ -71,7 +71,8 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
     can_reload_attachment: bool,
     trigger_rect: FlowRect,
     viewport_width: f32,
-    viewport_height: f32,
+    bottom_bounds: (f32, Option<FlowRect>),
+    is_touch: bool,
     palette: &Palette,
     theme: PlaygroundTheme,
     locale: Locale,
@@ -345,20 +346,31 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
         destructive: true,
     }]);
 
+    let row_h = if is_touch { TOUCH_ROW_H } else { ROW_H };
     let total_rows: usize = sections.iter().map(Vec::len).sum();
     let sep_count = sections.len().saturating_sub(1);
-    let menu_h = total_rows as f32 * ROW_H
+    let menu_h = total_rows as f32 * row_h
         + (total_rows + sep_count).saturating_sub(1) as f32 * ROW_GAP
         + sep_count as f32 * SEP_H
         + 2.0 * MENU_PAD
         + 1.0;
 
     // The menu scrolls inside the larger free side of its button, so it never covers the toolbar
-    // or the creation toolbar at the bottom of the canvas.
-    let bottom = edgeless_toolbar_top(viewport_width, viewport_height);
+    // or the bottom canvas controls.
+    let (base_bottom, zoom_bar) = bottom_bounds;
+    let menu_x = trigger_rect.x.clamp(
+        MENU_EDGE,
+        (viewport_width - MENU_MIN_W - MENU_EDGE).max(MENU_EDGE),
+    );
+    let bottom = match zoom_bar {
+        Some(zoom) if menu_x < zoom.right() + 8.0 && menu_x + MENU_MIN_W > zoom.x - 8.0 => {
+            base_bottom.min(zoom.y)
+        }
+        _ => base_bottom,
+    };
     let room_below = bottom - trigger_rect.bottom() - MENU_GAP - MENU_EDGE;
     let room_above = trigger_rect.y - MENU_GAP - MENU_EDGE;
-    let max_height = room_below.max(room_above).max(ROW_H);
+    let max_height = room_below.max(room_above).max(row_h);
     let max_scroll = (menu_h - max_height).max(0.0);
     let scroll_y = docs.scroll_y.clamp(0.0, max_scroll);
     let menu_h = menu_h.min(max_height);
@@ -416,7 +428,10 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
     .snapshot(
         "chrome.edgeless_element_toolbar.more_menu",
         Some(EDGELESS_VIEWPORT_ID),
-    );
+    )
+    .when(max_scroll > 0.0, |menu| {
+        menu.snapshot_scroll_range(point(px(0.0), px(scroll_y)), point(px(0.0), px(max_scroll)))
+    });
 
     for (sec_idx, section) in sections.into_iter().enumerate() {
         if sec_idx > 0 {
@@ -434,7 +449,7 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
                 .id(SharedString::from(format!("el-tb-more-{}", item.id)))
                 .w_full()
                 .flex_none()
-                .h(px(ROW_H))
+                .h(px(row_h))
                 .px(px(8.0))
                 .rounded(px(4.0))
                 .flex()
@@ -469,7 +484,7 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
                     .h(px(18.0)),
                 )
                 .child(div().flex_1().child(item.label))
-                .when_some(item.shortcut, |row, sc| {
+                .when_some((!is_touch).then_some(item.shortcut).flatten(), |row, sc| {
                     row.child(
                         div()
                             .text_size(px(11.0))

@@ -664,6 +664,8 @@ mod tests {
                 trigger,
                 400.0,
                 220.0,
+                (220.0, None),
+                false,
                 &palette,
                 theme,
                 crate::i18n::Locale::En,

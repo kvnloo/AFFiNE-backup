@@ -8,7 +8,10 @@ use crate::{
     overlays::{PlacedPopover, PopoverSide},
 };
 
-use super::{EdgelessAuthoringState, EdgelessCamera, SpatialItemKind, widgets::BAR_HEIGHT};
+use super::{
+    EdgelessAuthoringState, EdgelessCamera, SpatialItemKind, popovers::frame_title_clear_top,
+    popovers::place_toolbar_rect,
+};
 
 pub(super) fn rects_overlap(a: FlowRect, b: FlowRect) -> bool {
     a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
@@ -98,6 +101,7 @@ fn connector_avoidance_obstacles(
 
 /// For a selected connector, avoid covering adjacent nodes (e.g. a node directly above the
 /// connector's top port) or neighboring Note cards when a clear in-viewport slot exists.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn place_connector_toolbar_avoiding_obstacles(
     authoring: &EdgelessAuthoringState,
     camera: EdgelessCamera,
@@ -105,6 +109,7 @@ pub(super) fn place_connector_toolbar_avoiding_obstacles(
     anchor: FlowRect,
     viewport: FlowRect,
     width: f32,
+    bar_height: f32,
     unselected_page_note_header: Option<FlowRect>,
 ) -> PlacedPopover {
     const GAP: f32 = 10.0;
@@ -126,8 +131,8 @@ pub(super) fn place_connector_toolbar_avoiding_obstacles(
     let min_x = viewport.x + EDGE;
     let max_x = (viewport.right() - EDGE - width).max(min_x);
     let min_y = viewport.y + EDGE;
-    let abs_max_y = (viewport.bottom() - EDGE - BAR_HEIGHT).max(min_y);
-    let safe_max_y = (safe_bottom - BAR_HEIGHT).clamp(min_y, abs_max_y);
+    let abs_max_y = (viewport.bottom() - EDGE - bar_height).max(min_y);
+    let safe_max_y = (safe_bottom - bar_height).clamp(min_y, abs_max_y);
     if min_x > max_x || min_y > abs_max_y {
         return default_placed;
     }
@@ -136,9 +141,9 @@ pub(super) fn place_connector_toolbar_avoiding_obstacles(
     let anchor_cy = anchor.y + anchor.h * 0.5;
     let x_start = anchor.x.clamp(min_x, max_x).round();
     let x_center = (anchor_cx - width * 0.5).clamp(min_x, max_x).round();
-    let above_y = (anchor.y - GAP - BAR_HEIGHT).round();
+    let above_y = (anchor.y - GAP - bar_height).round();
     let below_y = (anchor.bottom() + GAP).round();
-    let side_y = (anchor_cy - BAR_HEIGHT * 0.5)
+    let side_y = (anchor_cy - bar_height * 0.5)
         .clamp(min_y, safe_max_y)
         .round();
 
@@ -149,7 +154,7 @@ pub(super) fn place_connector_toolbar_avoiding_obstacles(
         let ry = y.round();
         if rx >= min_x && rx <= max_x && ry >= min_y && ry <= abs_max_y {
             candidates.push(PlacedPopover {
-                rect: FlowRect::new(rx, ry, width, BAR_HEIGHT),
+                rect: FlowRect::new(rx, ry, width, bar_height),
                 side,
                 flipped: side == PopoverSide::Below,
             });
@@ -163,8 +168,8 @@ pub(super) fn place_connector_toolbar_avoiding_obstacles(
     push(anchor.x - GAP - width, side_y, PopoverSide::Above);
 
     let default_rect = default_placed.rect;
-    let below_probe = FlowRect::new(x_start, below_y, width, BAR_HEIGHT);
-    let right_probe = FlowRect::new(anchor.right() + GAP, side_y, width, BAR_HEIGHT);
+    let below_probe = FlowRect::new(x_start, below_y, width, bar_height);
+    let right_probe = FlowRect::new(anchor.right() + GAP, side_y, width, bar_height);
     // Use the outer edges of obstacles at each probe. Candidate count stays
     // bounded even when every item overlaps the connector.
     let edges = |probe: FlowRect| {
@@ -184,7 +189,7 @@ pub(super) fn place_connector_toolbar_avoiding_obstacles(
             })
     };
     if let Some(obs) = edges(default_rect) {
-        let lift_y = obs.y - GAP - BAR_HEIGHT;
+        let lift_y = obs.y - GAP - bar_height;
         push(x_start, lift_y, PopoverSide::Above);
         push(x_center, lift_y, PopoverSide::Above);
         push(obs.x - GAP - width, above_y, PopoverSide::Above);
@@ -214,4 +219,99 @@ pub(super) fn place_connector_toolbar_avoiding_obstacles(
             (bottom_pen, overlap, self_overlap, dist)
         })
         .unwrap_or(default_placed)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn place_element_toolbar_inner(
+    authoring: &EdgelessAuthoringState,
+    camera: EdgelessCamera,
+    anchor: FlowRect,
+    header: Option<FlowRect>,
+    unselected_page_note_header: Option<FlowRect>,
+    viewport: FlowRect,
+    width: f32,
+    bar_height: f32,
+    is_touch: bool,
+    is_locked: bool,
+) -> Option<PlacedPopover> {
+    let vp_origin = point(px(0.0), px(0.0));
+    let mut placed = place_toolbar_rect(
+        authoring,
+        camera,
+        vp_origin,
+        anchor,
+        (width, bar_height),
+        viewport,
+        is_locked,
+    );
+    if is_connector_only_selection(authoring) {
+        placed = place_connector_toolbar_avoiding_obstacles(
+            authoring,
+            camera,
+            placed,
+            anchor,
+            viewport,
+            width,
+            bar_height,
+            unselected_page_note_header,
+        );
+    }
+    let Some(header) = header.filter(|header| rects_overlap(*header, placed.rect)) else {
+        return Some(placed);
+    };
+
+    const EDGE_MARGIN: f32 = 10.0;
+    let top = viewport.y + EDGE_MARGIN;
+    let bottom = viewport.bottom() - EDGE_MARGIN - bar_height;
+    if top > bottom {
+        return is_locked.then_some(placed);
+    }
+
+    let visible_top = header.y.max(viewport.y);
+    let visible_bottom = header.bottom().min(viewport.bottom());
+    let side_y = ((visible_top + visible_bottom - bar_height) / 2.0)
+        .clamp(top, bottom)
+        .round();
+    let beside =
+        [header.right() + EDGE_MARGIN, header.x - EDGE_MARGIN - width].map(|x| PlacedPopover {
+            rect: FlowRect::new(x.round(), side_y, width, bar_height),
+            ..placed
+        });
+
+    const BOTTOM_CONTROLS_CLEARANCE: f32 = 68.0;
+    let (positions, side) = match placed.side {
+        PopoverSide::Above => (
+            [
+                (!is_touch).then_some(viewport.bottom() - BOTTOM_CONTROLS_CLEARANCE - bar_height),
+                Some(bottom),
+            ],
+            PopoverSide::Below,
+        ),
+        PopoverSide::Below => ([Some(top), None], PopoverSide::Above),
+    };
+    let opposite = positions.into_iter().flatten().map(|y| PlacedPopover {
+        rect: FlowRect::new(placed.rect.x, y.round(), width, bar_height),
+        side,
+        flipped: side == PopoverSide::Below,
+    });
+
+    let mut fallback = None;
+    for candidate in beside.into_iter().chain(opposite) {
+        let rect = candidate.rect;
+        if rect.x < viewport.x + EDGE_MARGIN
+            || rect.right() > viewport.right() - EDGE_MARGIN
+            || rect.y < top
+            || rect.y > bottom
+            || rects_overlap(header, rect)
+        {
+            continue;
+        }
+        if frame_title_clear_top(authoring, camera, vp_origin, rect).is_none() {
+            return Some(candidate);
+        }
+        fallback.get_or_insert(candidate);
+    }
+
+    // Keep the unlock button available even when the header fills the viewport.
+    fallback.or(is_locked.then_some(placed))
 }

@@ -13,6 +13,12 @@ use super::{DocScope, LiveMobileEditor, MobileEditorHandle, MobileEditors};
 use crate::{Locale, MobileSheet, MobileShellView};
 
 pub(crate) const EDGELESS_SELECTION_A11Y_PREFIX: &str = "edgeless_selection_action:";
+pub(crate) const EDGELESS_SELECTION_CONTRIB_BOTTOM_PX: f32 = 80.0;
+pub(crate) const EDGELESS_SELECTION_CONTRIB_BTN_HEIGHT_PX: f32 = 44.0;
+pub(crate) const EDGELESS_SELECTION_CONTRIB_BORDER_PX: f32 = 1.0;
+pub(crate) const EDGELESS_SELECTION_CONTRIB_TOP_INSET_PX: f32 = EDGELESS_SELECTION_CONTRIB_BOTTOM_PX
+    + EDGELESS_SELECTION_CONTRIB_BTN_HEIGHT_PX
+    + 2.0 * EDGELESS_SELECTION_CONTRIB_BORDER_PX;
 
 pub(crate) fn edgeless_selection_a11y_id(action_id: &str) -> String {
     format!("{EDGELESS_SELECTION_A11Y_PREFIX}{action_id}")
@@ -125,8 +131,11 @@ impl MobileShellView {
         if let Some(bound) = self.contributions.bound_editor_actions.take()
             && let Some(editor) = bound.editor.upgrade()
         {
-            editor.update(cx, |view, _| {
-                view.set_host_actions(HostActions::default(), None)
+            editor.update(cx, |view, cx| {
+                view.set_host_actions(HostActions::default(), None);
+                if view.set_host_bottom_inset(0.0) {
+                    cx.notify();
+                }
             });
         }
     }
@@ -232,8 +241,11 @@ impl MobileShellView {
                 .filter(|bound| bound.editor_id != editor_id)
                 .and_then(|bound| bound.editor.upgrade());
             if let Some(old_editor) = previous_editor {
-                old_editor.update(cx, |view, _| {
-                    view.set_host_actions(HostActions::default(), None)
+                old_editor.update(cx, |view, cx| {
+                    view.set_host_actions(HostActions::default(), None);
+                    if view.set_host_bottom_inset(0.0) {
+                        cx.notify();
+                    }
                 });
             }
             let actions = &self.contributions.editor_actions;
@@ -309,35 +321,46 @@ impl MobileShellView {
             editor.update(cx, |view, _| view.set_host_actions(host_actions, handler));
         }
 
-        let Some(doc_id) = self.state.page_doc_id() else {
-            return;
+        let show_phone_edgeless_contrib = self.state.page_doc_id().is_some_and(|doc_id| {
+            !self.state.doc_by_id(doc_id).is_some_and(|d| d.trashed)
+                && !self.state.page_readonly(doc_id)
+                && self.state.page_view_mode(doc_id) == crate::state::DocMode::Edgeless
+        }) && {
+            let view = editor.read(cx);
+            view.form_factor() == FormFactor::Phone && view.has_editable_edgeless_selection()
         };
-        if self.state.doc_by_id(doc_id).is_some_and(|d| d.trashed)
-            || self.state.page_readonly(doc_id)
-            || self.state.page_view_mode(doc_id) != crate::state::DocMode::Edgeless
-        {
-            return;
-        }
-        let view = editor.read(cx);
-        if view.form_factor() != FormFactor::Phone || !view.has_editable_edgeless_selection() {
-            return;
-        }
-        for (idx, (action, &shown)) in self
-            .contributions
-            .editor_actions
-            .iter()
-            .zip(self.contributions.editor_actions_visible_buf.iter())
-            .enumerate()
-        {
-            if shown && action.has_surface(HostActionSurface::EdgelessSelection) {
-                self.contributions
-                    .visible_edgeless_selection_actions
-                    .push(idx);
-                self.state
-                    .contrib_edgeless_selection_a11y
-                    .push((action.action.id, action.label(locale)));
+        if show_phone_edgeless_contrib {
+            for (idx, (action, &shown)) in self
+                .contributions
+                .editor_actions
+                .iter()
+                .zip(self.contributions.editor_actions_visible_buf.iter())
+                .enumerate()
+            {
+                if shown && action.has_surface(HostActionSurface::EdgelessSelection) {
+                    self.contributions
+                        .visible_edgeless_selection_actions
+                        .push(idx);
+                    self.state
+                        .contrib_edgeless_selection_a11y
+                        .push((action.action.id, action.label(locale)));
+                }
             }
         }
+        let bottom_inset = if self
+            .contributions
+            .visible_edgeless_selection_actions
+            .is_empty()
+        {
+            0.0
+        } else {
+            EDGELESS_SELECTION_CONTRIB_TOP_INSET_PX
+        };
+        editor.update(cx, |view, cx| {
+            if view.set_host_bottom_inset(bottom_inset) {
+                cx.notify();
+            }
+        });
     }
 
     /// Trigger a Phone Edgeless selection host action through the embedded editor's standard
@@ -1828,6 +1851,90 @@ mod tests {
             assert!(
                 !view.has_host_action_handler(),
                 "leaving page and clearing registry must clear old editor host action handler"
+            );
+        });
+    }
+
+    #[test]
+    fn phone_edgeless_selection_host_action_renders_once_and_toolbar_clears_contrib_bar() {
+        const ACTION_ID: &str = "contrib.edgeless_dedup";
+        const TOOLBAR_ID: &str = "chrome.edgeless_element_toolbar";
+        const CONTRIB_BAR_ID: &str = "mobile.edgeless_selection.contrib";
+
+        let host = MobileTestHost::open(None, None);
+        host.update(|shell, _, cx| {
+            shell.state.settings.enable_mobile_edgeless_editing = true;
+            let id = shell.state.active_workspace().docs[0].id.clone();
+            shell.state.open_document(&id, 0.0);
+            shell.state.set_page_view_mode(&id, DocMode::Edgeless, 0.0);
+            let mut contrib = WindowContributions { shell };
+            contrib.add_editor_action(MobileEditorAction {
+                action: sample_host_action(ACTION_ID),
+                label_in: None,
+                description_in: None,
+                group_in: None,
+                surfaces: vec![HostActionSurface::EdgelessSelection],
+                visible: None,
+                run: Rc::new(|_, _, _| {}),
+            });
+            cx.notify();
+        });
+        host.pump();
+
+        host.update(|shell, _, cx| {
+            let editor = shell.page_editor_entity().expect("editor").clone();
+            editor.update(cx, |view, cx| {
+                let first_id = view
+                    .shared_page_snapshot()
+                    .and_then(|s| {
+                        s.root
+                            .as_ref()
+                            .and_then(|r| r.children.first())
+                            .map(|n| n.id.clone())
+                    })
+                    .unwrap_or_else(|| "note-1".to_owned());
+                view.edgeless_set_selection(vec![first_id], cx);
+            });
+            cx.notify();
+        });
+        host.pump();
+
+        host.update(|_, window, _| {
+            let snap = window.frame_snapshot();
+            let contrib_bar = snap
+                .elements
+                .get(CONTRIB_BAR_ID)
+                .expect("mobile.edgeless_selection.contrib should mount on Phone selection");
+            let toolbar = snap
+                .elements
+                .get(TOOLBAR_ID)
+                .expect("chrome.edgeless_element_toolbar should mount on writable Phone selection");
+            assert!(
+                snap.elements
+                    .contains_key(&edgeless_selection_a11y_id(ACTION_ID)),
+                "contributed action should render inside mobile.edgeless_selection.contrib"
+            );
+            assert!(
+                !snap
+                    .elements
+                    .contains_key(&format!("{TOOLBAR_ID}.{ACTION_ID}")),
+                "Phone element toolbar must not duplicate contributed EdgelessSelection action"
+            );
+            let matches: Vec<&String> = snap
+                .elements
+                .keys()
+                .filter(|k| k.contains(ACTION_ID))
+                .collect();
+            assert_eq!(
+                matches.len(),
+                1,
+                "contributed EdgelessSelection action must appear exactly once per frame: {matches:?}"
+            );
+            assert!(
+                toolbar.bounds.y + toolbar.bounds.height <= contrib_bar.bounds.y + 0.5,
+                "element toolbar ({:?}) must stay strictly above mobile.edgeless_selection.contrib ({:?})",
+                toolbar.bounds,
+                contrib_bar.bounds
             );
         });
     }

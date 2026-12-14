@@ -16,8 +16,8 @@ use crate::PlaygroundView;
 
 use super::{
     DragItemInitial, EdgelessElementAction, ElementColorSlot, ShapePreset, SpatialItemKind,
-    build_edgeless_element_toolbar, element_toolbar_color::apply_color_to_element,
-    parse_custom_hex_color,
+    build_edgeless_element_toolbar, edgeless_bottom_bar_bounds,
+    element_toolbar_color::apply_color_to_element, parse_custom_hex_color,
 };
 
 fn endpoint_style_wire(ep: EndpointStyle) -> &'static str {

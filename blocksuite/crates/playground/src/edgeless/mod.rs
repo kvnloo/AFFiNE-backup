@@ -64,6 +64,8 @@ mod map_array_tests;
 mod mindmap_branch_drag;
 mod mindmap_layout;
 mod mindmap_node_style;
+#[cfg(test)]
+mod phone_element_toolbar_tests;
 pub(crate) use mindmap_layout::{add_default_mindmap_shapes, measure_mindmap_child_width};
 mod mindmap_ops;
 #[cfg(test)]

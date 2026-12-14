@@ -12,7 +12,6 @@ use crate::{
         canvas::{NOTE_ORDER_BADGE_GAP, NOTE_ORDER_BADGE_SIZE},
     },
     i18n::{Key, Locale},
-    overlays::{PlacedPopover, PopoverSide},
     theme::{Palette, PlaygroundTheme, TYPOGRAPHY},
 };
 
@@ -22,13 +21,11 @@ use super::{
     SpatialItemKind,
     bar_items::append_per_type_items,
     color_popover::build_color_picker_pill,
-    placement::{
-        is_connector_only_selection, place_connector_toolbar_avoiding_obstacles, rects_overlap,
-    },
-    popovers::{build_sub_menu_pill, frame_title_clear_top, place_toolbar_rect},
+    placement::{place_element_toolbar_inner, rects_overlap},
+    popovers::{build_sub_menu_pill, frame_title_clear_top},
     summarize_element_toolbar,
     widgets::{
-        BAR_GAP, BAR_HEIGHT, BAR_PAD_X, BAR_RADIUS, BTN_SIZE, ICON_SIZE, SEP_W, custom_icon_btn,
+        BAR_GAP, BAR_PAD_X, BAR_RADIUS, ICON_SIZE, SEP_W, ToolbarMetrics, custom_icon_btn,
         fit_text_btn_width, host_action_btn, icon_action_btn, isolate_floating_chrome,
         more_vertical_glyph, text_action_btn, token_icon, toolbar_chrome_tokens, toolbar_separator,
     },
@@ -49,6 +46,8 @@ struct ToolbarItem {
 pub(super) struct ToolbarRow {
     width: f32,
     gap: f32,
+    pub(super) bar_height: f32,
+    pub(super) btn_size: f32,
     items: Vec<ToolbarItem>,
 }
 
@@ -61,7 +60,7 @@ impl ToolbarRow {
         };
         self.width = left + width;
         self.items.push(ToolbarItem {
-            rect: FlowRect::new(left, 0.0, width, BAR_HEIGHT),
+            rect: FlowRect::new(left, 0.0, width, self.bar_height),
             trigger,
             element: element.into_any_element(),
         });
@@ -136,102 +135,19 @@ fn place_element_toolbar(
     viewport: FlowRect,
     width: f32,
     is_locked: bool,
-) -> Option<PlacedPopover> {
+) -> Option<crate::overlays::PlacedPopover> {
     place_element_toolbar_inner(
-        authoring, camera, anchor, header, None, viewport, width, is_locked,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn place_element_toolbar_inner(
-    authoring: &EdgelessAuthoringState,
-    camera: EdgelessCamera,
-    anchor: FlowRect,
-    header: Option<FlowRect>,
-    unselected_page_note_header: Option<FlowRect>,
-    viewport: FlowRect,
-    width: f32,
-    is_locked: bool,
-) -> Option<PlacedPopover> {
-    let vp_origin = point(px(0.0), px(0.0));
-    let mut placed = place_toolbar_rect(
         authoring,
         camera,
-        vp_origin,
         anchor,
-        (width, BAR_HEIGHT),
+        header,
+        None,
         viewport,
+        width,
+        super::widgets::BAR_HEIGHT,
+        false,
         is_locked,
-    );
-    if is_connector_only_selection(authoring) {
-        placed = place_connector_toolbar_avoiding_obstacles(
-            authoring,
-            camera,
-            placed,
-            anchor,
-            viewport,
-            width,
-            unselected_page_note_header,
-        );
-    }
-    let Some(header) = header.filter(|header| rects_overlap(*header, placed.rect)) else {
-        return Some(placed);
-    };
-
-    const EDGE_MARGIN: f32 = 10.0;
-    let top = viewport.y + EDGE_MARGIN;
-    let bottom = viewport.bottom() - EDGE_MARGIN - BAR_HEIGHT;
-    if top > bottom {
-        return is_locked.then_some(placed);
-    }
-
-    let visible_top = header.y.max(viewport.y);
-    let visible_bottom = header.bottom().min(viewport.bottom());
-    let side_y = ((visible_top + visible_bottom - BAR_HEIGHT) / 2.0)
-        .clamp(top, bottom)
-        .round();
-    let beside =
-        [header.right() + EDGE_MARGIN, header.x - EDGE_MARGIN - width].map(|x| PlacedPopover {
-            rect: FlowRect::new(x.round(), side_y, width, BAR_HEIGHT),
-            ..placed
-        });
-
-    const BOTTOM_CONTROLS_CLEARANCE: f32 = 68.0;
-    let (positions, side) = match placed.side {
-        PopoverSide::Above => (
-            [
-                Some(viewport.bottom() - BOTTOM_CONTROLS_CLEARANCE - BAR_HEIGHT),
-                Some(bottom),
-            ],
-            PopoverSide::Below,
-        ),
-        PopoverSide::Below => ([Some(top), None], PopoverSide::Above),
-    };
-    let opposite = positions.into_iter().flatten().map(|y| PlacedPopover {
-        rect: FlowRect::new(placed.rect.x, y.round(), width, BAR_HEIGHT),
-        side,
-        flipped: side == PopoverSide::Below,
-    });
-
-    let mut fallback = None;
-    for candidate in beside.into_iter().chain(opposite) {
-        let rect = candidate.rect;
-        if rect.x < viewport.x + EDGE_MARGIN
-            || rect.right() > viewport.right() - EDGE_MARGIN
-            || rect.y < top
-            || rect.y > bottom
-            || rects_overlap(header, rect)
-        {
-            continue;
-        }
-        if frame_title_clear_top(authoring, camera, vp_origin, rect).is_none() {
-            return Some(candidate);
-        }
-        fallback.get_or_insert(candidate);
-    }
-
-    // Keep the unlock button available even when the header fills the viewport.
-    fallback.or(is_locked.then_some(placed))
+    )
 }
 
 /// Build the floating Edgeless `Element Toolbar` and return `(element, hitboxes)` so the canvas
@@ -243,6 +159,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     camera: EdgelessCamera,
     viewport_width: f32,
     viewport_height: f32,
+    bottom_bounds: (f32, Option<FlowRect>),
+    is_touch: bool,
     open_color_picker: Option<ElementColorSlot>,
     palette: &Palette,
     theme: PlaygroundTheme,
@@ -291,7 +209,26 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         2.0
     };
     let bottom_pad = if has_quick_connect { 38.0 } else { 0.0 };
-    let vp_rect = FlowRect::new(0.0, 0.0, viewport_width, viewport_height);
+    let metrics = ToolbarMetrics::for_touch(is_touch);
+    let (base_bottom, zoom_bar) = bottom_bounds;
+    let (vp_rect, popover_height, more_bottom_bounds) = if is_touch {
+        let min_h = (metrics.bar_height + 20.0).min(viewport_height);
+        let base_h = base_bottom.clamp(min_h, viewport_height);
+        let safe_h = zoom_bar
+            .map_or(base_h, |z| base_h.min(z.y))
+            .clamp(min_h, viewport_height);
+        (
+            FlowRect::new(0.0, 0.0, viewport_width, safe_h),
+            safe_h,
+            (base_h, zoom_bar),
+        )
+    } else {
+        (
+            FlowRect::new(0.0, 0.0, viewport_width, viewport_height),
+            viewport_height,
+            (base_bottom, None),
+        )
+    };
     let header = selected_page_note_header(snapshot, authoring, camera, vp_rect);
     let unselected_note_header = if header.is_none() {
         primary_page_note_header(snapshot, authoring, camera, vp_rect).map(|(_, rect)| rect)
@@ -314,6 +251,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
                 unselected_note_header,
                 vp_rect,
                 width,
+                metrics.bar_height,
+                is_touch,
                 summary.is_locked,
             )
         };
@@ -373,7 +312,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
                 .absolute()
                 .left(px(placed.rect.x))
                 .top(px(placed.rect.y))
-                .h(px(BAR_HEIGHT))
+                .h(px(metrics.bar_height))
                 .px(px(BAR_PAD_X))
                 .rounded(px(BAR_RADIUS))
                 .bg(panel_bg)
@@ -393,6 +332,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
             ui::snap_id!("chrome.edgeless_element_toolbar.unlock"),
             unlock_label,
             unlock_w,
+            metrics.btn_size,
             false,
             false,
             show_tooltips,
@@ -420,15 +360,18 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     let mut row = ToolbarRow {
         width: 0.0,
         gap,
+        bar_height: metrics.bar_height,
+        btn_size: metrics.btn_size,
         items: Vec::new(),
     };
 
     if !host_actions.is_empty() {
         for action in host_actions {
-            let btn_w = action.toolbar_button_width(BTN_SIZE, ICON_SIZE, TYPOGRAPHY.font_xs_px);
+            let btn_w =
+                action.toolbar_button_width(metrics.btn_size, ICON_SIZE, TYPOGRAPHY.font_xs_px);
             row.push(
                 btn_w,
-                host_action_btn(action, btn_w, show_tooltips, palette, cx),
+                host_action_btn(action, btn_w, metrics.btn_size, show_tooltips, palette, cx),
             );
         }
         if summary.can_release_from_group
@@ -436,18 +379,19 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
             || summary.can_group
             || summary.can_align
         {
-            row.push(SEP_W, toolbar_separator(border_col));
+            row.push(SEP_W, toolbar_separator(border_col, metrics.bar_height));
         }
     }
 
     if summary.can_release_from_group {
         row.push(
-            BTN_SIZE,
+            metrics.btn_size,
             icon_action_btn(
                 "el-tb-release-group",
                 ui::snap_id!("chrome.edgeless_element_toolbar.release_from_group"),
                 Key::EditorElementToolbarReleaseFromGroup.t(locale),
                 icons::RELEASE_FROM_GROUP.name,
+                metrics.btn_size,
                 false,
                 show_tooltips,
                 palette,
@@ -474,6 +418,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
                 ui::snap_id!("chrome.edgeless_element_toolbar.frame"),
                 label,
                 width,
+                metrics.btn_size,
                 false,
                 false,
                 show_tooltips,
@@ -495,6 +440,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
                 ui::snap_id!("chrome.edgeless_element_toolbar.group"),
                 label,
                 width,
+                metrics.btn_size,
                 false,
                 false,
                 show_tooltips,
@@ -506,7 +452,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     }
     if summary.can_align {
         const CHEVRON_SIZE: f32 = 16.0;
-        const ALIGN_WIDTH: f32 = ICON_SIZE + CHEVRON_SIZE + 4.0;
+        let align_width = (ICON_SIZE + CHEVRON_SIZE + 4.0).max(metrics.btn_size);
         let color = if open_sub == Some(ElementSubMenu::Align) {
             palette.brand
         } else {
@@ -514,12 +460,13 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         };
         row.submenu(
             ElementSubMenu::Align,
-            ALIGN_WIDTH,
+            align_width,
             custom_icon_btn(
                 "el-tb-align",
                 ui::snap_id!("chrome.edgeless_element_toolbar.align"),
                 Key::EditorElementToolbarAlignObjects.t(locale),
-                ALIGN_WIDTH,
+                align_width,
+                metrics.btn_size,
                 show_tooltips,
                 palette,
                 EdgelessElementAction::ToggleSubMenu(ElementSubMenu::Align),
@@ -535,7 +482,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     let start_width = row.width;
     let start_len = row.items.len();
     if start_len > 0 {
-        row.push(SEP_W, toolbar_separator(border_col));
+        row.push(SEP_W, toolbar_separator(border_col, metrics.bar_height));
     }
     let type_start = row.items.len();
     append_per_type_items(
@@ -555,16 +502,17 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         row.width = start_width;
     }
     if !row.items.is_empty() {
-        row.push(SEP_W, toolbar_separator(border_col));
+        row.push(SEP_W, toolbar_separator(border_col, metrics.bar_height));
     }
     if summary.can_draw_connector {
         row.push(
-            BTN_SIZE,
+            metrics.btn_size,
             icon_action_btn(
                 "el-tb-draw-connector",
                 ui::snap_id!("chrome.edgeless_element_toolbar.draw_connector"),
                 Key::EditorElementToolbarDrawConnector.t(locale),
                 "ConnectorCIcon",
+                metrics.btn_size,
                 false,
                 show_tooltips,
                 palette,
@@ -574,12 +522,13 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         );
     }
     row.push(
-        BTN_SIZE,
+        metrics.btn_size,
         icon_action_btn(
             "el-tb-lock",
             ui::snap_id!("chrome.edgeless_element_toolbar.lock"),
             Key::EditorElementToolbarLock.t(locale),
             "LockIcon",
+            metrics.btn_size,
             false,
             show_tooltips,
             palette,
@@ -588,7 +537,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         ),
     );
 
-    let more_width = gap * 2.0 + SEP_W + BTN_SIZE;
+    let more_width = gap * 2.0 + SEP_W + metrics.btn_size;
     let chrome_width = 2.0 * BAR_PAD_X + 1.0;
     let strip_width = row
         .width
@@ -619,7 +568,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
                     strip_x + item.rect.x - scroll_offset,
                     strip_y,
                     item.rect.w,
-                    BAR_HEIGHT,
+                    metrics.bar_height,
                 )
             },
         )
@@ -628,10 +577,10 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     let strip = div().w(px(strip_width)).flex_none();
     let strip = if let Some(scroll) = scroll {
         strip
-            .h(px(BAR_HEIGHT - 1.0))
+            .h(px(metrics.bar_height - 1.0))
             .relative()
             .on_scroll(move |event, _, cx| {
-                let delta = event.delta.pixel_delta(px(BTN_SIZE));
+                let delta = event.delta.pixel_delta(px(metrics.btn_size));
                 let dx = if delta.x == px(0.0) && event.source == ui::ScrollSource::Pointer {
                     delta.y
                 } else {
@@ -655,7 +604,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
                             .absolute()
                             .left(px(item.rect.x - scroll_offset))
                             .top(px(0.0))
-                            .h(px(BAR_HEIGHT - 1.0))
+                            .h(px(metrics.bar_height - 1.0))
                             .flex()
                             .items_center()
                             .child(item.element)
@@ -671,8 +620,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     let more_trigger = FlowRect::new(
         strip_x + strip_width + gap * 2.0 + SEP_W,
         strip_y,
-        BTN_SIZE,
-        BAR_HEIGHT,
+        metrics.btn_size,
+        metrics.bar_height,
     );
     let mut bar = isolate_floating_chrome(
         div()
@@ -680,7 +629,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
             .left(px(placed.rect.x))
             .top(px(placed.rect.y))
             .w(px(bar_width))
-            .h(px(BAR_HEIGHT))
+            .h(px(metrics.bar_height))
             .px(px(BAR_PAD_X))
             .rounded(px(BAR_RADIUS))
             .bg(panel_bg)
@@ -694,8 +643,14 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         "chrome.edgeless_element_toolbar",
         Some(EDGELESS_VIEWPORT_ID),
     )
+    .when(max_scroll > 0.0, |bar| {
+        bar.snapshot_scroll_range(
+            point(px(scroll_offset), px(0.0)),
+            point(px(max_scroll), px(0.0)),
+        )
+    })
     .child(strip)
-    .child(toolbar_separator(border_col));
+    .child(toolbar_separator(border_col, metrics.bar_height));
     let more_icon_col = if open_sub == Some(ElementSubMenu::More) {
         palette.brand
     } else {
@@ -705,7 +660,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         "el-tb-more",
         ui::snap_id!("chrome.edgeless_element_toolbar.more"),
         Key::EditorElementToolbarMore.t(locale),
-        BTN_SIZE,
+        metrics.btn_size,
+        metrics.btn_size,
         show_tooltips,
         palette,
         EdgelessElementAction::ToggleSubMenu(ElementSubMenu::More),
@@ -728,7 +684,7 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
             authoring,
             trigger,
             viewport_width,
-            viewport_height,
+            popover_height,
             palette,
             theme,
             locale,
@@ -749,7 +705,9 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
             can_reload_attachment,
             trigger,
             viewport_width,
-            viewport_height,
+            popover_height,
+            more_bottom_bounds,
+            is_touch,
             palette,
             theme,
             locale,
@@ -768,9 +726,14 @@ mod tests {
     use blocksuite_playground_doc::read::{BlockContent, BlockNode, NoteDisplayMode, RichText};
     use serde_json::json;
 
-    use crate::edgeless::{SpatialItemInfo, WorldRect};
+    use crate::{
+        edgeless::{SpatialItemInfo, WorldRect},
+        overlays::{PlacedPopover, PopoverSide},
+    };
 
     use super::*;
+
+    const BAR_HEIGHT: f32 = ToolbarMetrics::for_touch(false).bar_height;
 
     fn painted_item(
         id: &str,

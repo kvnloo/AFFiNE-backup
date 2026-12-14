@@ -24,7 +24,7 @@ use super::{
     SurfaceBlockKind, SurfaceBlockToolbarSummary, prop_f32,
     render::ToolbarRow,
     widgets::{
-        BTN_SIZE, attach_tooltip, fit_text_btn_width, icon_action_btn, isolate_floating_chrome,
+        attach_tooltip, fit_text_btn_width, icon_action_btn, isolate_floating_chrome,
         text_action_btn, toolbar_chrome_tokens,
     },
 };
@@ -206,6 +206,7 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
 ) {
     use ui_tokens::icons;
 
+    let btn_size = row.btn_size;
     if matches!(
         sb.kind,
         SurfaceBlockKind::Bookmark
@@ -236,6 +237,7 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
                     ui::snap_id!("chrome.edgeless_element_toolbar.media_open"),
                     domain,
                     width,
+                    btn_size,
                     false,
                     false,
                     show_tooltips,
@@ -246,12 +248,13 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
             );
         } else {
             row.push(
-                BTN_SIZE,
+                btn_size,
                 icon_action_btn(
                     "el-tb-media-open",
                     ui::snap_id!("chrome.edgeless_element_toolbar.media_open"),
                     Key::EditorCommonOpen.t(locale),
                     icons::EXPAND_FULL.name,
+                    btn_size,
                     false,
                     show_tooltips,
                     palette,
@@ -262,12 +265,13 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
         }
 
         row.push(
-            BTN_SIZE,
+            btn_size,
             icon_action_btn(
                 "el-tb-media-copy-link",
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_copy_link"),
                 Key::EditorCommonCopyLink.t(locale),
                 icons::COPY.name,
+                btn_size,
                 false,
                 show_tooltips,
                 palette,
@@ -280,12 +284,13 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
             SurfaceBlockKind::EmbedLinkedDoc | SurfaceBlockKind::Bookmark
         ) {
             row.push(
-                BTN_SIZE,
+                btn_size,
                 icon_action_btn(
                     "el-tb-media-edit-description",
                     ui::snap_id!("chrome.edgeless_element_toolbar.media_edit_description"),
                     Key::EditorCommonEditDescription.t(locale),
                     icons::EDIT.name,
+                    btn_size,
                     false,
                     show_tooltips,
                     palette,
@@ -314,6 +319,7 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_view"),
                 view_label,
                 width,
+                btn_size,
                 open_sub == Some(ElementSubMenu::MediaView),
                 true,
                 show_tooltips,
@@ -332,12 +338,13 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
     ) {
         row.submenu(
             ElementSubMenu::MediaStyle,
-            BTN_SIZE,
+            btn_size,
             icon_action_btn(
                 "el-tb-media-style",
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_style"),
                 Key::EditorCommonCardStyle.t(locale),
                 icons::PALETTE.name,
+                btn_size,
                 open_sub == Some(ElementSubMenu::MediaStyle),
                 show_tooltips,
                 palette,
@@ -350,12 +357,13 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
     let attachment = sb.kind == SurfaceBlockKind::Attachment;
     if attachment && can_pick_attachments {
         row.push(
-            BTN_SIZE,
+            btn_size,
             icon_action_btn(
                 "el-tb-media-replace",
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_replace"),
                 Key::EditorAttachmentToolbarReplace.t(locale),
                 icons::REPLACE.name,
+                btn_size,
                 false,
                 show_tooltips,
                 palette,
@@ -371,6 +379,7 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
             ui::snap_id!("chrome.edgeless_element_toolbar.media_caption"),
             Key::EditorCommonCaption.t(locale),
             icons::CAPTION.name,
+            btn_size,
             !sb.caption.is_empty(),
             show_tooltips,
             palette,
@@ -379,16 +388,17 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
         )
     };
     if !attachment {
-        row.push(BTN_SIZE, caption(cx));
+        row.push(btn_size, caption(cx));
     }
     if sb.can_download {
         row.push(
-            BTN_SIZE,
+            btn_size,
             icon_action_btn(
                 "el-tb-media-download",
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_download"),
                 Key::EditorCommonDownload.t(locale),
                 icons::DOWNLOAD.name,
+                btn_size,
                 false,
                 show_tooltips,
                 palette,
@@ -398,7 +408,7 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
         );
     }
     if attachment {
-        row.push(BTN_SIZE, caption(cx));
+        row.push(btn_size, caption(cx));
     }
     if let Some(percent) = sb.scale_percent {
         let label = format!("{percent}%");
@@ -414,6 +424,7 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_scale"),
                 label,
                 width,
+                btn_size,
                 open_sub == Some(ElementSubMenu::MediaScale),
                 true,
                 show_tooltips,

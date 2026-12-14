@@ -17,6 +17,7 @@ pub(crate) struct ImeInsetsState {
     pub(crate) last_bottom: f32,
     pub(crate) last_safe_bottom: f32,
     pub(crate) host_override: f32,
+    pub(crate) host_bottom_inset: f32,
     /// Learned software keyboard height, index 0 for portrait and 1 for landscape.
     pub(crate) last_keyboard_height_by_orientation: [Option<f32>; 2],
     pub(crate) keyboard_hidden_by_toolbar: bool,
@@ -47,6 +48,18 @@ impl PlaygroundView {
     /// addition to `window.insets().ime.bottom`.
     pub fn set_host_ime_bottom(&mut self, height_px: f32) {
         self.ime_insets.host_override = height_px.max(0.0);
+    }
+
+    /// Sets an explicit host-reserved bottom inset (logical px) for floating overlays such as
+    /// host-contributed selection bars above the canvas bottom edge (applied on touch form
+    /// factors). Returns `true` when the inset changed.
+    pub fn set_host_bottom_inset(&mut self, height_px: f32) -> bool {
+        let next = height_px.max(0.0);
+        if canonical_bits(self.ime_insets.host_bottom_inset) == canonical_bits(next) {
+            return false;
+        }
+        self.ime_insets.host_bottom_inset = next;
+        true
     }
 
     fn ime_notify_snapshot(&self) -> (u32, u32, [Option<u32>; 2], u32, u8, bool) {

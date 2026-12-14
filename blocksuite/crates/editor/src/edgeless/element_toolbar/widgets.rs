@@ -20,13 +20,37 @@ use crate::{
 use super::{EdgelessElementAction, EdgelessElementToolbarHost, ElementColorSlot};
 
 pub(super) const BAR_HEIGHT: f32 = TOOLBAR_CHROME_HEIGHT;
+pub(super) const TOUCH_BAR_HEIGHT: f32 = 46.0;
 pub(super) const BAR_PAD_X: f32 = TOOLBAR_CHROME_PX;
 pub(super) const BAR_GAP: f32 = TOOLBAR_CHROME_GAP;
 pub(super) const BAR_RADIUS: f32 = TOOLBAR_CHROME_RADIUS;
 pub(super) const BTN_SIZE: f32 = TOOLBAR_CHROME_BTN;
+pub(super) const TOUCH_BTN_SIZE: f32 = 44.0;
 pub(super) const ICON_SIZE: f32 = TOOLBAR_CHROME_ICON;
 pub(super) const BTN_RADIUS: f32 = TOOLBAR_CHROME_BTN_RADIUS;
 pub(super) const SEP_W: f32 = TOOLBAR_SEP_SLOT;
+
+#[derive(Clone, Copy)]
+pub(super) struct ToolbarMetrics {
+    pub(super) bar_height: f32,
+    pub(super) btn_size: f32,
+}
+
+impl ToolbarMetrics {
+    pub(super) const fn for_touch(is_touch: bool) -> Self {
+        if is_touch {
+            Self {
+                bar_height: TOUCH_BAR_HEIGHT,
+                btn_size: TOUCH_BTN_SIZE,
+            }
+        } else {
+            Self {
+                bar_height: BAR_HEIGHT,
+                btn_size: BTN_SIZE,
+            }
+        }
+    }
+}
 
 struct ToolbarTooltipView {
     label: SharedString,
@@ -163,8 +187,8 @@ pub(super) fn isolate_floating_chrome(el: ui::Div) -> ui::Div {
 }
 
 /// Full-height `0.5px` vertical separator inside a `4px` slot between action groups.
-pub(super) fn toolbar_separator(border_col: Hsla) -> ui::Div {
-    let h = BAR_HEIGHT - 1.0;
+pub(super) fn toolbar_separator(border_col: Hsla, bar_height: f32) -> ui::Div {
+    let h = bar_height - 1.0;
     div()
         .flex_none()
         .w(px(SEP_W))
@@ -224,14 +248,15 @@ pub(super) fn more_vertical_glyph(color: Hsla) -> ui::Canvas<()> {
     .h(px(ICON_SIZE))
 }
 
-/// 24×24 icon action button firing on mouse release (`on_click`) with active primary icon color
-/// (no blue background) and hover tooltip.
+/// Square icon action button (`24×24` desktop, `44×44` touch) firing on release (`on_click`)
+/// with active primary icon color (no blue background) and hover tooltip.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn icon_action_btn<V: EdgelessElementToolbarHost>(
     id: &'static str,
     snap_id: ui::SnapshotId,
     label: &'static str,
     icon_name: &'static str,
+    btn_size: f32,
     active: bool,
     show_tooltips: bool,
     palette: &Palette,
@@ -243,8 +268,8 @@ pub(super) fn icon_action_btn<V: EdgelessElementToolbarHost>(
     let btn = div()
         .id(id)
         .flex_none()
-        .w(px(BTN_SIZE))
-        .h(px(BTN_SIZE))
+        .w(px(btn_size))
+        .h(px(btn_size))
         .rounded(px(BTN_RADIUS))
         .flex()
         .items_center()
@@ -276,6 +301,7 @@ pub(super) fn icon_action_btn<V: EdgelessElementToolbarHost>(
 pub(super) fn host_action_btn<V: EdgelessElementToolbarHost>(
     action: &HostAction,
     width: f32,
+    height: f32,
     show_tooltips: bool,
     palette: &Palette,
     cx: &mut Context<V>,
@@ -287,7 +313,7 @@ pub(super) fn host_action_btn<V: EdgelessElementToolbarHost>(
         .id(action_id)
         .flex_none()
         .w(px(width))
-        .h(px(BTN_SIZE))
+        .h(px(height))
         .rounded(px(BTN_RADIUS))
         .flex()
         .items_center()
@@ -308,7 +334,7 @@ pub(super) fn host_action_btn<V: EdgelessElementToolbarHost>(
     btn.when(show_tooltips, |btn| attach_tooltip(btn, label, palette))
 }
 
-/// 24 px high button with custom canvas glyph (e.g. `⋮ More`, stroke style, lock icon) firing
+/// Action button with custom canvas glyph (e.g. `⋮ More`, stroke style, lock icon) firing
 /// on release with hover tooltip.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn custom_icon_btn<V: EdgelessElementToolbarHost>(
@@ -316,6 +342,7 @@ pub(super) fn custom_icon_btn<V: EdgelessElementToolbarHost>(
     snap_id: ui::SnapshotId,
     label: &'static str,
     width: f32,
+    height: f32,
     show_tooltips: bool,
     palette: &Palette,
     action: EdgelessElementAction,
@@ -327,7 +354,7 @@ pub(super) fn custom_icon_btn<V: EdgelessElementToolbarHost>(
         .id(id)
         .flex_none()
         .w(px(width))
-        .h(px(BTN_SIZE))
+        .h(px(height))
         .rounded(px(BTN_RADIUS))
         .flex()
         .items_center()
@@ -346,12 +373,13 @@ pub(super) fn custom_icon_btn<V: EdgelessElementToolbarHost>(
     btn.when(show_tooltips, |btn| attach_tooltip(btn, label, palette))
 }
 
-/// 24×24 swatch trigger button (active = primary ring, no blue background) firing on release.
+/// Swatch trigger button (active = primary ring, no blue background) firing on release.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn swatch_btn<V: EdgelessElementToolbarHost>(
     id: &'static str,
     snap_id: ui::SnapshotId,
     label: &'static str,
+    btn_size: f32,
     active: bool,
     show_tooltips: bool,
     palette: &Palette,
@@ -364,8 +392,8 @@ pub(super) fn swatch_btn<V: EdgelessElementToolbarHost>(
     let btn = div()
         .id(id)
         .flex_none()
-        .w(px(BTN_SIZE))
-        .h(px(BTN_SIZE))
+        .w(px(btn_size))
+        .h(px(btn_size))
         .rounded(px(BTN_RADIUS))
         .flex()
         .items_center()
@@ -499,6 +527,7 @@ pub(super) fn text_action_btn<V: EdgelessElementToolbarHost>(
     snap_id: ui::SnapshotId,
     label: impl Into<SharedString>,
     width: f32,
+    height: f32,
     active: bool,
     has_chevron: bool,
     show_tooltips: bool,
@@ -532,7 +561,7 @@ pub(super) fn text_action_btn<V: EdgelessElementToolbarHost>(
         .id(id)
         .flex_none()
         .w(px(width))
-        .h(px(BTN_SIZE))
+        .h(px(height))
         .px(px(TEXT_BTN_PAD_X))
         .rounded(px(BTN_RADIUS))
         .flex()
@@ -587,6 +616,7 @@ pub(super) fn text_action_btn<V: EdgelessElementToolbarHost>(
 pub(super) fn stroke_style_btn<V: EdgelessElementToolbarHost>(
     style: StrokeStyle,
     next_style: StrokeStyle,
+    btn_size: f32,
     show_tooltips: bool,
     palette: &Palette,
     locale: Locale,
@@ -603,7 +633,8 @@ pub(super) fn stroke_style_btn<V: EdgelessElementToolbarHost>(
         "el-tb-stroke-style",
         ui::snap_id!("chrome.edgeless_element_toolbar.stroke_style"),
         style_label,
-        BTN_SIZE,
+        btn_size,
+        btn_size,
         show_tooltips,
         palette,
         EdgelessElementAction::SetStrokeStyle(next_style),
@@ -654,6 +685,7 @@ pub(super) fn stroke_style_glyph(style: StrokeStyle, icon_color: Hsla) -> impl I
 
 pub(super) fn align_action_btn<V: EdgelessElementToolbarHost>(
     align: TextAlign,
+    btn_size: f32,
     active: bool,
     show_tooltips: bool,
     palette: &Palette,
@@ -671,7 +703,8 @@ pub(super) fn align_action_btn<V: EdgelessElementToolbarHost>(
         "el-tb-text-align",
         ui::snap_id!("chrome.edgeless_element_toolbar.text_align"),
         label,
-        BTN_SIZE,
+        btn_size,
+        btn_size,
         show_tooltips,
         palette,
         EdgelessElementAction::ToggleSubMenu(super::ElementSubMenu::TextAlign),
@@ -680,8 +713,10 @@ pub(super) fn align_action_btn<V: EdgelessElementToolbarHost>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn text_color_btn<V: EdgelessElementToolbarHost>(
     slot: ElementColorSlot,
+    btn_size: f32,
     active: bool,
     text_color: Hsla,
     show_tooltips: bool,
@@ -702,8 +737,8 @@ pub(super) fn text_color_btn<V: EdgelessElementToolbarHost>(
     let btn = div()
         .id(id)
         .flex_none()
-        .w(px(BTN_SIZE))
-        .h(px(BTN_SIZE))
+        .w(px(btn_size))
+        .h(px(btn_size))
         .rounded(px(BTN_RADIUS))
         .flex()
         .items_center()
