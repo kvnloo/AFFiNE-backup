@@ -76,6 +76,7 @@ impl PlaygroundView {
 
     fn has_scroll_blocking_input_popover(&self) -> bool {
         self.overlays.code_lang_picker().is_some()
+            || self.overlays.linked_doc_date_picker().is_some()
             || self.overlays.bookmark_prompt().is_some()
             || self.overlays.equation_editor().is_some()
             || self.overlays.link_field().is_some()

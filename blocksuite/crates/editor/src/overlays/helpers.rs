@@ -534,6 +534,7 @@ impl Overlays {
         self.chevrons.clear();
         self.todo_pulses.clear();
         self.linked_doc = None;
+        self.linked_doc_date_picker = None;
         self.link_popup = None;
         self.equation = None;
         self.bookmark = None;
@@ -583,6 +584,10 @@ impl Overlays {
                 .linked_doc
                 .as_ref()
                 .is_some_and(|menu| menu.presence.in_flight(now_ms) || menu.presence.closing)
+            || self
+                .linked_doc_date_picker
+                .as_ref()
+                .is_some_and(|picker| picker.presence.in_flight(now_ms) || picker.presence.closing)
             || self
                 .link_popup
                 .as_ref()
@@ -720,6 +725,11 @@ impl Overlays {
             menu.presence.gone(now_ms) || layout.block(&menu.block_id).is_none()
         }) {
             self.linked_doc = None;
+        }
+        if self.linked_doc_date_picker.as_ref().is_some_and(|picker| {
+            picker.presence.gone(now_ms) || layout.block(&picker.block_id).is_none()
+        }) {
+            self.linked_doc_date_picker = None;
         }
         if self.link_popup.as_ref().is_some_and(|popup| {
             popup.presence.gone(now_ms) || layout.block(popup.target.block_id()).is_none()

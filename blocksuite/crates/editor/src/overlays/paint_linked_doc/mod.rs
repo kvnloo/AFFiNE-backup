@@ -8,31 +8,70 @@ use ui::{AnyElement, Context};
 
 use crate::{
     block_flow::{FlowRect, civil_from_days},
-    i18n::Key,
+    directory::JournalDay,
+    i18n::{self, Key},
     theme::Palette,
 };
 
+mod date_picker;
 mod render;
+
+pub use date_picker::{LinkedDocDatePickerAction, LinkedDocDatePickerState};
 
 use super::{
     OverlayEvent, OverlayHost, OverlayScene, Overlays, POPOVER_EDGE_MARGIN, POPOVER_GAP, Placement,
-    Presence, SLASH_ITEM_HEIGHT, SLASH_MENU_PADDING, SLASH_MENU_RADIUS, SLASH_MENU_WIDTH,
-    SLASH_SCROLL_GUTTER, caret_world_rect, emit, icon, place, place_popover,
+    Presence, SLASH_MENU_RADIUS, SLASH_SCROLL_GUTTER, caret_world_rect, emit, icon, place,
+    place_popover,
 };
 
+/// Maximum number of documents shown in the first group before folding into `N more docs`.
+pub const LINKED_DOC_MAX_DISPLAY: usize = 3;
+/// Cap matching JS `at-menu` (`overflowCount > 100 ? '100+' : overflowCount`).
+pub const LINKED_DOC_MORE_COUNT_CAP: usize = 100;
+const LINKED_DOC_MENU_WIDTH: f32 = 276.0;
+const LINKED_DOC_MENU_PADDING: f32 = 8.0;
+const LINKED_DOC_MAX_HEIGHT: f32 = 390.0;
 /// Maximum height of the scrollable `@` linked-document list before internal scrolling kicks in.
-const LINKED_DOC_LIST_MAX_HEIGHT: f32 = 340.0;
-const LINKED_DOC_HEADER_HEIGHT: f32 = 24.0;
+const LINKED_DOC_LIST_MAX_HEIGHT: f32 = LINKED_DOC_MAX_HEIGHT - 2.0 * LINKED_DOC_MENU_PADDING;
+const LINKED_DOC_HEADER_HEIGHT: f32 = 30.0;
+const LINKED_DOC_ITEM_HEIGHT: f32 = 30.0;
+const LINKED_DOC_TOUCH_ITEM_HEIGHT: f32 = 44.0;
+const LINKED_DOC_ROW_GAP: f32 = 4.0;
 const LINKED_DOC_DIVIDER_HEIGHT: f32 = 9.0;
 const LINKED_DOC_MAX_TITLE_CHARS: usize = 26;
 
 /// One dynamic Journal date entry in the `@` linked-doc menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedDocJournalItem {
-    /// Display label (`Today`, `Tomorrow`, `Yesterday`, or `Journal`).
-    pub label: Key,
+    /// Display alias (`Today`, `Tomorrow`, `Yesterday`), or `None` for non-adjacent dates.
+    pub label: Option<Key>,
+    /// Calendar polarity used to choose the JS journal link icon.
+    pub relative: JournalDay,
     /// Canonical ISO date title (`"YYYY-MM-DD"`).
     pub date_title: String,
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+}
+
+impl LinkedDocJournalItem {
+    /// Localized display text matching JS `i18nTime(..., { absolute: { accuracy: 'day' } })`.
+    pub fn display_text(&self, locale: ui_i18n::Locale) -> String {
+        let date = self.formatted_date(locale);
+        match self.label {
+            Some(label) => {
+                let prefix = i18n::editor_linked_doc_menu_journal_alias(locale, &label.t(locale));
+                format!("{prefix}{date}")
+            }
+            None => date,
+        }
+    }
+
+    /// Formatted `MMM D, YYYY` date string in `locale`.
+    pub fn formatted_date(&self, locale: ui_i18n::Locale) -> String {
+        let month = crate::database::month_abbr(self.month).t(locale);
+        i18n::editor_linked_doc_menu_journal_date(locale, &month, &self.day, &self.year)
+    }
 }
 
 /// Selectable row inside the `@` linked-document picker.
@@ -41,8 +80,10 @@ pub enum LinkedDocRowKind {
     Doc(usize),
     More,
     Journal(LinkedDocJournalItem),
+    DatePicker,
     CreatePage,
     CreateEdgeless,
+    Import,
 }
 
 /// Active `@` linked-document menu state populated from [`crate::directory::WorkspaceDocDirectory`].
@@ -58,6 +99,10 @@ pub struct LinkedDocMenuState {
     pub scroll: f32,
     pub reveal_selected: bool,
     pub expanded: bool,
+    /// Whether the active host can import files into workspace docs from `@` -> `Import`.
+    pub can_import: bool,
+    /// True under touch / mobile form factors to preserve `>= 44 pt` row targets.
+    pub is_touch: bool,
     /// Deterministic local calendar clock `(utc_epoch_ms, utc_offset_minutes)`.
     pub calendar_now: (i64, i32),
     pub results: crate::directory::DocQueryPage,
@@ -66,34 +111,74 @@ pub struct LinkedDocMenuState {
 }
 
 impl LinkedDocMenuState {
-    /// Ordered selectable rows: matched documents, optional `More`, dynamic `Journal` entries,
-    /// and the `New` group (`CreatePage`, `CreateEdgeless`).
+    pub fn visible_doc_count(&self) -> usize {
+        if !self.query.trim().is_empty() && self.expanded {
+            self.results.items.len()
+        } else {
+            self.results.items.len().min(LINKED_DOC_MAX_DISPLAY)
+        }
+    }
+
+    pub fn has_more_row(&self) -> bool {
+        !self.query.trim().is_empty()
+            && (self.results.next_cursor.is_some()
+                || (!self.expanded && self.results.items.len() > LINKED_DOC_MAX_DISPLAY))
+    }
+
+    pub fn more_docs_count_text(&self) -> String {
+        let remaining = if self.expanded || self.query.trim().is_empty() {
+            0
+        } else {
+            self.results
+                .items
+                .len()
+                .saturating_sub(LINKED_DOC_MAX_DISPLAY)
+        };
+        if remaining > LINKED_DOC_MORE_COUNT_CAP
+            || (self.results.next_cursor.is_some() && remaining >= LINKED_DOC_MORE_COUNT_CAP)
+            || (self.expanded && self.results.next_cursor.is_some())
+        {
+            format!("{LINKED_DOC_MORE_COUNT_CAP}+")
+        } else {
+            remaining.to_string()
+        }
+    }
+
+    /// Ordered selectable rows: up to 3 docs (expandable on non-empty queries via `More`),
+    /// dynamic `Journal` entries, `DatePicker`, and the `New` group (`Page`, `Edgeless`, `Import`).
     pub fn rows(&self) -> Vec<LinkedDocRowKind> {
-        let mut out = Vec::with_capacity(self.results.items.len() + 6);
-        for i in 0..self.results.items.len() {
+        let visible_docs = self.visible_doc_count();
+        let mut out = Vec::with_capacity(visible_docs + 8);
+        for i in 0..visible_docs {
             out.push(LinkedDocRowKind::Doc(i));
         }
-        if self.results.next_cursor.is_some() {
+        if self.has_more_row() {
             out.push(LinkedDocRowKind::More);
         }
         for j in linked_doc_journal_entries(&self.query, self.calendar_now.0, self.calendar_now.1) {
             out.push(LinkedDocRowKind::Journal(j));
         }
+        out.push(LinkedDocRowKind::DatePicker);
         out.push(LinkedDocRowKind::CreatePage);
         out.push(LinkedDocRowKind::CreateEdgeless);
+        if self.can_import {
+            out.push(LinkedDocRowKind::Import);
+        }
         out
     }
 
     /// Total selectable rows without heap allocation.
     pub fn row_count(&self) -> usize {
-        self.results.items.len()
-            + usize::from(self.results.next_cursor.is_some())
+        self.visible_doc_count()
+            + usize::from(self.has_more_row())
             + linked_doc_journal_count(&self.query, self.calendar_now.0, self.calendar_now.1)
+            + 1
             + 2
+            + usize::from(self.can_import)
     }
 }
 
-fn local_today_days(utc_epoch_ms: i64, utc_offset_minutes: i32) -> i64 {
+pub(super) fn local_today_days(utc_epoch_ms: i64, utc_offset_minutes: i32) -> i64 {
     let local_ms = utc_epoch_ms.saturating_add(i64::from(utc_offset_minutes) * 60_000);
     local_ms.div_euclid(1_000).div_euclid(86_400)
 }
@@ -194,11 +279,6 @@ fn parse_explicit_iso_date_ymd(raw: &str) -> Option<(i32, u32, u32)> {
     Some((y, m, d))
 }
 
-fn parse_explicit_iso_date(raw: &str) -> Option<String> {
-    let (y, m, d) = parse_explicit_iso_date_ymd(raw)?;
-    Some(format!("{y:04}-{m:02}-{d:02}"))
-}
-
 fn linked_doc_journal_count(query: &str, utc_epoch_ms: i64, utc_offset_minutes: i32) -> usize {
     let q = query.trim();
     if q.is_empty() {
@@ -235,6 +315,32 @@ fn linked_doc_journal_count(query: &str, utc_epoch_ms: i64, utc_offset_minutes: 
     count
 }
 
+fn make_journal_item(days: i64, today_days: i64) -> LinkedDocJournalItem {
+    let (y, m, d) = civil_from_days(days);
+    let (label, relative) = if days == today_days {
+        (Some(Key::EditorCommonToday), JournalDay::Today)
+    } else if days == today_days + 1 {
+        (Some(Key::EditorCommonTomorrow), JournalDay::Future)
+    } else if days == today_days - 1 {
+        (Some(Key::EditorCommonYesterday), JournalDay::Past)
+    } else {
+        let relative = if days < today_days {
+            JournalDay::Past
+        } else {
+            JournalDay::Future
+        };
+        (None, relative)
+    };
+    LinkedDocJournalItem {
+        label,
+        relative,
+        date_title: format!("{y:04}-{m:02}-{d:02}"),
+        year: y as i32,
+        month: m,
+        day: d,
+    }
+}
+
 /// Compute dynamic `Journal` date entries for `query` using the deterministic local calendar clock.
 pub fn linked_doc_journal_entries(
     query: &str,
@@ -242,56 +348,32 @@ pub fn linked_doc_journal_entries(
     utc_offset_minutes: i32,
 ) -> Vec<LinkedDocJournalItem> {
     let trimmed = query.trim();
+    let today_days = local_today_days(utc_epoch_ms, utc_offset_minutes);
     if trimmed.is_empty() {
-        let today_days = local_today_days(utc_epoch_ms, utc_offset_minutes);
-        return vec![LinkedDocJournalItem {
-            label: Key::EditorCommonToday,
-            date_title: format_iso_date(today_days),
-        }];
+        return vec![make_journal_item(today_days, today_days)];
     }
     if !trimmed.is_ascii() {
         return Vec::new();
     }
-    let today_days = local_today_days(utc_epoch_ms, utc_offset_minutes);
     let today_str = format_iso_date(today_days);
     let tomorrow_str = format_iso_date(today_days + 1);
     let yesterday_str = format_iso_date(today_days - 1);
 
     let q = trimmed.to_ascii_lowercase();
     let mut out = Vec::new();
-    if let Some(iso) = parse_explicit_iso_date(&q) {
-        let label = if iso == today_str {
-            Key::EditorCommonToday
-        } else if iso == tomorrow_str {
-            Key::EditorCommonTomorrow
-        } else if iso == yesterday_str {
-            Key::EditorCommonYesterday
-        } else {
-            Key::EditorLinkedDocMenuJournal
-        };
-        out.push(LinkedDocJournalItem {
-            label,
-            date_title: iso,
-        });
+    if let Some((y, m, d)) = parse_explicit_iso_date_ymd(&q) {
+        let explicit_days = crate::database::days_from_civil(y, m, d);
+        out.push(make_journal_item(explicit_days, today_days));
         return out;
     }
     if "today".starts_with(&q) || "journal".starts_with(&q) || today_str.starts_with(&q) {
-        out.push(LinkedDocJournalItem {
-            label: Key::EditorCommonToday,
-            date_title: today_str,
-        });
+        out.push(make_journal_item(today_days, today_days));
     }
     if "tomorrow".starts_with(&q) || "journal".starts_with(&q) || tomorrow_str.starts_with(&q) {
-        out.push(LinkedDocJournalItem {
-            label: Key::EditorCommonTomorrow,
-            date_title: tomorrow_str,
-        });
+        out.push(make_journal_item(today_days + 1, today_days));
     }
     if "yesterday".starts_with(&q) || "journal".starts_with(&q) || yesterday_str.starts_with(&q) {
-        out.push(LinkedDocJournalItem {
-            label: Key::EditorCommonYesterday,
-            date_title: yesterday_str,
-        });
+        out.push(make_journal_item(today_days - 1, today_days));
     }
     out
 }
@@ -315,8 +397,8 @@ fn truncate_with_ellipsis(text: &str, max_chars: usize) -> (String, bool) {
 }
 
 enum VisualRow {
-    /// A group header: its snapshot id segment and its title.
-    Header(&'static str, Key),
+    /// A group header: its snapshot id segment and its localized title.
+    Header(&'static str, String),
     Divider,
     Selectable {
         index: usize,
@@ -324,12 +406,33 @@ enum VisualRow {
     },
 }
 
-fn build_visual_rows(rows: &[LinkedDocRowKind]) -> (Vec<(VisualRow, f32, f32)>, f32) {
+fn build_visual_rows(
+    rows: &[LinkedDocRowKind],
+    query: &str,
+    locale: ui_i18n::Locale,
+    is_touch: bool,
+) -> (Vec<(VisualRow, f32, f32)>, f32) {
     let mut out = Vec::with_capacity(rows.len() + 6);
     let mut y = 0.0_f32;
     let mut emitted_docs_header = false;
     let mut emitted_journal_header = false;
     let mut emitted_new_header = false;
+    let item_h = if is_touch {
+        LINKED_DOC_TOUCH_ITEM_HEIGHT
+    } else {
+        LINKED_DOC_ITEM_HEIGHT
+    };
+    let trimmed = query.trim();
+    let docs_header_title = if trimmed.is_empty() {
+        Key::EditorLinkedDocMenuRecent.t(locale).to_string()
+    } else {
+        i18n::editor_linked_doc_menu_search_for(locale, &trimmed)
+    };
+    let docs_header_id = if trimmed.is_empty() {
+        "recent"
+    } else {
+        "link_to_doc"
+    };
 
     for (index, kind) in rows.iter().enumerate() {
         match kind {
@@ -337,14 +440,16 @@ fn build_visual_rows(rows: &[LinkedDocRowKind]) -> (Vec<(VisualRow, f32, f32)>, 
                 if !emitted_docs_header {
                     emitted_docs_header = true;
                     out.push((
-                        VisualRow::Header("link_to_doc", Key::EditorLinkedDocMenuLinkToDoc),
+                        VisualRow::Header(docs_header_id, docs_header_title.clone()),
                         y,
                         LINKED_DOC_HEADER_HEIGHT,
                     ));
-                    y += LINKED_DOC_HEADER_HEIGHT;
+                    y += LINKED_DOC_HEADER_HEIGHT + LINKED_DOC_ROW_GAP;
+                } else {
+                    y += LINKED_DOC_ROW_GAP;
                 }
             }
-            LinkedDocRowKind::Journal(_) => {
+            LinkedDocRowKind::Journal(_) | LinkedDocRowKind::DatePicker => {
                 if !emitted_journal_header {
                     emitted_journal_header = true;
                     if y > 0.0 {
@@ -352,14 +457,21 @@ fn build_visual_rows(rows: &[LinkedDocRowKind]) -> (Vec<(VisualRow, f32, f32)>, 
                         y += LINKED_DOC_DIVIDER_HEIGHT;
                     }
                     out.push((
-                        VisualRow::Header("journal", Key::EditorLinkedDocMenuJournal),
+                        VisualRow::Header(
+                            "journal",
+                            Key::EditorLinkedDocMenuJournal.t(locale).to_string(),
+                        ),
                         y,
                         LINKED_DOC_HEADER_HEIGHT,
                     ));
-                    y += LINKED_DOC_HEADER_HEIGHT;
+                    y += LINKED_DOC_HEADER_HEIGHT + LINKED_DOC_ROW_GAP;
+                } else {
+                    y += LINKED_DOC_ROW_GAP;
                 }
             }
-            LinkedDocRowKind::CreatePage | LinkedDocRowKind::CreateEdgeless => {
+            LinkedDocRowKind::CreatePage
+            | LinkedDocRowKind::CreateEdgeless
+            | LinkedDocRowKind::Import => {
                 if !emitted_new_header {
                     emitted_new_header = true;
                     if y > 0.0 {
@@ -367,11 +479,13 @@ fn build_visual_rows(rows: &[LinkedDocRowKind]) -> (Vec<(VisualRow, f32, f32)>, 
                         y += LINKED_DOC_DIVIDER_HEIGHT;
                     }
                     out.push((
-                        VisualRow::Header("new", Key::EditorLinkedDocMenuNew),
+                        VisualRow::Header("new", Key::EditorLinkedDocMenuNew.t(locale).to_string()),
                         y,
                         LINKED_DOC_HEADER_HEIGHT,
                     ));
-                    y += LINKED_DOC_HEADER_HEIGHT;
+                    y += LINKED_DOC_HEADER_HEIGHT + LINKED_DOC_ROW_GAP;
+                } else {
+                    y += LINKED_DOC_ROW_GAP;
                 }
             }
         }
@@ -381,28 +495,44 @@ fn build_visual_rows(rows: &[LinkedDocRowKind]) -> (Vec<(VisualRow, f32, f32)>, 
                 kind: kind.clone(),
             },
             y,
-            SLASH_ITEM_HEIGHT,
+            item_h,
         ));
-        y += SLASH_ITEM_HEIGHT;
+        y += item_h;
     }
     (out, y)
+}
+
+/// Screen-space anchor rect for the `@` trigger in `block_id` (or its table cell).
+pub fn linked_doc_anchor(
+    overlays: &Overlays,
+    scene: &OverlayScene<'_>,
+    block_id: &str,
+    table_cell: Option<&(String, String)>,
+    utf16_offset: usize,
+) -> Option<FlowRect> {
+    let world = overlays
+        .linked_doc_anchor_world(scene, block_id, table_cell, utf16_offset)
+        .filter(|r| scene.anchor_visible(r))?;
+    Some(scene.world_to_screen(&world))
 }
 
 impl Overlays {
     fn linked_doc_anchor_world(
         &self,
         scene: &OverlayScene<'_>,
-        menu: &LinkedDocMenuState,
+        block_id: &str,
+        table_cell: Option<&(String, String)>,
+        utf16_offset: usize,
     ) -> Option<FlowRect> {
-        if let Some((row_id, col_id)) = &menu.table_cell {
-            let block = scene.layout.block(&menu.block_id)?;
+        if let Some((row_id, col_id)) = table_cell {
+            let block = scene.layout.block(block_id)?;
             let hit = block
                 .body
                 .table_cells
                 .iter()
                 .find(|c| c.row_id == *row_id && c.column_id == *col_id)?;
-            let scroll_x = self.code_scroll_x(&menu.block_id);
-            let (cx, line) = hit.text.caret(menu.utf16_offset);
+            let scroll_x = self.code_scroll_x(block_id);
+            let (cx, line) = hit.text.caret(utf16_offset);
             let lh = hit.text.line_height();
             return Some(FlowRect::new(
                 block.x + hit.text_origin.0 - scroll_x + cx,
@@ -411,7 +541,7 @@ impl Overlays {
                 lh,
             ));
         }
-        caret_world_rect(scene.layout, &menu.block_id, menu.utf16_offset)
+        caret_world_rect(scene.layout, block_id, utf16_offset)
     }
 
     pub(super) fn render_linked_doc<V: OverlayHost>(
@@ -422,6 +552,16 @@ impl Overlays {
         cx: &mut Context<V>,
     ) -> Vec<AnyElement> {
         render::render_linked_doc(self, scene, palette, now_ms, cx)
+    }
+
+    pub(super) fn render_linked_doc_date_picker<V: OverlayHost>(
+        &mut self,
+        scene: &OverlayScene<'_>,
+        palette: &Palette,
+        now_ms: f64,
+        cx: &mut Context<V>,
+    ) -> Vec<AnyElement> {
+        date_picker::render_linked_doc_date_picker(self, scene, palette, now_ms, cx)
     }
 }
 
@@ -454,6 +594,7 @@ mod tests {
         doc_count: usize,
         has_more: bool,
         expanded: bool,
+        can_import: bool,
         calendar_now: (i64, i32),
     ) -> LinkedDocMenuState {
         LinkedDocMenuState {
@@ -466,6 +607,8 @@ mod tests {
             scroll: 0.0,
             reveal_selected: false,
             expanded,
+            can_import,
+            is_touch: false,
             calendar_now,
             results: DocQueryPage {
                 items: (0..doc_count).map(make_doc).collect(),
@@ -574,21 +717,102 @@ mod tests {
             "📝",
             "nomatch",
         ];
-        for doc_count in [0, 1, 5] {
+        for doc_count in [0, 1, 3, 4, 5, 103, 104] {
             for has_more in [false, true] {
                 for expanded in [false, true] {
-                    for query in sample_queries {
-                        let menu =
-                            make_menu(query, doc_count, has_more, expanded, (1_796_817_600_000, 0));
-                        assert_eq!(
-                            menu.row_count(),
-                            menu.rows().len(),
-                            "row_count mismatch: docs={doc_count} more={has_more} expanded={expanded} query={query:?}"
-                        );
+                    for can_import in [false, true] {
+                        for query in sample_queries {
+                            let menu = make_menu(
+                                query,
+                                doc_count,
+                                has_more,
+                                expanded,
+                                can_import,
+                                (1_796_817_600_000, 0),
+                            );
+                            assert_eq!(
+                                menu.row_count(),
+                                menu.rows().len(),
+                                "row_count mismatch: docs={doc_count} more={has_more} expanded={expanded} import={can_import} query={query:?}"
+                            );
+                        }
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn linked_doc_parity_layout_headers_more_count_and_journal_format() {
+        let locale = ui_i18n::Locale::default();
+        // 2026-12-09 12:00 UTC -> local 2026-12-09.
+        let now_ms = 1_796_817_600_000_i64;
+        let menu = make_menu("", 5, false, false, true, (now_ms, 0));
+        let rows = menu.rows();
+        assert_eq!(
+            rows.iter()
+                .filter(|r| matches!(r, LinkedDocRowKind::Doc(_)))
+                .count(),
+            3
+        );
+        assert!(
+            !rows.iter().any(|r| matches!(r, LinkedDocRowKind::More)),
+            "empty query Recent must not render N more docs"
+        );
+        assert_eq!(menu.more_docs_count_text(), "0");
+        let search5 = make_menu("sync", 5, false, false, true, (now_ms, 0));
+        assert!(
+            search5
+                .rows()
+                .iter()
+                .any(|r| matches!(r, LinkedDocRowKind::More))
+        );
+        assert_eq!(search5.more_docs_count_text(), "2");
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r, LinkedDocRowKind::DatePicker))
+        );
+        assert!(rows.iter().any(|r| matches!(r, LinkedDocRowKind::Import)));
+        let (visual, _) = build_visual_rows(&rows, "", locale, false);
+        assert!(matches!(
+            &visual[0].0,
+            VisualRow::Header("recent", title) if title == "Recent"
+        ));
+        let item_ys: Vec<(f32, f32)> = visual
+            .iter()
+            .filter_map(|(r, y, h)| matches!(r, VisualRow::Selectable { .. }).then_some((*y, *h)))
+            .collect();
+        assert_eq!(item_ys[0].1, 30.0);
+        assert_eq!(item_ys[1].0 - item_ys[0].0, 34.0);
+
+        // Touch keeps >= 44pt item height.
+        let (touch_visual, _) = build_visual_rows(&rows, "", locale, true);
+        let touch_h = touch_visual
+            .iter()
+            .find_map(|(r, _, h)| matches!(r, VisualRow::Selectable { .. }).then_some(*h))
+            .unwrap();
+        assert!(touch_h >= 44.0);
+
+        // 104 docs -> 101 hidden -> "100+".
+        let over_100 = make_menu("sync", 104, false, false, false, (now_ms, 0));
+        assert_eq!(over_100.more_docs_count_text(), "100+");
+        let (search_visual, _) = build_visual_rows(&over_100.rows(), "sync", locale, false);
+        assert!(matches!(
+            &search_visual[0].0,
+            VisualRow::Header("link_to_doc", title) if title == "Search for \"sync\""
+        ));
+
+        // Journal date format: alias + month day, year vs plain date for arbitrary day.
+        let today_items = linked_doc_journal_entries("today", now_ms, 0);
+        assert_eq!(today_items.len(), 1);
+        assert_eq!(today_items[0].display_text(locale), "Today, Dec 9, 2026");
+        assert_eq!(today_items[0].relative, JournalDay::Today);
+
+        let specific_items = linked_doc_journal_entries("2026-12-02", now_ms, 0);
+        assert_eq!(specific_items.len(), 1);
+        assert_eq!(specific_items[0].display_text(locale), "Dec 2, 2026");
+        assert_eq!(specific_items[0].label, None);
+        assert_eq!(specific_items[0].relative, JournalDay::Past);
     }
 
     #[test]

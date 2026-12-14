@@ -10,7 +10,9 @@ use crate::rich_text::TextBiIndex;
 impl PlaygroundView {
     #[inline]
     pub(crate) fn has_non_text_modal_open(&self) -> bool {
-        self.pdf_viewer.is_open() || self.overlays.image_lightbox().is_some()
+        self.pdf_viewer.is_open()
+            || self.overlays.image_lightbox().is_some()
+            || self.overlays.linked_doc_date_picker().is_some()
     }
 }
 

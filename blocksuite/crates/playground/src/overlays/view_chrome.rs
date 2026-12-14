@@ -152,7 +152,9 @@ impl PlaygroundView {
             self.editor.slash_trigger = None;
             self.slash_preview_timer = None;
         }
-        if self.overlays.linked_doc_menu().is_none() {
+        if self.overlays.linked_doc_menu().is_none()
+            && self.overlays.linked_doc_date_picker().is_none()
+        {
             self.editor.linked_doc_trigger = None;
         }
         layer

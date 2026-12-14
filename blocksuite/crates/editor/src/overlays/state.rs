@@ -40,6 +40,7 @@ impl Overlays {
     pub fn pointer_pressed(&mut self, now_ms: f64) {
         self.close_slash(now_ms);
         self.close_linked_doc(now_ms);
+        self.close_linked_doc_date_picker(now_ms);
         self.close_link_popup(now_ms);
         self.close_context_menu(now_ms);
         self.close_link_field();
@@ -476,43 +477,33 @@ impl Overlays {
                 effects.redraw = self.scroll_card_alias_description(delta_y);
             }
             OverlayEvent::CardAliasReset => self.reset_card_alias(now_ms, &mut effects),
-            OverlayEvent::CloseBookmarkPrompt => {
-                if self.close_bookmark_prompt_at(now_ms) {
-                    effects.redraw = true;
-                }
+            OverlayEvent::CloseBookmarkPrompt if self.close_bookmark_prompt_at(now_ms) => {
+                effects.redraw = true;
             }
-            OverlayEvent::DismissLinkCreate => {
-                if self.dismiss_link_create() {
-                    effects.clear_selection = true;
-                    effects.redraw = true;
-                }
+            OverlayEvent::CloseBookmarkPrompt => {}
+            OverlayEvent::DismissLinkCreate if self.dismiss_link_create() => {
+                effects.clear_selection = true;
+                effects.redraw = true;
             }
+            OverlayEvent::DismissLinkCreate => {}
             OverlayEvent::KeyboardToolbarScroll(delta_x) => {
-                if let Some(s) = scene
-                    && self.scroll_keyboard_toolbar_strip(s, delta_x)
-                {
-                    effects.redraw = true;
-                }
+                effects.redraw =
+                    scene.is_some_and(|s| self.scroll_keyboard_toolbar_strip(s, delta_x));
             }
             OverlayEvent::KeyboardToolbarPanelScroll(delta_y) => {
-                if let Some(s) = scene
-                    && self.scroll_active_keyboard_tool_panel(s, delta_y)
-                {
-                    effects.redraw = true;
-                }
+                effects.redraw =
+                    scene.is_some_and(|s| self.scroll_active_keyboard_tool_panel(s, delta_y));
             }
             OverlayEvent::LinkedDocScroll(delta) => {
                 if let Some(menu) = self.linked_doc_menu_mut() {
                     menu.scroll = (menu.scroll - delta).max(0.0);
+                    menu.reveal_selected = false;
                     effects.redraw = true;
                 }
             }
-            OverlayEvent::CloseLinkPopup => {
-                effects.redraw = self.close_link_popup(now_ms);
-            }
+            OverlayEvent::CloseLinkPopup => effects.redraw = self.close_link_popup(now_ms),
             OverlayEvent::CloseContextMenu => effects.redraw = self.close_context_menu(now_ms),
             OverlayEvent::SetToolbarTooltip(tip) => {
-                // A tooltip never shows beside an open dropdown.
                 let tip = tip
                     .filter(|_| self.block_submenu.is_none() && self.toolbar_submenu().is_none());
                 if self.hovered_tooltip != tip {
@@ -525,12 +516,12 @@ impl Overlays {
                     self.close_block_submenu();
                 } else {
                     self.close_callout_icon_picker();
-                    let is_measured = !matches!(
+                    let measured = !matches!(
                         sub,
                         BlockToolbarSubmenu::LinkPopupView | BlockToolbarSubmenu::LinkPopupMore
                     );
                     self.block_submenu = Some(sub);
-                    self.block_submenu_measure.set(if is_measured {
+                    self.block_submenu_measure.set(if measured {
                         MeasuredOverlayRect::Pending
                     } else {
                         MeasuredOverlayRect::Hidden
@@ -547,6 +538,9 @@ impl Overlays {
             | OverlayEvent::LinkedDocSelect(_)
             | OverlayEvent::LinkedDocExpandMore
             | OverlayEvent::CloseLinkedDocMenu
+            | OverlayEvent::LinkedDocDatePickerAction(_)
+            | OverlayEvent::LinkedDocPickDate(_)
+            | OverlayEvent::CloseLinkedDocDatePicker
             | OverlayEvent::CreateLinkedDoc { .. }
             | OverlayEvent::LinkPopupAction(_)
             | OverlayEvent::KeyboardToolbar(_)
@@ -628,12 +622,11 @@ impl Overlays {
             effects.handled = true;
             return effects;
         }
-        if key == "escape" && self.close_callout_icon_picker() {
-            effects.handled = true;
-            effects.redraw = true;
-            return effects;
-        }
-        if key == "escape" && self.close_code_more_menu(now_ms) {
+        if key == "escape"
+            && (self.close_linked_doc_date_picker(now_ms)
+                || self.close_callout_icon_picker()
+                || self.close_code_more_menu(now_ms))
+        {
             effects.handled = true;
             effects.redraw = true;
             return effects;

@@ -67,7 +67,7 @@ impl GroupLabel {
 }
 
 /// Short month names, January first.
-pub(super) const MONTH_SHORT: [Key; 12] = [
+pub(crate) const MONTH_SHORT: [Key; 12] = [
     Key::EditorDateMonthShortJan,
     Key::EditorDateMonthShortFeb,
     Key::EditorDateMonthShortMar,
@@ -82,7 +82,7 @@ pub(super) const MONTH_SHORT: [Key; 12] = [
     Key::EditorDateMonthShortDec,
 ];
 
-fn month_abbr(month: u32) -> Key {
+pub(crate) fn month_abbr(month: u32) -> Key {
     MONTH_SHORT
         .get(month.saturating_sub(1) as usize)
         .copied()

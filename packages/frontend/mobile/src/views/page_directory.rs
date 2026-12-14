@@ -26,6 +26,7 @@ pub(super) enum EditorShellEvent {
         title: String,
         mode: EditorDocMode,
         update_v1: Option<Vec<u8>>,
+        journal_date: Option<String>,
     },
 }
 
@@ -34,13 +35,37 @@ pub(super) struct MobileDirShared {
     docs: Vec<EditorDocSummary>,
     previews: HashMap<String, EditorDocPreview>,
     displays: HashMap<String, EditorDocDisplay>,
+    journal_dates: HashMap<String, EditorDocId>,
     create_intents: HashMap<String, (EditorDocSummary, bool)>,
+    /// Locale of the active shell, used for localized journal titles.
+    locale: crate::Locale,
     /// Workspace of the snapshot, which scopes the IDs of new documents.
     workspace_id: String,
     /// IDs of every document of the workspace, trashed ones included, and of the documents
     /// this directory created. A new document never takes one of them.
     reserved_ids: HashSet<String>,
     pub(super) pending_events: Vec<EditorShellEvent>,
+}
+
+fn allocate_doc_id(
+    shared: &mut MobileDirShared,
+    intent_id: Option<&str>,
+) -> Result<String, DirectoryError> {
+    let mut intent = intent_id
+        .filter(|intent| !intent.is_empty())
+        .map(str::to_owned);
+    loop {
+        let op = match intent.take() {
+            Some(intent) => intent,
+            None => blocksuite_playground_doc::try_random_client_id()
+                .map(|n| format!("linked-{n}"))
+                .map_err(|err| DirectoryError::Other(err.to_string()))?,
+        };
+        let candidate = derive_page_id_for_op(&shared.workspace_id, &op);
+        if shared.reserved_ids.insert(candidate.clone()) {
+            return Ok(candidate);
+        }
+    }
 }
 
 /// Live `WorkspaceDocDirectory` adapter injected into `PlaygroundView` for `@` mention search,
@@ -124,21 +149,7 @@ impl WorkspaceDocDirectory for MobileShellDocDirectory {
         }
         // Like the desktop directory, the ID derives from the intent, or from a random one, in
         // the scope of the workspace, so that offline replicas do not collide.
-        let mut intent = intent_id
-            .filter(|intent| !intent.is_empty())
-            .map(str::to_owned);
-        let id = loop {
-            let op = match intent.take() {
-                Some(intent) => intent,
-                None => blocksuite_playground_doc::try_random_client_id()
-                    .map(|n| format!("linked-{n}"))
-                    .map_err(|err| DirectoryError::Other(err.to_string()))?,
-            };
-            let candidate = derive_page_id_for_op(&shared.workspace_id, &op);
-            if shared.reserved_ids.insert(candidate.clone()) {
-                break candidate;
-            }
-        };
+        let id = allocate_doc_id(&mut shared, intent_id)?;
         let summary = EditorDocSummary {
             id: EditorDocId::new(id.clone()),
             title: title.to_string(),
@@ -163,6 +174,47 @@ impl WorkspaceDocDirectory for MobileShellDocDirectory {
             title: title.to_string(),
             mode,
             update_v1: None,
+            journal_date: None,
+        });
+        Ok(summary)
+    }
+
+    fn ensure_journal_doc(
+        &mut self,
+        date: &str,
+        relative: JournalDay,
+    ) -> Result<EditorDocSummary, DirectoryError> {
+        let mut shared = self.shared.borrow_mut();
+        if let Some(existing_id) = shared.journal_dates.get(date).cloned()
+            && let Some(existing) = shared.docs.iter().find(|d| d.id == existing_id)
+        {
+            return Ok(existing.clone());
+        }
+        let id = allocate_doc_id(&mut shared, None)?;
+        let title = affine_i18n::mobile_journal_title(shared.locale, &date);
+        let summary = EditorDocSummary {
+            id: EditorDocId::new(id.clone()),
+            title: title.clone(),
+            mode: EditorDocMode::Page,
+            updated_at_ms: 1_764_002_000,
+        };
+        shared.docs.push(summary.clone());
+        shared.displays.insert(
+            id.clone(),
+            EditorDocDisplay {
+                mode: EditorDocMode::Page,
+                journal: Some(relative),
+            },
+        );
+        shared
+            .journal_dates
+            .insert(date.to_string(), summary.id.clone());
+        shared.pending_events.push(EditorShellEvent::CreateDoc {
+            id,
+            title,
+            mode: EditorDocMode::Page,
+            update_v1: None,
+            journal_date: Some(date.to_string()),
         });
         Ok(summary)
     }
@@ -270,6 +322,7 @@ pub(super) fn sync_directory_snapshot(
     let today = CivilDate::parse(&state.today_date);
     let ws = state.active_workspace();
     let mut directory = shared.borrow_mut();
+    directory.locale = locale;
     if directory.workspace_id != ws.summary.id {
         directory.workspace_id = ws.summary.id.clone();
         directory.reserved_ids.clear();
@@ -293,6 +346,13 @@ pub(super) fn sync_directory_snapshot(
                 if let Some(slot) = directory.docs.iter_mut().find(|d| d.id == summary.id) {
                     *slot = summary;
                 }
+                directory.journal_dates.retain(|_, v| v.as_str() != doc.id);
+                if let Some(date) = doc.journal_date.as_deref() {
+                    directory
+                        .journal_dates
+                        .entry(date.to_string())
+                        .or_insert_with(|| EditorDocId::new(doc.id.clone()));
+                }
                 display_changed |= directory.displays.insert(doc.id.clone(), display)
                     != Some(display)
                     || directory
@@ -305,6 +365,7 @@ pub(super) fn sync_directory_snapshot(
         }
     }
     directory.docs.clear();
+    directory.journal_dates.clear();
     let old_previews = std::mem::take(&mut directory.previews);
     let old_displays = std::mem::take(&mut directory.displays);
     let ids = ws.docs().iter().map(|doc| doc.id.clone());
@@ -312,6 +373,12 @@ pub(super) fn sync_directory_snapshot(
     let mut title_changed = false;
     for doc in ws.docs().iter().filter(|d| !d.trashed) {
         let (summary, preview, display) = directory_entry(doc, locale, today);
+        if let Some(date) = doc.journal_date.as_deref() {
+            directory
+                .journal_dates
+                .entry(date.to_string())
+                .or_insert_with(|| EditorDocId::new(doc.id.clone()));
+        }
         title_changed |= old_previews
             .get(&doc.id)
             .is_none_or(|old| old.title != preview.title);
@@ -339,6 +406,7 @@ pub(super) fn drain_editor_events(
                 title,
                 mode,
                 update_v1,
+                journal_date,
             } => {
                 if state.active_workspace_read_only() {
                     continue;
@@ -346,16 +414,21 @@ pub(super) fn drain_editor_events(
                 let updated_at_ms = state.scheduler_doc_time_ms(now_ms);
                 let ws = state.active_workspace_mut();
                 if ws.doc(&id).is_none() {
+                    let tags = if journal_date.is_some() {
+                        vec!["daily".to_string()]
+                    } else {
+                        Vec::new()
+                    };
                     ws.docs_mut().push(MobileDocRecord {
                         id: id.clone(),
                         title,
                         body_preview: String::new(),
-                        tags: Vec::new(),
+                        tags,
                         updated_date_ms: Some(updated_at_ms),
                         updated_at_ms,
                         is_favorite: false,
                         trashed: false,
-                        journal_date: None,
+                        journal_date,
                         primary_mode: match mode {
                             EditorDocMode::Page => crate::state::DocMode::Page,
                             EditorDocMode::Edgeless => crate::state::DocMode::Edgeless,
@@ -510,5 +583,54 @@ mod tests {
         let after = directory.doc_preview(&id).expect("updated preview");
         assert_eq!(after.title, "Sync Protocol v2");
         assert_ne!(after.revision, before.revision);
+    }
+
+    #[test]
+    fn ensure_journal_doc_reuses_and_creates_real_mobile_journals() {
+        use playground::directory::{JournalDay, WorkspaceDocDirectory};
+
+        use super::{MobileShellDocDirectory, drain_editor_events};
+
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-04");
+        let shared = Rc::new(RefCell::new(MobileDirShared::default()));
+        sync_directory_snapshot(&state, &shared, None);
+        let mut directory = MobileShellDocDirectory::new(shared.clone());
+
+        let first = directory
+            .ensure_journal_doc("2026-12-10", JournalDay::Future)
+            .expect("create mobile journal");
+        let docs_count_after_first = state.active_workspace().docs().len();
+        drain_editor_events(&mut state, &shared, 2.0);
+        assert_eq!(
+            state.active_workspace().docs().len(),
+            docs_count_after_first + 1
+        );
+        let created = state
+            .active_workspace()
+            .doc(first.id.as_str())
+            .expect("created journal doc");
+        assert_eq!(created.journal_date.as_deref(), Some("2026-12-10"));
+        assert_eq!(created.tags, ["daily"]);
+        assert_eq!(
+            directory.doc_display(&first.id).and_then(|d| d.journal),
+            Some(JournalDay::Future)
+        );
+
+        let reused_immediate = directory
+            .ensure_journal_doc("2026-12-10", JournalDay::Future)
+            .expect("reuse immediate");
+        assert_eq!(reused_immediate.id, first.id);
+        drain_editor_events(&mut state, &shared, 3.0);
+        sync_directory_snapshot(&state, &shared, None);
+        let reused_after_sync = directory
+            .ensure_journal_doc("2026-12-10", JournalDay::Future)
+            .expect("reuse after sync");
+        assert_eq!(reused_after_sync.id, first.id);
+        drain_editor_events(&mut state, &shared, 4.0);
+        assert_eq!(
+            state.active_workspace().docs().len(),
+            docs_count_after_first + 1,
+            "selecting the same date again must reuse without creating duplicate docs"
+        );
     }
 }

@@ -316,6 +316,12 @@ pub enum OverlayEvent {
     LinkedDocExpandMore,
     /// Dismiss the `@` linked-document picker.
     CloseLinkedDocMenu,
+    /// Step, toggle month/year view, or reset the `@` journal date picker popover.
+    LinkedDocDatePickerAction(super::LinkedDocDatePickerAction),
+    /// Pick a specific civil day index in the `@` journal date picker and insert its chip.
+    LinkedDocPickDate(i64),
+    /// Dismiss the `@` journal date picker without modifying the document.
+    CloseLinkedDocDatePicker,
     /// Dismiss the lightweight link / `@reference` capsule.
     CloseLinkPopup,
     /// Execute an action from the lightweight link / `@reference` capsule.
@@ -560,6 +566,9 @@ impl Overlays {
         }
         if self.keyboard_toolbar_active_panel().is_some() {
             self.close_keyboard_toolbar_panel();
+            return Some(false);
+        }
+        if self.close_linked_doc_date_picker(now_ms) {
             return Some(false);
         }
         if self.close_slash(now_ms)

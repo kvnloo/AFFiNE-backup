@@ -334,6 +334,7 @@ export const ZERO_IN_PRODUCTION = Object.freeze([
   'desktop.sidebar.link_picker.item.',
   'desktop.topbar.',
   'desktop.notify.card.',
+  'overlay.linked_doc_date_picker',
 ]);
 
 const WASM_MAGIC = new Uint8Array([0x00, 0x61, 0x73, 0x6d]);

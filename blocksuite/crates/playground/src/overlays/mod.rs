@@ -13,6 +13,7 @@ mod view_embed_toolbar;
 mod view_format_bar;
 mod view_link_popup;
 mod view_linked_doc;
+pub use view_linked_doc::{ImportDocCompletion, ImportDocHandler};
 mod view_mobile;
 mod view_pdf_viewer;
 pub use view_mobile::DatabaseRecordSheetState;

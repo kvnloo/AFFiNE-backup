@@ -16,6 +16,7 @@ mod touch_bar;
 #[cfg(test)]
 mod controls_tests;
 
+use super::view_edits::build_reference_chips_delta;
 pub(crate) use pointer::TablePaintFrame;
 pub(crate) use tail_cache::TableEmptyTailCache;
 pub(crate) use touch_bar::TouchTableAxisScroll;

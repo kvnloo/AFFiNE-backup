@@ -507,6 +507,7 @@ impl PlaygroundView {
         }
         if self.overlays.slash_menu().is_some()
             || self.overlays.linked_doc_menu().is_some()
+            || self.overlays.linked_doc_date_picker().is_some()
             || self.overlays.format_toolbar_open()
             || self.overlays.context_menu().is_some()
             || self.overlays.active_text_field().is_some()

@@ -5,18 +5,18 @@ use ui::{
 
 use crate::{
     block_flow::FlowRect,
-    directory::EditorDocMode,
+    directory::{DocLinkIcon, EditorDocMode},
     i18n::{self, Key},
     scroll::wheel_delta,
     theme::{Palette, TYPOGRAPHY},
 };
 
 use super::{
-    LINKED_DOC_LIST_MAX_HEIGHT, LINKED_DOC_MAX_TITLE_CHARS, LinkedDocMenuState, LinkedDocRowKind,
-    OverlayEvent, OverlayHost, OverlayScene, Overlays, POPOVER_EDGE_MARGIN, POPOVER_GAP, Placement,
-    SLASH_ITEM_HEIGHT, SLASH_MENU_PADDING, SLASH_MENU_RADIUS, SLASH_MENU_WIDTH,
-    SLASH_SCROLL_GUTTER, VisualRow, build_visual_rows, emit, icon, place, place_popover,
-    truncate_with_ellipsis,
+    LINKED_DOC_ITEM_HEIGHT, LINKED_DOC_LIST_MAX_HEIGHT, LINKED_DOC_MAX_TITLE_CHARS,
+    LINKED_DOC_MENU_PADDING, LINKED_DOC_MENU_WIDTH, LINKED_DOC_TOUCH_ITEM_HEIGHT,
+    LinkedDocMenuState, LinkedDocRowKind, OverlayEvent, OverlayHost, OverlayScene, Overlays,
+    POPOVER_EDGE_MARGIN, POPOVER_GAP, Placement, SLASH_MENU_RADIUS, SLASH_SCROLL_GUTTER, VisualRow,
+    build_visual_rows, emit, icon, linked_doc_anchor, place, place_popover, truncate_with_ellipsis,
 };
 
 fn linked_doc_input_mask_elements(
@@ -112,10 +112,13 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
     } else {
         progress
     };
-    let Some(anchor_world) = overlays
-        .linked_doc_anchor_world(scene, menu_snapshot)
-        .filter(|r| scene.anchor_visible(r))
-    else {
+    let Some(anchor) = linked_doc_anchor(
+        overlays,
+        scene,
+        &menu_snapshot.block_id,
+        menu_snapshot.table_cell.as_ref(),
+        menu_snapshot.utf16_offset,
+    ) else {
         if let Some(m) = overlays.linked_doc.as_mut() {
             m.rect = None;
         }
@@ -130,11 +133,12 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
         ));
     }
 
+    let is_touch = scene.is_touch || scene.form_factor.is_touch_form_factor();
     let Some(menu) = overlays.linked_doc.as_mut() else {
         return out;
     };
+    menu.is_touch = is_touch;
     menu.rect = None;
-    let anchor = scene.world_to_screen(&anchor_world);
     let viewport = scene.popover_viewport();
     let locale = scene.locale;
 
@@ -142,14 +146,19 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
     let row_count = rows.len();
     menu.selected = menu.selected.min(row_count.saturating_sub(1));
     let selected = menu.selected;
-    let (visual_rows, content_height) = build_visual_rows(&rows);
+    let (visual_rows, content_height) = build_visual_rows(&rows, &menu.query, locale, is_touch);
+    let min_item_h = if is_touch {
+        LINKED_DOC_TOUCH_ITEM_HEIGHT
+    } else {
+        LINKED_DOC_ITEM_HEIGHT
+    };
 
-    let width = SLASH_MENU_WIDTH
+    let width = LINKED_DOC_MENU_WIDTH
         .min(viewport.w - 2.0 * POPOVER_EDGE_MARGIN)
         .max(0.0)
         .floor();
-    let list_width = (width - 2.0 * SLASH_MENU_PADDING).max(0.0);
-    let chrome = 2.0 * SLASH_MENU_PADDING;
+    let list_width = (width - 2.0 * LINKED_DOC_MENU_PADDING).max(0.0);
+    let chrome = 2.0 * LINKED_DOC_MENU_PADDING;
     let desired = chrome + content_height.min(LINKED_DOC_LIST_MAX_HEIGHT);
     let room = |edge: f32| (edge - POPOVER_GAP - POPOVER_EDGE_MARGIN).floor();
     let room_below = room(viewport.bottom() - anchor.bottom());
@@ -159,7 +168,7 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
     } else {
         desired
             .min(room_below.max(room_above))
-            .max(chrome + SLASH_ITEM_HEIGHT)
+            .max(chrome + min_item_h)
     };
     let placed = place_popover(
         anchor,
@@ -171,7 +180,7 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
     );
     menu.rect = Some(placed.rect);
 
-    let list_height = (height - chrome).max(SLASH_ITEM_HEIGHT);
+    let list_height = (height - chrome).max(min_item_h);
     let max_scroll = (content_height - list_height).max(0.0);
     if std::mem::take(&mut menu.reveal_selected)
         && let Some((_, sel_y, sel_h)) = visual_rows.iter().find(
@@ -198,7 +207,7 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
         .id("linked-doc-menu")
         .flex()
         .flex_col()
-        .p(px(SLASH_MENU_PADDING))
+        .p(px(LINKED_DOC_MENU_PADDING))
         .rounded(px(SLASH_MENU_RADIUS))
         .bg(palette.panel)
         .shadow(
@@ -229,7 +238,7 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
         .h(px(list_height))
         .overflow_hidden();
 
-    let title_width = (row_width - 16.0 - 20.0 - 8.0).max(0.0);
+    let title_width = (row_width - 16.0 - 20.0 - 12.0).max(0.0);
     let trimmed_query = menu.query.trim().to_string();
     let mut journal_vis_idx = 0usize;
 
@@ -250,7 +259,6 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
         let fully_visible = top >= 0.0 && top + row_h <= list_height;
         match vrow {
             VisualRow::Header(group_id, title) => {
-                let title = title.t(locale);
                 let mut hdr = div()
                     .absolute()
                     .left(px(0.0))
@@ -269,7 +277,7 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                             format_args!("overlay.linked_doc_menu.group.{group_id}"),
                             Some("overlay.linked_doc_menu"),
                         )
-                        .snapshot_text(title);
+                        .snapshot_text(title.as_str());
                 }
                 list = list.child(hdr.child(title));
             }
@@ -297,7 +305,7 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                     .rounded(px(4.0))
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(12.0))
                     .text_size(px(TYPOGRAPHY.font_sm_px))
                     .text_color(palette.text_primary);
                 if is_selected {
@@ -391,11 +399,14 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                             row_text
                         };
                         list = list.child(
-                            row.child(icon(icon_name, 16.0, palette.icon))
+                            row.child(icon(icon_name, 20.0, palette.icon))
                                 .child(title_el),
                         );
                     }
                     LinkedDocRowKind::More => {
+                        let count_str = menu.more_docs_count_text();
+                        let more_label =
+                            i18n::editor_linked_doc_menu_more_docs_hint(locale, &count_str);
                         if fully_visible {
                             row = row
                                 .snapshot(
@@ -403,27 +414,26 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                                     Some("overlay.linked_doc_menu"),
                                 )
                                 .snapshot_focused(is_selected)
-                                .snapshot_text(Key::EditorCommonMore.t(locale));
+                                .snapshot_text(more_label.as_str());
                         }
                         list = list.child(
-                            row.child(icon("MoreHorizontalIcon", 16.0, palette.text_secondary))
+                            row.child(icon("MoreHorizontalIcon", 20.0, palette.text_secondary))
                                 .child(
                                     div()
                                         .w(px(title_width))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
                                         .text_color(palette.text_secondary)
-                                        .child(Key::EditorCommonMore.t(locale)),
+                                        .child(more_label),
                                 ),
                         );
                     }
                     LinkedDocRowKind::Journal(item) => {
                         let journal_index = journal_vis_idx;
                         journal_vis_idx += 1;
-                        let label = item.label.t(locale);
-                        let text = i18n::editor_linked_doc_menu_journal_row(
-                            locale,
-                            &label,
-                            &item.date_title,
-                        );
+                        let display_text = item.display_text(locale);
+                        let date_text = item.formatted_date(locale);
+                        let icon_name = DocLinkIcon::Journal(item.relative).def().name;
                         if fully_visible {
                             row = row
                                 .snapshot(
@@ -431,45 +441,73 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                                     Some("overlay.linked_doc_menu"),
                                 )
                                 .snapshot_focused(is_selected)
-                                .snapshot_text(text.as_str());
+                                .snapshot_text(display_text.as_str());
+                        }
+                        let text_el = if let Some(alias) = item.label {
+                            let prefix = i18n::editor_linked_doc_menu_journal_alias(
+                                locale,
+                                &alias.t(locale),
+                            );
+                            div()
+                                .w(px(title_width))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(palette.text_primary)
+                                        .child(prefix),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(palette.text_secondary)
+                                        .child(date_text),
+                                )
+                        } else {
+                            div()
+                                .w(px(title_width))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_color(palette.text_primary)
+                                .child(date_text)
+                        };
+                        list = list.child(
+                            row.child(icon(icon_name, 20.0, palette.icon))
+                                .child(text_el),
+                        );
+                    }
+                    LinkedDocRowKind::DatePicker => {
+                        let label = Key::EditorLinkedDocMenuDatePicker.t(locale);
+                        if fully_visible {
+                            row = row
+                                .snapshot(
+                                    "overlay.linked_doc_menu.date_picker",
+                                    Some("overlay.linked_doc_menu"),
+                                )
+                                .snapshot_focused(is_selected)
+                                .snapshot_text(label);
                         }
                         list = list.child(
-                            row.child(icon(ui_tokens::icons::TODAY.name, 16.0, palette.icon))
+                            row.child(icon(ui_tokens::icons::DATE_TIME.name, 20.0, palette.icon))
                                 .child(
                                     div()
                                         .w(px(title_width))
                                         .overflow_hidden()
-                                        .flex()
-                                        .flex_col()
-                                        .justify_center()
-                                        .child(
-                                            div()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_size(px(TYPOGRAPHY.font_sm_px))
-                                                .line_height(px(18.0))
-                                                .text_color(palette.text_primary)
-                                                .child(label),
-                                        )
-                                        .child(
-                                            div()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_size(px(TYPOGRAPHY.font_xs_px))
-                                                .line_height(px(15.0))
-                                                .text_color(palette.text_secondary)
-                                                .child(item.date_title),
-                                        ),
+                                        .whitespace_nowrap()
+                                        .child(label),
                                 ),
                         );
                     }
                     LinkedDocRowKind::CreatePage => {
-                        let create_label = if trimmed_query.is_empty() {
-                            Key::EditorLinkedDocMenuCreateNewPage.t(locale).to_string()
+                        let name = if trimmed_query.is_empty() {
+                            Key::EditorCommonUntitled.t(locale).to_string()
                         } else {
-                            let (q, _) = truncate_with_ellipsis(&trimmed_query, 16);
-                            i18n::editor_linked_doc_menu_create_named(locale, &q)
+                            truncate_with_ellipsis(&trimmed_query, 16).0
                         };
+                        let create_label = i18n::editor_linked_doc_menu_create_page(locale, &name);
                         if fully_visible {
                             row = row
                                 .snapshot(
@@ -482,7 +520,7 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         list = list.child(
                             row.child(icon(
                                 ui_tokens::icons::NEW_XXX_PAGE.name,
-                                16.0,
+                                20.0,
                                 palette.icon,
                             ))
                             .child(
@@ -495,12 +533,13 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         );
                     }
                     LinkedDocRowKind::CreateEdgeless => {
-                        let create_label = if trimmed_query.is_empty() {
-                            Key::EditorLinkedDocMenuNewEdgelessDoc.t(locale).to_string()
+                        let name = if trimmed_query.is_empty() {
+                            Key::EditorCommonUntitled.t(locale).to_string()
                         } else {
-                            let (q, _) = truncate_with_ellipsis(&trimmed_query, 12);
-                            i18n::editor_linked_doc_menu_new_named_edgeless(locale, &q)
+                            truncate_with_ellipsis(&trimmed_query, 12).0
                         };
+                        let create_label =
+                            i18n::editor_linked_doc_menu_create_edgeless(locale, &name);
                         if fully_visible {
                             row = row
                                 .snapshot(
@@ -513,7 +552,7 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         list = list.child(
                             row.child(icon(
                                 ui_tokens::icons::NEW_XXX_EDGELESS.name,
-                                16.0,
+                                20.0,
                                 palette.icon,
                             ))
                             .child(
@@ -523,6 +562,28 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                                     .whitespace_nowrap()
                                     .child(create_label),
                             ),
+                        );
+                    }
+                    LinkedDocRowKind::Import => {
+                        let label = Key::EditorLinkedDocMenuImport.t(locale);
+                        if fully_visible {
+                            row = row
+                                .snapshot(
+                                    "overlay.linked_doc_menu.import",
+                                    Some("overlay.linked_doc_menu"),
+                                )
+                                .snapshot_focused(is_selected)
+                                .snapshot_text(label);
+                        }
+                        list = list.child(
+                            row.child(icon(ui_tokens::icons::IMPORT.name, 20.0, palette.icon))
+                                .child(
+                                    div()
+                                        .w(px(title_width))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(label),
+                                ),
                         );
                     }
                 }

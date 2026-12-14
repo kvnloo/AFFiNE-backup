@@ -184,6 +184,27 @@ pub trait WorkspaceDocDirectory {
     fn snapshot_doc_ids(&self) -> Vec<EditorDocId> {
         Vec::new()
     }
+
+    /// Resolve an existing journal document for `date` (`YYYY-MM-DD`), or create one.
+    fn ensure_journal_doc(
+        &mut self,
+        date: &str,
+        _relative: JournalDay,
+    ) -> Result<EditorDocSummary, DirectoryError> {
+        let mut cursor = None;
+        for _ in 0..32 {
+            let page =
+                self.query_linked_docs(&DocQueryRequest::new(date, 50).with_cursor(cursor))?;
+            if let Some(found) = page.items.into_iter().find(|m| m.doc.title == date) {
+                return Ok(found.doc);
+            }
+            let Some(next) = page.next_cursor else {
+                break;
+            };
+            cursor = Some(next);
+        }
+        self.create_linked_doc(date, EditorDocMode::Page, None)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -483,6 +504,31 @@ impl WorkspaceDocDirectory for InMemoryDocDirectory {
             .cloned()
             .collect()
     }
+
+    fn ensure_journal_doc(
+        &mut self,
+        date: &str,
+        relative: JournalDay,
+    ) -> Result<EditorDocSummary, DirectoryError> {
+        let prefixed = format!("Journal {date}");
+        if let Some(existing) = self.docs.values().find(|doc| {
+            self.displays
+                .get(&doc.id)
+                .is_some_and(|display| display.journal.is_some())
+                && (doc.title == date || doc.title == prefixed)
+        }) {
+            return Ok(existing.clone());
+        }
+        let summary = self.create_linked_doc(date, EditorDocMode::Page, None)?;
+        self.displays.insert(
+            summary.id.clone(),
+            EditorDocDisplay {
+                mode: EditorDocMode::Page,
+                journal: Some(relative),
+            },
+        );
+        Ok(summary)
+    }
 }
 
 #[cfg(test)]
@@ -712,5 +758,58 @@ mod tests {
         let snapshot = dir.doc_snapshot(&created.id).expect("snapshot");
         assert!(snapshot.block("seed-p").is_some());
         assert_eq!(dir.snapshot_doc_ids(), [created.id]);
+    }
+
+    #[test]
+    fn default_ensure_journal_doc_reuses_existing_date_without_duplicating() {
+        struct DefaultJournalDir(InMemoryDocDirectory);
+        impl WorkspaceDocDirectory for DefaultJournalDir {
+            fn query_linked_docs(
+                &self,
+                req: &DocQueryRequest,
+            ) -> Result<DocQueryPage, DirectoryError> {
+                self.0.query_linked_docs(req)
+            }
+            fn rename_doc_title(
+                &mut self,
+                id: &EditorDocId,
+                title: &str,
+            ) -> Result<EditorDocSummary, DirectoryError> {
+                self.0.rename_doc_title(id, title)
+            }
+            fn create_linked_doc(
+                &mut self,
+                title: &str,
+                mode: EditorDocMode,
+                intent_id: Option<&str>,
+            ) -> Result<EditorDocSummary, DirectoryError> {
+                self.0.create_linked_doc(title, mode, intent_id)
+            }
+            fn has_create_intent(&self, intent_id: &str) -> bool {
+                self.0.has_create_intent(intent_id)
+            }
+            fn is_create_intent_linked(&self, intent_id: &str) -> bool {
+                self.0.is_create_intent_linked(intent_id)
+            }
+            fn mark_create_intent_linked(&mut self, intent_id: &str) {
+                self.0.mark_create_intent_linked(intent_id);
+            }
+            fn mark_doc_root_registered(&mut self, id: &EditorDocId) {
+                self.0.mark_doc_root_registered(id);
+            }
+        }
+
+        let mut dir = DefaultJournalDir(InMemoryDocDirectory::new());
+        let first = dir
+            .ensure_journal_doc("2026-12-14", JournalDay::Today)
+            .expect("first journal");
+        let second = dir
+            .ensure_journal_doc("2026-12-14", JournalDay::Today)
+            .expect("reused journal");
+        assert_eq!(first.id, second.id);
+        let matches = dir
+            .query_linked_docs(&DocQueryRequest::new("2026-12-14", 10))
+            .expect("query");
+        assert_eq!(matches.items.len(), 1);
     }
 }

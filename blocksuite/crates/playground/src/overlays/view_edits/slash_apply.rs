@@ -250,33 +250,24 @@ impl PlaygroundView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> DocResult {
+        self.insert_inline_reference_chips(block_id, offset, delete_len, &[doc_id], window, cx)
+    }
+
+    pub(crate) fn insert_inline_reference_chips(
+        &mut self,
+        block_id: &str,
+        offset: u64,
+        delete_len: u64,
+        doc_ids: &[&str],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DocResult {
+        if doc_ids.is_empty() {
+            return Ok(());
+        }
         let now = self.now_ms(cx) as u64;
         let before = self.selection_snapshot();
-        let attrs = TextAttributes::from([(
-            "reference".to_string(),
-            Any::Object(Box::new(
-                [
-                    ("type".to_string(), Any::String("LinkedPage".to_string())),
-                    ("pageId".to_string(), Any::String(doc_id.to_string())),
-                ]
-                .into_iter()
-                .collect(),
-            )),
-        )]);
-        let mut delta = Vec::new();
-        if offset > 0 {
-            delta.push(y_octo::TextDeltaOp::Retain {
-                retain: offset,
-                format: None,
-            });
-        }
-        if delete_len > 0 {
-            delta.push(y_octo::TextDeltaOp::Delete { delete: delete_len });
-        }
-        delta.push(y_octo::TextDeltaOp::Insert {
-            insert: y_octo::TextInsert::Text(" ".into()),
-            format: Some(attrs),
-        });
+        let (delta, inserted_u16) = build_reference_chips_delta(offset, delete_len, doc_ids);
         let page = self.page_mut()?;
         page.stop_capturing()?;
         let commit = page.apply_text_delta(block_id, "prop:text", &delta, now)?;
@@ -287,12 +278,62 @@ impl PlaygroundView {
         }
         self.editor.selection = Some(DocumentSelection::caret(DocPoint::new(
             block_id,
-            offset + 1,
+            offset + inserted_u16,
         )));
         self.editor.last_typing = None;
         self.did_edit(commit, Some(block_id), window, cx);
         Ok(())
     }
+}
+
+pub(crate) fn build_reference_chips_delta(
+    offset: u64,
+    delete_len: u64,
+    doc_ids: &[&str],
+) -> (Vec<y_octo::TextDeltaOp>, u64) {
+    let mut delta = Vec::new();
+    if offset > 0 {
+        delta.push(y_octo::TextDeltaOp::Retain {
+            retain: offset,
+            format: None,
+        });
+    }
+    if delete_len > 0 {
+        delta.push(y_octo::TextDeltaOp::Delete { delete: delete_len });
+    }
+    let mut inserted_u16 = 0u64;
+    for (idx, doc_id) in doc_ids.iter().enumerate() {
+        if idx > 0 {
+            delta.push(y_octo::TextDeltaOp::Insert {
+                insert: y_octo::TextInsert::Text(" ".into()),
+                format: None,
+            });
+            inserted_u16 += 1;
+        }
+        let attrs = y_octo::TextAttributes::from([(
+            "reference".to_string(),
+            y_octo::Any::Object(Box::new(
+                [
+                    (
+                        "type".to_string(),
+                        y_octo::Any::String("LinkedPage".to_string()),
+                    ),
+                    (
+                        "pageId".to_string(),
+                        y_octo::Any::String((*doc_id).to_string()),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            )),
+        )]);
+        delta.push(y_octo::TextDeltaOp::Insert {
+            insert: y_octo::TextInsert::Text(" ".into()),
+            format: Some(attrs),
+        });
+        inserted_u16 += 1;
+    }
+    (delta, inserted_u16)
 }
 
 #[derive(Clone)]

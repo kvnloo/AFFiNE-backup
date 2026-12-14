@@ -93,6 +93,22 @@ impl DesktopDocStore {
         self.create_doc_with_intent(title, mode, None, now_ms, Some(intent_id))
     }
 
+    pub(crate) fn create_linked_journal_doc(
+        &mut self,
+        title: String,
+        journal_date: String,
+        now_ms: i64,
+        intent_id: &str,
+    ) -> String {
+        self.create_doc_with_intent(
+            title,
+            DocMode::Page,
+            Some(journal_date),
+            now_ms,
+            Some(intent_id),
+        )
+    }
+
     fn create_doc_with_intent(
         &mut self,
         title: String,
@@ -109,7 +125,7 @@ impl DesktopDocStore {
         {
             return id.clone();
         }
-        let template_id = if intent_id.is_none() {
+        let template_id = if intent_id.is_none() || journal_date.is_some() {
             self.resolve_default_template_id(journal_date.is_some())
         } else {
             None

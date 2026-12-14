@@ -179,6 +179,7 @@ pub(crate) struct MindmapDrag {
     members: BTreeMap<String, bool>,
 }
 
+pub use overlays::{ImportDocCompletion, ImportDocHandler};
 pub(crate) use touch_interaction::{ModalTouchTarget, PopoverFlingTarget, TouchStrokeOwner};
 
 /// Interactive GPUI root view for desktop, Web canvas, and headless verification sessions.
@@ -242,6 +243,7 @@ pub struct PlaygroundView {
     pub(crate) nav_history: Vec<String>,
     /// Optional host callback invoked when the active workspace document id changes.
     pub(crate) on_active_doc_changed: Option<Box<dyn FnMut(&str)>>,
+    pub(crate) on_import_doc: Option<ImportDocHandler>,
     on_open_doc_info: Option<Box<dyn FnMut(&str)>>,
     pub(crate) blob_fetches: BTreeMap<String, BlobFetchState>,
     pub(crate) blob_uploads: BTreeMap<String, view_room::BlobUploadState>,
@@ -429,6 +431,7 @@ impl PlaygroundView {
             last_opened_embed_doc: None,
             nav_history: Vec::new(),
             on_active_doc_changed: None,
+            on_import_doc: None,
             on_open_doc_info: None,
             blob_fetches: BTreeMap::new(),
             blob_uploads: BTreeMap::new(),
@@ -6794,10 +6797,17 @@ pub(crate) mod tests {
                         .expect("trigger")
                         .2
                         .clone();
-                    let create_idx = view
-                        .overlays
-                        .linked_doc_menu()
-                        .map_or(0, |m| m.results.items.len());
+                    let create_idx = view.overlays.linked_doc_menu().map_or(0, |m| {
+                        m.rows()
+                            .iter()
+                            .position(|r| {
+                                matches!(
+                                    r,
+                                    blocksuite_editor::overlays::LinkedDocRowKind::CreatePage
+                                )
+                            })
+                            .unwrap_or(0)
+                    });
                     view.dispatch_overlay(
                         overlays::OverlayEvent::LinkedDocSelect(create_idx),
                         window,
@@ -6861,10 +6871,17 @@ pub(crate) mod tests {
                     ui::EntityInputHandler::replace_text_in_range(view, None, " ", window, cx);
                     ui::EntityInputHandler::replace_text_in_range(view, None, "@", window, cx);
                     ui::EntityInputHandler::replace_text_in_range(view, None, "Second", window, cx);
-                    let create_idx = view
-                        .overlays
-                        .linked_doc_menu()
-                        .map_or(0, |m| m.results.items.len());
+                    let create_idx = view.overlays.linked_doc_menu().map_or(0, |m| {
+                        m.rows()
+                            .iter()
+                            .position(|r| {
+                                matches!(
+                                    r,
+                                    blocksuite_editor::overlays::LinkedDocRowKind::CreatePage
+                                )
+                            })
+                            .unwrap_or(0)
+                    });
                     view.dispatch_overlay(
                         overlays::OverlayEvent::LinkedDocSelect(create_idx),
                         window,

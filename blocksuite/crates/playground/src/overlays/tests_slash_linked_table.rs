@@ -31,13 +31,14 @@ mod tests {
     };
     use ui::{
         AppContext, Bounds, EntityInputHandler, KeyDownEvent, Keystroke, Modifiers, MouseButton,
-        MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, WindowBounds, WindowOptions,
-        point, px, size,
+        MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, TouchEvent, TouchId,
+        TouchPhase, WindowBounds, WindowOptions, point, px, size,
     };
+    use y_octo::{TextDeltaOp, TextInsert};
 
     use crate::{
         PlaygroundTheme, PlaygroundView,
-        overlays::tests::{element, open},
+        overlays::tests::{Session, element, open},
         room_client::DocState,
     };
 
@@ -797,6 +798,46 @@ mod tests {
                 .elements
                 .contains_key("overlay.linked_doc_menu.input_mask")
         );
+        assert_eq!(
+            element(&opened, "overlay.linked_doc_menu.group.recent")
+                .text
+                .as_deref(),
+            Some("Recent"),
+            "empty @ query first group must read `Recent`"
+        );
+        let item0_bounds = element(&opened, "overlay.linked_doc_menu.item.0").bounds;
+        let item1_bounds = element(&opened, "overlay.linked_doc_menu.item.1").bounds;
+        assert_eq!(
+            item0_bounds.height, 30.0,
+            "desktop item height must be 30 px"
+        );
+        assert_eq!(
+            item1_bounds.y - item0_bounds.y,
+            34.0,
+            "desktop item vertical pitch must be 34 px"
+        );
+        assert!(
+            opened
+                .elements
+                .contains_key("overlay.linked_doc_menu.date_picker"),
+            "Journal group must always show Select a specific date"
+        );
+        assert!(
+            !opened
+                .elements
+                .contains_key("overlay.linked_doc_menu.import"),
+            "standalone playground without import handler omits Import"
+        );
+        assert!(
+            !opened.elements.contains_key("overlay.linked_doc_menu.more"),
+            "empty @ query Recent must not render N more docs"
+        );
+        assert!(
+            !opened
+                .elements
+                .contains_key("overlay.linked_doc_menu.item.3"),
+            "empty @ query Recent must show at most 3 docs"
+        );
         let item0_text = element(&opened, "overlay.linked_doc_menu.item.0")
             .text
             .as_deref()
@@ -806,7 +847,36 @@ mod tests {
             item0_text.ends_with('\u{2026}'),
             "long title must truncate with ellipsis, got `{item0_text}`"
         );
-        for _ in 0..10 {
+
+        // 4. Type `Workspace` -> `Search for "Workspace"` + maxDisplay 3 (`8 more docs`),
+        //    expand `8 more docs` via keyboard, scroll to `item.10`, then backspace to `@today`.
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    v.replace_text_in_range(None, "Workspace", w, cx);
+                })
+                .unwrap();
+        });
+        let ws_frame = session.frame();
+        assert_eq!(
+            element(&ws_frame, "overlay.linked_doc_menu.group.link_to_doc")
+                .text
+                .as_deref(),
+            Some("Search for \"Workspace\"")
+        );
+        assert_eq!(
+            element(&ws_frame, "overlay.linked_doc_menu.more")
+                .text
+                .as_deref(),
+            Some("8 more docs")
+        );
+        for _ in 0..3 {
+            session.key("down");
+        }
+        session.key("enter");
+        let _ = session.settle();
+        for _ in 0..7 {
             session.key("down");
         }
         let scrolled = session.frame();
@@ -823,8 +893,9 @@ mod tests {
             "03-at-menu-scroll-mask-ellipsis-after.png",
         );
 
-        // 4. Type `today` -> Journal row displays `2026-03-09` subtitle; select `CreateEdgeless`
-        //    for a custom title and verify it creates an Edgeless doc cleanly.
+        for _ in 0.."Workspace".len() {
+            session.key("backspace");
+        }
         session.app.update(|cx| {
             session
                 .window
@@ -834,19 +905,25 @@ mod tests {
                 .unwrap();
         });
         let today_frame = session.frame();
+        assert!(
+            !today_frame
+                .elements
+                .contains_key("overlay.linked_doc_menu.group.link_to_doc"),
+            "when no docs match `today`, the docs group header must be hidden"
+        );
         let j0_text = element(&today_frame, "overlay.linked_doc_menu.journal.0")
             .text
             .as_deref()
             .unwrap_or("");
-        assert!(
-            j0_text.contains("2026-03-09"),
-            "Today row must show resolved YYYY-MM-DD subtitle, got `{j0_text}`"
+        assert_eq!(
+            j0_text, "Today, Mar 9, 2026",
+            "Today row must show i18nTime day format, got `{j0_text}`"
         );
-        assert!(
-            today_frame
-                .elements
-                .contains_key("overlay.linked_doc_menu.create_edgeless"),
-            "@ menu must display New edgeless row"
+        assert_eq!(
+            element(&today_frame, "overlay.linked_doc_menu.create_edgeless")
+                .text
+                .as_deref(),
+            Some("New \"today\" edgeless")
         );
         maybe_save_evidence(
             &session.app,
@@ -855,20 +932,11 @@ mod tests {
             "04-at-today-journal-new-after.png",
         );
 
-        // Select `CreateEdgeless` (the last row in the menu) via real keyboard navigation + Enter.
-        let row_count = session.app.update(|cx| {
-            session
-                .window
-                .update(cx, |v, _, _| {
-                    v.overlays().linked_doc_menu().unwrap().row_count()
-                })
-                .unwrap()
-        });
-        for _ in 0..row_count.saturating_sub(1) {
-            session.key("down");
-        }
+        // Non-empty query with zero matching docs auto-focuses `CreatePage`; step once down to `CreateEdgeless`.
+        assert!(element(&today_frame, "overlay.linked_doc_menu.create").focused);
+        session.key("down");
         session.key("enter");
-        let _ = session.frame();
+        let _ = session.settle();
         let created_edgeless = session.app.update(|cx| {
             session
                 .window
@@ -886,6 +954,604 @@ mod tests {
         assert!(
             created_edgeless,
             "selecting CreateEdgeless must register an Edgeless-mode document"
+        );
+    }
+
+    #[test]
+    fn linked_doc_menu_parity_date_picker_journal_exclusion_and_import_handler() {
+        let session = open(1280, 900, PlaygroundTheme::Light);
+        let block = "showcase-intro";
+        let mut dir = InMemoryDocDirectory::new();
+        dir.upsert(EditorDocSummary {
+            id: EditorDocId("doc-alpha".into()),
+            title: "Alpha Doc".into(),
+            mode: EditorDocMode::Page,
+            updated_at_ms: 10,
+        });
+        dir.upsert(EditorDocSummary {
+            id: EditorDocId("doc-journal-excluded".into()),
+            title: "Journal 2026-03-09".into(),
+            mode: EditorDocMode::Page,
+            updated_at_ms: 20,
+        });
+        dir.set_doc_display(
+            EditorDocId("doc-journal-excluded".into()),
+            blocksuite_editor::directory::EditorDocDisplay {
+                mode: EditorDocMode::Page,
+                journal: Some(blocksuite_editor::directory::JournalDay::Today),
+            },
+        );
+        let pending_import: std::rc::Rc<std::cell::RefCell<Option<crate::ImportDocCompletion>>> =
+            std::rc::Rc::default();
+        let slot = pending_import.clone();
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    v.set_calendar_clock(Some(std::rc::Rc::new(|| (1_773_057_600_000, 0))));
+                    v.set_doc_directory(Box::new(dir));
+                    v.set_import_doc_handler(Some(Box::new(move |done, _, _| {
+                        *slot.borrow_mut() = Some(done);
+                    })));
+                })
+                .unwrap();
+        });
+        session.overlay(OverlayEvent::SetSelection(Some(ActiveSelection::caret(
+            block, 0,
+        ))));
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| v.replace_text_in_range(None, "@", w, cx))
+                .unwrap();
+        });
+        let opened = session.settle();
+        assert!(
+            !opened
+                .elements
+                .contains_key("overlay.linked_doc_menu.item.1")
+        );
+        assert!(
+            opened
+                .elements
+                .contains_key("overlay.linked_doc_menu.import")
+        );
+
+        // Click Select a specific date -> opens calendar popover, hides @ menu; Escape leaves text intact.
+        session.click(&opened, "overlay.linked_doc_menu.date_picker");
+        let picker_frame = session.settle();
+        assert!(
+            picker_frame
+                .elements
+                .contains_key("overlay.linked_doc_date_picker")
+        );
+        assert!(
+            !picker_frame
+                .elements
+                .contains_key("overlay.linked_doc_menu")
+        );
+        session.key("escape");
+        let after_esc = session.settle();
+        assert!(
+            !after_esc
+                .elements
+                .contains_key("overlay.linked_doc_date_picker")
+        );
+        assert!(
+            !after_esc
+                .elements
+                .contains_key("overlay.linked_doc_menu.input_mask")
+        );
+        let text_after_esc = session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    v.page().unwrap().read_editable_text(block).unwrap().0.plain
+                })
+                .unwrap()
+        });
+        assert!(text_after_esc.starts_with('@'));
+
+        // Re-open -> select 2026-03-15 -> inserts journal chip in 1 undo step, Undo restores `@`.
+        session.overlay(OverlayEvent::OpenLinkedDocMenu {
+            block_id: block.into(),
+            query: String::new(),
+        });
+        let re_opened = session.settle();
+        session.click(&re_opened, "overlay.linked_doc_menu.date_picker");
+        let picker_again = session.settle();
+        session.click(
+            &picker_again,
+            "overlay.linked_doc_date_picker.day.2026-03-15",
+        );
+        let picked_frame = session.settle();
+        assert!(
+            !picked_frame
+                .elements
+                .contains_key("overlay.linked_doc_date_picker")
+        );
+        let created_journal = session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    let req = blocksuite_editor::directory::DocQueryRequest::new("2026-03-15", 5);
+                    v.doc_directory()
+                        .query_linked_docs(&req)
+                        .unwrap()
+                        .items
+                        .iter()
+                        .any(|m| {
+                            v.doc_directory()
+                                .doc_display(&m.doc.id)
+                                .is_some_and(|d| d.journal.is_some())
+                        })
+                })
+                .unwrap()
+        });
+        assert!(
+            created_journal,
+            "date picker must create/reuse a real journal doc"
+        );
+
+        // Trigger `@` -> `Import` -> completion callback inserts 2 chips without navigating away.
+        session.overlay(OverlayEvent::OpenLinkedDocMenu {
+            block_id: block.into(),
+            query: String::new(),
+        });
+        let imp_frame = session.settle();
+        session.click(&imp_frame, "overlay.linked_doc_menu.import");
+        let _ = session.settle();
+        let cb = pending_import
+            .borrow_mut()
+            .take()
+            .expect("import handler called");
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    let imp_docs = vec![
+                        EditorDocSummary {
+                            id: EditorDocId("imp-1".into()),
+                            title: "Imported One".into(),
+                            mode: EditorDocMode::Page,
+                            updated_at_ms: 30,
+                        },
+                        EditorDocSummary {
+                            id: EditorDocId("imp-2".into()),
+                            title: "Imported Two".into(),
+                            mode: EditorDocMode::Page,
+                            updated_at_ms: 31,
+                        },
+                    ];
+                    for d in &imp_docs {
+                        let _ = v
+                            .doc_directory_mut()
+                            .create_linked_doc(&d.title, d.mode, None);
+                    }
+                    w.defer(cx, move |w, cx| cb(imp_docs, w, cx));
+                })
+                .unwrap();
+        });
+        let _ = session.settle();
+        let ref_count = session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    let snapshot = v.page().unwrap().read_page_snapshot().unwrap();
+                    blocksuite_playground_doc::refs::extract_outbound_doc_refs(&snapshot)
+                        .into_iter()
+                        .filter(|e| {
+                            e.source_block_id == block
+                                && e.kind
+                                    == blocksuite_playground_doc::refs::OutboundRefKind::InlineMention
+                        })
+                        .count()
+                })
+                .unwrap()
+        });
+        assert!(
+            ref_count >= 3,
+            "expected journal + 2 imported reference chips, got {ref_count}"
+        );
+    }
+
+    #[test]
+    fn linked_doc_date_picker_guards_text_input_outside_touch_and_peer_trigger_edits() {
+        let session = open(1280, 900, PlaygroundTheme::Light);
+        let block = "showcase-intro";
+        let open_picker = |session: &Session| {
+            session.overlay(OverlayEvent::SetSelection(Some(ActiveSelection::caret(
+                block, 0,
+            ))));
+            session.app.update(|cx| {
+                session
+                    .window
+                    .update(cx, |v, w, cx| {
+                        v.replace_text_in_range(None, "@", w, cx);
+                    })
+                    .unwrap();
+            });
+            let opened = session.settle();
+            session.click(&opened, "overlay.linked_doc_menu.date_picker");
+            let frame = session.settle();
+            assert!(
+                frame
+                    .elements
+                    .contains_key("overlay.linked_doc_date_picker")
+            );
+            frame
+        };
+
+        // 1. While date picker is open, text input / paste are blocked from mutating the body.
+        let _ = open_picker(&session);
+        let text_before = session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    v.page().unwrap().read_editable_text(block).unwrap().0.plain
+                })
+                .unwrap()
+        });
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    assert!(v.has_non_text_modal_open());
+                    v.replace_text_in_range(None, "leak", w, cx);
+                    v.paste(ui::ClipboardItem::new_string("pasted".into()), w, cx);
+                })
+                .unwrap();
+        });
+        let text_after = session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    v.page().unwrap().read_editable_text(block).unwrap().0.plain
+                })
+                .unwrap()
+        });
+        assert_eq!(text_after, text_before);
+
+        // 2. TouchGesture::Tap outside the date picker rect closes it and clears the trigger.
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |_, w, _| w.set_touch_gestures_enabled(true))
+                .unwrap();
+        });
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            session
+                .headless
+                .dispatch_input(PlatformInput::Touch(TouchEvent {
+                    id: TouchId(1),
+                    phase,
+                    position: point(px(2.0), px(2.0)),
+                    predicted_position: None,
+                    force: None,
+                    timestamp_ms: None,
+                }));
+            session.platform.run_until_parked();
+        }
+        let after_tap = session.settle();
+        assert!(
+            !after_tap
+                .elements
+                .contains_key("overlay.linked_doc_date_picker")
+        );
+
+        // 3. Peer insert before `@` shifts picker utf16_offset; peer deletion closes the picker.
+        let _ = open_picker(&session);
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, cx| {
+                    let prev_off = v.overlays.linked_doc_date_picker().unwrap().utf16_offset;
+                    let base_v1 = v.page().unwrap().encode_update_v1().unwrap();
+                    let mut peer = PageDocSession::new("showcase", 202).unwrap();
+                    peer.apply_remote_update_v1(&base_v1).unwrap();
+                    let sv0 = peer.encode_state_vector_v1().unwrap();
+                    peer.apply_text_delta(
+                        block,
+                        "prop:text",
+                        &[
+                            TextDeltaOp::Retain {
+                                retain: prev_off as u64,
+                                format: None,
+                            },
+                            TextDeltaOp::Insert {
+                                insert: TextInsert::Text("abc".into()),
+                                format: None,
+                            },
+                        ],
+                        100,
+                    )
+                    .unwrap();
+                    let diff1 = peer.encode_diff_v1(&sv0).unwrap();
+                    v.page_mut()
+                        .unwrap()
+                        .apply_remote_update_v1(&diff1)
+                        .unwrap();
+                    v.refresh_document();
+                    v.resolve_remote_selection(cx);
+                    assert_eq!(
+                        v.overlays.linked_doc_date_picker().unwrap().utf16_offset,
+                        prev_off + 3
+                    );
+
+                    let sv1 = peer.encode_state_vector_v1().unwrap();
+                    peer.apply_text_delta(
+                        block,
+                        "prop:text",
+                        &[
+                            TextDeltaOp::Retain {
+                                retain: (prev_off + 3) as u64,
+                                format: None,
+                            },
+                            TextDeltaOp::Delete { delete: 1 },
+                        ],
+                        101,
+                    )
+                    .unwrap();
+                    let diff2 = peer.encode_diff_v1(&sv1).unwrap();
+                    v.page_mut()
+                        .unwrap()
+                        .apply_remote_update_v1(&diff2)
+                        .unwrap();
+                    v.refresh_document();
+                    v.resolve_remote_selection(cx);
+                    assert!(v.overlays.linked_doc_date_picker().is_none());
+                    assert!(v.editor.linked_doc_trigger.is_none());
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn at_zero_hit_non_empty_query_focuses_create_page_and_enter_creates_page() {
+        let session = open(1280, 900, PlaygroundTheme::Light);
+        let block = "showcase-intro";
+        let mut dir = InMemoryDocDirectory::new();
+        dir.upsert(EditorDocSummary {
+            id: EditorDocId("doc-other".into()),
+            title: "Existing Document".into(),
+            mode: EditorDocMode::Page,
+            updated_at_ms: 10,
+        });
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    v.set_calendar_clock(Some(Rc::new(|| (1_773_057_600_000, 0))));
+                    v.set_doc_directory(Box::new(dir));
+                })
+                .unwrap();
+        });
+        session.overlay(OverlayEvent::SetSelection(Some(ActiveSelection::caret(
+            block, 0,
+        ))));
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    v.replace_text_in_range(None, "@", w, cx);
+                    v.replace_text_in_range(None, "Nope", w, cx);
+                })
+                .unwrap();
+        });
+        let menu_frame = session.settle();
+        assert!(
+            element(&menu_frame, "overlay.linked_doc_menu.create").focused,
+            "@Nope with zero doc hits must default-focus CreatePage rather than DatePicker"
+        );
+        session.key("enter");
+        let _ = session.settle();
+        let created_page = session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    let req = blocksuite_editor::directory::DocQueryRequest::new("Nope", 10);
+                    v.doc_directory()
+                        .query_linked_docs(&req)
+                        .unwrap()
+                        .items
+                        .iter()
+                        .any(|m| m.doc.title == "Nope" && m.doc.mode == EditorDocMode::Page)
+                })
+                .unwrap()
+        });
+        assert!(created_page, "@Nope + Enter must create Page `Nope`");
+    }
+
+    #[test]
+    fn at_import_callback_guards_stale_generation_and_deleted_trigger() {
+        // Guard A: switching documents while import dialog is open drops stale chip insertion.
+        let session = open(1280, 900, PlaygroundTheme::Light);
+        let block = "showcase-intro";
+        let pending: std::rc::Rc<std::cell::RefCell<Option<crate::ImportDocCompletion>>> =
+            std::rc::Rc::default();
+        let slot = pending.clone();
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    v.set_import_doc_handler(Some(Box::new(move |done, _, _| {
+                        *slot.borrow_mut() = Some(done);
+                    })));
+                })
+                .unwrap();
+        });
+        session.overlay(OverlayEvent::SetSelection(Some(ActiveSelection::caret(
+            block, 0,
+        ))));
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| v.replace_text_in_range(None, "@", w, cx))
+                .unwrap();
+        });
+        let menu_frame = session.settle();
+        session.click(&menu_frame, "overlay.linked_doc_menu.import");
+        let _ = session.settle();
+        let cb = pending.borrow_mut().take().expect("import handler invoked");
+
+        // Switch document (`page_generation` changes), with a matching block ID `showcase-intro`.
+        let mut next_doc = DocState::new("switched-doc", 99).unwrap();
+        next_doc
+            .workspace
+            .create_page("switched-doc", "Switched", 1)
+            .unwrap();
+        let page = next_doc.workspace.ensure_page("switched-doc").unwrap();
+        page.add_block(
+            "p-root",
+            BlockSpec::Page { title: "S".into() },
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+        page.add_block(
+            block,
+            BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::Text,
+                text: "New page body".into(),
+            },
+            Some("p-root"),
+            None,
+            2,
+        )
+        .unwrap();
+
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    v.set_document(next_doc, cx);
+                    let imp = vec![EditorDocSummary {
+                        id: EditorDocId("stale-imp".into()),
+                        title: "Stale Import".into(),
+                        mode: EditorDocMode::Page,
+                        updated_at_ms: 10,
+                    }];
+                    w.defer(cx, move |w, cx| cb(imp, w, cx));
+                })
+                .unwrap();
+        });
+        let _ = session.settle();
+        let stale_refs = session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    let snap = v.page().unwrap().read_page_snapshot().unwrap();
+                    blocksuite_playground_doc::refs::extract_outbound_doc_refs(&snap).len()
+                })
+                .unwrap()
+        });
+        assert_eq!(
+            stale_refs, 0,
+            "switched document must receive 0 stale chips"
+        );
+
+        // Guard B: `@query` deleted while import is open keeps imported doc without inserting at stale offset.
+        let session = open(1280, 900, PlaygroundTheme::Light);
+        let pending2: std::rc::Rc<std::cell::RefCell<Option<crate::ImportDocCompletion>>> =
+            std::rc::Rc::default();
+        let slot2 = pending2.clone();
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    v.set_import_doc_handler(Some(Box::new(move |done, _, _| {
+                        *slot2.borrow_mut() = Some(done);
+                    })));
+                })
+                .unwrap();
+        });
+        session.overlay(OverlayEvent::SetSelection(Some(ActiveSelection::caret(
+            block, 0,
+        ))));
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    v.replace_text_in_range(None, "@", w, cx);
+                    v.replace_text_in_range(None, "sync", w, cx);
+                })
+                .unwrap();
+        });
+        let menu_frame2 = session.settle();
+        session.click(&menu_frame2, "overlay.linked_doc_menu.import");
+        let _ = session.settle();
+        let cb2 = pending2
+            .borrow_mut()
+            .take()
+            .expect("import handler invoked");
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    // Delete the typed `@sync` range while waiting on the dialog.
+                    v.dispatch_overlay(
+                        OverlayEvent::SetSelection(Some(ActiveSelection {
+                            block_id: block.into(),
+                            start_utf16: 0,
+                            end_utf16: 5,
+                        })),
+                        w,
+                        cx,
+                    );
+                    v.replace_text_in_range(None, "", w, cx);
+                    assert!(
+                        !v.page()
+                            .unwrap()
+                            .read_editable_text(block)
+                            .unwrap()
+                            .0
+                            .plain
+                            .contains("@sync")
+                    );
+                    let imp = vec![EditorDocSummary {
+                        id: EditorDocId("kept-imp".into()),
+                        title: "Kept Import".into(),
+                        mode: EditorDocMode::Page,
+                        updated_at_ms: 11,
+                    }];
+                    let _ = v.doc_directory_mut().create_linked_doc(
+                        "Kept Import",
+                        EditorDocMode::Page,
+                        None,
+                    );
+                    w.defer(cx, move |w, cx| cb2(imp, w, cx));
+                })
+                .unwrap();
+        });
+        let _ = session.settle();
+        let (inserted_kept_imp, doc_kept) = session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, _, _| {
+                    let snap = v.page().unwrap().read_page_snapshot().unwrap();
+                    let inserted =
+                        blocksuite_playground_doc::refs::extract_outbound_doc_refs(&snap)
+                            .into_iter()
+                            .any(|e| e.source_block_id == block && e.target_doc_id == "kept-imp");
+                    let kept = v
+                        .doc_directory()
+                        .query_linked_docs(&blocksuite_editor::directory::DocQueryRequest::new(
+                            "Kept Import",
+                            5,
+                        ))
+                        .unwrap()
+                        .items
+                        .iter()
+                        .any(|m| m.doc.title == "Kept Import");
+                    (inserted, kept)
+                })
+                .unwrap()
+        });
+        assert!(doc_kept, "imported doc must remain in directory");
+        assert!(
+            !inserted_kept_imp,
+            "missing @query must skip chip insertion at stale utf16 offset"
         );
     }
 

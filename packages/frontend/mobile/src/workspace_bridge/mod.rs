@@ -254,8 +254,19 @@ impl MobileWorkspaceBridge {
                     && !self.session.is_permanently_deleted(doc_id)
                 {
                     let id = affine_store::directory::DocId::new(doc_id)?;
+                    let is_new = self
+                        .session
+                        .directory()
+                        .lock_directory()
+                        .get_doc(&id)
+                        .ok()
+                        .flatten()
+                        .is_none();
                     self.session
                         .register_shell_page(id, &doc.title, doc.primary_mode, now_ms)?;
+                    if is_new && let Some(date) = doc.journal_date.as_deref() {
+                        self.session.set_doc_journal_date(doc_id, date, now_ms)?;
+                    }
                 }
                 if self
                     .session

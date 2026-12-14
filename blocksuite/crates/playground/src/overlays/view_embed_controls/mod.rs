@@ -57,6 +57,7 @@ impl PlaygroundView {
             || self.doc_panel_tab.is_some()
             || self.overlays.slash_menu().is_some()
             || self.overlays.linked_doc_menu().is_some()
+            || self.overlays.linked_doc_date_picker().is_some()
             || self.overlays.equation_editor().is_some()
             || self.overlays.bookmark_prompt().is_some()
             || self.overlays.code_more_menu().is_some()

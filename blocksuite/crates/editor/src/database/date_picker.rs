@@ -18,17 +18,17 @@ use super::{
     weekday_from_days,
 };
 
-const PAD: f32 = 10.0;
-const HEADER_H: f32 = 32.0;
-const WEEKDAY_H: f32 = 24.0;
-const CELL_W: f32 = 32.0;
-const CELL_H: f32 = 30.0;
-const FOOTER_H: f32 = 30.0;
+pub(crate) const PAD: f32 = 10.0;
+pub(crate) const HEADER_H: f32 = 32.0;
+pub(crate) const WEEKDAY_H: f32 = 24.0;
+pub(crate) const CELL_W: f32 = 32.0;
+pub(crate) const CELL_H: f32 = 30.0;
+pub(crate) const FOOTER_H: f32 = 30.0;
 
-pub(super) const MIN_YEAR: i32 = 1000;
-pub(super) const MAX_YEAR: i32 = 2099;
+pub(crate) const MIN_YEAR: i32 = 1000;
+pub(crate) const MAX_YEAR: i32 = 2099;
 /// Two-letter weekday names, Sunday first.
-const WEEKDAYS: [Key; 7] = [
+pub(crate) const WEEKDAYS: [Key; 7] = [
     Key::EditorDateWeekdayMinSu,
     Key::EditorDateWeekdayMinMo,
     Key::EditorDateWeekdayMinTu,
@@ -50,7 +50,7 @@ pub(super) fn picked_day(ctx: &DbRenderCtx<'_>, editor: &ActiveCellEditor) -> Op
 
 /// The `(year, month)` the picker shows: the paged month, else the month of the picked day,
 /// else the current month.
-pub(super) fn shown_month(
+pub(crate) fn shown_month(
     paged: Option<(i32, u32)>,
     picked: Option<i64>,
     today: i64,
@@ -62,26 +62,26 @@ pub(super) fn shown_month(
 }
 
 /// Step `(year, month)` by `delta` months.
-pub(super) fn step_month((year, month): (i32, u32), delta: i32) -> (i32, u32) {
+pub(crate) fn step_month((year, month): (i32, u32), delta: i32) -> (i32, u32) {
     let total = (year * 12 + month as i32 - 1)
         .saturating_add(delta)
         .clamp(MIN_YEAR * 12, MAX_YEAR * 12 + 11);
     (total.div_euclid(12), total.rem_euclid(12) as u32 + 1)
 }
 
-pub(super) fn year_page(cursor: i32) -> std::ops::RangeInclusive<i32> {
+pub(crate) fn year_page(cursor: i32) -> std::ops::RangeInclusive<i32> {
     let start = MIN_YEAR + (cursor.clamp(MIN_YEAR, MAX_YEAR) - MIN_YEAR) / 12 * 12;
     start..=(start + 11).min(MAX_YEAR)
 }
 
 /// The 42 day indexes of the Sunday-first grid that shows `(year, month)`.
-pub(super) fn month_grid((year, month): (i32, u32)) -> [i64; 42] {
+pub(crate) fn month_grid((year, month): (i32, u32)) -> [i64; 42] {
     let first = days_from_civil(year, month, 1);
     let start = first - i64::from(weekday_from_days(first));
     std::array::from_fn(|i| start + i as i64)
 }
 
-pub(super) fn measure_date_picker() -> (f32, f32) {
+pub(crate) fn measure_date_picker() -> (f32, f32) {
     (
         7.0 * CELL_W + 2.0 * PAD,
         2.0 * PAD + HEADER_H + WEEKDAY_H + 6.0 * CELL_H + 6.0 + FOOTER_H,

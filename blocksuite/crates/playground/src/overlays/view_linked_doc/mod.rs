@@ -5,6 +5,9 @@ use crate::PlaygroundView;
 
 use super::*;
 
+mod actions;
+pub use actions::{ImportDocCompletion, ImportDocHandler};
+
 impl PlaygroundView {
     pub(super) fn handle_linked_doc_key_down(
         &mut self,
@@ -12,6 +15,51 @@ impl PlaygroundView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(picker) = self.overlays.linked_doc_date_picker().cloned() {
+            match event.keystroke.key.as_str() {
+                "escape" => {
+                    self.dispatch_overlay(OverlayEvent::CloseLinkedDocDatePicker, window, cx);
+                }
+                "enter" => {
+                    if picker.mode == blocksuite_editor::database::DatePickerMode::Days {
+                        self.dispatch_overlay(
+                            OverlayEvent::LinkedDocPickDate(picker.focused_day),
+                            window,
+                            cx,
+                        );
+                    }
+                }
+                "left" | "right" | "up" | "down" => {
+                    let delta = match event.keystroke.key.as_str() {
+                        "left" => -1,
+                        "right" => 1,
+                        "up" => -7,
+                        _ => 7,
+                    };
+                    if picker.mode == blocksuite_editor::database::DatePickerMode::Days {
+                        if let Some(state) = self.overlays.linked_doc_date_picker_mut() {
+                            state.move_day(delta);
+                            cx.notify();
+                        }
+                    } else {
+                        let step = if matches!(event.keystroke.key.as_str(), "left" | "up") {
+                            -1
+                        } else {
+                            1
+                        };
+                        self.dispatch_overlay(
+                            OverlayEvent::LinkedDocDatePickerAction(
+                                blocksuite_editor::overlays::LinkedDocDatePickerAction::Step(step),
+                            ),
+                            window,
+                            cx,
+                        );
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
         let Some(menu) = self.overlays.linked_doc_menu() else {
             return false;
         };
@@ -70,64 +118,63 @@ impl PlaygroundView {
         match event {
             OverlayEvent::OpenLinkedDocMenu { block_id, query } => {
                 let now_ms = self.now_ms(cx);
-                let calendar_now = self.local_calendar_now(cx);
-                let req = crate::directory::DocQueryRequest::new(query.clone(), 50);
                 let offset = self
                     .editor
                     .selection
                     .as_ref()
                     .filter(|sel| sel.focus.block_id == *block_id)
                     .map_or(0, |sel| sel.focus.offset() as usize);
-                if let Ok(results) = self.doc_directory().query_linked_docs(&req) {
-                    self.overlays.set_linked_doc_menu(Some(LinkedDocMenuState {
-                        block_id: block_id.clone(),
-                        table_cell: None,
-                        utf16_offset: offset,
-                        query: query.clone(),
-                        query_in_document: false,
-                        selected: 0,
-                        scroll: 0.0,
-                        reveal_selected: true,
-                        expanded: false,
-                        calendar_now,
+                if let Ok(results) = self.query_non_journal_docs(query, None) {
+                    let menu = self.build_linked_doc_menu_state(
+                        block_id.clone(),
+                        None,
+                        offset,
+                        query.clone(),
+                        false,
+                        false,
+                        Presence::opening(now_ms),
                         results,
-                        presence: Presence::opening(now_ms),
-                        rect: None,
-                    }));
+                        cx,
+                    );
+                    self.overlays.set_linked_doc_menu(Some(menu));
                     cx.notify();
                 }
                 true
             }
             OverlayEvent::SetLinkedDocQuery(query) => {
-                let calendar_now = self.local_calendar_now(cx);
-                if let Some((block_id, table_cell, utf16_offset, query_in_document, presence)) =
-                    self.overlays.linked_doc_menu().map(|menu| {
-                        (
-                            menu.block_id.clone(),
-                            menu.table_cell.clone(),
-                            menu.utf16_offset,
-                            menu.query_in_document,
-                            menu.presence,
-                        )
-                    })
-                {
-                    let req = crate::directory::DocQueryRequest::new(query.clone(), 50);
-                    if let Ok(results) = self.doc_directory().query_linked_docs(&req) {
-                        self.overlays.set_linked_doc_menu(Some(LinkedDocMenuState {
+                if let Some((
+                    block_id,
+                    table_cell,
+                    utf16_offset,
+                    query_in_document,
+                    prev_query,
+                    prev_expanded,
+                    presence,
+                )) = self.overlays.linked_doc_menu().map(|menu| {
+                    (
+                        menu.block_id.clone(),
+                        menu.table_cell.clone(),
+                        menu.utf16_offset,
+                        menu.query_in_document,
+                        menu.query.clone(),
+                        menu.expanded,
+                        menu.presence,
+                    )
+                }) {
+                    let expanded = prev_expanded && prev_query.trim() == query.trim();
+                    if let Ok(results) = self.query_non_journal_docs(query, None) {
+                        let menu = self.build_linked_doc_menu_state(
                             block_id,
                             table_cell,
                             utf16_offset,
-                            query: query.clone(),
+                            query.clone(),
                             query_in_document,
-                            selected: 0,
-                            scroll: 0.0,
-                            reveal_selected: true,
-                            expanded: false,
-                            calendar_now,
-                            results,
+                            expanded,
                             presence,
-                            rect: None,
-                        }));
+                            results,
+                            cx,
+                        );
+                        self.overlays.set_linked_doc_menu(Some(menu));
                         cx.notify();
                     }
                 }
@@ -152,18 +199,22 @@ impl PlaygroundView {
                     .map(|m| (m.query.clone(), m.results.next_cursor.clone()))
                 {
                     if let Some(cursor) = cursor {
-                        let req = crate::directory::DocQueryRequest::new(query, 50)
-                            .with_cursor(Some(cursor));
-                        if let Ok(next_page) = self.doc_directory().query_linked_docs(&req)
+                        if let Ok(next_page) = self.query_non_journal_docs(&query, Some(cursor))
                             && let Some(menu) = self.overlays.linked_doc_menu_mut()
                         {
                             menu.results.items.extend(next_page.items);
                             menu.results.next_cursor = next_page.next_cursor;
                             menu.expanded = true;
+                            menu.reveal_selected = true;
+                            let max_idx = menu.row_count().saturating_sub(1);
+                            menu.selected = menu.selected.min(max_idx);
                             cx.notify();
                         }
                     } else if let Some(menu) = self.overlays.linked_doc_menu_mut() {
                         menu.expanded = true;
+                        menu.reveal_selected = true;
+                        let max_idx = menu.row_count().saturating_sub(1);
+                        menu.selected = menu.selected.min(max_idx);
                         cx.notify();
                     }
                 }
@@ -186,50 +237,41 @@ impl PlaygroundView {
                 }
 
                 let now_ms = self.now_ms(cx);
-                let trigger = self.editor.linked_doc_trigger.take();
-                let (offset, delete_len) = if let Some((row_id, col_id)) = &menu.table_cell {
-                    let found = self.typed_table_cell_linked_doc(
-                        &menu.block_id,
-                        row_id,
-                        col_id,
+                if matches!(row_kind, LinkedDocRowKind::DatePicker) {
+                    self.overlays.set_linked_doc_menu(None);
+                    let picker = blocksuite_editor::overlays::LinkedDocDatePickerState::open(
+                        menu.block_id,
+                        menu.table_cell,
                         menu.utf16_offset,
+                        menu.query,
+                        menu.query_in_document,
+                        menu.calendar_now,
+                        now_ms,
                     );
-                    if menu.query_in_document && found.is_none() {
-                        self.overlays.close_linked_doc(now_ms);
-                        cx.notify();
-                        return true;
-                    }
-                    if menu.query_in_document {
-                        self.discard_table_cell_menu_preedit(window);
-                    }
-                    found.map_or((menu.utf16_offset as u64, 0), |(at, caret, _)| {
-                        (at as u64, (caret - at) as u64)
-                    })
-                } else {
-                    let strip = if menu.query_in_document {
-                        let found = trigger
-                            .as_ref()
-                            .filter(|(b, _, _)| *b == menu.block_id)
-                            .and_then(|(b, pos, _)| self.typed_linked_doc(b, pos))
-                            .map(|(at, caret, _)| (at, caret - at));
-                        if found.is_none() {
-                            self.overlays.close_linked_doc(now_ms);
-                            cx.notify();
-                            return true;
-                        }
-                        self.discard_menu_preedit(window);
-                        found
-                    } else {
-                        None
-                    };
-                    let off = strip.map(|(at, _)| at).unwrap_or_else(|| {
-                        self.editor
-                            .selection
-                            .as_ref()
-                            .filter(|sel| sel.focus.block_id == menu.block_id)
-                            .map_or(0, |sel| sel.focus.offset())
-                    });
-                    (off, strip.map_or(0, |(_, len)| len))
+                    self.overlays.set_linked_doc_date_picker(Some(picker));
+                    cx.notify();
+                    return true;
+                }
+
+                let trigger = self.editor.linked_doc_trigger.take();
+                if matches!(row_kind, LinkedDocRowKind::Import) {
+                    self.overlays.close_linked_doc(now_ms);
+                    cx.notify();
+                    self.launch_linked_doc_import(menu, trigger, window, cx);
+                    return true;
+                }
+
+                let Some((offset, delete_len)) = self.resolve_linked_doc_replace_span(
+                    &menu.block_id,
+                    menu.table_cell.as_ref(),
+                    menu.utf16_offset,
+                    menu.query_in_document,
+                    trigger.as_ref(),
+                    window,
+                ) else {
+                    self.overlays.close_linked_doc(now_ms);
+                    cx.notify();
+                    return true;
                 };
                 self.overlays.close_linked_doc(now_ms);
 
@@ -242,13 +284,7 @@ impl PlaygroundView {
                         None,
                     ),
                     LinkedDocRowKind::Journal(journal) => (
-                        self.resolve_or_create_linked_doc(
-                            &journal.date_title,
-                            crate::directory::EditorDocMode::Page,
-                            None,
-                            true,
-                            cx,
-                        ),
+                        self.ensure_linked_journal_doc(&journal.date_title, journal.relative, cx),
                         None,
                     ),
                     LinkedDocRowKind::CreatePage => {
@@ -285,41 +321,90 @@ impl PlaygroundView {
                         );
                         (doc_id, intent)
                     }
-                    LinkedDocRowKind::More => (None, None),
+                    LinkedDocRowKind::More
+                    | LinkedDocRowKind::DatePicker
+                    | LinkedDocRowKind::Import => (None, None),
                 };
 
                 if let Some(doc_id) = target_doc_id {
                     let should_insert_chip = effective_intent_id
                         .as_deref()
                         .is_none_or(|intent| !self.doc_directory().is_create_intent_linked(intent));
-                    if should_insert_chip {
-                        let res = if let Some((row_id, col_id)) = &menu.table_cell {
-                            self.insert_table_cell_reference_chip(
+                    if should_insert_chip
+                        && self
+                            .insert_linked_doc_chips(
                                 &menu.block_id,
-                                row_id,
-                                col_id,
+                                menu.table_cell.as_ref(),
                                 offset,
                                 delete_len,
-                                &doc_id,
+                                &[doc_id.as_str()],
                                 window,
                                 cx,
                             )
-                        } else {
-                            self.insert_inline_reference_chip(
-                                &menu.block_id,
-                                offset,
-                                delete_len,
-                                &doc_id,
-                                window,
-                                cx,
-                            )
-                        };
-                        if res.is_ok()
-                            && let Some(intent) = effective_intent_id.as_deref()
-                        {
-                            self.doc_directory_mut().mark_create_intent_linked(intent);
-                        }
+                            .is_ok()
+                        && let Some(intent) = effective_intent_id.as_deref()
+                    {
+                        self.doc_directory_mut().mark_create_intent_linked(intent);
                     }
+                }
+                true
+            }
+            OverlayEvent::LinkedDocDatePickerAction(action) => {
+                if let Some(picker) = self.overlays.linked_doc_date_picker_mut() {
+                    picker.apply_action(*action);
+                    cx.notify();
+                }
+                true
+            }
+            OverlayEvent::LinkedDocPickDate(day_index) => {
+                let Some(picker) = self.overlays.linked_doc_date_picker().cloned() else {
+                    return true;
+                };
+                let now_ms = self.now_ms(cx);
+                let trigger = self.editor.linked_doc_trigger.take();
+                self.overlays.set_linked_doc_date_picker(None);
+                let Some((offset, delete_len)) = self.resolve_linked_doc_replace_span(
+                    &picker.block_id,
+                    picker.table_cell.as_ref(),
+                    picker.utf16_offset,
+                    picker.query_in_document,
+                    trigger.as_ref(),
+                    window,
+                ) else {
+                    cx.notify();
+                    return true;
+                };
+                let (y, m, d) = blocksuite_editor::block_flow::civil_from_days(*day_index);
+                let iso = format!("{y:04}-{m:02}-{d:02}");
+                let relative = if *day_index == picker.today_day {
+                    crate::directory::JournalDay::Today
+                } else if *day_index < picker.today_day {
+                    crate::directory::JournalDay::Past
+                } else {
+                    crate::directory::JournalDay::Future
+                };
+                if let Some(doc_id) = self.ensure_linked_journal_doc(&iso, relative, cx) {
+                    let _ = self.insert_linked_doc_chips(
+                        &picker.block_id,
+                        picker.table_cell.as_ref(),
+                        offset,
+                        delete_len,
+                        &[doc_id.as_str()],
+                        window,
+                        cx,
+                    );
+                }
+                let _ = now_ms;
+                self.editor_focus.focus(window, cx);
+                cx.notify();
+                true
+            }
+            OverlayEvent::CloseLinkedDocDatePicker => {
+                let now_ms = self.now_ms(cx);
+                self.editor.linked_doc_trigger = None;
+                if self.overlays.close_linked_doc_date_picker(now_ms) {
+                    self.editor_focus.focus(window, cx);
+                    cx.notify();
                 }
                 true
             }
@@ -370,32 +455,6 @@ impl PlaygroundView {
         }
     }
 
-    fn resolve_or_create_linked_doc(
-        &mut self,
-        title: &str,
-        mode: crate::directory::EditorDocMode,
-        intent_id: Option<&str>,
-        reuse_exact_title: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<String> {
-        if reuse_exact_title {
-            let req = crate::directory::DocQueryRequest::new(title, 20);
-            if let Ok(page) = self.doc_directory().query_linked_docs(&req)
-                && let Some(found) = page.items.iter().find(|m| m.doc.title == title)
-            {
-                return Some(found.doc.id.as_str().to_string());
-            }
-        }
-        let summary = self
-            .doc_directory_mut()
-            .create_linked_doc(title, mode, intent_id)
-            .ok()?;
-        let now = self.now_ms(cx) as u64;
-        self.ensure_workspace_page_and_broadcast(&summary, now)
-            .ok()?;
-        Some(summary.id.as_str().to_string())
-    }
-
     /// The editor typed an `@` into paragraph or list text: open the linked-doc menu on it.
     pub(crate) fn open_typed_linked_doc_menu(
         &mut self,
@@ -410,7 +469,6 @@ impl PlaygroundView {
             return;
         };
         let now_ms = self.now_ms(cx);
-        let calendar_now = self.local_calendar_now(cx);
         let intent_id = loop {
             let candidate = format!("at-{}", self.fresh_block_id());
             if !self.doc_directory().has_create_intent(&candidate) {
@@ -418,26 +476,19 @@ impl PlaygroundView {
             }
         };
         self.editor.linked_doc_trigger = Some((block_id.clone(), position, intent_id));
-        let req = crate::directory::DocQueryRequest::new("", 50);
-        let results = self
-            .doc_directory()
-            .query_linked_docs(&req)
-            .unwrap_or_default();
-        self.overlays.set_linked_doc_menu(Some(LinkedDocMenuState {
+        let results = self.query_non_journal_docs("", None).unwrap_or_default();
+        let menu = self.build_linked_doc_menu_state(
             block_id,
-            table_cell: None,
-            utf16_offset: at_offset as usize,
-            query: String::new(),
-            query_in_document: true,
-            selected: 0,
-            scroll: 0.0,
-            reveal_selected: true,
-            expanded: false,
-            calendar_now,
+            None,
+            at_offset as usize,
+            String::new(),
+            true,
+            false,
+            Presence::opening(now_ms),
             results,
-            presence: Presence::opening(now_ms),
-            rect: None,
-        }));
+            cx,
+        );
+        self.overlays.set_linked_doc_menu(Some(menu));
         cx.notify();
     }
 
@@ -476,8 +527,51 @@ impl PlaygroundView {
         Some((at, end, query))
     }
 
+    /// Keeps an open typed `@` date picker synchronized with the document text.
+    pub(crate) fn sync_linked_doc_date_picker_trigger(&mut self, cx: &Context<Self>) {
+        let Some((block_id, table_cell, utf16_offset)) = self
+            .overlays
+            .linked_doc_date_picker()
+            .filter(|picker| picker.query_in_document)
+            .map(|picker| {
+                (
+                    picker.block_id.clone(),
+                    picker.table_cell.clone(),
+                    picker.utf16_offset,
+                )
+            })
+        else {
+            return;
+        };
+        let resolved_at = match table_cell {
+            Some((row_id, col_id)) => self
+                .typed_table_cell_linked_doc(&block_id, &row_id, &col_id, utf16_offset)
+                .map(|(at, _, _)| at),
+            None => self
+                .editor
+                .linked_doc_trigger
+                .as_ref()
+                .filter(|(b, _, _)| *b == block_id)
+                .and_then(|(b, pos, _)| self.typed_linked_doc(b, pos))
+                .map(|(at, _, _)| at as usize),
+        };
+        match resolved_at {
+            Some(at) => {
+                if let Some(picker) = self.overlays.linked_doc_date_picker_mut() {
+                    picker.utf16_offset = at;
+                }
+            }
+            None => {
+                let now_ms = self.now_ms(cx);
+                self.editor.linked_doc_trigger = None;
+                self.overlays.close_linked_doc_date_picker(now_ms);
+            }
+        }
+    }
+
     /// Keeps an open typed `@` linked-document menu synchronized with the document text.
     pub(crate) fn sync_linked_doc_trigger(&mut self, cx: &Context<Self>) {
+        self.sync_linked_doc_date_picker_trigger(cx);
         if self
             .overlays
             .linked_doc_menu()
@@ -486,11 +580,18 @@ impl PlaygroundView {
             self.sync_table_cell_linked_doc_trigger(cx);
             return;
         }
-        let Some((menu_block, presence)) = self
+        let Some((menu_block, prev_query, prev_expanded, presence)) = self
             .overlays
             .linked_doc_menu()
             .filter(|menu| menu.query_in_document)
-            .map(|menu| (menu.block_id.clone(), menu.presence))
+            .map(|menu| {
+                (
+                    menu.block_id.clone(),
+                    menu.query.clone(),
+                    menu.expanded,
+                    menu.presence,
+                )
+            })
         else {
             return;
         };
@@ -502,24 +603,20 @@ impl PlaygroundView {
             .and_then(|(block_id, position, _)| self.typed_linked_doc(block_id, position));
         match typed {
             Some((at, _, query)) => {
-                let calendar_now = self.local_calendar_now(cx);
-                let req = crate::directory::DocQueryRequest::new(query.clone(), 50);
-                if let Ok(results) = self.doc_directory().query_linked_docs(&req) {
-                    self.overlays.set_linked_doc_menu(Some(LinkedDocMenuState {
-                        block_id: menu_block,
-                        table_cell: None,
-                        utf16_offset: at as usize,
+                let expanded = prev_expanded && prev_query.trim() == query.trim();
+                if let Ok(results) = self.query_non_journal_docs(&query, None) {
+                    let menu = self.build_linked_doc_menu_state(
+                        menu_block,
+                        None,
+                        at as usize,
                         query,
-                        query_in_document: true,
-                        selected: 0,
-                        scroll: 0.0,
-                        reveal_selected: true,
-                        expanded: false,
-                        calendar_now,
-                        results,
+                        true,
+                        expanded,
                         presence,
-                        rect: None,
-                    }));
+                        results,
+                        cx,
+                    );
+                    self.overlays.set_linked_doc_menu(Some(menu));
                 }
             }
             None => {

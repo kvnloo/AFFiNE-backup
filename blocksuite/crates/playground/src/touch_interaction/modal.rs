@@ -33,6 +33,7 @@ impl PlaygroundView {
         self.pdf_viewer.is_open()
             || self.overlays.image_lightbox().is_some()
             || self.overlays.code_lang_picker().is_some()
+            || self.overlays.linked_doc_date_picker().is_some()
             || self.has_open_select_popover()
             || self.overlays.bookmark_prompt().is_some()
             || self.overlays.equation_editor().is_some()
@@ -112,6 +113,16 @@ impl PlaygroundView {
                         if !rect.contains(x, y) {
                             self.overlays.close_code_lang_picker(now_ms);
                             cx.notify();
+                        }
+                    }
+                    if let Some(rect) = self.overlays.linked_doc_date_picker().and_then(|p| p.rect)
+                    {
+                        if !rect.contains(x, y) {
+                            self.dispatch_overlay(
+                                OverlayEvent::CloseLinkedDocDatePicker,
+                                window,
+                                cx,
+                            );
                         }
                     }
                 }

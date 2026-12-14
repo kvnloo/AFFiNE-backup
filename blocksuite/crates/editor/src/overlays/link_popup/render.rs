@@ -20,6 +20,7 @@ impl Overlays {
             || self.open_toolbar().is_some()
             || self.slash_menu().is_some()
             || self.linked_doc_menu().is_some()
+            || self.linked_doc_date_picker().is_some()
             || self.active_text_field().is_some()
         {
             return Vec::new();

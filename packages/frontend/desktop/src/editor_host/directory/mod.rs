@@ -8,7 +8,7 @@ use std::{
 };
 
 use affine_client::domain::CivilDate;
-use affine_store::{directory::DocMode, workspace_db::derive_page_id_for_op};
+use affine_store::directory::DocMode;
 use blocksuite_editor::directory::{
     DirectoryError, DocQueryPage, DocQueryRequest, EditorDocDisplay, EditorDocId, EditorDocMode,
     EditorDocPreview, EditorDocSummary, InMemoryDocDirectory, JournalDay, WorkspaceDocDirectory,
@@ -21,6 +21,7 @@ use blocksuite_playground_doc::{
 
 use crate::workbench::DesktopShellView;
 
+mod linked_create;
 mod probes;
 use probes::Probes;
 
@@ -33,11 +34,13 @@ struct CreateRequest {
     intent: String,
     doc: EditorDocSummary,
     update_v1: Option<Vec<u8>>,
+    journal: Option<(String, JournalDay)>,
 }
 
 #[derive(Default)]
 struct Catalog {
     docs: InMemoryDocDirectory,
+    journal_dates: HashMap<String, EditorDocId>,
     meta_revision: Option<u64>,
     doc_cursor: Option<(u64, u64)>,
     explicit_today: Option<CivilDate>,
@@ -168,6 +171,7 @@ impl DesktopDirectory {
 
         let Catalog {
             docs,
+            journal_dates,
             pending,
             snapshots,
             last_meta,
@@ -199,6 +203,7 @@ impl DesktopDirectory {
         let mut next_meta = rebuild.then(HashMap::new);
         if rebuild {
             *docs = InMemoryDocDirectory::new();
+            journal_dates.clear();
             let next = next_meta.get_or_insert_with(HashMap::new);
             for meta in store.visible_docs() {
                 let display = doc_display_for_meta(meta, effective_today);
@@ -212,6 +217,13 @@ impl DesktopDirectory {
                 docs.set_doc_display(doc_id, display);
                 next.insert(meta.id.clone(), (display, meta.title.clone()));
                 update_preview(docs, meta, 0);
+            }
+            for (id, entry) in store.docs.iter().filter(|(_, entry)| !entry.meta.trashed) {
+                if let Some(date) = &entry.meta.journal_date {
+                    journal_dates
+                        .entry(date.clone())
+                        .or_insert_with(|| EditorDocId::new(id));
+                }
             }
             scanned.retain(|id, _| store.get_doc(id).is_some_and(|entry| entry.is_hydrated()));
         }
@@ -245,10 +257,13 @@ impl DesktopDirectory {
 
         if let Some(mut next) = next_meta {
             for request in pending.iter() {
+                if let Some((date, _)) = &request.journal {
+                    journal_dates.insert(date.clone(), request.doc.id.clone());
+                }
                 docs.upsert(request.doc.clone());
                 let display = EditorDocDisplay {
                     mode: request.doc.mode,
-                    journal: None,
+                    journal: request.journal.as_ref().map(|(_, rel)| *rel),
                 };
                 docs.set_doc_display(request.doc.id.clone(), display);
                 next.insert(
@@ -457,38 +472,6 @@ impl DesktopDirectory {
         false
     }
 
-    /// The directory port runs inside the editor update. Commit its requests when that
-    /// update returns to the shell, before the source reference joins the writer queue.
-    pub(super) fn commit_creates(&self, store: &mut DesktopDocStore) -> bool {
-        let mut catalog = self.catalog.borrow_mut();
-        if catalog.pending.is_empty() {
-            return false;
-        }
-        let mut changed = false;
-        for _ in 0..catalog.pending.len() {
-            let Some(request) = catalog.pending.pop_front() else {
-                break;
-            };
-            let mode = match request.doc.mode {
-                EditorDocMode::Page => DocMode::Page,
-                EditorDocMode::Edgeless => DocMode::Edgeless,
-            };
-            let now_ms = request.doc.updated_at_ms.max(store.writer_now());
-            let id =
-                store.create_linked_doc(request.doc.title.clone(), mode, now_ms, &request.intent);
-            if id.is_empty() {
-                catalog.pending.push_back(request);
-                continue;
-            }
-            debug_assert_eq!(id, request.doc.id.as_str());
-            changed = true;
-            if let Some(seed) = &request.update_v1 {
-                seed_store_doc(store, &id, seed);
-            }
-        }
-        changed
-    }
-
     pub(super) fn has_pending_creates(&self) -> bool {
         !self.catalog.borrow().pending.is_empty()
     }
@@ -523,48 +506,7 @@ impl WorkspaceDocDirectory for DesktopDirectory {
         mode: EditorDocMode,
         intent_id: Option<&str>,
     ) -> Result<EditorDocSummary, DirectoryError> {
-        let mut catalog = self.catalog.borrow_mut();
-        if catalog.readonly {
-            return Err(DirectoryError::Other("Workspace is read-only.".into()));
-        }
-        let intent = match intent_id.filter(|id| !id.is_empty()) {
-            Some(id) => id.to_owned(),
-            None => try_random_client_id()
-                .map(|id| format!("linked-{id}"))
-                .map_err(|err| DirectoryError::Other(err.to_string()))?,
-        };
-        if let Some((id, _)) = catalog.intents.get(&intent) {
-            return catalog
-                .docs
-                .get(id)
-                .cloned()
-                .ok_or_else(|| DirectoryError::NotFound(id.clone()));
-        }
-        let id = EditorDocId::new(derive_page_id_for_op(&self.workspace_id, &intent));
-        if let Some(doc) = catalog.docs.get(&id).cloned() {
-            catalog.intents.insert(intent, (id, false));
-            return Ok(doc);
-        }
-        catalog.now_ms = catalog.now_ms.saturating_add(1);
-        let doc = EditorDocSummary {
-            id: id.clone(),
-            title: title.to_owned(),
-            mode,
-            updated_at_ms: catalog.now_ms.max(1),
-        };
-        let display = EditorDocDisplay {
-            mode,
-            journal: None,
-        };
-        catalog.intents.insert(intent.clone(), (id.clone(), false));
-        catalog.docs.upsert(doc.clone());
-        catalog.docs.set_doc_display(id, display);
-        catalog.pending.push_back(CreateRequest {
-            intent,
-            doc: doc.clone(),
-            update_v1: None,
-        });
-        Ok(doc)
+        self.create_linked_doc_inner(title, mode, intent_id, None)
     }
 
     fn seed_created_doc(
@@ -617,6 +559,20 @@ impl WorkspaceDocDirectory for DesktopDirectory {
 
     fn snapshot_doc_ids(&self) -> Vec<EditorDocId> {
         self.catalog.borrow().docs.snapshot_doc_ids()
+    }
+
+    fn ensure_journal_doc(
+        &mut self,
+        date: &str,
+        relative: JournalDay,
+    ) -> Result<EditorDocSummary, DirectoryError> {
+        let title = format!("Journal {date}");
+        self.create_linked_doc_inner(
+            &title,
+            EditorDocMode::Page,
+            None,
+            Some((date.to_string(), relative)),
+        )
     }
 }
 
@@ -2916,6 +2872,43 @@ mod tests {
                 .unwrap()
                 .title,
             "Locally Renamed"
+        );
+    }
+
+    #[test]
+    fn ensure_journal_doc_recreates_fresh_doc_after_trashing_previous_journal() {
+        let mut store = DesktopDocStore::seed_showcase(DATE);
+        let mut directory = DesktopDirectory::new(store.active_workspace().id.clone());
+        let _ = directory.refresh(&store);
+
+        let first = directory
+            .ensure_journal_doc("2026-12-20", JournalDay::Future)
+            .expect("create initial journal");
+        assert!(directory.commit_creates(&mut store));
+        let _ = directory.refresh(&store);
+        let first_entry = store.get_doc(first.id.as_str()).expect("first in store");
+        assert!(!first_entry.meta.trashed);
+        assert_eq!(first_entry.meta.journal_date.as_deref(), Some("2026-12-20"));
+
+        assert!(store.trash_doc(first.id.as_str(), 900_000));
+        let _ = directory.refresh(&store);
+
+        let recreated = directory
+            .ensure_journal_doc("2026-12-20", JournalDay::Future)
+            .expect("recreate journal after trash");
+        assert_ne!(
+            recreated.id, first.id,
+            "trashing a journal must not reuse its old deterministic doc id"
+        );
+        assert!(directory.commit_creates(&mut store));
+        let _ = directory.refresh(&store);
+        let second_entry = store
+            .get_doc(recreated.id.as_str())
+            .expect("recreated journal in store");
+        assert!(!second_entry.meta.trashed);
+        assert_eq!(
+            second_entry.meta.journal_date.as_deref(),
+            Some("2026-12-20")
         );
     }
 }

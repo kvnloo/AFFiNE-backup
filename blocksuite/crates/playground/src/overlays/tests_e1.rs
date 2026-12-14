@@ -233,10 +233,17 @@ mod tests {
         ))));
         session.overlay(OverlayEvent::OpenLinkedDocMenu {
             block_id: block.into(),
-            query: String::new(),
+            query: "Workspace".into(),
         });
         let _ = session.settle();
-        for _ in 0..8 {
+        // Expand past the 3-doc default (`maxDisplay: 3`) via the `N more docs` row, then
+        // continue down to `item.8`.
+        for _ in 0..3 {
+            session.key("down");
+        }
+        session.key("enter");
+        let _ = session.settle();
+        for _ in 0..5 {
             session.key("down");
         }
         let scrolled = session.frame();
@@ -244,7 +251,7 @@ mod tests {
             scrolled
                 .elements
                 .contains_key("overlay.linked_doc_menu.item.8"),
-            "@ menu must scroll to reveal item 8 beyond the old 6-item cap"
+            "@ menu must scroll to reveal item 8 after expanding past 3-doc cap"
         );
         assert!(element(&scrolled, "overlay.linked_doc_menu.item.8").focused);
     }

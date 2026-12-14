@@ -1,4 +1,5 @@
 mod slash_apply;
+pub(super) use slash_apply::build_reference_chips_delta;
 
 pub(super) use blocksuite_playground_doc::{
     DocError, DocResult,

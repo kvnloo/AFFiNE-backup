@@ -147,6 +147,14 @@ impl WorkspaceDocDirectory for ReadonlyPreviewDirectory {
     fn snapshot_doc_ids(&self) -> Vec<EditorDocId> {
         self.0.snapshot_doc_ids()
     }
+
+    fn ensure_journal_doc(
+        &mut self,
+        _date: &str,
+        _relative: blocksuite_editor::directory::JournalDay,
+    ) -> Result<EditorDocSummary, DirectoryError> {
+        Err(DirectoryError::Other("Workspace is read-only.".into()))
+    }
 }
 
 impl DesktopEditorHost {
@@ -256,6 +264,15 @@ impl DesktopEditorHost {
                 bind_doc_info(view, pane_id, workspace_id, shell.clone(), cx);
                 view.set_on_presentation_fullscreen_change(move |_| fullscreen_callback.set(true));
             }
+            let import_shell = shell.clone();
+            view.set_import_doc_handler(Some(Box::new(move |on_imported, window, app| {
+                let shell = import_shell.clone();
+                window.defer(app, move |window, app| {
+                    let _ = shell.update(app, |shell, cx| {
+                        shell.show_doc_import_with_callback(on_imported, window, cx);
+                    });
+                });
+            })));
             view.set_doc_directory(Box::new(directory.clone()));
             crate::workbench::bind_editor_notices(view, pane_id, workspace_id, shell.clone(), cx);
             let settings_shell = shell.clone();

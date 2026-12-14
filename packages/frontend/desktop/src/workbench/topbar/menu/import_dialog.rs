@@ -24,10 +24,29 @@ use super::{
 pub(super) struct ImportDialog {
     ticket: Rc<()>,
     busy: bool,
+    on_imported: Option<playground::ImportDocCompletion>,
 }
 
 impl DesktopShellView {
     pub(crate) fn show_doc_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_doc_import(None, window, cx);
+    }
+
+    pub(crate) fn show_doc_import_with_callback(
+        &mut self,
+        on_imported: playground::ImportDocCompletion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_doc_import(Some(on_imported), window, cx);
+    }
+
+    fn open_doc_import(
+        &mut self,
+        on_imported: Option<playground::ImportDocCompletion>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.is_workspace_readonly() {
             return;
         }
@@ -46,6 +65,7 @@ impl DesktopShellView {
                 kind: OverlayKind::Import(ImportDialog {
                     ticket: Rc::new(()),
                     busy: false,
+                    on_imported,
                 }),
             },
             window,
@@ -376,23 +396,50 @@ pub(super) fn complete_import(
     }
     shell.sync_editors(cx);
     let now_ms = shell.state.logical_clock_ms.saturating_add(10);
-    let mut first = None;
+    let mut imported_docs = Vec::new();
     let mut errors = Vec::new();
     let local = shell.local.as_ref().map(|local| local.workspaces.clone());
     for file in files {
         let name = file.name.clone();
         match shell.install_import(format, file, now_ms, local.as_deref()) {
             Ok(id) => {
-                first.get_or_insert(id);
+                if let Some(entry) = shell.state.store.get_doc(&id) {
+                    let mode = match entry.meta.default_mode {
+                        affine_store::directory::DocMode::Page => {
+                            blocksuite_editor::directory::EditorDocMode::Page
+                        }
+                        affine_store::directory::DocMode::Edgeless => {
+                            blocksuite_editor::directory::EditorDocMode::Edgeless
+                        }
+                    };
+                    imported_docs.push(blocksuite_editor::directory::EditorDocSummary {
+                        id: blocksuite_editor::directory::EditorDocId::new(id),
+                        title: entry.meta.title.clone(),
+                        mode,
+                        updated_at_ms: entry.meta.updated_at_ms,
+                    });
+                }
             }
             Err(error) => errors.push(format!("{name}: {error:#}")),
         }
     }
-    if let Some(first) = first {
+    if let Some(first) = imported_docs.first().map(|d| d.id.as_str().to_string()) {
         shell.state.logical_clock_ms = now_ms;
-        shell.state.open_doc_in_active_pane(&first);
+        let on_imported = match &mut shell.header_overlay {
+            Some(super::HeaderOverlay {
+                kind: OverlayKind::Import(dlg),
+                ..
+            }) => dlg.on_imported.take(),
+            _ => None,
+        };
         shell.close_header_overlay(window, cx);
         shell.flush_persistence();
+        shell.sync_editors(cx);
+        if let Some(cb) = on_imported {
+            window.defer(cx, move |window, app| cb(imported_docs, window, app));
+        } else {
+            shell.state.open_doc_in_active_pane(&first);
+        }
     }
     if !errors.is_empty() {
         show_error(
@@ -683,5 +730,207 @@ mod tests {
             x += 16.0;
         }
         assert_eq!(urls.borrow().as_slice(), [DISCORD_URL]);
+    }
+
+    #[test]
+    fn linked_doc_at_menu_import_and_journal_reuse_in_desktop_shell() {
+        use std::rc::Rc;
+
+        use blocksuite_playground_doc::refs::{OutboundRefKind, extract_outbound_doc_refs};
+        use ui::{Application, Bounds, HeadlessPlatform, WindowBounds, WindowOptions, point, size};
+
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let window = app.update(|cx| {
+            crate::register_desktop_fonts(cx).unwrap();
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.0), px(0.0)),
+                        size(px(1280.0), px(800.0)),
+                    ))),
+                    ..WindowOptions::default()
+                },
+                |_, cx| {
+                    cx.new(|cx| {
+                        DesktopShellView::new(
+                            crate::DesktopAppState::seed_showcase(
+                                ui_tokens::ThemeMode::Light,
+                                "2026-12-02",
+                            ),
+                            cx,
+                        )
+                    })
+                },
+            )
+            .unwrap()
+        });
+        let headless = platform.windows().into_iter().next().unwrap();
+        headless.request_frame();
+
+        // Trigger `@` in active showcase doc `doc-arch` and inspect parity rows.
+        app.update(|cx| {
+            window
+                .update(cx, |shell, window, cx| {
+                    let pane = shell.state.split.active().id;
+                    let editor = shell.editor_host.pane_entity(pane).unwrap();
+                    editor.update(cx, |view, cx| {
+                        view.set_calendar_clock(Some(Rc::new(|| (1_796_212_800_000, 0))));
+                        view.dispatch_overlay(
+                            blocksuite_editor::overlays::OverlayEvent::SetSelection(Some(
+                                blocksuite_editor::overlays::ActiveSelection::caret("p-1", 0),
+                            )),
+                            window,
+                            cx,
+                        );
+                        view.dispatch_overlay(
+                            blocksuite_editor::overlays::OverlayEvent::OpenLinkedDocMenu {
+                                block_id: "p-1".into(),
+                                query: String::new(),
+                            },
+                            window,
+                            cx,
+                        );
+                    });
+                })
+                .unwrap()
+        });
+        headless.request_frame();
+
+        let journal_center = app.update(|cx| {
+            window
+                .update(cx, |_, window, _| {
+                    let frame = window.frame_snapshot();
+                    assert_eq!(
+                        frame.elements["overlay.linked_doc_menu.group.recent"]
+                            .text
+                            .as_deref(),
+                        Some("Recent")
+                    );
+                    assert_eq!(
+                        frame.elements["overlay.linked_doc_menu.journal.0"]
+                            .text
+                            .as_deref(),
+                        Some("Today, Dec 2, 2026")
+                    );
+                    assert!(
+                        frame
+                            .elements
+                            .contains_key("overlay.linked_doc_menu.date_picker")
+                    );
+                    let b = frame.elements["overlay.linked_doc_menu.journal.0"].bounds;
+                    ui::point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0))
+                })
+                .unwrap()
+        });
+
+        // Clicking `Today, Dec 2, 2026` must reuse `doc-journal-today` rather than creating a new doc.
+        let docs_before = app.update(|cx| {
+            window
+                .update(cx, |shell, _, _| shell.state.store.visible_docs().len())
+                .unwrap()
+        });
+        headless.simulate_click(journal_center);
+        headless.request_frame();
+        platform.run_until_parked();
+        headless.request_frame();
+        app.update(|cx| {
+            window
+                .update(cx, |shell, window, cx| {
+                    assert_eq!(shell.state.store.visible_docs().len(), docs_before);
+                    let snapshot = &shell.state.store.get_doc("doc-arch").unwrap().snapshot;
+                    let refs = extract_outbound_doc_refs(snapshot);
+                    assert!(refs.iter().any(|e| {
+                        e.source_block_id == "p-1"
+                            && e.kind == OutboundRefKind::InlineMention
+                            && e.target_doc_id == "doc-journal-today"
+                    }));
+                    let pane = shell.state.split.active().id;
+                    let editor = shell.editor_host.pane_entity(pane).unwrap();
+                    editor.update(cx, |view, cx| {
+                        view.set_calendar_clock(Some(Rc::new(|| (1_796_212_800_000, 0))));
+                        view.dispatch_overlay(
+                            blocksuite_editor::overlays::OverlayEvent::OpenLinkedDocMenu {
+                                block_id: "p-1".into(),
+                                query: String::new(),
+                            },
+                            window,
+                            cx,
+                        );
+                        view.dispatch_overlay(
+                            blocksuite_editor::overlays::OverlayEvent::LinkedDocScroll(-400.0),
+                            window,
+                            cx,
+                        );
+                    });
+                })
+                .unwrap()
+        });
+        headless.request_frame();
+
+        let import_center = app.update(|cx| {
+            window
+                .update(cx, |_, window, _| {
+                    let frame = window.frame_snapshot();
+                    let b = frame.elements["overlay.linked_doc_menu.import"].bounds;
+                    ui::point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0))
+                })
+                .unwrap()
+        });
+
+        // Click `Import`, complete import, and confirm chip insertion without navigating away.
+        headless.simulate_click(import_center);
+        headless.request_frame();
+        platform.run_until_parked();
+        headless.request_frame();
+        app.update(|cx| {
+            window
+                .update(cx, |shell, window, cx| {
+                    let (ticket, workspace) = match &shell.header_overlay {
+                        Some(HeaderOverlay {
+                            target,
+                            kind: OverlayKind::Import(state),
+                        }) => (state.ticket.clone(), target.workspace.clone()),
+                        _ => panic!("expected ImportDialog to open from @ -> Import"),
+                    };
+                    let outcome = Ok(vec![SourceFile {
+                        name: "linked-import.md".into(),
+                        bytes: b"# Linked Import Body".to_vec(),
+                    }]);
+                    finish_pick(
+                        shell,
+                        (&ticket, &workspace),
+                        ImportFormat::Markdown,
+                        outcome,
+                        window,
+                        cx,
+                    );
+                })
+                .unwrap()
+        });
+        platform.run_until_parked();
+        headless.request_frame();
+        app.update(|cx| {
+            window
+                .update(cx, |shell, _, _| {
+                    assert_eq!(
+                        shell.state.split.active().active_route().doc_id(),
+                        Some("doc-arch"),
+                        "@ -> Import must stay on doc-arch and insert a reference chip"
+                    );
+                    let snapshot = &shell.state.store.get_doc("doc-arch").unwrap().snapshot;
+                    let ref_count = extract_outbound_doc_refs(snapshot)
+                        .into_iter()
+                        .filter(|e| {
+                            e.source_block_id == "p-1" && e.kind == OutboundRefKind::InlineMention
+                        })
+                        .count();
+                    assert_eq!(
+                        ref_count, 2,
+                        "expected journal + imported doc reference chips"
+                    );
+                })
+                .unwrap()
+        });
     }
 }

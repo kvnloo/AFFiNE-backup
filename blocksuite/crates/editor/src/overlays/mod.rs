@@ -101,7 +101,9 @@ pub use link_popup::{
 pub use linked_doc_title_prompt::{LinkedDocSource, UNTITLED_DOC_TITLE};
 pub use motion::{EaseOut, Presence, ease_out_cubic};
 pub use paint_linked_doc::{
-    LinkedDocJournalItem, LinkedDocMenuState, LinkedDocRowKind, linked_doc_journal_entries,
+    LINKED_DOC_MAX_DISPLAY, LinkedDocDatePickerAction, LinkedDocDatePickerState,
+    LinkedDocJournalItem, LinkedDocMenuState, LinkedDocRowKind, linked_doc_anchor,
+    linked_doc_journal_entries,
 };
 pub use paint_page::{
     SelectionGeometryWork, TextSelectionStyle, block_selection_visual_rects, block_text,
@@ -500,6 +502,7 @@ pub struct Overlays {
     pub(super) copied: Option<(String, u64)>,
     pub(super) copied_generation: u64,
     pub(super) linked_doc: Option<LinkedDocMenuState>,
+    pub(super) linked_doc_date_picker: Option<LinkedDocDatePickerState>,
     pub(super) link_popup: Option<LinkPopupState>,
     pub(super) equation: Option<EquationEditor>,
     pub(super) bookmark: Option<BookmarkPrompt>,
@@ -624,6 +627,7 @@ impl Overlays {
             self.slash_menu().and_then(|menu| menu.submenu_rect),
             self.slash_menu().and_then(|menu| menu.preview_rect),
             self.linked_doc_menu().and_then(|menu| menu.rect),
+            self.linked_doc_date_picker().and_then(|picker| picker.rect),
             self.link_popup().and_then(|popup| popup.rect),
             self.link_popup().and_then(|popup| popup.submenu_rect),
             self.open_toolbar().and_then(|toolbar| toolbar.rect),
@@ -686,6 +690,36 @@ impl Overlays {
         match self.linked_doc_menu_mut() {
             Some(menu) => {
                 menu.presence.close(now_ms);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Active `@` journal `Select a specific date` calendar popover, if open (not closing).
+    pub fn linked_doc_date_picker(&self) -> Option<&LinkedDocDatePickerState> {
+        self.linked_doc_date_picker
+            .as_ref()
+            .filter(|picker| !picker.presence.closing)
+    }
+
+    /// Mutable access to the active `@` journal date picker popover.
+    pub fn linked_doc_date_picker_mut(&mut self) -> Option<&mut LinkedDocDatePickerState> {
+        self.linked_doc_date_picker
+            .as_mut()
+            .filter(|picker| !picker.presence.closing)
+    }
+
+    /// Set or clear the `@` journal date picker popover state.
+    pub fn set_linked_doc_date_picker(&mut self, state: Option<LinkedDocDatePickerState>) {
+        self.linked_doc_date_picker = state;
+    }
+
+    /// Dismiss the `@` journal date picker popover with a fade-out transition.
+    pub fn close_linked_doc_date_picker(&mut self, now_ms: f64) -> bool {
+        match self.linked_doc_date_picker_mut() {
+            Some(picker) => {
+                picker.presence.close(now_ms);
                 true
             }
             None => false,

@@ -103,7 +103,7 @@ pub struct KanbanDragState {
 
 /// All transient authoring UI state for one `affine:database` block.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum DatePickerMode {
+pub enum DatePickerMode {
     #[default]
     Days,
     Months(i32),

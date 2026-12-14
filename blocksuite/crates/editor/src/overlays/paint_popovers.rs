@@ -129,6 +129,7 @@ impl Overlays {
         elements.extend(self.render_code_more_menu(scene, palette, now_ms, window, cx));
         elements.extend(self.render_slash(scene, palette, now_ms, cx));
         elements.extend(self.render_linked_doc(scene, palette, now_ms, cx));
+        elements.extend(self.render_linked_doc_date_picker(scene, palette, now_ms, cx));
         let link_popup_els = self.render_link_popup(scene, palette, now_ms, cx);
         let link_popup_shown = !link_popup_els.is_empty();
         elements.extend(link_popup_els);

@@ -196,6 +196,7 @@ impl PlaygroundView {
             || self.overlays.link_field().is_some()
             || self.overlays.slash_menu().is_some()
             || self.overlays.linked_doc_menu().is_some()
+            || self.overlays.linked_doc_date_picker().is_some()
             || self.doc_panel_tab.is_some()
             || self.overlays.context_menu().is_some()
     }

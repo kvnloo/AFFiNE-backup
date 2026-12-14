@@ -72,6 +72,7 @@ use std::{
 
 use crate::block_flow::FlowRect;
 
+pub use authoring::DatePickerMode;
 pub use authoring::{
     ActiveCellEditor, ActiveToolbarPanel, AuthoringActionResult, CalendarDragState,
     ColumnMenuState, ColumnResizePreview, DatabaseAuthoringKey, DatabaseAuthoringState,
@@ -99,6 +100,10 @@ pub use column_ops::{
     COLUMN_TYPES, TAG_COLOR_PALETTE, column_type_label, make_new_column_spec, stored_column_order,
 };
 pub use cursor::{database_authoring_hit_cursor, database_hit_cursor};
+pub(crate) use date_picker::{
+    CELL_H, CELL_W, FOOTER_H, HEADER_H, MAX_YEAR, MIN_YEAR, PAD, WEEKDAY_H, WEEKDAYS,
+    measure_date_picker, month_grid, step_month, year_page,
+};
 pub use filter_sort_bar::{
     FilterDraftState, FilterRuleItem, SortRuleItem, append_filter_rule_json,
     build_group_by_for_column, default_operator_for_column_type, filter_op_label,
@@ -115,7 +120,7 @@ pub use format::{
 };
 pub use group::{DatabaseGroupBucket, group_database_rows_with_titles};
 pub use group_label::GroupLabel;
-use group_label::MONTH_SHORT;
+pub(crate) use group_label::{MONTH_SHORT, month_abbr};
 pub use popover_overlay::{
     DatabasePopoverGeometry, DatabasePopoverOverlay, DatabasePopoverSnapshotNode, PopoverTarget,
     layout_database_popover_overlay,

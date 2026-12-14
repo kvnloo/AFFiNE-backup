@@ -4,13 +4,12 @@
 use std::{ops::Range, rc::Rc};
 
 use ui::{Bounds, Context, MouseButton, MouseMoveEvent, Pixels, Point, Window, point, px};
-use y_octo::{Any, TextAttributes, TextDeltaOp, TextInsert};
 
 use super::{TableAddDragKind as Kind, TableCellDragMode};
 use crate::{
     PlaygroundMode, PlaygroundView,
     block_flow::{FlowLayout, FlowRect, PageViewport, TableCellHit},
-    overlays::{LinkedDocMenuState, OverlayScreenTransform, Presence},
+    overlays::{OverlayScreenTransform, Presence},
 };
 
 fn table_drag_target(
@@ -233,27 +232,19 @@ impl PlaygroundView {
         cx: &mut Context<Self>,
     ) {
         let now_ms = self.now_ms(cx);
-        let calendar_now = self.local_calendar_now(cx);
-        let req = crate::directory::DocQueryRequest::new("", 50);
-        let results = self
-            .doc_directory()
-            .query_linked_docs(&req)
-            .unwrap_or_default();
-        self.overlays.set_linked_doc_menu(Some(LinkedDocMenuState {
+        let results = self.query_non_journal_docs("", None).unwrap_or_default();
+        let menu = self.build_linked_doc_menu_state(
             block_id,
-            table_cell: Some((row_id, column_id)),
-            utf16_offset: at_offset,
-            query: String::new(),
-            query_in_document: true,
-            selected: 0,
-            scroll: 0.0,
-            reveal_selected: true,
-            expanded: false,
-            calendar_now,
+            Some((row_id, column_id)),
+            at_offset,
+            String::new(),
+            true,
+            false,
+            Presence::opening(now_ms),
             results,
-            presence: Presence::opening(now_ms),
-            rect: None,
-        }));
+            cx,
+        );
+        self.overlays.set_linked_doc_menu(Some(menu));
         cx.notify();
     }
 
@@ -320,7 +311,8 @@ impl PlaygroundView {
 
     /// Synchronize an open table-cell `@` linked-doc menu with the focused cell's text and caret.
     pub(crate) fn sync_table_cell_linked_doc_trigger(&mut self, cx: &Context<Self>) {
-        let Some((block_id, row_id, col_id, at_offset, presence)) = self
+        self.sync_linked_doc_date_picker_trigger(cx);
+        let Some((block_id, row_id, col_id, at_offset, prev_query, prev_expanded, presence)) = self
             .overlays
             .linked_doc_menu()
             .filter(|m| m.query_in_document)
@@ -331,6 +323,8 @@ impl PlaygroundView {
                     r.clone(),
                     c.clone(),
                     m.utf16_offset,
+                    m.query.clone(),
+                    m.expanded,
                     m.presence,
                 ))
             })
@@ -339,24 +333,20 @@ impl PlaygroundView {
         };
         match self.typed_table_cell_linked_doc(&block_id, &row_id, &col_id, at_offset) {
             Some((at, _, query)) => {
-                let calendar_now = self.local_calendar_now(cx);
-                let req = crate::directory::DocQueryRequest::new(query.clone(), 50);
-                if let Ok(results) = self.doc_directory().query_linked_docs(&req) {
-                    self.overlays.set_linked_doc_menu(Some(LinkedDocMenuState {
+                let expanded = prev_expanded && prev_query.trim() == query.trim();
+                if let Ok(results) = self.query_non_journal_docs(&query, None) {
+                    let menu = self.build_linked_doc_menu_state(
                         block_id,
-                        table_cell: Some((row_id, col_id)),
-                        utf16_offset: at,
+                        Some((row_id, col_id)),
+                        at,
                         query,
-                        query_in_document: true,
-                        selected: 0,
-                        scroll: 0.0,
-                        reveal_selected: true,
-                        expanded: false,
-                        calendar_now,
-                        results,
+                        true,
+                        expanded,
                         presence,
-                        rect: None,
-                    }));
+                        results,
+                        cx,
+                    );
+                    self.overlays.set_linked_doc_menu(Some(menu));
                 }
             }
             None => {
@@ -366,45 +356,23 @@ impl PlaygroundView {
         }
     }
 
-    /// Insert a standard BlockSuite `LinkedPage` inline reference chip into an `affine:table` cell.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn insert_table_cell_reference_chip(
+    pub(crate) fn insert_table_cell_reference_chips(
         &mut self,
         block_id: &str,
         row_id: &str,
         column_id: &str,
         offset: u64,
         delete_len: u64,
-        doc_id: &str,
+        doc_ids: &[&str],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> blocksuite_playground_doc::DocResult {
+        if doc_ids.is_empty() {
+            return Ok(());
+        }
         let now = self.now_ms(cx) as u64;
-        let attrs = TextAttributes::from([(
-            "reference".to_string(),
-            Any::Object(Box::new(
-                [
-                    ("type".to_string(), Any::String("LinkedPage".to_string())),
-                    ("pageId".to_string(), Any::String(doc_id.to_string())),
-                ]
-                .into_iter()
-                .collect(),
-            )),
-        )]);
-        let mut delta = Vec::new();
-        if offset > 0 {
-            delta.push(TextDeltaOp::Retain {
-                retain: offset,
-                format: None,
-            });
-        }
-        if delete_len > 0 {
-            delta.push(TextDeltaOp::Delete { delete: delete_len });
-        }
-        delta.push(TextDeltaOp::Insert {
-            insert: TextInsert::Text(" ".into()),
-            format: Some(attrs),
-        });
+        let (delta, inserted_u16) = super::build_reference_chips_delta(offset, delete_len, doc_ids);
         let page = self.page_mut()?;
         page.stop_capturing()?;
         let commit = page.apply_table_cell_text_delta(block_id, row_id, column_id, &delta, now)?;
@@ -419,7 +387,8 @@ impl PlaygroundView {
             let start = offset as usize;
             let end = (start + delete_len as usize)
                 .min(blocksuite_editor::inline_input::utf16_len(&cell.input.text));
-            let _ = cell.input.replace(Some(start..end), " ");
+            let placeholder = " ".repeat(inserted_u16 as usize);
+            let _ = cell.input.replace(Some(start..end), &placeholder);
         }
         self.reveal_table_cell();
         self.table_cell_update_anchors();
