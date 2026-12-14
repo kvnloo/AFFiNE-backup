@@ -41,7 +41,11 @@ impl DesktopShellView {
         let Some(request) = self.cloud.move_request.clone() else {
             return;
         };
-        let (task_request, now_ms) = (request.clone(), self.cloud_now_ms());
+        let (task_request, now_ms, revision) = (
+            request.clone(),
+            self.cloud_now_ms(),
+            self.cloud.dialog_revision,
+        );
         self.run_cloud(
             async move |cloud| {
                 Ok(cloud
@@ -51,10 +55,10 @@ impl DesktopShellView {
                         &task_request.name,
                         now_ms,
                     )
-                    .await?)
+                    .await)
             },
-            move |this, done, cx| {
-                if let Some((id, replica)) = done {
+            move |this, result, cx| match result {
+                Ok(Some((id, replica))) => {
                     let activate = this.state.store.active_workspace().id == request.local_id;
                     this.mount_cloud_workspace(
                         request.scope,
@@ -69,15 +73,18 @@ impl DesktopShellView {
                     if matches!(this.cloud.dialog, Some(CloudDialog::EnableCloud)) {
                         this.cloud.dialog = None;
                     }
-                } else if matches!(
-                    this.cloud.migration_phase,
-                    Some(
-                        EnableCloudPhase::Copying
-                            | EnableCloudPhase::CatchingUp
-                            | EnableCloudPhase::Switching
-                            | EnableCloudPhase::Cloud
-                    )
-                ) {
+                }
+                Ok(None)
+                    if matches!(
+                        this.cloud.migration_phase,
+                        Some(
+                            EnableCloudPhase::Copying
+                                | EnableCloudPhase::CatchingUp
+                                | EnableCloudPhase::Switching
+                                | EnableCloudPhase::Cloud
+                        )
+                    ) =>
+                {
                     // The new timer replaces the old one, so steps never run twice.
                     let retry = this.cloud_retry(cx, |this, cx| {
                         if this.cloud.move_request.is_some() {
@@ -86,16 +93,35 @@ impl DesktopShellView {
                     });
                     this.cloud.enable_cloud_retry_task = Some(retry);
                 }
+                Ok(None) => {}
+                Err(error) => this.fail_enable_cloud(error, revision, cx),
             },
             cx,
         );
     }
     pub(crate) fn adopt_enable_cloud(&mut self, candidate: String, cx: &mut Context<Self>) {
+        let revision = self.cloud.dialog_revision;
         self.run_cloud(
-            async move |cloud| Ok(cloud.adopt_migration(&candidate).await?),
-            |this, (), cx| this.advance_enable_cloud(cx),
+            async move |cloud| Ok(cloud.adopt_migration(&candidate).await),
+            move |this, result, cx| match result {
+                Ok(()) => this.advance_enable_cloud(cx),
+                Err(error) => this.fail_enable_cloud(error, revision, cx),
+            },
             cx,
         );
+    }
+    fn fail_enable_cloud(
+        &mut self,
+        error: impl std::fmt::Display,
+        revision: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.cloud.dialog_revision == revision
+            && matches!(self.cloud.dialog, Some(CloudDialog::EnableCloud))
+        {
+            self.cloud.error = Some(error.to_string());
+        }
+        self.notify_enable_cloud_failed(cx);
     }
     pub(crate) fn cancel_enable_cloud(&mut self, cx: &mut Context<Self>) {
         self.run_cloud(

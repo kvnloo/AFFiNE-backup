@@ -19,10 +19,7 @@ use crate::{
         TRASH_FOOTER_HEIGHT, render_doc_list_view, render_journals, render_outline_rail,
         render_trash_footer, render_trash_view,
     },
-    workbench::{
-        DesktopShellView,
-        page_header::{PanePageHeader, TEMPLATE_BANNER_HEIGHT},
-    },
+    workbench::{DesktopShellView, page_header::PanePageHeader},
 };
 
 /// Render the body of one workbench pane (live interactive `Entity<PlaygroundView>` or scrollable list).
@@ -57,18 +54,11 @@ pub(crate) fn render_pane_content(
             };
             let PanePageHeader {
                 readonly,
-                template_banner,
                 above_title,
                 title,
                 below_title,
                 page_footer,
             } = page_header;
-            let banner_height = if template_banner.is_some() {
-                TEMPLATE_BANNER_HEIGHT
-            } else {
-                0.0
-            };
-            let editor_height = (body_height - banner_height).max(0.0);
             let Some(entity) = editor_host.ensure_pane_editor(
                 pane.id,
                 &doc_id,
@@ -76,9 +66,9 @@ pub(crate) fn render_pane_content(
                 theme,
                 readonly,
                 origin_x,
-                origin_y + banner_height,
+                origin_y,
                 pane_width,
-                editor_height,
+                body_height,
                 store,
                 cx,
             ) else {
@@ -125,13 +115,12 @@ pub(crate) fn render_pane_content(
                 .h(px(pane_height))
                 .overflow_hidden()
                 .bg(palette.bg_canvas)
-                .children(template_banner)
                 .child(
                     reference_pointer_listeners(
                         div()
                             .relative()
                             .w_full()
-                            .h(px(editor_height))
+                            .h(px(body_height))
                             .flex_shrink(0.0),
                         entity.clone(),
                         Some(pane.id),

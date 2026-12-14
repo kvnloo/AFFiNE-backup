@@ -2,7 +2,7 @@
 //! the editable document title or its journal date, and the workspace properties table.
 //!
 //! The icon and the table are host slots of the editor page column, so they scroll with the page
-//! and use its content width. The `Use this template` banner stays above the editor.
+//! and use its content width.
 
 mod create_property_menu;
 pub(crate) mod doc_icon;
@@ -18,7 +18,6 @@ mod shell_ops;
 mod table_edit_tests;
 mod tag_picker;
 
-use affine_i18n::Key;
 pub(crate) use property_cells::set_doc_journal_date;
 pub(crate) use property_reorder::PropertyReorderList;
 pub(crate) use property_rows::doc_date_label;
@@ -32,18 +31,12 @@ use std::{
 
 use playground::PageSlot;
 use ui::{
-    AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, SnapshotId, StatefulInteractiveElement, Styled, WeakEntity,
-    canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, ElementId, Entity, InteractiveElement, ParentElement, SharedString,
+    SnapshotId, StatefulInteractiveElement, Styled, WeakEntity, canvas, div,
 };
 
 use super::DesktopShellView;
-use crate::{
-    DesktopFlexExt, DesktopPalette, doc_store::DatabaseBacklinks, split_view::PaneId, theme_color,
-    theme_tokens_for,
-};
-
-pub(crate) const TEMPLATE_BANNER_HEIGHT: f32 = 40.0;
+use crate::{DesktopPalette, doc_store::DatabaseBacklinks, split_view::PaneId};
 
 /// Open properties tables by workspace, pane, tab, and document. A closed table has no entry.
 pub(in crate::workbench) type OpenPropertiesTables =
@@ -96,7 +89,6 @@ pub(crate) struct PageSlotsFingerprint {
 #[derive(Default)]
 pub(crate) struct PanePageHeader {
     pub(crate) readonly: bool,
-    pub(crate) template_banner: Option<AnyElement>,
     pub(crate) above_title: Option<KeyedPageSlot>,
     pub(crate) title: Option<KeyedPageSlot>,
     pub(crate) below_title: Option<KeyedPageSlot>,
@@ -317,79 +309,6 @@ impl PageHeaderOverlay {
                     && pane.active_route().doc_id() == Some(self.doc_id.as_str())
             })
     }
-}
-
-/// `Use this template` strip above the editor of a template document.
-fn render_template_banner(
-    target: &HeaderTarget,
-    shell: &DesktopShellView,
-    column: playground::block_flow::PageGeometry,
-    cx: &Context<DesktopShellView>,
-) -> AnyElement {
-    let palette = target.palette;
-    let tokens = theme_tokens_for(shell.state.theme);
-    let locale = shell.state.locale();
-    let can_use = !shell.is_workspace_readonly();
-    let template = target.doc_id.clone();
-    let use_button = div()
-        .id(target.element_id("page_header.use_template"))
-        .snapshot(target.snapshot("use_template"), Some("desktop.workbench"))
-        .snapshot_text(Key::DocPageHeaderUseThisTemplate.t(locale))
-        .h(px(26.0))
-        .px(px(10.0))
-        .rounded(px(6.0))
-        .flex_shrink(0.0)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(12.0))
-        .font_weight(FontWeight::MEDIUM)
-        .bg(palette.accent)
-        .text_color(ui::white())
-        .when(!can_use, |el| el.opacity(0.45))
-        .when(can_use, |el| {
-            el.cursor_pointer()
-                .hover(move |style| style.bg(palette.accent.opacity(0.88)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.use_template_doc(&template, cx);
-                }))
-        })
-        .child(Key::DocPageHeaderUseThisTemplate.t(locale));
-    div()
-        .id(target.element_id("page_header.template_banner"))
-        .snapshot(
-            target.snapshot("template_banner"),
-            Some("desktop.workbench"),
-        )
-        .w_full()
-        .h(px(TEMPLATE_BANNER_HEIGHT))
-        .flex_shrink(0.0)
-        .pl(px(column.column_x))
-        .flex()
-        .bg(theme_color(
-            tokens,
-            "--affine-v2-button-templateLabelBackground",
-            tokens.background_secondary,
-        ))
-        .child(
-            div()
-                .w(px(column.column_width))
-                .flex()
-                .items_center()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_primary)
-                        .child(Key::DocPageHeaderTemplateBannerNotice.t(locale)),
-                )
-                .child(use_button),
-        )
-        .into_any_element()
 }
 
 /// Render the popover of the page header at the shell root.

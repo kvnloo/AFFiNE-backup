@@ -572,11 +572,15 @@ pub(super) fn confirm_delete_or_leave(
                             let _ = shell_weak.update(app, |view, cx| match result {
                                 Ok(()) => {
                                     if view.finish_delete_workspace_by_id(&target_ws_id, cx) {
+                                        view.notify_workspace_removed(cx);
                                         view.dismiss_modal(window, cx);
+                                    } else {
+                                        view.notify_workspace_remove_failed(cx);
                                     }
                                 }
                                 Err(err) => {
                                     view.state.store.record_archive_error(format!("{err:#}"));
+                                    view.notify_workspace_remove_failed(cx);
                                     cx.notify();
                                 }
                             });
@@ -586,7 +590,9 @@ pub(super) fn confirm_delete_or_leave(
             }
             Err(()) => {
                 DeleteWorkspacePrompt::force_close(prompt, window, app);
-                let _ = shell.update(app, |_, cx| cx.notify());
+                let _ = shell.update(app, |view, cx| {
+                    view.notify_workspace_remove_failed(cx);
+                });
             }
         }
         return;
@@ -594,6 +600,13 @@ pub(super) fn confirm_delete_or_leave(
     DeleteWorkspacePrompt::force_close(prompt, window, app);
     let deleted = shell.update(app, |view, cx| view.delete_active_workspace(cx));
     if deleted {
-        shell.update(app, |view, cx| view.dismiss_modal(window, cx));
+        shell.update(app, |view, cx| {
+            view.notify_workspace_removed(cx);
+            view.dismiss_modal(window, cx);
+        });
+    } else {
+        shell.update(app, |view, cx| {
+            view.notify_workspace_remove_failed(cx);
+        });
     }
 }

@@ -84,11 +84,11 @@ fn read_files(paths: Vec<PathBuf>, format: ImportFormat) -> Result<Vec<SourceFil
 pub(crate) fn deliver(
     format: ExportFormat,
     file: ExportFile,
-    failed_title: &'static str,
+    on_outcome: impl FnOnce(bool, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
-    save(format, file, |_| true, failed_title, window, cx);
+    save(format, file, |_| true, on_outcome, window, cx);
 }
 
 pub(crate) fn deliver_visual(
@@ -96,7 +96,7 @@ pub(crate) fn deliver_visual(
     title: &str,
     editor: Entity<PlaygroundView>,
     can_export: impl Fn(&App) -> bool + 'static,
-    failed_title: &'static str,
+    on_outcome: impl FnOnce(bool, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -117,17 +117,17 @@ pub(crate) fn deliver_visual(
                     format,
                     ExportFile { name, bytes },
                     can_export,
-                    failed_title,
+                    on_outcome,
                     window,
                     cx,
                 ),
-                Err(error) => show_error(failed_title, error.into(), window, cx),
+                Err(_) => on_outcome(false, cx),
             },
             ExportFormat::Pdf => {
                 let capture = match PlaygroundView::capture_full_document_rgba(&editor, window, cx)
                 {
                     Ok(capture) => capture,
-                    Err(error) => return show_error(failed_title, error.into(), window, cx),
+                    Err(_) => return on_outcome(false, cx),
                 };
                 let executor = cx.background_executor().clone();
                 window
@@ -144,22 +144,17 @@ pub(crate) fn deliver_visual(
                                     format,
                                     ExportFile { name, bytes },
                                     can_export,
-                                    failed_title,
+                                    on_outcome,
                                     window,
                                     cx,
                                 ),
-                                Err(error) => show_error(failed_title, error, window, cx),
+                                Err(_) => on_outcome(false, cx),
                             }
                         });
                     })
                     .detach();
             }
-            _ => show_error(
-                failed_title,
-                anyhow::anyhow!("Select PNG or PDF to export the document image."),
-                window,
-                cx,
-            ),
+            _ => on_outcome(false, cx),
         }
     });
 }
@@ -219,7 +214,7 @@ fn save(
     format: ExportFormat,
     mut file: ExportFile,
     can_export: impl Fn(&App) -> bool + 'static,
-    failed_title: &'static str,
+    on_outcome: impl FnOnce(bool, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -235,8 +230,8 @@ fn save(
         .spawn(cx, async move |cx| {
             let path = match picked.await {
                 Ok(Some(path)) => path,
-                Err(error) => {
-                    let _ = cx.update(|window, cx| show_error(failed_title, error, window, cx));
+                Err(_) => {
+                    let _ = cx.update(|_, cx| on_outcome(false, cx));
                     return;
                 }
                 _ => return,
@@ -250,10 +245,14 @@ fn save(
                     Ok::<_, anyhow::Error>(path)
                 })
                 .await;
-            let _ = cx.update(|window, cx| match result {
-                Ok(path) if print => cx.open_with_system(&path),
-                Err(error) => show_error(failed_title, error, window, cx),
-                _ => {}
+            let _ = cx.update(|_, cx| match result {
+                Ok(path) => {
+                    if print {
+                        cx.open_with_system(&path);
+                    }
+                    on_outcome(true, cx);
+                }
+                Err(_) => on_outcome(false, cx),
             });
         })
         .detach();
@@ -523,7 +522,7 @@ mod tests {
                         "Cancelled export",
                         editor.clone(),
                         |_| false,
-                        "Export failed",
+                        |_, _| {},
                         window,
                         app,
                     );

@@ -332,15 +332,20 @@ impl Panel<'_> {
                     return false;
                 }
                 let store = &mut shell.state.store;
+                let mut changed_mode = None;
                 let changed = match key {
-                    "docPrimaryMode" => store.set_doc_default_mode(
-                        &doc,
-                        if value == "edgeless" {
+                    "docPrimaryMode" => {
+                        let mode = if value == "edgeless" {
                             DocMode::Edgeless
                         } else {
                             DocMode::Page
-                        },
-                    ),
+                        };
+                        let ok = store.set_doc_default_mode(&doc, mode);
+                        if ok {
+                            changed_mode = Some(mode);
+                        }
+                        ok
+                    }
                     "pageWidth" => store.set_doc_page_width(
                         &doc,
                         if value == "fullWidth" {
@@ -358,6 +363,9 @@ impl Panel<'_> {
                     ),
                     _ => false,
                 };
+                if let Some(mode) = changed_mode {
+                    shell.notify_default_mode_changed(mode, cx);
+                }
                 if changed {
                     shell.flush_persistence();
                     cx.notify();

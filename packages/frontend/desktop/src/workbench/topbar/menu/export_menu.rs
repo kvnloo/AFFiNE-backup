@@ -8,7 +8,7 @@ use ui_tokens::{ThemeMode, icons};
 
 use crate::{
     DesktopFlexExt,
-    import_export::{ExportFormat, deliver, export, show_error},
+    import_export::{ExportFormat, deliver, export},
     motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement, TriggerBounds, trigger_probe},
     widgets::menu_item::menu_label,
 };
@@ -492,6 +492,18 @@ impl DesktopShellView {
     }
 }
 
+fn notify_export_outcome(shell: ui::WeakEntity<DesktopShellView>, succeeded: bool, app: &mut App) {
+    app.defer(move |app| {
+        let _ = shell.update(app, |shell, cx| {
+            if succeeded {
+                shell.notify_export_success(cx);
+            } else {
+                shell.notify_export_error(cx);
+            }
+        });
+    });
+}
+
 fn run(
     format: ExportFormat,
     target: &DocTarget,
@@ -506,27 +518,22 @@ fn run(
         shell.close_header_overlay(window, cx);
         return;
     }
-    let failed_title = Key::DocExportExportFailed.t(shell.state.locale());
+    let notify_shell = cx.weak_entity();
+    let on_export_outcome = move |succeeded: bool, app: &mut App| {
+        notify_export_outcome(notify_shell, succeeded, app);
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if matches!(format, ExportFormat::Png | ExportFormat::Pdf) {
         shell.close_header_overlay(window, cx);
         let editor = shell.editor_host.pane_entity(target.pane);
         let entry = shell.state.store.get_doc(&target.doc);
         let (Some(editor), Some(entry)) = (editor, entry) else {
-            return show_error(
-                failed_title,
-                anyhow::anyhow!("Open the document in a pane to export it."),
-                window,
-                cx,
-            );
+            shell.notify_export_error(cx);
+            return;
         };
         if !entry.is_hydrated() || editor.read(cx).active_doc_id() != Some(target.doc.as_str()) {
-            return show_error(
-                failed_title,
-                anyhow::anyhow!("The document is still loading."),
-                window,
-                cx,
-            );
+            shell.notify_export_error(cx);
+            return;
         }
         let weak_shell = cx.entity().downgrade();
         let current_target = target.clone();
@@ -549,19 +556,15 @@ fn run(
             &entry.meta.title,
             editor,
             can_export,
-            failed_title,
+            on_export_outcome,
             window,
             cx,
         );
     }
     shell.sync_editors(cx);
     if shell.state.store.ensure_doc_hydrated(&target.doc) != Ok(true) {
-        show_error(
-            failed_title,
-            anyhow::anyhow!("The document is still loading."),
-            window,
-            cx,
-        );
+        shell.close_header_overlay(window, cx);
+        shell.notify_export_error(cx);
         return;
     }
     if format != ExportFormat::Snapshot {
@@ -608,11 +611,18 @@ fn run(
     shell.close_header_overlay(window, cx);
     match file {
         Ok(file) if format == ExportFormat::CopyMarkdown => match String::from_utf8(file.bytes) {
-            Ok(text) => cx.write_to_clipboard(ui::ClipboardItem::new_string(text)),
-            Err(error) => show_error(failed_title, error.into(), window, cx),
+            Ok(text) => {
+                cx.write_to_clipboard(ui::ClipboardItem::new_string(text));
+                shell.notify_export_copied_markdown(cx);
+            }
+            Err(_) => {
+                shell.notify_export_error(cx);
+            }
         },
-        Ok(file) => deliver(format, file, failed_title, window, cx),
-        Err(error) => show_error(failed_title, error, window, cx),
+        Ok(file) => deliver(format, file, on_export_outcome, window, cx),
+        Err(_) => {
+            shell.notify_export_error(cx);
+        }
     }
 }
 
@@ -771,5 +781,40 @@ mod tests {
                 Ok::<_, anyhow::Error>(())
             })
         })?
+    }
+
+    #[test]
+    fn sync_export_outcome_inside_shell_update_defers_without_panic() -> anyhow::Result<()> {
+        use crate::{DesktopAppState, editor_host::tests::open_test_shell, motion::MotionPolicy};
+        use ui_kit::notification::Tone;
+
+        let state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-07");
+        let (platform, app, handle, window) = open_test_shell(state, 1280, 800);
+        for (succeeded, expected_tone, expected_title) in [
+            (true, Tone::Success, "Exported successfully"),
+            (
+                false,
+                Tone::Error,
+                "Export failed due to an unexpected error",
+            ),
+        ] {
+            app.update(|app| {
+                handle.update(app, |_, _, cx| {
+                    notify_export_outcome(cx.weak_entity(), succeeded, cx);
+                })
+            })?;
+            window.request_frame();
+            platform.run_until_parked();
+            app.update(|app| {
+                handle.update(app, |shell, _, cx| {
+                    let entries = shell
+                        .notification_state()
+                        .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                    assert_eq!(entries[0].notification.tone, expected_tone);
+                    assert_eq!(entries[0].notification.title.as_ref(), expected_title);
+                })
+            })?;
+        }
+        Ok(())
     }
 }

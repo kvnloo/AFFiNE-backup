@@ -502,9 +502,9 @@ fn template_and_mode_rows_edit_the_document_and_config_opens_the_properties_side
             .map(|doc| doc.meta.default_mode.as_str());
         assert_eq!(mode, Some("edgeless"));
     });
-    // The banner takes its place above the editor, not in the page column.
-    let banner = shell.bounds("desktop.page_header.template_banner");
-    assert_eq!(bottom(banner), shell.bounds("page.editor_surface").y);
+    // Template docs show no permanent top banner above the editor.
+    assert!(shell.find("desktop.page_header.template_banner").is_none());
+    assert!(shell.find("desktop.page_header.use_template").is_none());
 
     shell.click("desktop.page_header.properties.config");
     shell.update(|view, _, _| {
@@ -568,10 +568,8 @@ fn page_header_and_lock_pill_localize_in_zh_hans_and_restore_en() {
     });
     assert_eq!(shell.text(ADD_ICON).as_deref(), Some("Add icon"));
     assert_eq!(shell.text(TOGGLE).as_deref(), Some("Info"));
-    assert_eq!(
-        shell.text("desktop.page_header.use_template").as_deref(),
-        Some("Use this template")
-    );
+    assert!(shell.find("desktop.page_header.template_banner").is_none());
+    assert!(shell.find("desktop.page_header.use_template").is_none());
 
     shell.click(TOGGLE);
     assert_eq!(
@@ -600,10 +598,6 @@ fn page_header_and_lock_pill_localize_in_zh_hans_and_restore_en() {
     shell.draw();
     shell.toggle_lock();
     assert_eq!(shell.text(TOGGLE).as_deref(), Some("信息"));
-    assert_eq!(
-        shell.text("desktop.page_header.use_template").as_deref(),
-        Some("使用此模板")
-    );
     assert_eq!(
         shell.text("desktop.page_header.properties.more").as_deref(),
         Some("隐藏了 6 个属性")

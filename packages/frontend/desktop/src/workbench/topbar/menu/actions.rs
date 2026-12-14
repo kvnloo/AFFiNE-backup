@@ -75,6 +75,7 @@ pub(super) fn run_menu_action(
             if shell.state.store.set_doc_default_mode(&target.doc, mode) {
                 shell.state.split.active_mut().set_mode(view_mode);
                 shell.flush_persistence();
+                shell.notify_default_mode_changed(mode, cx);
             }
         }
         MenuAction::NewTab => {

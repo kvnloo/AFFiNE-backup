@@ -3,10 +3,7 @@ use js_sys::{Array, Promise, Reflect, Uint8Array};
 use ui::{App, Window};
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 
-use super::{
-    ExportFile, ExportFormat, ImportFormat, MAX_FILE_BYTES, SourceFile, check_file_count,
-    show_error,
-};
+use super::{ExportFile, ExportFormat, ImportFormat, MAX_FILE_BYTES, SourceFile, check_file_count};
 
 #[wasm_bindgen(module = "/src/import_export/browser.js")]
 extern "C" {
@@ -65,30 +62,30 @@ fn read_files(files: Array) -> Result<Vec<SourceFile>> {
 pub(crate) fn deliver(
     format: ExportFormat,
     file: ExportFile,
-    failed_title: &'static str,
+    on_outcome: impl FnOnce(bool, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let result = match format {
-        ExportFormat::Print | ExportFormat::Pdf => print_document(&file.bytes),
+    match format {
         ExportFormat::Png => {
             let stem = file.name.strip_suffix(".html").unwrap_or(&file.name);
             let exported = download_document_png(&format!("{stem}.png"), &file.bytes);
             window
                 .spawn(cx, async move |cx| {
-                    if let Err(error) = exported.await {
-                        let _ = cx.update(|window, cx| {
-                            show_error(failed_title, anyhow!(message(error)), window, cx)
-                        });
-                    }
+                    let ok = exported.await.is_ok();
+                    let _ = cx.update(|_, cx| on_outcome(ok, cx));
                 })
                 .detach();
-            Ok(())
         }
-        _ => download_document(&file.name, file.mime, &file.bytes),
-    };
-    if let Err(error) = result {
-        show_error(failed_title, anyhow!(message(error)), window, cx);
+        ExportFormat::Print | ExportFormat::Pdf => {
+            on_outcome(print_document(&file.bytes).is_ok(), cx);
+        }
+        _ => {
+            on_outcome(
+                download_document(&file.name, file.mime, &file.bytes).is_ok(),
+                cx,
+            );
+        }
     }
 }
 

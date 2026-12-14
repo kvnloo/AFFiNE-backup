@@ -11,7 +11,7 @@ use ui_tokens::icons;
 
 use super::{
     HeaderTarget, PageHeaderOverlay, PageHeaderOverlayKind, PanePageHeader, PropertiesTableState,
-    doc_icon, icon_picker::PickerSearch, journal_title, properties_table, render_template_banner,
+    doc_icon, icon_picker::PickerSearch, journal_title, properties_table,
 };
 use crate::{
     DesktopPalette,
@@ -398,13 +398,6 @@ impl DesktopShellView {
                 self.state.store.effective_page_full_width(&target.doc_id),
             );
             header.title = journal_title::slot(Some(idx), &self.state, date, column.column_width);
-        }
-        if !trashed && self.state.store.doc_is_template(&target.doc_id) {
-            let column = playground::block_flow::page_geometry_with_full_width(
-                pane_width,
-                self.state.store.effective_page_full_width(&target.doc_id),
-            );
-            header.template_banner = Some(render_template_banner(&target, self, column, cx));
         }
         header.above_title = doc_icon::slot(&target, self, cx);
         let mut settled = true;

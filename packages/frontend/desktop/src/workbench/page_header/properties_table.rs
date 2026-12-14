@@ -558,7 +558,21 @@ impl<'a> Table<'a> {
                     return;
                 }
                 this.sync_editors(cx);
+                let prev_mode = this
+                    .state
+                    .store
+                    .get_doc(&target.doc_id)
+                    .map(|doc| doc.meta.default_mode);
                 if edit(&mut this.state.store, &target.doc_id) {
+                    if let Some(next_mode) = this
+                        .state
+                        .store
+                        .get_doc(&target.doc_id)
+                        .map(|doc| doc.meta.default_mode)
+                        .filter(|next| Some(*next) != prev_mode)
+                    {
+                        this.notify_default_mode_changed(next_mode, cx);
+                    }
                     this.flush_persistence();
                     cx.notify();
                 }
@@ -805,8 +819,6 @@ mod tests {
         for pane_idx in [0, 1] {
             let t = make(pane_idx);
             let static_ids = [
-                "page_header.use_template",
-                "page_header.template_banner",
                 "page_header.icon",
                 "page_header.add_icon",
                 "page_header.properties",

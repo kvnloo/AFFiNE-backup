@@ -438,15 +438,15 @@ fn templates_save_use_and_journal_default_template_application() {
         cx.notify();
     });
 
-    // Template banner + `Use this template` button appear in Page Header.
+    // Template docs keep the title-bar `Template` badge without a permanent top banner.
     let tpl_snap = harness.frame();
     assert!(
-        tpl_snap
+        !tpl_snap
             .elements
             .contains_key("desktop.page_header.template_banner")
     );
     assert!(
-        tpl_snap
+        !tpl_snap
             .elements
             .contains_key("desktop.page_header.use_template")
     );
@@ -455,9 +455,12 @@ fn templates_save_use_and_journal_default_template_application() {
         harness.update(|shell, _, _| collect_block_ids(&shell.state.store, &tpl_id));
     assert!(!tpl_block_ids.is_empty());
 
-    // Click `Use this template` and verify deep clone with fresh doc ID, fresh block IDs,
-    // and neither `isTemplate` nor `journal` inherited.
-    harness.click_snapshot("desktop.page_header.use_template");
+    // Invoke `use_template_doc` (sidebar template entry) and verify deep clone with fresh doc ID,
+    // fresh block IDs, and neither `isTemplate` nor `journal` inherited.
+    harness.update(|shell, _, cx| {
+        assert!(shell.use_template_doc(&tpl_id, cx).is_some());
+    });
+    let _ = harness.frame();
     let new_doc_id = harness.update(|shell, _, _| {
         shell
             .state

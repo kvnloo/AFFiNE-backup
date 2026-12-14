@@ -9,6 +9,7 @@
 
 use std::{borrow::Cow, cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
+use affine_store::directory::DocMode;
 use playground::{HostNotice, PlaygroundView};
 use ui::{
     App, Context, Direction, Entity, IntoElement, KeyDownEvent, SharedString, Task, WeakEntity,
@@ -218,6 +219,91 @@ impl DesktopShellView {
         let title =
             affine_i18n::Key::DocPageHeaderWorkspaceMoveCompleteToast.t(self.state.locale());
         self.notify_success(title, cx)
+    }
+
+    /// Show the localized default-mode change success notification card.
+    pub(crate) fn notify_default_mode_changed(
+        &mut self,
+        mode: DocMode,
+        cx: &mut Context<Self>,
+    ) -> NotificationId {
+        let locale = self.state.locale();
+        let message = match mode {
+            DocMode::Edgeless => affine_i18n::Key::DocDefaultModeNotifyEdgelessMessage.t(locale),
+            DocMode::Page => affine_i18n::Key::DocDefaultModeNotifyPageMessage.t(locale),
+        };
+        self.notify(
+            Notification::success(affine_i18n::Key::DocDefaultModeNotifyTitle.t(locale))
+                .message(message),
+            cx,
+        )
+    }
+
+    /// Show the localized sidebar folder deletion success notification card.
+    pub(crate) fn notify_folder_deleted(
+        &mut self,
+        folder_name: &str,
+        cx: &mut Context<Self>,
+    ) -> NotificationId {
+        let locale = self.state.locale();
+        let display_name = if folder_name.is_empty() {
+            affine_i18n::Key::ShellWorkbenchUntitled.t(locale)
+        } else {
+            folder_name
+        };
+        let title = affine_i18n::desktop_sidebar_delete_folder_notify_title(locale, &display_name);
+        let message = affine_i18n::Key::DesktopSidebarDeleteFolderNotifyMessage.t(locale);
+        self.notify(Notification::success(title).message(message), cx)
+    }
+
+    /// Show the localized "Copied as Markdown" success notification card.
+    pub(crate) fn notify_export_copied_markdown(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> NotificationId {
+        let title = affine_i18n::Key::DocExportCopiedAsMarkdown.t(self.state.locale());
+        self.notify_success(title, cx)
+    }
+
+    /// Show the localized export success notification card.
+    pub(crate) fn notify_export_success(&mut self, cx: &mut Context<Self>) -> NotificationId {
+        let locale = self.state.locale();
+        self.notify(
+            Notification::success(affine_i18n::Key::DocExportSuccessTitle.t(locale))
+                .message(affine_i18n::Key::DocExportSuccessMessage.t(locale)),
+            cx,
+        )
+    }
+
+    /// Show the localized export failure notification card.
+    pub(crate) fn notify_export_error(&mut self, cx: &mut Context<Self>) -> NotificationId {
+        let locale = self.state.locale();
+        self.notify(
+            Notification::error(affine_i18n::Key::DocExportErrorTitle.t(locale))
+                .message(affine_i18n::Key::DocExportErrorMessage.t(locale)),
+            cx,
+        )
+    }
+
+    /// Show the localized enable-cloud failure notification card.
+    pub(crate) fn notify_enable_cloud_failed(&mut self, cx: &mut Context<Self>) -> NotificationId {
+        let title = affine_i18n::Key::CloudEnableCloudFailed.t(self.state.locale());
+        self.notify(Notification::error(title), cx)
+    }
+
+    /// Show the localized workspace removal success notification card.
+    pub(crate) fn notify_workspace_removed(&mut self, cx: &mut Context<Self>) -> NotificationId {
+        let title = affine_i18n::Key::DesktopWorkspaceDeletedSuccess.t(self.state.locale());
+        self.notify_success(title, cx)
+    }
+
+    /// Show the localized workspace removal failure notification card.
+    pub(crate) fn notify_workspace_remove_failed(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> NotificationId {
+        let title = affine_i18n::Key::DesktopWorkspaceDeletedFailed.t(self.state.locale());
+        self.notify(Notification::error(title), cx)
     }
 
     /// Show or update the keyed split-view folder warning notification unless suppressed in memory.
@@ -1057,5 +1143,224 @@ mod tests {
                     .unwrap();
             });
         }
+    }
+
+    #[test]
+    fn desktop_action_notifications_use_expected_tones_and_locales() {
+        use affine_store::directory::DocMode;
+        use ui_kit::notification::Tone;
+
+        let (_platform, app, handle, window) = start_test_shell(MotionPolicy::INSTANT);
+        for (
+            lang,
+            default_title,
+            edgeless_msg,
+            page_msg,
+            folder_title,
+            folder_msg,
+            copied_md,
+            export_ok_title,
+            export_ok_msg,
+            export_err_title,
+            export_err_msg,
+            enable_cloud_err,
+            ws_removed_ok,
+            ws_removed_err,
+        ) in [
+            (
+                "en",
+                "Default mode has changed",
+                "The default mode for this document has been changed to Edgeless mode",
+                "The default mode for this document has been changed to Page mode",
+                "Delete Projects",
+                "Delete the folder will not delete any docs, tags, or collections.",
+                "Copied as Markdown",
+                "Exported successfully",
+                "Please open the download folder to check.",
+                "Export failed due to an unexpected error",
+                "Please try it again later.",
+                "Failed to turn on AFFiNE Sync. Please try again.",
+                "Successfully deleted",
+                "Failed to delete workspace",
+            ),
+            (
+                "zh-Hans",
+                "默认模式已更改",
+                "该文档的默认模式已更改为无界模式",
+                "该文档的默认模式已更改为页面模式",
+                "删除 Projects",
+                "删除文件夹不会删除任何文档、标签或精选。",
+                "已复制为 Markdown",
+                "导出成功",
+                "请打开下载文件夹以查看。",
+                "未知错误引发导出失败",
+                "请稍后再试。",
+                "开启 AFFiNE 同步失败，请稍后重试。",
+                "成功删除",
+                "删除工作区失败",
+            ),
+        ] {
+            let checks: Vec<(
+                Tone,
+                &str,
+                Option<&str>,
+                Box<dyn FnOnce(&mut DesktopShellView, &mut ui::Context<DesktopShellView>)>,
+            )> = vec![
+                (
+                    Tone::Success,
+                    default_title,
+                    Some(edgeless_msg),
+                    Box::new(|v, cx| {
+                        v.notify_default_mode_changed(DocMode::Edgeless, cx);
+                    }),
+                ),
+                (
+                    Tone::Success,
+                    default_title,
+                    Some(page_msg),
+                    Box::new(|v, cx| {
+                        v.notify_default_mode_changed(DocMode::Page, cx);
+                    }),
+                ),
+                (
+                    Tone::Success,
+                    folder_title,
+                    Some(folder_msg),
+                    Box::new(|v, cx| {
+                        v.notify_folder_deleted("Projects", cx);
+                    }),
+                ),
+                (
+                    Tone::Success,
+                    copied_md,
+                    None,
+                    Box::new(|v, cx| {
+                        v.notify_export_copied_markdown(cx);
+                    }),
+                ),
+                (
+                    Tone::Success,
+                    export_ok_title,
+                    Some(export_ok_msg),
+                    Box::new(|v, cx| {
+                        v.notify_export_success(cx);
+                    }),
+                ),
+                (
+                    Tone::Error,
+                    export_err_title,
+                    Some(export_err_msg),
+                    Box::new(|v, cx| {
+                        v.notify_export_error(cx);
+                    }),
+                ),
+                (
+                    Tone::Error,
+                    enable_cloud_err,
+                    None,
+                    Box::new(|v, cx| {
+                        v.notify_enable_cloud_failed(cx);
+                    }),
+                ),
+                (
+                    Tone::Success,
+                    ws_removed_ok,
+                    None,
+                    Box::new(|v, cx| {
+                        v.notify_workspace_removed(cx);
+                    }),
+                ),
+                (
+                    Tone::Error,
+                    ws_removed_err,
+                    None,
+                    Box::new(|v, cx| {
+                        v.notify_workspace_remove_failed(cx);
+                    }),
+                ),
+            ];
+            for (expected_tone, expected_title, expected_msg, emit) in checks {
+                app.update(|cx| {
+                    handle
+                        .update(cx, |view, _, cx| {
+                            view.state.display_language = lang.to_owned();
+                            emit(view, cx);
+                        })
+                        .unwrap();
+                });
+                window.request_frame();
+                app.update(|cx| {
+                    handle
+                        .update(cx, |view, _, cx| {
+                            let entries = view
+                                .notification_state()
+                                .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                            assert_eq!(entries[0].notification.tone, expected_tone);
+                            assert_eq!(entries[0].notification.title.as_ref(), expected_title);
+                            assert_eq!(entries[0].notification.message.as_deref(), expected_msg);
+                        })
+                        .unwrap();
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn default_mode_switch_and_copy_markdown_emit_notification_cards() {
+        let (platform, app, handle, window) = start_test_shell(MotionPolicy::INSTANT);
+        let frame = || {
+            window.request_frame();
+            platform.run_until_parked();
+        };
+        let click = |id: &str| {
+            let center = app.update(|cx| {
+                handle
+                    .update(cx, |_, window, _| {
+                        let b = window.frame_snapshot().elements[id].bounds;
+                        point(px(b.x + b.width * 0.5), px(b.y + b.height * 0.5))
+                    })
+                    .unwrap()
+            });
+            window.simulate_click(center);
+            frame();
+        };
+
+        frame();
+        click("desktop.topbar.more");
+        click("desktop.header.menu.switch_mode");
+        app.update(|cx| {
+            handle
+                .update(cx, |view, _, cx| {
+                    let entries = view
+                        .notification_state()
+                        .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                    assert_eq!(
+                        entries[0].notification.title.as_ref(),
+                        "Default mode has changed"
+                    );
+                    assert_eq!(
+                        entries[0].notification.message.as_deref(),
+                        Some(
+                            "The default mode for this document has been changed to Edgeless mode"
+                        )
+                    );
+                })
+                .unwrap();
+        });
+
+        click("desktop.topbar.more");
+        click("desktop.header.menu.export");
+        click("desktop.header.export.copy_markdown");
+        app.update(|cx| {
+            handle
+                .update(cx, |view, _, cx| {
+                    let entries = view
+                        .notification_state()
+                        .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                    assert_eq!(entries[0].notification.title.as_ref(), "Copied as Markdown");
+                    assert_eq!(entries[0].notification.message.as_deref(), None);
+                })
+                .unwrap();
+        });
     }
 }

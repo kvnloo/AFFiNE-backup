@@ -275,3 +275,43 @@ fn sidebar_folder_links_have_tag_and_collection_add_buttons() {
         }
     }
 }
+
+#[test]
+fn sidebar_delete_folder_emits_notification_card() {
+    let app = TestShell::new();
+    app.frame();
+    let expected_name = app.shell(|view, _, _| {
+        view.state
+            .store
+            .folder_rows
+            .iter()
+            .find(|row| row.folder_type == "folder" && row.id == "f-eng")
+            .map(|row| row.data.clone())
+            .expect("showcase folder f-eng")
+    });
+    app.hover("desktop.sidebar.folder.f-eng");
+    app.click("desktop.sidebar.node.more");
+    app.click("desktop.sidebar.tree_menu.delete_folder");
+    app.shell(|view, _, cx| {
+        assert!(
+            !view
+                .state
+                .store
+                .folder_rows
+                .iter()
+                .any(|row| row.id == "f-eng")
+        );
+        let entries = view.notification_state().entries(
+            crate::motion::now_ms(cx),
+            crate::motion::MotionPolicy::INSTANT,
+        );
+        assert_eq!(
+            entries[0].notification.title.as_ref(),
+            format!("Delete {expected_name}")
+        );
+        assert_eq!(
+            entries[0].notification.message.as_deref(),
+            Some("Delete the folder will not delete any docs, tags, or collections.")
+        );
+    });
+}

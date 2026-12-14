@@ -394,8 +394,20 @@ impl Command {
                 }
             }
             (Self::DeleteFolder, TreeTarget::Folder(id)) => {
-                for removed in shell.state.store.delete_folder_subtree(id) {
-                    shell.state.sidebar.expanded_folders.remove(&removed);
+                let folder_name = shell
+                    .state
+                    .store
+                    .folder_rows
+                    .iter()
+                    .find(|row| row.folder_type == "folder" && row.id == *id)
+                    .map(|row| row.data.clone())
+                    .unwrap_or_default();
+                let removed = shell.state.store.delete_folder_subtree(id);
+                if !removed.is_empty() {
+                    for removed_id in removed {
+                        shell.state.sidebar.expanded_folders.remove(&removed_id);
+                    }
+                    shell.notify_folder_deleted(&folder_name, cx);
                 }
             }
             _ => {}
