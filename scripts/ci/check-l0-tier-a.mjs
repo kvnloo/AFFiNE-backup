@@ -20,6 +20,9 @@
 //   7. compat-backlog: every `// compat(<kind>): <slug> -- <reason>` marker in
 //      packages/backend/ production Rust has a `### <slug>` entry in
 //      docs/post-cutover-ablation-backlog.md, and every entry has a marker.
+//   8. pg-lock-order: every `workspaces` `FOR UPDATE` lock in packages/backend/
+//      production Rust carries an adjacent `// pg-lock-order: delete-only FOR UPDATE`
+//      marker, and no orphan markers remain.
 
 import { createHash } from 'node:crypto';
 import {
@@ -31,6 +34,12 @@ import {
 } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import {
+  checkPgLockOrderSource,
+  lineOf,
+  stripCfgTestItems,
+} from './pg-lock-order.mjs';
 
 const started = performance.now();
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -68,174 +77,6 @@ function* walk(dir) {
       yield join(dir, entry.name);
     }
   }
-}
-
-const lineOf = (text, index) => text.slice(0, index).split('\n').length;
-
-// Strip Rust `#[cfg(test)]` items (modules, functions, impls) while preserving
-// any production code that appears after them in the same file.
-function skipRustNonCodeOrLiteral(source, i) {
-  const n = source.length;
-  const ch = source[i];
-  // Line comment // ...
-  if (ch === '/' && source[i + 1] === '/') {
-    let j = i + 2;
-    while (j < n && source[j] !== '\n') j++;
-    return { next: j, isComment: true };
-  }
-  // Arbitrarily nested block comment /* ... /* ... */ ... */
-  if (ch === '/' && source[i + 1] === '*') {
-    let j = i + 2;
-    let depth = 1;
-    while (j < n && depth > 0) {
-      if (source[j] === '/' && source[j + 1] === '*') {
-        depth++;
-        j += 2;
-      } else if (source[j] === '*' && source[j + 1] === '/') {
-        depth--;
-        j += 2;
-      } else {
-        j++;
-      }
-    }
-    return { next: j, isComment: true };
-  }
-  // Raw string / raw byte string: r#*"..."#* or br#*"..."#*
-  const prev = i > 0 ? source[i - 1] : '';
-  const identBoundary = !/[A-Za-z0-9_]/.test(prev);
-  if (identBoundary && (ch === 'r' || (ch === 'b' && source[i + 1] === 'r'))) {
-    let j = ch === 'b' ? i + 2 : i + 1;
-    let hashes = 0;
-    while (j < n && source[j] === '#') {
-      hashes++;
-      j++;
-    }
-    if (source[j] === '"') {
-      j++;
-      while (j < n) {
-        if (source[j] === '"') {
-          let ok = true;
-          for (let h = 0; h < hashes; h++) {
-            if (source[j + 1 + h] !== '#') {
-              ok = false;
-              break;
-            }
-          }
-          if (ok) {
-            return { next: j + 1 + hashes, isComment: false };
-          }
-        }
-        j++;
-      }
-      return { next: n, isComment: false };
-    }
-  }
-  // Byte string b"..."
-  if (identBoundary && ch === 'b' && source[i + 1] === '"') {
-    let j = i + 2;
-    while (j < n) {
-      if (source[j] === '\\') j += 2;
-      else if (source[j] === '"') return { next: j + 1, isComment: false };
-      else j++;
-    }
-    return { next: n, isComment: false };
-  }
-  // Regular string "..."
-  if (ch === '"') {
-    let j = i + 1;
-    while (j < n) {
-      if (source[j] === '\\') j += 2;
-      else if (source[j] === '"') return { next: j + 1, isComment: false };
-      else j++;
-    }
-    return { next: n, isComment: false };
-  }
-  // Char or byte char literal ('x', '\n', '\x7f', '\u{1f600}', b'{'), skipping lifetimes ('a)
-  const quoteIdx =
-    identBoundary && ch === 'b' && source[i + 1] === "'"
-      ? i + 1
-      : ch === "'"
-        ? i
-        : -1;
-  if (quoteIdx >= 0) {
-    const next = source[quoteIdx + 1];
-    if (next === '\\') {
-      let j = quoteIdx + 2;
-      if (source[j] === 'x') j += 3;
-      else if (source[j] === 'u' && source[j + 1] === '{') {
-        j += 2;
-        while (j < n && source[j] !== '}' && source[j] !== '\n') j++;
-        if (source[j] === '}') j++;
-      } else {
-        j += 1;
-      }
-      if (source[j] === "'") return { next: j + 1, isComment: false };
-    } else if (
-      next &&
-      next !== "'" &&
-      next !== '\n' &&
-      source[quoteIdx + 2] === "'"
-    ) {
-      return { next: quoteIdx + 3, isComment: false };
-    }
-  }
-  return null;
-}
-
-function stripCfgTestItems(source, { keepComments = false } = {}) {
-  const out = source.split('');
-  const n = source.length;
-  const blank = (from, to) => {
-    for (let k = from; k < to; k++) {
-      if (out[k] !== '\n') out[k] = ' ';
-    }
-  };
-  let i = 0;
-  while (i < n) {
-    const skipped = skipRustNonCodeOrLiteral(source, i);
-    if (skipped) {
-      if (skipped.isComment && !keepComments) blank(i, skipped.next);
-      i = skipped.next;
-      continue;
-    }
-    // #[cfg(test)] attribute
-    if (source.startsWith('#[cfg(test)]', i)) {
-      const start = i;
-      i += '#[cfg(test)]'.length;
-      // Advance to the start of the annotated item's body `{` or terminating `;`
-      while (i < n && source[i] !== '{' && source[i] !== ';') {
-        const innerSkip = skipRustNonCodeOrLiteral(source, i);
-        if (innerSkip) i = innerSkip.next;
-        else i++;
-      }
-      if (i < n && source[i] === ';') {
-        i++;
-      } else if (i < n && source[i] === '{') {
-        let depth = 0;
-        while (i < n) {
-          const innerSkip = skipRustNonCodeOrLiteral(source, i);
-          if (innerSkip) {
-            i = innerSkip.next;
-            continue;
-          }
-          if (source[i] === '{') {
-            depth++;
-            i++;
-          } else if (source[i] === '}') {
-            depth--;
-            i++;
-            if (depth === 0) break;
-          } else {
-            i++;
-          }
-        }
-      }
-      blank(start, i);
-      continue;
-    }
-    i++;
-  }
-  return out.join('');
 }
 
 const HTTP_STUB_PATTERN =
@@ -758,6 +599,24 @@ if (!existsSync(COMPAT_BACKLOG_PATH)) {
         `docs/post-cutover-ablation-backlog.md: ${slug} has no compat marker in packages/backend/`
       );
     }
+  }
+}
+
+// 8. pg-lock-order ------------------------------------------------------------
+
+for (const abs of walk(CRATES)) {
+  const path = rel(abs);
+  const [crate] = path.split('/').slice(2);
+  if (
+    !path.endsWith('.rs') ||
+    LEGACY_BACKEND_DIRS.has(crate) ||
+    path.includes('/tests/') ||
+    path.endsWith('_tests.rs')
+  ) {
+    continue;
+  }
+  for (const message of checkPgLockOrderSource(read(abs), path)) {
+    fail('pg-lock-order', message);
   }
 }
 

@@ -1284,6 +1284,7 @@ async fn delete_owned_personal_workspace_in_tx(
     .execute(&mut **tx)
     .await
     .map_err(|e| DomainError::Internal(format!("lock owned workspace storage for delete: {e}")))?;
+  // pg-lock-order: delete-only FOR UPDATE
   let ws_locked: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
     .bind(ws_id)
     .fetch_optional(&mut **tx)

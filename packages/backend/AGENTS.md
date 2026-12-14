@@ -94,6 +94,32 @@ Change all four places together.
   `cargo test` requires Docker (or `AFFINE_TEST_CONTAINER_CLI`) or both `AFFINE_TEST_*_URL` variables, and never skips silently.
   Tests share one cluster and run in parallel, so each asserts on its own databases only.
 
+## PostgreSQL lock order
+
+Transactions that write workspace or document state follow one relative lock order for whichever locks they hold:
+
+```text
+storage-workspace (advisory)
+-> workspace-doc-update (advisory)
+-> users (FOR KEY SHARE / FOR NO KEY UPDATE)
+-> workspaces (FOR KEY SHARE / FOR NO KEY UPDATE; delete-only FOR UPDATE)
+-> permission_facts / permission_generation / snapshots / blobs / workspace_admin_stats_dirty
+```
+
+- Non-delete paths use `FOR KEY SHARE` on `workspaces` to guard existence (for example in `root_lifecycle_migration.rs` and `maintenance.rs`).
+  They use `FOR NO KEY UPDATE` on `workspaces` to serialize writes.
+  Never use `FOR UPDATE` on non-delete workspace paths because it blocks child foreign-key `FOR KEY SHARE` checks.
+
+- When one transaction locks both `users` and `workspaces`, lock `users` first with `FOR NO KEY UPDATE` or `FOR KEY SHARE`.
+  Use the same order when one transaction writes tables with a foreign key to `users(id)`, such as `updates`.
+  Non-workspace transactions (such as auth and user sessions) may still lock `users` with `FOR UPDATE`.
+
+- When one transaction updates `workspaces` and writes tables that fire `workspace_admin_stats_dirty` triggers (`snapshots` or `blobs`), lock `workspaces` with `FOR NO KEY UPDATE` first.
+
+- Only workspace deletion paths may lock `workspaces` with `FOR UPDATE`.
+  Mark each delete-only query with `// pg-lock-order: delete-only FOR UPDATE`.
+  `scripts/ci/check-l0-tier-a.mjs` (Gate 8) rejects unmarked `workspaces` `FOR UPDATE` queries and unused markers.
+
 ## Verification
 
 Run inside `packages/backend/` with the root NAPI link flags cleared:

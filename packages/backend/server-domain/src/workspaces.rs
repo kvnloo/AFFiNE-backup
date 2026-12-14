@@ -2066,6 +2066,7 @@ impl WorkspaceService {
       .begin_tiered(WorkloadTier::InteractiveWrite)
       .await
       .map_err(|e| DomainError::Internal(format!("begin delete_workspace: {e}")))?;
+    // pg-lock-order: delete-only FOR UPDATE
     let exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
       .bind(workspace_id)
       .fetch_optional(&mut **tx.tx_mut())
