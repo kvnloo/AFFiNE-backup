@@ -1445,3 +1445,490 @@ END:VCALENDAR</C:calendar-data>
     db.pool().close().await;
   });
 }
+
+#[test]
+fn google_sync_batch_upsert_deduplicates_last_wins_across_batches_and_handles_cancelled_and_unmappable() {
+  let cluster = PgCluster::from_env_or_docker().expect("pg cluster");
+  let lease = lease_test_db(&cluster);
+  let db_url = lease.url().to_owned();
+  let rt = test_runtime();
+  rt.block_on(async {
+    let db = connect_test_db(&db_url, 1).await;
+    let user_id = insert_user(&db, "gcal-batch@example.com").await;
+
+    let mut items: Vec<serde_json::Value> = Vec::with_capacity(510);
+    items.push(serde_json::json!({
+      "id": "cancelled-evt",
+      "status": "cancelled"
+    }));
+    items.push(serde_json::json!({
+      "id": "dup-evt",
+      "etag": "\"etag-earlier\"",
+      "status": "confirmed",
+      "summary": "Earlier Title",
+      "description": "Earlier Desc",
+      "updated": "not-a-date",
+      "start": { "date": "2026-01-10" },
+      "end": { "date": "2026-01-11" }
+    }));
+    items.push(serde_json::json!({
+      "id": "same-batch-dup",
+      "status": "confirmed",
+      "summary": "Same Batch Earlier",
+      "start": { "dateTime": "2026-01-10T07:00:00Z" },
+      "end": { "dateTime": "2026-01-10T08:00:00Z" }
+    }));
+    items.push(serde_json::json!({
+      "id": "recur-evt",
+      "status": "confirmed",
+      "summary": "Recur Slot 1 Earlier",
+      "originalStartTime": { "dateTime": "2026-01-10T09:00:00Z" },
+      "start": { "dateTime": "2026-01-10T09:00:00Z" },
+      "end": { "dateTime": "2026-01-10T10:00:00Z" }
+    }));
+    items.push(serde_json::json!({
+      "id": "recur-evt",
+      "status": "confirmed",
+      "summary": "Recur Slot 2",
+      "originalStartTime": { "dateTime": "2026-01-11T09:00:00Z" },
+      "start": { "dateTime": "2026-01-11T09:00:00Z" },
+      "end": { "dateTime": "2026-01-11T10:00:00Z" }
+    }));
+    for i in 0..501 {
+      items.push(serde_json::json!({
+        "id": format!("batch-{i}"),
+        "status": "confirmed",
+        "summary": format!("Batch Event {i}"),
+        "start": { "dateTime": "2026-01-10T05:00:00Z" },
+        "end": { "dateTime": "2026-01-10T06:00:00Z" }
+      }));
+      if i == 10 {
+        items.push(serde_json::json!({
+          "id": "same-batch-dup",
+          "status": "confirmed",
+          "summary": "Same Batch Latest",
+          "start": { "dateTime": "2026-01-10T07:30:00Z" },
+          "end": { "dateTime": "2026-01-10T08:30:00Z" }
+        }));
+      }
+    }
+    items.push(serde_json::json!({
+      "id": "dup-evt",
+      "etag": "\"etag-latest\"",
+      "status": "confirmed",
+      "summary": "Latest Title",
+      "description": "Latest Desc",
+      "updated": "2026-01-10T12:00:00Z",
+      "start": { "date": "2026-01-10" },
+      "end": { "date": "2026-01-11" }
+    }));
+    items.push(serde_json::json!({
+      "id": "recur-evt",
+      "status": "confirmed",
+      "summary": "Recur Slot 1 Latest",
+      "originalStartTime": { "dateTime": "2026-01-10T09:00:00Z" },
+      "start": { "dateTime": "2026-01-10T09:30:00Z" },
+      "end": { "dateTime": "2026-01-10T10:30:00Z" }
+    }));
+    items.push(serde_json::json!({
+      "id": "unmappable-evt",
+      "status": "confirmed",
+      "summary": "Bad Date",
+      "start": { "date": "not-a-date" },
+      "end": { "date": "2026-01-11" }
+    }));
+    let first_response_body = serde_json::json!({
+      "items": items,
+      "nextSyncToken": "tok-batch-505"
+    })
+    .to_string();
+    let bad_winner_body = serde_json::json!({
+      "items": [
+        {
+          "id": "bad-last-evt",
+          "status": "confirmed",
+          "summary": "Valid Earlier",
+          "updated": "2026-01-10T12:00:00Z",
+          "start": { "dateTime": "2026-01-10T05:00:00Z" },
+          "end": { "dateTime": "2026-01-10T06:00:00Z" }
+        },
+        {
+          "id": "bad-last-evt",
+          "status": "confirmed",
+          "summary": "Invalid Winner",
+          "updated": "not-a-date",
+          "start": { "dateTime": "2026-01-10T05:00:00Z" },
+          "end": { "dateTime": "2026-01-10T06:00:00Z" }
+        }
+      ],
+      "nextSyncToken": "tok-should-not-advance"
+    })
+    .to_string();
+
+    let call_idx = Arc::new(AtomicUsize::new(0));
+    let call_idx_c = Arc::clone(&call_idx);
+    let (mock_addr, mock_srv) = spawn_http_mock(move |_req| {
+      let body = if call_idx_c.fetch_add(1, Ordering::SeqCst) == 0 {
+        &first_response_body
+      } else {
+        &bad_winner_body
+      };
+      format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        body
+      )
+      .into_bytes()
+    })
+    .await;
+
+    let svc = CalendarService::new(db.clone(), "gcal-batch-key".to_owned(), "http://localhost:3010".to_owned())
+      .with_config_override(EffectiveCalendarConfigs {
+        google: CalendarGoogleConfig {
+          enabled: true,
+          client_id: "cid".to_owned(),
+          client_secret: "csec".to_owned(),
+          api_base_override: Some(format!("http://{mock_addr}")),
+          ..CalendarGoogleConfig::default()
+        },
+        caldav: CalendarCaldavConfig::default(),
+      });
+
+    let acct = svc
+      .upsert_account(UpsertCalendarAccountParams {
+        user_id,
+        provider: CalendarProviderName::Google,
+        provider_account_id: "g-batch-1".to_owned(),
+        display_name: None,
+        email: Some("gcal-batch@example.com".to_owned()),
+        provider_preset_id: None,
+        server_url: None,
+        principal_url: None,
+        calendar_home_url: None,
+        username: None,
+        auth_type: None,
+        access_token: TokenPatch::Set("tok-batch".to_owned()),
+        refresh_token: TokenPatch::Keep,
+        expires_at: Some(Utc::now() + Duration::hours(2)),
+        scope: None,
+        status: "active".to_owned(),
+        last_error: None,
+        refresh_interval_minutes: 30,
+      })
+      .await
+      .expect("create batch account");
+
+    let sub_id = Uuid::new_v4().to_string();
+    sqlx::query(
+      r#"INSERT INTO calendar_subscriptions (
+           id, account_id, provider, external_calendar_id, timezone, enabled,
+           next_sync_at, created_at, updated_at
+         ) VALUES ($1, $2, 'google', 'primary', 'UTC', true, clock_timestamp() - interval '1 minute', clock_timestamp(), clock_timestamp())"#,
+    )
+    .bind(&sub_id)
+    .bind(&acct.id)
+    .execute(db.pool())
+    .await
+    .expect("insert batch sub");
+
+    let existing_dup_id = Uuid::new_v4().to_string();
+    let existing_created_at = chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+      .expect("parse created_at")
+      .with_timezone(&Utc);
+    sqlx::query(
+      r#"INSERT INTO calendar_events (
+           id, subscription_id, external_event_id, recurrence_id, status, title,
+           start_at_utc, end_at_utc, original_timezone, all_day, raw, created_at, updated_at
+         ) VALUES ($1, $2, 'dup-evt', 'dup-evt', 'confirmed', 'Seed Title',
+           '2026-01-10T05:00:00Z', '2026-01-10T06:00:00Z', 'UTC', false,
+           '{"source":"seed"}'::jsonb, $3, $3)"#,
+    )
+    .bind(&existing_dup_id)
+    .bind(&sub_id)
+    .bind(existing_created_at)
+    .execute(db.pool())
+    .await
+    .expect("seed existing dup-evt");
+
+    sqlx::query(
+      r#"INSERT INTO calendar_events (
+           id, subscription_id, external_event_id, recurrence_id, status, title,
+           start_at_utc, end_at_utc, all_day, raw, created_at, updated_at
+         ) VALUES ($1, $2, 'cancelled-evt', 'cancelled-evt', 'confirmed', 'To Cancel',
+           '2026-01-10T05:00:00Z', '2026-01-10T06:00:00Z', false, '{}'::jsonb, clock_timestamp(), clock_timestamp())"#,
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&sub_id)
+    .execute(db.pool())
+    .await
+    .expect("seed cancelled-evt");
+
+    sync_subscription(&svc, &sub_id, SyncSubscriptionOptions::default())
+      .await
+      .expect("batch sync succeeds across >500 events");
+
+    // 501 batch events + 1 deduped dup-evt + 1 same-batch-dup + 2 recur-evt occurrences = 505 rows.
+    let total_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM calendar_events WHERE subscription_id = $1")
+      .bind(&sub_id)
+      .fetch_one(db.pool())
+      .await
+      .expect("count total events");
+    assert_eq!(total_rows, 505);
+
+    let dup_row = sqlx::query(
+      r#"SELECT id, etag, title, description, all_day, original_timezone, start_at_utc, end_at_utc, provider_updated_at, raw, created_at
+         FROM calendar_events
+         WHERE subscription_id = $1 AND external_event_id = 'dup-evt'"#,
+    )
+    .bind(&sub_id)
+    .fetch_one(db.pool())
+    .await
+    .expect("fetch dup-evt");
+    assert_eq!(dup_row.get::<String, _>("id"), existing_dup_id);
+    assert_eq!(dup_row.get::<chrono::DateTime<Utc>, _>("created_at"), existing_created_at);
+    assert_eq!(dup_row.get::<Option<String>, _>("etag").as_deref(), Some("\"etag-latest\""));
+    assert_eq!(dup_row.get::<Option<String>, _>("title").as_deref(), Some("Latest Title"));
+    assert_eq!(
+      dup_row.get::<Option<String>, _>("description").as_deref(),
+      Some("Latest Desc")
+    );
+    assert!(dup_row.get::<bool, _>("all_day"));
+    assert_eq!(
+      dup_row.get::<Option<String>, _>("original_timezone").as_deref(),
+      Some("UTC")
+    );
+    assert_eq!(
+      dup_row.get::<chrono::DateTime<Utc>, _>("start_at_utc").to_rfc3339(),
+      "2026-01-10T00:00:00+00:00"
+    );
+    assert_eq!(
+      dup_row.get::<chrono::DateTime<Utc>, _>("end_at_utc").to_rfc3339(),
+      "2026-01-11T00:00:00+00:00"
+    );
+    assert_eq!(
+      dup_row
+        .get::<Option<chrono::DateTime<Utc>>, _>("provider_updated_at")
+        .map(|dt| dt.to_rfc3339())
+        .as_deref(),
+      Some("2026-01-10T12:00:00+00:00")
+    );
+    let dup_raw: serde_json::Value = dup_row.get("raw");
+    assert_eq!(dup_raw["summary"], "Latest Title");
+
+    let (same_batch_title, same_batch_start): (Option<String>, chrono::DateTime<Utc>) = sqlx::query_as(
+      "SELECT title, start_at_utc FROM calendar_events WHERE subscription_id = $1 AND external_event_id = 'same-batch-dup'",
+    )
+    .bind(&sub_id)
+    .fetch_one(db.pool())
+    .await
+    .expect("fetch same-batch-dup");
+    assert_eq!(same_batch_title.as_deref(), Some("Same Batch Latest"));
+    assert_eq!(same_batch_start.to_rfc3339(), "2026-01-10T07:30:00+00:00");
+
+    let recur_rows = sqlx::query(
+      r#"SELECT recurrence_id, title, start_at_utc
+         FROM calendar_events
+         WHERE subscription_id = $1 AND external_event_id = 'recur-evt'
+         ORDER BY recurrence_id ASC"#,
+    )
+    .bind(&sub_id)
+    .fetch_all(db.pool())
+    .await
+    .expect("fetch recur-evt rows");
+    assert_eq!(recur_rows.len(), 2);
+    assert_eq!(
+      recur_rows[0].get::<Option<String>, _>("title").as_deref(),
+      Some("Recur Slot 1 Latest")
+    );
+    assert_eq!(
+      recur_rows[0].get::<chrono::DateTime<Utc>, _>("start_at_utc").to_rfc3339(),
+      "2026-01-10T09:30:00+00:00"
+    );
+    assert_eq!(
+      recur_rows[1].get::<Option<String>, _>("title").as_deref(),
+      Some("Recur Slot 2")
+    );
+
+    let batch_edge_count: i64 = sqlx::query_scalar(
+      "SELECT COUNT(*) FROM calendar_events WHERE subscription_id = $1 AND external_event_id IN ('batch-0', 'batch-500')",
+    )
+    .bind(&sub_id)
+    .fetch_one(db.pool())
+    .await
+    .expect("count batch edges");
+    assert_eq!(batch_edge_count, 2);
+
+    let removed_or_skipped: i64 = sqlx::query_scalar(
+      "SELECT COUNT(*) FROM calendar_events WHERE subscription_id = $1 AND external_event_id IN ('cancelled-evt', 'unmappable-evt')",
+    )
+    .bind(&sub_id)
+    .fetch_one(db.pool())
+    .await
+    .expect("count cancelled and unmappable");
+    assert_eq!(removed_or_skipped, 0);
+
+    let (sync_token, retry_count): (Option<String>, i32) =
+      sqlx::query_as("SELECT sync_token, sync_retry_count FROM calendar_subscriptions WHERE id = $1")
+        .bind(&sub_id)
+        .fetch_one(db.pool())
+        .await
+        .expect("fetch batch sub state");
+    assert_eq!(sync_token.as_deref(), Some("tok-batch-505"));
+    assert_eq!(retry_count, 0);
+
+    // Reverse order: valid earlier entry overwritten by invalid ISO winner must abort without advancing sync_token.
+    sqlx::query("UPDATE calendar_subscriptions SET next_sync_at = clock_timestamp() - interval '1 minute', sync_claimed_until = NULL WHERE id = $1")
+      .bind(&sub_id)
+      .execute(db.pool())
+      .await
+      .expect("re-due sub for invalid winner check");
+    sync_subscription(&svc, &sub_id, SyncSubscriptionOptions::default())
+      .await
+      .expect("handle_sync_failure catches invalid winner ISO error");
+    let (sync_token_after_bad, retry_after_bad): (Option<String>, i32) =
+      sqlx::query_as("SELECT sync_token, sync_retry_count FROM calendar_subscriptions WHERE id = $1")
+        .bind(&sub_id)
+        .fetch_one(db.pool())
+        .await
+        .expect("fetch sub state after invalid winner");
+    assert_eq!(sync_token_after_bad.as_deref(), Some("tok-batch-505"));
+    assert!(retry_after_bad >= 1);
+    let bad_last_count: i64 = sqlx::query_scalar(
+      "SELECT COUNT(*) FROM calendar_events WHERE subscription_id = $1 AND external_event_id = 'bad-last-evt'",
+    )
+    .bind(&sub_id)
+    .fetch_one(db.pool())
+    .await
+    .expect("count bad-last-evt");
+    assert_eq!(bad_last_count, 0);
+
+    mock_srv.abort();
+    db.pool().close().await;
+  });
+}
+
+#[test]
+fn google_sync_batch_upsert_writes_zero_events_when_claim_is_lost_before_commit() {
+  let cluster = PgCluster::from_env_or_docker().expect("pg cluster");
+  let lease = lease_test_db(&cluster);
+  let db_url = lease.url().to_owned();
+  let rt = test_runtime();
+  rt.block_on(async {
+    let db = connect_test_db(&db_url, 1).await;
+    let user_id = insert_user(&db, "gcal-lost-claim@example.com").await;
+
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let entered_srv = Arc::clone(&entered);
+    let release_srv = Arc::clone(&release);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback");
+    let mock_addr = listener.local_addr().expect("local addr");
+    let mock_srv = tokio::spawn(async move {
+      if let Ok((mut socket, _)) = listener.accept().await {
+        let mut buf = vec![0u8; 16384];
+        let _ = socket.read(&mut buf).await;
+        entered_srv.notify_one();
+        release_srv.notified().await;
+        let body = r#"{"items":[{"id":"evt-should-not-persist","status":"confirmed","summary":"Lost Claim","start":{"dateTime":"2026-01-10T05:00:00Z"},"end":{"dateTime":"2026-01-10T06:00:00Z"}}],"nextSyncToken":"tok-lost-claim"}"#;
+        let resp = format!(
+          "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+          body.len(),
+          body
+        );
+        let _ = socket.write_all(resp.as_bytes()).await;
+        let _ = socket.shutdown().await;
+      }
+    });
+
+    let svc = CalendarService::new(db.clone(), "gcal-claim-key".to_owned(), "http://localhost:3010".to_owned())
+      .with_config_override(EffectiveCalendarConfigs {
+        google: CalendarGoogleConfig {
+          enabled: true,
+          client_id: "cid".to_owned(),
+          client_secret: "csec".to_owned(),
+          api_base_override: Some(format!("http://{mock_addr}")),
+          ..CalendarGoogleConfig::default()
+        },
+        caldav: CalendarCaldavConfig::default(),
+      });
+
+    let acct = svc
+      .upsert_account(UpsertCalendarAccountParams {
+        user_id,
+        provider: CalendarProviderName::Google,
+        provider_account_id: "g-claim-1".to_owned(),
+        display_name: None,
+        email: Some("gcal-lost-claim@example.com".to_owned()),
+        provider_preset_id: None,
+        server_url: None,
+        principal_url: None,
+        calendar_home_url: None,
+        username: None,
+        auth_type: None,
+        access_token: TokenPatch::Set("tok-claim".to_owned()),
+        refresh_token: TokenPatch::Keep,
+        expires_at: Some(Utc::now() + Duration::hours(2)),
+        scope: None,
+        status: "active".to_owned(),
+        last_error: None,
+        refresh_interval_minutes: 30,
+      })
+      .await
+      .expect("create claim account");
+
+    let sub_id = Uuid::new_v4().to_string();
+    sqlx::query(
+      r#"INSERT INTO calendar_subscriptions (
+           id, account_id, provider, external_calendar_id, timezone, enabled,
+           next_sync_at, created_at, updated_at
+         ) VALUES ($1, $2, 'google', 'primary', 'UTC', true, clock_timestamp() - interval '1 minute', clock_timestamp(), clock_timestamp())"#,
+    )
+    .bind(&sub_id)
+    .bind(&acct.id)
+    .execute(db.pool())
+    .await
+    .expect("insert claim sub");
+
+    let svc_task = svc.clone();
+    let sub_id_task = sub_id.clone();
+    let sync_handle = tokio::spawn(async move {
+      sync_subscription(&svc_task, &sub_id_task, SyncSubscriptionOptions::default()).await
+    });
+
+    // Wait until the HTTP fetch is in flight (zero DB conn held), then revoke the claim.
+    tokio::time::timeout(std::time::Duration::from_secs(10), entered.notified())
+      .await
+      .expect("sync request should reach mock provider");
+    sqlx::query("UPDATE calendar_subscriptions SET sync_claimed_until = NULL WHERE id = $1")
+      .bind(&sub_id)
+      .execute(db.pool())
+      .await
+      .expect("revoke sync claim");
+    release.notify_one();
+
+    sync_handle
+      .await
+      .expect("join sync task")
+      .expect("sync returns Ok when claim is lost");
+
+    let written_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM calendar_events WHERE subscription_id = $1")
+      .bind(&sub_id)
+      .fetch_one(db.pool())
+      .await
+      .expect("count written events");
+    assert_eq!(written_count, 0);
+
+    let (sync_token, last_sync_at): (Option<String>, Option<chrono::DateTime<Utc>>) =
+      sqlx::query_as("SELECT sync_token, last_sync_at FROM calendar_subscriptions WHERE id = $1")
+        .bind(&sub_id)
+        .fetch_one(db.pool())
+        .await
+        .expect("fetch sub state after lost claim");
+    assert!(sync_token.is_none());
+    assert!(last_sync_at.is_none());
+
+    mock_srv.abort();
+    db.pool().close().await;
+  });
+}

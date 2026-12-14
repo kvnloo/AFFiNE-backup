@@ -15,7 +15,8 @@ use super::{
 use chrono::{DateTime, Duration, Utc};
 use futures_util::{FutureExt as _, StreamExt as _};
 use server_db::WorkloadTier;
-use sqlx::Row;
+use sqlx::{Postgres, QueryBuilder, Row};
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use uuid::Uuid;
 const TOKEN_REFRESH_SKEW_SECS: i64 = 60;
@@ -25,6 +26,7 @@ const SYNC_CLAIM_SECS: i64 = 30 * 60;
 const SYNC_FAILURE_BACKOFF_BASE_SECS: i64 = 5 * 60;
 const SYNC_FAILURE_BACKOFF_MAX_SECS: i64 = 6 * 3600;
 const CHANNEL_RENEW_RETRY_SECS: i64 = 15 * 60;
+const UPSERT_BATCH_SIZE: usize = 500;
 pub const CALENDAR_SYNC_CONCURRENCY: usize = 8;
 pub const CALENDAR_POLL_BATCHES: usize = 25;
 #[derive(Clone, Debug, Default)]
@@ -473,36 +475,39 @@ async fn update_tokens_under_claim(
     .map_err(internal_err("commit update_tokens_under_claim"))?;
   Ok(true)
 }
-async fn persist_events_under_claim(
-  service: &CalendarService,
-  subscription_id: &str,
-  claimed_until: DateTime<Utc>,
+struct MappedCalendarEvent<'a> {
+  external_event_id: &'a str,
+  recurrence_id: &'a str,
+  etag: Option<&'a str>,
+  status: Option<&'a str>,
+  title: Option<&'a str>,
+  description: Option<&'a str>,
+  location: Option<&'a str>,
+  start_at_utc: DateTime<Utc>,
+  end_at_utc: DateTime<Utc>,
+  original_timezone: Option<String>,
+  all_day: bool,
+  provider_updated_at: Option<DateTime<Utc>>,
+  raw: serde_json::Value,
+}
+struct PreparedEvents<'a> {
+  events: Vec<MappedCalendarEvent<'a>>,
+  cancelled_ids: Vec<&'a str>,
+  failed_event_ids: Vec<&'a str>,
+}
+fn prepare_events<'a>(
+  events: &'a [CalendarProviderEvent],
   fallback_tz: Option<&str>,
-  result: &CalendarProviderListEventsResult,
-) -> Result<bool, CalendarError> {
-  let mut tx = service
-    .begin_tx(WorkloadTier::LongQuery, "begin persist_events_under_claim")
-    .await?;
-  if !lock_and_verify_claim(tx.tx_mut(), subscription_id, claimed_until).await? {
-    return Ok(false);
-  }
-  let mut cancelled_ids: Vec<String> = Vec::new();
-  let mut failed_event_ids: Vec<String> = Vec::new();
-  for event in &result.events {
+) -> Result<PreparedEvents<'a>, CalendarError> {
+  let mut deduped: Vec<Result<MappedCalendarEvent<'a>, CalendarError>> = Vec::new();
+  let mut seen: HashMap<(&'a str, &'a str), usize> = HashMap::new();
+  let mut cancelled_ids: Vec<&'a str> = Vec::new();
+  let mut failed_event_ids: Vec<&'a str> = Vec::new();
+  for event in events {
     if event.status.as_deref() == Some("cancelled") {
-      cancelled_ids.push(event.id.clone());
+      cancelled_ids.push(event.id.as_str());
       continue;
     }
-    let Some(ResolvedEventTimes {
-      start_at_utc,
-      end_at_utc,
-      all_day,
-      orig_tz,
-    }) = resolve_event_times(event, fallback_tz)?
-    else {
-      failed_event_ids.push(event.id.clone());
-      continue;
-    };
     let recurrence_id = event
       .original_start_time
       .as_ref()
@@ -512,53 +517,118 @@ async fn persist_events_under_claim(
           .filter(|s| !s.is_empty())
           .or_else(|| t.date.as_deref().filter(|s| !s.is_empty()))
       })
-      .map(str::to_owned)
-      .unwrap_or_else(|| event.id.clone());
-    let provider_updated_at = event
-      .updated
-      .as_deref()
-      .filter(|s| !s.is_empty())
-      .map(|u| parse_js_iso_datetime(u).ok_or_else(|| CalendarError::Internal("Invalid time value".to_owned())))
-      .transpose()?;
-    sqlx::query(
-      r#"INSERT INTO calendar_events (
-           id, subscription_id, external_event_id, recurrence_id, etag, status,
-           title, description, location, start_at_utc, end_at_utc, original_timezone,
-           all_day, provider_updated_at, raw, created_at, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, clock_timestamp(), clock_timestamp())
-         ON CONFLICT (subscription_id, external_event_id, recurrence_id) DO UPDATE SET
-           etag = EXCLUDED.etag, status = EXCLUDED.status, title = EXCLUDED.title,
-           description = EXCLUDED.description, location = EXCLUDED.location,
-           start_at_utc = EXCLUDED.start_at_utc, end_at_utc = EXCLUDED.end_at_utc,
-           original_timezone = EXCLUDED.original_timezone, all_day = EXCLUDED.all_day,
-           provider_updated_at = EXCLUDED.provider_updated_at, raw = EXCLUDED.raw, updated_at = clock_timestamp()"#,
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(subscription_id)
-    .bind(&event.id)
-    .bind(&recurrence_id)
-    .bind(&event.etag)
-    .bind(&event.status)
-    .bind(&event.summary)
-    .bind(&event.description)
-    .bind(&event.location)
-    .bind(start_at_utc)
-    .bind(end_at_utc)
-    .bind(&orig_tz)
-    .bind(all_day)
-    .bind(provider_updated_at)
-    .bind(event.raw.to_json_value())
-    .execute(&mut **tx.tx_mut())
-    .await
-    .map_err(internal_err("upsert calendar_event"))?;
+      .unwrap_or(event.id.as_str());
+    let entry = match resolve_event_times(event, fallback_tz) {
+      Ok(None) => {
+        failed_event_ids.push(event.id.as_str());
+        continue;
+      }
+      Ok(Some(ResolvedEventTimes {
+        start_at_utc,
+        end_at_utc,
+        all_day,
+        orig_tz,
+      })) => event
+        .updated
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|u| parse_js_iso_datetime(u).ok_or_else(|| CalendarError::Internal("Invalid time value".to_owned())))
+        .transpose()
+        .map(|provider_updated_at| MappedCalendarEvent {
+          external_event_id: event.id.as_str(),
+          recurrence_id,
+          etag: event.etag.as_deref(),
+          status: event.status.as_deref(),
+          title: event.summary.as_deref(),
+          description: event.description.as_deref(),
+          location: event.location.as_deref(),
+          start_at_utc,
+          end_at_utc,
+          original_timezone: orig_tz,
+          all_day,
+          provider_updated_at,
+          raw: event.raw.to_json_value(),
+        }),
+      Err(err) => Err(err),
+    };
+    let key = (event.id.as_str(), recurrence_id);
+    if let Some(&idx) = seen.get(&key) {
+      deduped[idx] = entry;
+    } else {
+      seen.insert(key, deduped.len());
+      deduped.push(entry);
+    }
   }
-  if !failed_event_ids.is_empty() {
-    tracing::warn!(subscription_id = %subscription_id, failed_count = failed_event_ids.len(), "skipped unmappable calendar events");
+  let events = deduped.into_iter().collect::<Result<Vec<_>, _>>()?;
+  Ok(PreparedEvents {
+    events,
+    cancelled_ids,
+    failed_event_ids,
+  })
+}
+async fn persist_events_under_claim(
+  service: &CalendarService,
+  subscription_id: &str,
+  claimed_until: DateTime<Utc>,
+  fallback_tz: Option<&str>,
+  result: &CalendarProviderListEventsResult,
+) -> Result<bool, CalendarError> {
+  // Map and deduplicate outside the PostgreSQL transaction so row locks stay short.
+  let prepared = prepare_events(&result.events, fallback_tz)?;
+  let mut tx = service
+    .begin_tx(WorkloadTier::LongQuery, "begin persist_events_under_claim")
+    .await?;
+  if !lock_and_verify_claim(tx.tx_mut(), subscription_id, claimed_until).await? {
+    return Ok(false);
   }
-  if !cancelled_ids.is_empty() {
+  for chunk in prepared.events.chunks(UPSERT_BATCH_SIZE) {
+    let mut qb = QueryBuilder::<Postgres>::new(
+      "INSERT INTO calendar_events ( \
+         id, subscription_id, external_event_id, recurrence_id, etag, status, \
+         title, description, location, start_at_utc, end_at_utc, original_timezone, \
+         all_day, provider_updated_at, raw, created_at, updated_at \
+       ) ",
+    );
+    qb.push_values(chunk, |mut b, event| {
+      b.push_bind(Uuid::new_v4().to_string())
+        .push_bind(subscription_id)
+        .push_bind(event.external_event_id)
+        .push_bind(event.recurrence_id)
+        .push_bind(event.etag)
+        .push_bind(event.status)
+        .push_bind(event.title)
+        .push_bind(event.description)
+        .push_bind(event.location)
+        .push_bind(event.start_at_utc)
+        .push_bind(event.end_at_utc)
+        .push_bind(&event.original_timezone)
+        .push_bind(event.all_day)
+        .push_bind(event.provider_updated_at)
+        .push_bind(&event.raw)
+        .push("clock_timestamp()")
+        .push("clock_timestamp()");
+    });
+    qb.push(
+      " ON CONFLICT (subscription_id, external_event_id, recurrence_id) DO UPDATE SET \
+         etag = EXCLUDED.etag, status = EXCLUDED.status, title = EXCLUDED.title, \
+         description = EXCLUDED.description, location = EXCLUDED.location, \
+         start_at_utc = EXCLUDED.start_at_utc, end_at_utc = EXCLUDED.end_at_utc, \
+         original_timezone = EXCLUDED.original_timezone, all_day = EXCLUDED.all_day, \
+         provider_updated_at = EXCLUDED.provider_updated_at, raw = EXCLUDED.raw, \
+         updated_at = clock_timestamp()",
+    );
+    qb.build()
+      .execute(&mut **tx.tx_mut())
+      .await
+      .map_err(internal_err("upsert calendar_events batch"))?;
+  }
+  if !prepared.failed_event_ids.is_empty() {
+    tracing::warn!(subscription_id = %subscription_id, failed_count = prepared.failed_event_ids.len(), "skipped unmappable calendar events");
+  }
+  if !prepared.cancelled_ids.is_empty() {
     sqlx::query("DELETE FROM calendar_events WHERE subscription_id = $1 AND external_event_id = ANY($2)")
       .bind(subscription_id)
-      .bind(&cancelled_ids)
+      .bind(&prepared.cancelled_ids)
       .execute(&mut **tx.tx_mut())
       .await
       .map_err(internal_err("delete cancelled calendar_events"))?;
