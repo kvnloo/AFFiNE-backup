@@ -69,7 +69,10 @@ pub(super) fn table_header(
         .child(
             div()
                 .id(select_id)
-                .snapshot(select_id, Some(ROOT))
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.overview.select_all"),
+                    Some(ROOT),
+                )
                 .size(px(28.))
                 .flex()
                 .items_center()
@@ -92,7 +95,7 @@ pub(super) fn table_header(
         )
         .child(
             button(sort_id, Key::ShellWorkbenchTitle.t(locale), palette, true)
-                .snapshot(sort_id, Some(ROOT))
+                .snapshot(ui::snap_id!("desktop.explorer.overview.sort"), Some(ROOT))
                 .gap(px(4.))
                 .children(sort.map(|asc| {
                     glyph(
@@ -182,7 +185,7 @@ pub(super) fn render_popup(
                     palette.text_secondary,
                 )
             };
-            let entry = |key: &'static str,
+            let entry = |(key, snapshot): (&'static str, ui::SnapshotId),
                          label: &'static str,
                          icon: icons::IconDef,
                          icon_color: ui::Hsla,
@@ -204,7 +207,7 @@ pub(super) fn render_popup(
                     danger,
                     palette,
                 )
-                .snapshot(key, Some(ROOT))
+                .snapshot(snapshot, Some(ROOT))
                 .snapshot_text(label)
                 .when(enable, |b| {
                     b.tab_stop(true).on_click(row_action(controls, id, action))
@@ -215,7 +218,10 @@ pub(super) fn render_popup(
                 .when(collection, |menu| {
                     let new = "desktop.explorer.overview.menu.new_page";
                     menu.child(entry(
-                        "desktop.explorer.overview.menu.favorite",
+                        (
+                            "desktop.explorer.overview.menu.favorite",
+                            ui::snap_id!("desktop.explorer.overview.menu.favorite"),
+                        ),
                         favorite_label,
                         favorite_icon,
                         favorite_color,
@@ -251,7 +257,10 @@ pub(super) fn render_popup(
                         )
                     })
                     .child(entry(
-                        "desktop.explorer.overview.menu.tab",
+                        (
+                            "desktop.explorer.overview.menu.tab",
+                            ui::snap_id!("desktop.explorer.overview.menu.tab"),
+                        ),
                         Key::ShellWorkbenchOpenInNewTab.t(locale),
                         icons::OPEN_IN_NEW,
                         palette.text_secondary,
@@ -260,7 +269,10 @@ pub(super) fn render_popup(
                     ))
                     .when(split, |menu| {
                         menu.child(entry(
-                            "desktop.explorer.overview.menu.split",
+                            (
+                                "desktop.explorer.overview.menu.split",
+                                ui::snap_id!("desktop.explorer.overview.menu.split"),
+                            ),
                             Key::ShellWorkbenchOpenInSplitView.t(locale),
                             icons::SPLIT_VIEW,
                             palette.text_secondary,
@@ -270,7 +282,10 @@ pub(super) fn render_popup(
                     })
                 })
                 .child(entry(
-                    "desktop.explorer.overview.menu.delete",
+                    (
+                        "desktop.explorer.overview.menu.delete",
+                        ui::snap_id!("desktop.explorer.overview.menu.delete"),
+                    ),
                     Key::ShellWorkbenchDelete.t(locale),
                     icons::DELETE,
                     palette.text_secondary,

@@ -337,6 +337,10 @@ export const ZERO_IN_PRODUCTION = Object.freeze([
   'overlay.linked_doc_date_picker',
   'page.database_search_caret',
   'desktop.line_toast',
+  'overlay.table_row_op',
+  'overlay.table_link_op',
+  'overlay.kanban_card_op',
+  'overlay.kanban_lane_op',
 ]);
 
 const WASM_MAGIC = new Uint8Array([0x00, 0x61, 0x73, 0x6d]);

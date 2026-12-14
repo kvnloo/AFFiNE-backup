@@ -204,7 +204,10 @@ pub(super) fn center_dialog(
     cx: &mut Context<DesktopShellView>,
 ) -> AnyElement {
     let mask = backdrop(
-        "desktop.header.dialog.backdrop",
+        (
+            "desktop.header.dialog.backdrop",
+            ui::snap_id!("desktop.header.dialog.backdrop"),
+        ),
         palette,
         cx.listener(|shell, _, window, cx| shell.close_header_overlay(window, cx)),
     )

@@ -562,7 +562,7 @@ pub(crate) fn modal_size(vw: f32, vh: f32, height: f32) -> (f32, f32) {
 }
 
 pub(crate) fn backdrop(
-    id: &'static str,
+    (id, snapshot): (&'static str, ui::SnapshotId),
     palette: DesktopPalette,
     dismiss: impl Fn(&ClickEvent, &mut Window, &mut ui::App) + 'static,
 ) -> ui::Stateful<ui::Div> {
@@ -573,7 +573,7 @@ pub(crate) fn backdrop(
         .left_0()
         .w_full()
         .h_full()
-        .snapshot(id, Some("desktop.shell.root"))
+        .snapshot(snapshot, Some("desktop.shell.root"))
         .occlude()
         .bg(palette.scrim)
         .on_click(dismiss)

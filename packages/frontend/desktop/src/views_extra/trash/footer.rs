@@ -190,8 +190,8 @@ impl RenderOnce for TrashFooter {
 
         let build_button =
             |kind: FooterAction,
-             id: &'static str,
-             tooltip_id: &'static str,
+             (id, snapshot): (&'static str, ui::SnapshotId),
+             (tooltip_id, tooltip_snapshot): (&'static str, ui::SnapshotId),
              label: &'static str,
              icon: &'static [u8],
              fill,
@@ -200,7 +200,7 @@ impl RenderOnce for TrashFooter {
                 let ui_hover = ui_state.clone();
                 let mut button = div()
                     .id(id)
-                    .snapshot(id, Some("desktop.trash.footer"))
+                    .snapshot(snapshot, Some("desktop.trash.footer"))
                     .relative()
                     .flex()
                     .flex_shrink(0.0)
@@ -281,7 +281,7 @@ impl RenderOnce for TrashFooter {
                                     .child(
                                         tooltip_bubble(label, theme)
                                             .id(tooltip_id)
-                                            .snapshot(tooltip_id, Some("desktop.shell.root"))
+                                            .snapshot(tooltip_snapshot, Some("desktop.shell.root"))
                                             .snapshot_text(label),
                                     ),
                             )),
@@ -306,8 +306,14 @@ impl RenderOnce for TrashFooter {
 
         let restore = build_button(
             FooterAction::Restore,
-            "desktop.trash.footer.restore",
-            "desktop.trash.footer.restore.tooltip",
+            (
+                "desktop.trash.footer.restore",
+                ui::snap_id!("desktop.trash.footer.restore"),
+            ),
+            (
+                "desktop.trash.footer.restore.tooltip",
+                ui::snap_id!("desktop.trash.footer.restore.tooltip"),
+            ),
             Key::ShellWorkbenchRestoreIt.t(locale),
             ui_tokens::icons::RESET.svg.as_bytes(),
             palette.accent,
@@ -316,8 +322,14 @@ impl RenderOnce for TrashFooter {
         );
         let delete = build_button(
             FooterAction::Delete,
-            "desktop.trash.footer.delete",
-            "desktop.trash.footer.delete.tooltip",
+            (
+                "desktop.trash.footer.delete",
+                ui::snap_id!("desktop.trash.footer.delete"),
+            ),
+            (
+                "desktop.trash.footer.delete.tooltip",
+                ui::snap_id!("desktop.trash.footer.delete.tooltip"),
+            ),
             Key::ShellWorkbenchDeletePermanently.t(locale),
             ui_tokens::icons::DELETE_PERMANENTLY.svg.as_bytes(),
             palette.danger,

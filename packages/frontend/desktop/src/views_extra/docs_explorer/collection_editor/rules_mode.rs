@@ -397,7 +397,10 @@ fn preview(
         )
     };
     virtual_rows_with_leading(
-        "desktop.collection_editor.preview_list",
+        (
+            "desktop.collection_editor.preview_list",
+            ui::snap_id!("desktop.collection_editor.preview_list"),
+        ),
         list,
         leading_height,
         height,
@@ -431,14 +434,14 @@ fn preview(
                 .h(px(EMPTY_HEIGHT))
                 .child(if no_rules {
                     empty_state(
-                        "desktop.collection_editor.preview.no_rules",
+                        ui::snap_id!("desktop.collection_editor.preview.no_rules"),
                         Key::ShellLabelsNoRules.t(ecx.locale),
                         None,
                         palette,
                     )
                 } else {
                     empty_state(
-                        "desktop.collection_editor.preview.no_results",
+                        ui::snap_id!("desktop.collection_editor.preview.no_results"),
                         Key::ShellWorkbenchNoResults.t(ecx.locale),
                         None,
                         palette,

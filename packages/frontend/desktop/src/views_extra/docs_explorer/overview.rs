@@ -99,7 +99,10 @@ pub(super) fn header_create(
     let controls = controls.clone();
     icon_button(id, icons::PLUS, palette, writable)
         .size(px(32.))
-        .snapshot(id, Some(ROOT))
+        .snapshot(
+            ui::snap_id!("desktop.explorer.collection.header_create"),
+            Some(ROOT),
+        )
         .when(writable, |b| {
             b.on_click(move |_, window, app| begin_name(&controls, None, window, app))
         })
@@ -144,14 +147,12 @@ pub(super) fn render(
             begin_name(&controls, None, window, app)
         }
     };
-    let action = |id| {
-        button(id, create, palette, writable)
-            .rounded(px(8.))
-            .border_1()
-            .border_color(palette.border)
-            .snapshot(id, Some(ROOT))
-            .when(writable, |b| b.on_click(add.clone()))
-    };
+    let create_button = button(CREATE, create, palette, writable)
+        .rounded(px(8.))
+        .border_1()
+        .border_color(palette.border)
+        .snapshot(ui::snap_id!("{CREATE}"), Some(ROOT))
+        .when(writable, |b| b.on_click(add.clone()));
     let tag_create = edit.filter(|editor| !collections && editor.id.is_none());
     let has_create_form = tag_create.is_some();
     let head = div()
@@ -172,7 +173,7 @@ pub(super) fn render(
                 .text_color(palette.text_secondary)
                 .child(title),
         )
-        .child(action(CREATE));
+        .child(create_button);
     let create_form = tag_create.map(|editor| {
         div()
             .id("desktop.explorer.overview.create_form")
@@ -198,7 +199,10 @@ pub(super) fn render(
     if rows.is_empty() {
         let (illustration, empty_title, empty_desc, actions) = if collections {
             let add_btn = super::empty_action_button(
-                "desktop.explorer.overview.empty_create",
+                (
+                    "desktop.explorer.overview.empty_create",
+                    ui::snap_id!("desktop.explorer.overview.empty_create"),
+                ),
                 ROOT,
                 icons::VIEW_LAYERS,
                 Key::ShellEmptyCollectionsAdd.t(locale),
@@ -227,9 +231,9 @@ pub(super) fn render(
                 illustration,
                 title: empty_title,
                 description: empty_desc,
-                illustration_snapshot: "desktop.explorer.overview.empty_illustration",
-                title_snapshot: "desktop.explorer.overview.empty_title",
-                description_snapshot: "desktop.explorer.overview.empty_description",
+                illustration_snapshot: ui::snap_id!("desktop.explorer.overview.empty_illustration"),
+                title_snapshot: ui::snap_id!("desktop.explorer.overview.empty_title"),
+                description_snapshot: ui::snap_id!("desktop.explorer.overview.empty_description"),
                 snapshot_parent: ROOT,
                 actions,
             },

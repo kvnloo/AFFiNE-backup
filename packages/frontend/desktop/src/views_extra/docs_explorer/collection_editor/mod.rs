@@ -416,11 +416,14 @@ impl DesktopShellView {
 /// `RadioGroup` of `Docs` and `Rules`.
 fn mode_switch(rules: bool, ecx: &EditorCx) -> impl IntoElement {
     let palette = ecx.palette;
-    let item = |id: &'static str, label: &'static str, active: bool, to_rules: bool| {
+    let item = |(id, snapshot): (&'static str, ui::SnapshotId),
+                label: &'static str,
+                active: bool,
+                to_rules: bool| {
         let ecx = ecx.clone();
         div()
             .id(id)
-            .snapshot(id, Some("desktop.collection_editor"))
+            .snapshot(snapshot, Some("desktop.collection_editor"))
             .when(active, |item| item.snapshot_focused(true))
             .flex()
             .flex_1()
@@ -452,13 +455,19 @@ fn mode_switch(rules: bool, ecx: &EditorCx) -> impl IntoElement {
         .rounded(px(8.0))
         .bg(palette.bg_pill)
         .child(item(
-            "desktop.collection_editor.mode.pages",
+            (
+                "desktop.collection_editor.mode.pages",
+                ui::snap_id!("desktop.collection_editor.mode.pages"),
+            ),
             Key::ShellWorkbenchPages.t(ecx.locale),
             !rules,
             false,
         ))
         .child(item(
-            "desktop.collection_editor.mode.rules",
+            (
+                "desktop.collection_editor.mode.rules",
+                ui::snap_id!("desktop.collection_editor.mode.rules"),
+            ),
             Key::ShellWorkbenchRules.t(ecx.locale),
             rules,
             true,
@@ -565,7 +574,7 @@ fn doc_row(
 
 /// The rows of `list` in `height` pixels. Only the rows in view mount.
 fn virtual_rows(
-    id: &'static str,
+    id: (&'static str, ui::SnapshotId),
     list: VirtualList,
     height: f32,
     (view, preview): (&Entity<EditorView>, bool),
@@ -576,7 +585,7 @@ fn virtual_rows(
 }
 
 fn virtual_rows_with_leading(
-    id: &'static str,
+    (id, snapshot): (&'static str, ui::SnapshotId),
     list: VirtualList,
     leading_height: f32,
     height: f32,
@@ -604,7 +613,7 @@ fn virtual_rows_with_leading(
     let view = view.clone();
     div()
         .id(id)
-        .snapshot(id, Some("desktop.collection_editor"))
+        .snapshot(snapshot, Some("desktop.collection_editor"))
         .h(px(height))
         .w_full()
         .overflow_hidden()
@@ -655,13 +664,13 @@ fn row_window(
 
 /// The centered empty state with a title and a tip.
 fn empty_state(
-    id: &'static str,
+    snapshot: ui::SnapshotId,
     title: &'static str,
     tip: Option<String>,
     palette: DesktopPalette,
 ) -> impl IntoElement {
     div()
-        .snapshot(id, Some("desktop.collection_editor"))
+        .snapshot(snapshot, Some("desktop.collection_editor"))
         .flex()
         .flex_col()
         .flex_1()

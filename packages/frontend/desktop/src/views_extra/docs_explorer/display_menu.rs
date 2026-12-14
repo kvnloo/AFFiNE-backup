@@ -143,7 +143,7 @@ fn prepare_menu_stops(
 
 #[allow(clippy::too_many_arguments)]
 fn build_menu_panel(
-    panel_id: &'static str,
+    (panel_id, snapshot): (&'static str, ui::SnapshotId),
     scroll_id: &'static str,
     width: f32,
     content: Div,
@@ -217,7 +217,7 @@ fn build_menu_panel(
     let return_focus = controls.focus.clone();
     div()
         .id(panel_id)
-        .snapshot(panel_id, Some("desktop.workbench"))
+        .snapshot(snapshot, Some("desktop.workbench"))
         .occlude()
         .flex()
         .flex_col()
@@ -373,7 +373,10 @@ pub(super) fn render_display_menu(
     let grouping_focus = grouping_stop.0.clone();
     let grouping_open = active_submenu == Some(DisplaySubmenu::Grouping);
     content = content.child(submenu_trigger(
-        "desktop.explorer.display.grouping",
+        (
+            "desktop.explorer.display.grouping",
+            ui::snap_id!("desktop.explorer.display.grouping"),
+        ),
         Key::ShellWorkbenchGrouping.t(locale),
         (&group_label, None),
         DisplaySubmenu::Grouping,
@@ -393,7 +396,10 @@ pub(super) fn render_display_menu(
     let ordering_focus = ordering_stop.0.clone();
     let ordering_open = active_submenu == Some(DisplaySubmenu::Ordering);
     content = content.child(submenu_trigger(
-        "desktop.explorer.display.ordering",
+        (
+            "desktop.explorer.display.ordering",
+            ui::snap_id!("desktop.explorer.display.ordering"),
+        ),
         Key::ShellLabelsOrdering.t(locale),
         (order_label, Some(order_direction_icon(prefs.ascending))),
         DisplaySubmenu::Ordering,
@@ -521,7 +527,10 @@ pub(super) fn render_display_menu(
     let qa_focus = qa_stop.0.clone();
     let quick_open = active_submenu == Some(DisplaySubmenu::QuickActions);
     content = content.child(submenu_trigger(
-        "desktop.explorer.display.quick_actions",
+        (
+            "desktop.explorer.display.quick_actions",
+            ui::snap_id!("desktop.explorer.display.quick_actions"),
+        ),
         Key::ShellLabelsQuickActions.t(locale),
         ("", None),
         DisplaySubmenu::QuickActions,
@@ -558,7 +567,10 @@ pub(super) fn render_display_menu(
         )
     });
     let parent_menu = build_menu_panel(
-        "desktop.explorer.menu",
+        (
+            "desktop.explorer.menu",
+            ui::snap_id!("desktop.explorer.menu"),
+        ),
         "desktop.explorer.display.scroll",
         menu_w,
         content,
@@ -644,7 +656,7 @@ fn render_submenu_panel(
     };
     let handles: Vec<FocusHandle> = stops.into_iter().take(cursor).map(|(h, _)| h).collect();
     build_menu_panel(
-        SUBMENU_ROOT,
+        (SUBMENU_ROOT, ui::snap_id!("{SUBMENU_ROOT}")),
         "desktop.explorer.display.submenu_scroll",
         submenu_w,
         list,

@@ -491,7 +491,10 @@ impl RenderOnce for DocsExplorer {
                     )
                 } else if let DesktopRoute::Tag(tag_id) = &on_route {
                     let new_doc_btn = empty_action_button(
-                        "desktop.explorer.tag.new_doc",
+                        (
+                            "desktop.explorer.tag.new_doc",
+                            ui::snap_id!("desktop.explorer.tag.new_doc"),
+                        ),
                         "desktop.workbench",
                         icons::ALL_DOCS,
                         Key::ShellWorkbenchNewDoc.t(locale),
@@ -522,9 +525,9 @@ impl RenderOnce for DocsExplorer {
                         illustration,
                         title,
                         description,
-                        illustration_snapshot: "desktop.explorer.empty_illustration",
-                        title_snapshot: "desktop.explorer.empty_title",
-                        description_snapshot: "desktop.explorer.empty_description",
+                        illustration_snapshot: ui::snap_id!("desktop.explorer.empty_illustration"),
+                        title_snapshot: ui::snap_id!("desktop.explorer.empty_title"),
+                        description_snapshot: ui::snap_id!("desktop.explorer.empty_description"),
                         snapshot_parent: "desktop.workbench",
                         actions,
                     },

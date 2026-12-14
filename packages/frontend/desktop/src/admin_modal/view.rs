@@ -288,7 +288,10 @@ impl RenderOnce for AdminModal {
             );
         let dismiss_shell = shell.clone();
         let mask = backdrop(
-            "desktop.admin.backdrop",
+            (
+                "desktop.admin.backdrop",
+                ui::snap_id!("desktop.admin.backdrop"),
+            ),
             DesktopPalette {
                 scrim: rgba_to_hsla(theme.background_modal),
                 ..palette

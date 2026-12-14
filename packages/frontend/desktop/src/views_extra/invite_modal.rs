@@ -363,13 +363,9 @@ pub(crate) fn render_invite_modal(
     panel.style().max_size.height = Some(px((height - 32.0).max(0.0)).into());
 
     let mask = backdrop(
-        "invite-backdrop",
+        ("invite-backdrop", ui::snap_id!("desktop.invite.backdrop")),
         palette,
         cx.listener(|shell, _, _, cx| shell.close_invite_modal(cx)),
-    )
-    .snapshot(
-        ui::snap_id!("desktop.invite.backdrop"),
-        Some("desktop.shell.root"),
     )
     .into_any_element();
     let panel = panel.into_any_element();

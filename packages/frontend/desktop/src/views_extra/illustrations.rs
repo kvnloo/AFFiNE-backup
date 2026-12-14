@@ -314,9 +314,9 @@ pub(crate) struct EmptyLayoutSpec {
     pub(crate) illustration: IllustrationId,
     pub(crate) title: &'static str,
     pub(crate) description: &'static str,
-    pub(crate) illustration_snapshot: &'static str,
-    pub(crate) title_snapshot: &'static str,
-    pub(crate) description_snapshot: &'static str,
+    pub(crate) illustration_snapshot: ui::SnapshotId,
+    pub(crate) title_snapshot: ui::SnapshotId,
+    pub(crate) description_snapshot: ui::SnapshotId,
     pub(crate) snapshot_parent: &'static str,
     pub(crate) actions: Vec<AnyElement>,
 }
@@ -404,7 +404,7 @@ pub(crate) fn render_empty_layout(
 
 /// Renders a `0.27.5` `EmptyLayout` `ActionButton` (`size="large"`, 20 px prefix icon + label).
 pub(crate) fn empty_action_button(
-    id: &'static str,
+    (id, snapshot): (&'static str, ui::SnapshotId),
     parent: &'static str,
     icon: icons::IconDef,
     label: &'static str,
@@ -425,7 +425,7 @@ pub(crate) fn empty_action_button(
     };
     div()
         .id(id)
-        .snapshot(id, Some(parent))
+        .snapshot(snapshot, Some(parent))
         .snapshot_text(label)
         .flex()
         .flex_shrink(0.0)
@@ -468,7 +468,7 @@ fn render_empty_illustration(
     id: IllustrationId,
     theme: ThemeMode,
     image: Option<Arc<RenderImage>>,
-    snapshot_id: &'static str,
+    snapshot_id: ui::SnapshotId,
     parent: &'static str,
 ) -> Div {
     let asset = illustration_asset(id, theme);

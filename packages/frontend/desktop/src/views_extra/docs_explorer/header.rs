@@ -225,26 +225,29 @@ fn navigation(
             [
                 (
                     "desktop.explorer.nav.docs",
+                    ui::snap_id!("desktop.explorer.nav.docs"),
                     Key::ShellWorkbenchDocsHeader.t(locale),
                     Destination::Docs,
                 ),
                 (
                     "desktop.explorer.nav.collections",
+                    ui::snap_id!("desktop.explorer.nav.collections"),
                     Key::ShellWorkbenchCollections.t(locale),
                     Destination::Collections,
                 ),
                 (
                     "desktop.explorer.nav.tags",
+                    ui::snap_id!("desktop.explorer.nav.tags"),
                     Key::ShellWorkbenchTags.t(locale),
                     Destination::Tags,
                 ),
             ]
-            .map(|(id, label, target)| {
+            .map(|(id, snapshot, label, target)| {
                 let navigate = controls.navigate(DesktopRoute::AllDocs, Some(target));
                 let controls = controls.clone();
                 div()
                     .id(id)
-                    .snapshot(id, Some("desktop.workbench"))
+                    .snapshot(snapshot, Some("desktop.workbench"))
                     .snapshot_text(label)
                     .tab_stop(true)
                     .block_mouse_except_scroll()
@@ -287,25 +290,28 @@ fn view_toggle(
             [
                 (
                     "desktop.explorer.masonry",
+                    ui::snap_id!("desktop.explorer.masonry"),
                     icons::AUTO_TIDY_UP.svg.as_bytes(),
                     ExplorerViewMode::Masonry,
                 ),
                 (
                     "desktop.explorer.grid",
+                    ui::snap_id!("desktop.explorer.grid"),
                     icons::RESIZE_TIDY_UP.svg.as_bytes(),
                     ExplorerViewMode::Grid,
                 ),
                 (
                     "desktop.explorer.list",
+                    ui::snap_id!("desktop.explorer.list"),
                     icons::PROPERTY.svg.as_bytes(),
                     ExplorerViewMode::List,
                 ),
             ]
-            .map(|(id, icon, target)| {
+            .map(|(id, snapshot, icon, target)| {
                 let controls = controls.clone();
                 div()
                     .id(id)
-                    .snapshot(id, Some("desktop.workbench"))
+                    .snapshot(snapshot, Some("desktop.workbench"))
                     .tab_stop(true)
                     .block_mouse_except_scroll()
                     .size(px(24.0))
@@ -343,7 +349,10 @@ fn display_button(
     let label = Key::ShellLabelsDisplay.t(Locale::parse(language));
     let button = div()
         .id(id)
-        .snapshot(id, Some("desktop.workbench"))
+        .snapshot(
+            ui::snap_id!("desktop.explorer.display"),
+            Some("desktop.workbench"),
+        )
         .snapshot_text(label)
         .tab_stop(true)
         .block_mouse_except_scroll()
@@ -383,10 +392,10 @@ fn new_doc_button(
     writable: bool,
     app: &App,
 ) -> Div {
-    let segment = |id: &'static str| {
+    let segment = |id: &'static str, snapshot: ui::SnapshotId| {
         div()
             .id(id)
-            .snapshot(id, Some("desktop.workbench"))
+            .snapshot(snapshot, Some("desktop.workbench"))
             .h_full()
             .flex()
             .items_center()
@@ -409,34 +418,40 @@ fn new_doc_button(
             .size(px(16.0))
             .text_color(palette.text_primary)
     };
-    let label = segment("desktop.explorer.new_doc")
-        .pl(px(if density == Density::Full { 10.0 } else { 6.0 }))
-        .pr(px(4.0))
-        .text_size(px(12.0))
-        .font_weight(FontWeight::MEDIUM)
-        .snapshot_text(label_text)
-        .map(|label| match density {
-            Density::Full => label.child(label_text),
-            _ => label.child(icon(PLUS_ICON_SVG)),
-        })
-        .when(writable, |label| label.on_click(controls.new_doc(None)));
+    let label = segment(
+        "desktop.explorer.new_doc",
+        ui::snap_id!("desktop.explorer.new_doc"),
+    )
+    .pl(px(if density == Density::Full { 10.0 } else { 6.0 }))
+    .pr(px(4.0))
+    .text_size(px(12.0))
+    .font_weight(FontWeight::MEDIUM)
+    .snapshot_text(label_text)
+    .map(|label| match density {
+        Density::Full => label.child(label_text),
+        _ => label.child(icon(PLUS_ICON_SVG)),
+    })
+    .when(writable, |label| label.on_click(controls.new_doc(None)));
     let arrow_hover = palette.hover_color;
-    let arrow = segment("desktop.explorer.new_doc.menu")
-        .pl(px(if density == Density::Tight { 6.0 } else { 4.0 }))
-        .pr(px(if density == Density::Tight { 6.0 } else { 10.0 }))
-        .justify_center()
-        .child(
-            div()
-                .rounded(px(4.0))
-                .when(writable, |icon| icon.hover(move |s| s.bg(arrow_hover)))
-                .child(icon(match density {
-                    Density::Tight => PLUS_ICON_SVG,
-                    _ => ARROW_DOWN_SMALL.svg.as_bytes(),
-                })),
-        )
-        .when(writable, |arrow| {
-            controls.popup_button(arrow, Menu::NewDoc, app)
-        });
+    let arrow = segment(
+        "desktop.explorer.new_doc.menu",
+        ui::snap_id!("desktop.explorer.new_doc.menu"),
+    )
+    .pl(px(if density == Density::Tight { 6.0 } else { 4.0 }))
+    .pr(px(if density == Density::Tight { 6.0 } else { 10.0 }))
+    .justify_center()
+    .child(
+        div()
+            .rounded(px(4.0))
+            .when(writable, |icon| icon.hover(move |s| s.bg(arrow_hover)))
+            .child(icon(match density {
+                Density::Tight => PLUS_ICON_SVG,
+                _ => ARROW_DOWN_SMALL.svg.as_bytes(),
+            })),
+    )
+    .when(writable, |arrow| {
+        controls.popup_button(arrow, Menu::NewDoc, app)
+    });
     let hover = token("--affine-hover-color-filled");
     div()
         .flex()
@@ -724,33 +739,38 @@ pub(super) fn collection_empty_actions(
         return Vec::new();
     };
     let locale = controls.shell.read(app).state.locale();
-    let action =
-        |button_id: &'static str, icon: icons::IconDef, label: &'static str, rules: bool| {
-            super::empty_action_button(
-                button_id,
-                "desktop.workbench",
-                icon,
-                label,
-                palette,
-                theme,
-                writable,
-            )
-            .when(writable, |button| {
-                button
-                    .block_mouse_except_scroll()
-                    .on_click(open_collection_editor_click(controls, id, Some(rules)))
-            })
-            .into_any_element()
-        };
+    let action = |button_id: &'static str,
+                  snapshot: ui::SnapshotId,
+                  icon: icons::IconDef,
+                  label: &'static str,
+                  rules: bool| {
+        super::empty_action_button(
+            (button_id, snapshot),
+            "desktop.workbench",
+            icon,
+            label,
+            palette,
+            theme,
+            writable,
+        )
+        .when(writable, |button| {
+            button
+                .block_mouse_except_scroll()
+                .on_click(open_collection_editor_click(controls, id, Some(rules)))
+        })
+        .into_any_element()
+    };
     vec![
         action(
             "desktop.explorer.collection.add_docs",
+            ui::snap_id!("desktop.explorer.collection.add_docs"),
             icons::ALL_DOCS,
             Key::ShellWorkbenchAddDocs.t(locale),
             false,
         ),
         action(
             "desktop.explorer.collection.add_rules",
+            ui::snap_id!("desktop.explorer.collection.add_rules"),
             icons::FILTER,
             Key::ShellLabelsAddRules.t(locale),
             true,

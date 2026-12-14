@@ -239,7 +239,7 @@ impl PlaygroundView {
                             matches!(op_hover, Some(RowOpHover::Peek)),
                             scale,
                             palette,
-                            "overlay.table_row_op_peek",
+                            ui::snap_id!("overlay.table_row_op_peek"),
                         ));
                     }
                     if !readonly
@@ -254,7 +254,7 @@ impl PlaygroundView {
                             matches!(op_hover, Some(RowOpHover::Menu)),
                             scale,
                             palette,
-                            "overlay.table_row_op_menu",
+                            ui::snap_id!("overlay.table_row_op_menu"),
                         ));
                     }
                 }
@@ -276,7 +276,7 @@ impl PlaygroundView {
                         matches!(op_hover, Some(RowOpHover::LinkEdit { .. })),
                         scale,
                         palette,
-                        "overlay.table_link_op_edit",
+                        ui::snap_id!("overlay.table_link_op_edit"),
                     ));
                 }
             }
@@ -345,7 +345,7 @@ impl PlaygroundView {
                         matches!(op_hover, Some(CardOpHover::Peek)),
                         scale,
                         palette,
-                        "overlay.kanban_card_op_peek",
+                        ui::snap_id!("overlay.kanban_card_op_peek"),
                     ));
                 }
                 if !readonly
@@ -359,7 +359,7 @@ impl PlaygroundView {
                         matches!(op_hover, Some(CardOpHover::Menu)),
                         scale,
                         palette,
-                        "overlay.kanban_card_op_menu",
+                        ui::snap_id!("overlay.kanban_card_op_menu"),
                     ));
                 }
             }

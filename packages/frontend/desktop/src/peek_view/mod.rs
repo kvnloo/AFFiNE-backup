@@ -610,16 +610,16 @@ impl RenderOnce for PeekModal {
             app,
         );
         let shell = self.shell;
-        let mask = backdrop("peek-backdrop", palette, move |_, _, app| {
-            shell.update(app, |shell, cx| {
-                shell.sync_editors(cx);
-                shell.state.apply_peek_action(PeekAction::Close);
-                cx.notify();
-            });
-        })
-        .snapshot(
-            ui::snap_id!("desktop.peek.backdrop"),
-            Some("desktop.shell.root"),
+        let mask = backdrop(
+            ("peek-backdrop", ui::snap_id!("desktop.peek.backdrop")),
+            palette,
+            move |_, _, app| {
+                shell.update(app, |shell, cx| {
+                    shell.sync_editors(cx);
+                    shell.state.apply_peek_action(PeekAction::Close);
+                    cx.notify();
+                });
+            },
         )
         .into_any_element();
         let card = div()

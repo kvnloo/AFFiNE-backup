@@ -445,7 +445,10 @@ impl RenderOnce for SettingsModal {
             .shadow(crate::theme_shadow(mode, "--affine-popover-shadow"))
             .flex();
         let mask = backdrop(
-            "desktop.settings.backdrop",
+            (
+                "desktop.settings.backdrop",
+                ui::snap_id!("desktop.settings.backdrop"),
+            ),
             DesktopPalette {
                 scrim: rgba_to_hsla(theme.background_modal),
                 ..palette

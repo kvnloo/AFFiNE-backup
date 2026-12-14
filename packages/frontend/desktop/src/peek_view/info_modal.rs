@@ -152,7 +152,10 @@ impl RenderOnce for PeekDocInfoLayer {
         let mask = if accepts_input {
             let mask_shell = self.shell;
             backdrop(
-                "desktop.header.dialog.backdrop",
+                (
+                    "desktop.header.dialog.backdrop",
+                    ui::snap_id!("desktop.header.dialog.backdrop"),
+                ),
                 palette,
                 move |_, window, app| {
                     mask_shell.update(app, |shell, cx| shell.close_peek_info(window, cx));

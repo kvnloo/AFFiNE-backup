@@ -56,7 +56,7 @@ pub(super) fn render(
             )
         });
         empty_state(
-            "desktop.collection_editor.empty",
+            ui::snap_id!("desktop.collection_editor.empty"),
             Key::ShellWorkbenchEmptyValue.t(ecx.locale),
             tip,
             palette,
@@ -65,7 +65,10 @@ pub(super) fn render(
     } else {
         let selected = &editor.value.allow_list;
         virtual_rows(
-            "desktop.collection_editor.list",
+            (
+                "desktop.collection_editor.list",
+                ui::snap_id!("desktop.collection_editor.list"),
+            ),
             VirtualList::fixed(ids.len(), ROW_HEIGHT),
             list_height,
             (&ecx.view, false),

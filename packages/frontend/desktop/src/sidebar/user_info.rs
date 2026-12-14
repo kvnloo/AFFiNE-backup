@@ -186,63 +186,69 @@ fn user_info_menu(
                 }),
         );
 
-    popup_panel("sidebar-user-menu", 240.0, palette, trigger_bounds, cx)
-        .p(px(6.0))
-        .gap(px(2.0))
-        .child(header)
-        .children(quota.map(|quota| cloud_usage(quota, locale, palette)))
-        .child(div().h(px(1.0)).w_full().my(px(4.0)).bg(palette.border))
-        .child(
-            menu_action_row(
-                "sidebar-user-settings",
-                ui_tokens::icons::ACCOUNT.svg.as_bytes(),
-                Key::DesktopMenuAccountSettings.t(locale),
-                palette.text_secondary,
-                palette.text_primary,
-                false,
-                palette,
-            )
-            .snapshot(ui::snap_id!("sidebar-user-settings"), None)
-            .snapshot_text(Key::DesktopMenuAccountSettings.t(locale))
-            .on_click(cx.listener(|this, _, window, cx| {
-                close_drawer(&mut this.state.sidebar, window);
-                this.open_account_settings(window, cx);
-            })),
+    popup_panel(
+        ("sidebar-user-menu", ui::snap_id!("sidebar-user-menu")),
+        240.0,
+        palette,
+        trigger_bounds,
+        cx,
+    )
+    .p(px(6.0))
+    .gap(px(2.0))
+    .child(header)
+    .children(quota.map(|quota| cloud_usage(quota, locale, palette)))
+    .child(div().h(px(1.0)).w_full().my(px(4.0)).bg(palette.border))
+    .child(
+        menu_action_row(
+            "sidebar-user-settings",
+            ui_tokens::icons::ACCOUNT.svg.as_bytes(),
+            Key::DesktopMenuAccountSettings.t(locale),
+            palette.text_secondary,
+            palette.text_primary,
+            false,
+            palette,
         )
-        .children(admin.then(|| {
-            menu_action_row(
-                "sidebar-user-admin",
-                ui_tokens::icons::ADMIN.svg.as_bytes(),
-                Key::SettingsAdminTitle.t(locale),
-                palette.text_secondary,
-                palette.text_primary,
-                false,
-                palette,
-            )
-            .snapshot(ui::snap_id!("sidebar-user-admin"), None)
-            .snapshot_text(Key::SettingsAdminTitle.t(locale))
-            .on_click(cx.listener(|this, _, window, cx| {
-                close_drawer(&mut this.state.sidebar, window);
-                this.open_admin_panel(cx);
-            }))
+        .snapshot(ui::snap_id!("sidebar-user-settings"), None)
+        .snapshot_text(Key::DesktopMenuAccountSettings.t(locale))
+        .on_click(cx.listener(|this, _, window, cx| {
+            close_drawer(&mut this.state.sidebar, window);
+            this.open_account_settings(window, cx);
+        })),
+    )
+    .children(admin.then(|| {
+        menu_action_row(
+            "sidebar-user-admin",
+            ui_tokens::icons::ADMIN.svg.as_bytes(),
+            Key::SettingsAdminTitle.t(locale),
+            palette.text_secondary,
+            palette.text_primary,
+            false,
+            palette,
+        )
+        .snapshot(ui::snap_id!("sidebar-user-admin"), None)
+        .snapshot_text(Key::SettingsAdminTitle.t(locale))
+        .on_click(cx.listener(|this, _, window, cx| {
+            close_drawer(&mut this.state.sidebar, window);
+            this.open_admin_panel(cx);
         }))
-        .child(
-            menu_action_row(
-                "sidebar-user-sign-out",
-                ui_tokens::icons::SIGN_OUT.svg.as_bytes(),
-                Key::DesktopMenuSignOut.t(locale),
-                palette.text_secondary,
-                palette.text_primary,
-                false,
-                palette,
-            )
-            .snapshot(ui::snap_id!("sidebar-user-sign-out"), None)
-            .snapshot_text(Key::DesktopMenuSignOut.t(locale))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                close_drawer(&mut this.state.sidebar, window);
-                this.sign_out_cloud(scope.clone(), None, cx);
-            })),
+    }))
+    .child(
+        menu_action_row(
+            "sidebar-user-sign-out",
+            ui_tokens::icons::SIGN_OUT.svg.as_bytes(),
+            Key::DesktopMenuSignOut.t(locale),
+            palette.text_secondary,
+            palette.text_primary,
+            false,
+            palette,
         )
+        .snapshot(ui::snap_id!("sidebar-user-sign-out"), None)
+        .snapshot_text(Key::DesktopMenuSignOut.t(locale))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            close_drawer(&mut this.state.sidebar, window);
+            this.sign_out_cloud(scope.clone(), None, cx);
+        })),
+    )
 }
 
 fn cloud_usage(quota: &Quota, locale: Locale, palette: DesktopPalette) -> ui::Div {
@@ -487,7 +493,10 @@ pub(super) fn workspace_list(
     cx: &mut Context<DesktopShellView>,
 ) -> impl IntoElement + use<> {
     let mut list = popup_panel(
-        "desktop.sidebar.workspace_menu",
+        (
+            "desktop.sidebar.workspace_menu",
+            ui::snap_id!("desktop.sidebar.workspace_menu"),
+        ),
         300.0,
         palette,
         trigger_bounds,

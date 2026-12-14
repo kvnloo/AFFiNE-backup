@@ -278,7 +278,7 @@ fn measure(cell: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
         .inset_0()
 }
 
-fn section(label: &'static str, id: &'static str, input: AnyElement) -> Div {
+fn section(label: &'static str, snapshot: ui::SnapshotId, input: AnyElement) -> Div {
     div()
         .flex()
         .flex_col()
@@ -286,7 +286,7 @@ fn section(label: &'static str, id: &'static str, input: AnyElement) -> Div {
         .py(px(12.0))
         .child(
             div()
-                .snapshot(id, Some(FORM))
+                .snapshot(snapshot, Some(FORM))
                 .snapshot_text(label)
                 .text_size(px(ui_tokens::TYPOGRAPHY.font_sm_px))
                 .line_height(px(22.0))
@@ -403,12 +403,12 @@ pub(crate) fn render(
         .pb(px(20.0))
         .child(section(
             Key::DesktopCreateWorkspaceNameLabel.t(locale),
-            "desktop.create_workspace_modal.name_label",
+            ui::snap_id!("desktop.create_workspace_modal.name_label"),
             form.clone().into_any_element(),
         ))
         .child(section(
             Key::DesktopCreateWorkspaceTypeLabel.t(locale),
-            "desktop.create_workspace_modal.type_label",
+            ui::snap_id!("desktop.create_workspace_modal.type_label"),
             trigger.into_any_element(),
         ));
 

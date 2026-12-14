@@ -356,7 +356,10 @@ impl RenderOnce for CloudModal {
         }
         panel.style().max_size.height = Some(px(height).into());
         let mask = crate::workbench::backdrop(
-            "desktop.shell.cloud_backdrop",
+            (
+                "desktop.shell.cloud_backdrop",
+                ui::snap_id!("desktop.shell.cloud_backdrop"),
+            ),
             palette,
             move |_, _, app| {
                 let _ = dismiss.update(app, |shell, cx| shell.leave_cloud_dialog(cx));

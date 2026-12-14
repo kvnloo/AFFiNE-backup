@@ -269,7 +269,10 @@ impl DesktopShellView {
                 .occlude()
                 .child(render_doc_inspector(tab, doc_id, self, palette, cx));
             let scrim = backdrop(
-                "desktop.inspector.backdrop",
+                (
+                    "desktop.inspector.backdrop",
+                    ui::snap_id!("desktop.inspector.backdrop"),
+                ),
                 palette,
                 cx.listener(|this, _, _, cx| {
                     this.state.inspector_tab = None;
@@ -293,7 +296,10 @@ impl DesktopShellView {
             let width = (vp_w - 32.0).clamp(0.0, 320.0);
             let panel = self.render_sidebar_panel(route, width, vp_h, palette, cx);
             let scrim = backdrop(
-                "desktop.sidebar.backdrop",
+                (
+                    "desktop.sidebar.backdrop",
+                    ui::snap_id!("desktop.sidebar.backdrop"),
+                ),
                 palette,
                 cx.listener(|this, _, _, cx| {
                     this.state.sidebar.open = false;

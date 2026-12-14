@@ -111,8 +111,16 @@ pub(super) fn workspace_header(
             sidebar, cloud, locale, palette, cx,
         ))
         .children((switch && !sidebar.hover_floating).then(|| {
-            button("desktop.sidebar.switch", SIDEBAR_TOGGLE_SVG, 28.0, palette)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+            button(
+                (
+                    "desktop.sidebar.switch",
+                    ui::snap_id!("desktop.sidebar.switch"),
+                ),
+                SIDEBAR_TOGGLE_SVG,
+                28.0,
+                palette,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
         }))
 }
 
@@ -153,9 +161,15 @@ pub(super) fn quick_actions(
     let menu_open = ask && !readonly && (templates || matches!(sidebar.popup, Some(Popup::NewDoc)));
     let trigger_bounds = menu_open.then(PopupTriggerBounds::default);
     let id = if ask {
-        "desktop.sidebar.new_doc_options"
+        (
+            "desktop.sidebar.new_doc_options",
+            ui::snap_id!("desktop.sidebar.new_doc_options"),
+        )
     } else {
-        "desktop.sidebar.new_page"
+        (
+            "desktop.sidebar.new_page",
+            ui::snap_id!("desktop.sidebar.new_page"),
+        )
     };
     let add = button(
         id,
@@ -268,7 +282,14 @@ fn new_doc_menu(
         ..palette
     };
     let template_bounds = PopupTriggerBounds::default();
-    let mut submenu = popup_surface("desktop.sidebar.new_doc_templates", 240.0, palette);
+    let mut submenu = popup_surface(
+        (
+            "desktop.sidebar.new_doc_templates",
+            ui::snap_id!("desktop.sidebar.new_doc_templates"),
+        ),
+        240.0,
+        palette,
+    );
     submenu.style().max_size.height = Some(px(256.0).into());
     submenu.style().overflow.y = Some(ui::Overflow::Scroll);
     let docs = store.template_docs();
@@ -305,32 +326,40 @@ fn new_doc_menu(
     }
     let panel_bounds = PopupTriggerBounds::default();
     let panel = if templates {
-        surface(id, palette)
+        surface((id, ui::snap_id!("desktop.sidebar.new_doc_menu")), palette)
             .relative()
             .child(trigger_hit_area(panel_bounds.clone()))
     } else {
-        command_popup_panel(id, palette, trigger_bounds.clone(), None, cx)
+        command_popup_panel(
+            (id, ui::snap_id!("desktop.sidebar.new_doc_menu")),
+            palette,
+            trigger_bounds.clone(),
+            None,
+            cx,
+        )
     };
     panel
         .children(
             [
                 (
                     "desktop.sidebar.menu_new_page",
+                    ui::snap_id!("desktop.sidebar.menu_new_page"),
                     DOC_ICON_SVG,
                     Key::DesktopMenuPage.t(locale),
                     DocMode::Page,
                 ),
                 (
                     "desktop.sidebar.new_edgeless",
+                    ui::snap_id!("desktop.sidebar.new_edgeless"),
                     EDGELESS_ICON_SVG,
                     Key::DesktopMenuEdgeless.t(locale),
                     DocMode::Edgeless,
                 ),
             ]
             .into_iter()
-            .map(|(action, icon, label, mode)| {
+            .map(|(action, snapshot, icon, label, mode)| {
                 nav_row(action, icon, label, false, menu_palette)
-                    .snapshot(action, Some(id))
+                    .snapshot(snapshot, Some(id))
                     .snapshot_text(label)
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.state.sidebar.dismiss_popups();
@@ -436,14 +465,14 @@ fn command_dropdown(
 }
 
 fn button(
-    id: &'static str,
+    (id, snapshot): (&'static str, ui::SnapshotId),
     icon: &'static [u8],
     width: f32,
     palette: DesktopPalette,
 ) -> Stateful<ui::Div> {
     div()
         .id(id)
-        .snapshot(id, Some("desktop.sidebar"))
+        .snapshot(snapshot, Some("desktop.sidebar"))
         .w(px(width))
         .h(px(28.0))
         .flex_shrink(0.0)
@@ -470,7 +499,7 @@ pub(super) fn trigger_hit_area(bounds: PopupTriggerBounds) -> impl IntoElement {
 }
 
 pub(super) fn popup_panel(
-    id: &'static str,
+    id: (&'static str, ui::SnapshotId),
     width: f32,
     palette: DesktopPalette,
     trigger: Option<PopupTriggerBounds>,
@@ -482,7 +511,7 @@ pub(super) fn popup_panel(
 /// A popup panel of commands for [`command_root`] that closes the popups of the sidebar on a
 /// press outside it and outside `trigger`.
 pub(super) fn command_popup_panel(
-    id: &'static str,
+    id: (&'static str, ui::SnapshotId),
     palette: DesktopPalette,
     trigger: Option<PopupTriggerBounds>,
     before_dismiss: Option<fn(&mut DesktopShellView, &ui::App)>,
@@ -514,7 +543,11 @@ fn dismiss_outside(
 
 /// A popup panel `width` wide for user data such as workspace names and document titles: a long
 /// name ends with an ellipsis. The panel shrinks to the room that its overlay gives it.
-fn popup_surface(id: &'static str, width: f32, palette: DesktopPalette) -> Stateful<ui::Div> {
+fn popup_surface(
+    id: (&'static str, ui::SnapshotId),
+    width: f32,
+    palette: DesktopPalette,
+) -> Stateful<ui::Div> {
     surface(id, palette).w(px(width))
 }
 
@@ -531,7 +564,10 @@ pub(super) fn command_root(
     div().id(key).min_w(px(width)).child(panel)
 }
 
-fn surface(id: &'static str, palette: DesktopPalette) -> Stateful<ui::Div> {
+fn surface(
+    (id, snapshot): (&'static str, ui::SnapshotId),
+    palette: DesktopPalette,
+) -> Stateful<ui::Div> {
     let mode = if palette.bg_canvas.l < 0.5 {
         ThemeMode::Dark
     } else {
@@ -539,7 +575,7 @@ fn surface(id: &'static str, palette: DesktopPalette) -> Stateful<ui::Div> {
     };
     let mut panel = div()
         .id(id)
-        .snapshot(id, Some("desktop.sidebar"))
+        .snapshot(snapshot, Some("desktop.sidebar"))
         .occlude()
         .on_click(|_, _, app| app.stop_propagation())
         .flex()
@@ -793,10 +829,13 @@ mod tests {
                     .child(crate::widgets::menu_item::menu_label(self.label));
                 let root = div().size_full();
                 if self.command {
-                    let panel = surface("test.popup", palette).child(row);
+                    let panel =
+                        surface(("test.popup", ui::snap_id!("test.popup")), palette).child(row);
                     root.child(command_dropdown("test.dropdown", trigger, 164.0, panel))
                 } else {
-                    let panel = popup_surface("test.popup", 240.0, palette).child(row);
+                    let panel =
+                        popup_surface(("test.popup", ui::snap_id!("test.popup")), 240.0, palette)
+                            .child(row);
                     root.child(dropdown_for_trigger("test.dropdown", trigger, panel))
                 }
             }

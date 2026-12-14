@@ -99,7 +99,7 @@ pub(super) fn section_label(label: &'static str, palette: DesktopPalette) -> Div
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn submenu_trigger(
-    id: &'static str,
+    (id, snapshot): (&'static str, SnapshotId),
     label: &'static str,
     (current, current_icon): (&str, Option<icons::IconDef>),
     kind: DisplaySubmenu,
@@ -127,7 +127,7 @@ pub(super) fn submenu_trigger(
     let m_key = menu_entity.clone();
     let mut row = div()
         .id(id)
-        .snapshot(id, Some("desktop.explorer.menu"))
+        .snapshot(snapshot, Some("desktop.explorer.menu"))
         .track_focus(&focus)
         .tab_stop(true)
         .relative()

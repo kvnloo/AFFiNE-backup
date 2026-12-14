@@ -211,7 +211,10 @@ pub(super) fn tree_popup(
         tree.add_others_bounds.set(None);
     }
     let mut panel = command_popup_panel(
-        "desktop.sidebar.tree_menu",
+        (
+            "desktop.sidebar.tree_menu",
+            ui::snap_id!("desktop.sidebar.tree_menu"),
+        ),
         palette,
         Some(tree.add_others_bounds.clone()),
         Some(submit_name),

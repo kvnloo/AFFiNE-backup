@@ -133,7 +133,7 @@ pub(super) fn paint_op_button(
     hovered: bool,
     scale: f32,
     palette: &Palette,
-    snapshot_id: &'static str,
+    snapshot_id: ui::SnapshotId,
 ) -> AnyElement {
     let color = if hovered {
         palette.text_primary
@@ -470,7 +470,7 @@ impl PlaygroundView {
                 op_hover == Some(KanbanLaneOpHover::AddStart),
                 scale,
                 palette,
-                "overlay.kanban_lane_op_add",
+                ui::snap_id!("overlay.kanban_lane_op_add"),
             ));
         }
         if let Some(sr) =
@@ -483,7 +483,7 @@ impl PlaygroundView {
                 op_hover == Some(KanbanLaneOpHover::Menu),
                 scale,
                 palette,
-                "overlay.kanban_lane_op_menu",
+                ui::snap_id!("overlay.kanban_lane_op_menu"),
             ));
         }
         if let Some(fr) = footer_rect

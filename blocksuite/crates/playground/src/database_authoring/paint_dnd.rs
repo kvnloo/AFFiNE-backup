@@ -93,7 +93,7 @@ fn paint_glowing_drop_line(
     w: f32,
     h: f32,
     brand: Hsla,
-    snapshot_id: Option<&'static str>,
+    snapshot_id: Option<ui::SnapshotId>,
 ) -> AnyElement {
     let glow = brand.opacity(89.0 / 255.0); // rgba(30, 150, 235, 0x59)
     let mut el = div()
@@ -178,7 +178,7 @@ impl PlaygroundView {
         block_id: &str,
         header: FlowRect,
         rect: FlowRect,
-        id: &'static str,
+        id: ui::SnapshotId,
     ) -> AnyElement {
         let palette = self.theme.palette();
         div()
@@ -262,7 +262,7 @@ impl PlaygroundView {
                             line.w,
                             line.h,
                             palette.brand,
-                            Some("overlay.kanban_lane_drop_indicator"),
+                            Some(ui::snap_id!("overlay.kanban_lane_drop_indicator")),
                         ));
                     }
                     if let Some(source) = self.kanban_lane_header(&drag.block_id, &drag.key) {
@@ -281,7 +281,7 @@ impl PlaygroundView {
                             &drag.block_id,
                             source,
                             drag.ghost,
-                            "overlay.kanban_lane_drag_ghost",
+                            ui::snap_id!("overlay.kanban_lane_drag_ghost"),
                         ));
                     }
                 }
@@ -336,7 +336,7 @@ impl PlaygroundView {
                             line_screen.w,
                             3.0,
                             palette.brand,
-                            Some("overlay.kanban_drop_indicator"),
+                            Some(ui::snap_id!("overlay.kanban_drop_indicator")),
                         ));
                     }
                     // Floating -3deg rotated ghost card tracking the pointer.
@@ -451,7 +451,7 @@ impl PlaygroundView {
                             line_screen.w,
                             2.0,
                             palette.brand,
-                            Some("overlay.table_row_drop_indicator"),
+                            Some(ui::snap_id!("overlay.table_row_drop_indicator")),
                         ));
                     }
                     let ghost_rect = FlowRect::new(
@@ -521,7 +521,7 @@ impl PlaygroundView {
                             2.0,
                             line_screen.h,
                             palette.brand,
-                            Some("overlay.table_column_drop_indicator"),
+                            Some(ui::snap_id!("overlay.table_column_drop_indicator")),
                         ));
                     }
                     let ghost_rect = FlowRect::new(
@@ -623,7 +623,7 @@ impl PlaygroundView {
                                 block_id,
                                 header,
                                 rect,
-                                "overlay.kanban_lane_drop_settle",
+                                ui::snap_id!("overlay.kanban_lane_drop_settle"),
                             ));
                         }
                     }
