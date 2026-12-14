@@ -839,8 +839,22 @@ mod tests {
             (390, 844, 358.0, 680.0),
             (320, 640, 288.0, 608.0),
         ] {
-            for (name, theme) in [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)] {
-                let app = Session::new(width, height, theme);
+            let app = Session::new(width, height, ThemeMode::Light);
+            for (name, theme, preference) in [
+                ("light", ThemeMode::Light, ThemePreference::Light),
+                ("dark", ThemeMode::Dark, ThemePreference::Dark),
+            ] {
+                app.shell(|view, window, cx| {
+                    view.state.default_doc_mode = DocMode::Page;
+                    view.state.set_system_theme(theme);
+                    view.state.set_theme_preference(preference);
+                    view.open_settings(window, cx);
+                });
+                app.window.request_frame();
+                app.shell(|view, _, _| {
+                    assert_eq!(view.state.theme, theme);
+                    assert_eq!(view.state.theme_preference, preference);
+                });
                 let panel = app.bounds(MODAL_ID);
                 assert_eq!(panel.size, size(px(panel_width), px(panel_height)));
                 assert_eq!(

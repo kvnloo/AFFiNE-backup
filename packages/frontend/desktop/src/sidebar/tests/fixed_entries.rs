@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use ui::{Modifiers, MouseButton};
+use ui::{Modifiers, MouseButton, PlatformWindow, px, size};
 
 use super::{SidebarSection, TestShell};
-use crate::{DesktopRoute, sqlite_loader::SqliteLazyBacking};
+use crate::{DesktopRoute, SplitLayout, sqlite_loader::SqliteLazyBacking};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
@@ -71,23 +71,41 @@ fn sidebar_fixed_entries_open_in_place_a_new_tab_or_a_split_view_by_modifiers() 
         (1280, MouseButton::Left, platform, Outcome::NewTab),
         (1280, MouseButton::Left, platform_alt, Outcome::Split),
     ];
-    let cases: Vec<_> = clicks
-        .iter()
-        .map(|&click| (false, click))
-        .chain(readonly_clicks.iter().map(|&click| (true, click)))
-        .collect();
-    for (entry, route) in &entries {
-        for &(readonly, (width, button, modifiers, outcome)) in &cases {
+    for (readonly, cases) in [
+        (false, clicks.as_slice()),
+        (true, readonly_clicks.as_slice()),
+    ] {
+        let app = TestShell::at_width(1280, false);
+        let (start_route, start_mode) = app.shell(|view, _, _| {
+            if readonly {
+                view.state.store.sqlite_backing = Some(SqliteLazyBacking::new(
+                    PathBuf::from("readonly.affine"),
+                    "ws-ro",
+                    0,
+                ));
+            }
+            let pane = view.state.split.active();
+            (pane.active_route().clone(), pane.active_mode())
+        });
+        for ((entry, route), &(width, button, modifiers, outcome)) in entries
+            .iter()
+            .flat_map(|entry| cases.iter().map(move |click| (entry, click)))
+        {
             let case = format!("{entry} {width} {button:?} {modifiers:?} readonly={readonly}");
-            let app = TestShell::at_width(width, false);
-            let (initial_route, initial_tab, expected) = app.shell(|view, _, cx| {
-                if readonly {
-                    view.state.store.sqlite_backing = Some(SqliteLazyBacking::new(
-                        PathBuf::from("readonly.affine"),
-                        "ws-ro",
-                        0,
-                    ));
-                }
+            let viewport = size(px(width as f32), px(800.0));
+            if app.window.bounds().size != viewport {
+                app.window.clone().resize(viewport);
+                app.frame();
+            }
+            let (initial_route, initial_tab, expected) = app.shell(|view, window, cx| {
+                view.close_header_overlay(window, cx);
+                window.blur(cx);
+                view.state.split = SplitLayout::single(
+                    view.state.current_scope(),
+                    start_route.clone(),
+                    start_mode,
+                );
+                view.state.sidebar.scroll_y = 0.0;
                 view.state.sidebar.open = true;
                 view.state
                     .sidebar

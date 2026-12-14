@@ -286,6 +286,7 @@ fn encode_entry(bytes: &[u8], sample_incompressible: bool) -> Result<(u16, Vec<u
 fn write_entries(
     entries: &[(String, Vec<u8>)],
     sample_incompressible: bool,
+    max_entry: usize,
 ) -> Result<Option<Vec<u8>>> {
     ensure!(
         entries.len() <= MAX_ENTRIES,
@@ -304,7 +305,7 @@ fn write_entries(
         );
         let len = u16::try_from(path.len()).context("The ZIP path is too long.")?;
         ensure!(
-            bytes.len() <= MAX_ENTRY && bytes.len() <= remaining,
+            bytes.len() <= max_entry && bytes.len() <= remaining,
             "The ZIP exceeds its limits."
         );
         remaining -= bytes.len();
@@ -325,7 +326,7 @@ fn write_entries(
         }
         common.extend(len.to_le_bytes());
         common.extend([0; 2]);
-        if output.len() + 30 + path.len() + payload.len() > MAX_ENTRY {
+        if output.len() + 30 + path.len() + payload.len() > max_entry {
             if had_sampled {
                 return Ok(None);
             }
@@ -342,7 +343,7 @@ fn write_entries(
         index.extend(offset.to_le_bytes());
         index.extend(path.as_bytes());
     }
-    if output.len() + index.len() + 22 > MAX_ENTRY {
+    if output.len() + index.len() + 22 > max_entry {
         if had_sampled {
             return Ok(None);
         }
@@ -362,10 +363,14 @@ fn write_entries(
 }
 
 pub(super) fn write(entries: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>> {
-    if let Some(zip) = write_entries(&entries, true)? {
+    write_with_limit(&entries, MAX_ENTRY)
+}
+
+fn write_with_limit(entries: &[(String, Vec<u8>)], max_entry: usize) -> Result<Vec<u8>> {
+    if let Some(zip) = write_entries(entries, true, max_entry)? {
         return Ok(zip);
     }
-    write_entries(&entries, false)?.context("The ZIP file is too large.")
+    write_entries(entries, false, max_entry)?.context("The ZIP file is too large.")
 }
 
 #[cfg(test)]
@@ -537,6 +542,13 @@ mod tests {
         Ok(())
     }
 
+    const TEST_MAX_ENTRY: usize = 256 * 1024;
+
+    #[test]
+    fn production_zip_entry_limit_is_64_mib() {
+        assert_eq!(MAX_ENTRY, 64 * 1024 * 1024);
+    }
+
     fn random_prefix_then_zeros(total_len: usize, prefix_len: usize, seed0: u32) -> Vec<u8> {
         let mut rng = seed0;
         let mut out = vec![0u8; total_len];
@@ -552,15 +564,17 @@ mod tests {
     #[test]
     fn sampled_store_falls_back_to_full_deflate_when_multiple_entries_exceed_max_entry()
     -> Result<()> {
-        let first = random_prefix_then_zeros(36 * 1024 * 1024, 1024 * 1024, 0x1122_3344);
-        let second = random_prefix_then_zeros(36 * 1024 * 1024, 1024 * 1024, 0x5566_7788);
+        let first = random_prefix_then_zeros(144 * 1024, COMPRESS_SAMPLE_BYTES, 0x1122_3344);
+        let second = random_prefix_then_zeros(144 * 1024, COMPRESS_SAMPLE_BYTES, 0x5566_7788);
+        assert_eq!(encode_entry(&first, true)?.0, 0);
+        assert_eq!(encode_entry(&second, true)?.0, 0);
         let entries = vec![
             ("first.bin".to_owned(), first.clone()),
             ("second.bin".to_owned(), second.clone()),
         ];
-        assert!(write_entries(&entries, true)?.is_none());
-        let zip = write(entries)?;
-        assert!(zip.len() < 4 * 1024 * 1024);
+        assert!(write_entries(&entries, true, TEST_MAX_ENTRY)?.is_none());
+        let zip = write_with_limit(&entries, TEST_MAX_ENTRY)?;
+        assert!(zip.len() < 136 * 1024);
         let decoded = read(&zip)?;
         assert_eq!(decoded.len(), 2);
         assert_eq!(decoded[0].1, first);
@@ -571,13 +585,17 @@ mod tests {
     #[test]
     fn sampled_store_falls_back_to_full_deflate_when_central_directory_exceeds_max_entry()
     -> Result<()> {
-        // Local entry (30 + 14 + payload) fits inside MAX_ENTRY, while appending central
-        // directory + EOCD (46 + 14 + 22) pushes the archive past MAX_ENTRY.
-        let payload = random_prefix_then_zeros(MAX_ENTRY - 60, 1024 * 1024, 0x99aa_bbcc);
+        // Local entry (30 + 14 + payload) fits inside TEST_MAX_ENTRY, while appending central
+        // directory + EOCD (46 + 14 + 22) pushes the archive past TEST_MAX_ENTRY.
+        let payload =
+            random_prefix_then_zeros(TEST_MAX_ENTRY - 60, COMPRESS_SAMPLE_BYTES, 0x99aa_bbcc);
         let entries = vec![("near-limit.bin".to_owned(), payload.clone())];
-        assert!(write_entries(&entries, true)?.is_none());
-        let zip = write(entries)?;
-        assert!(zip.len() < 2 * 1024 * 1024);
+        assert_eq!(encode_entry(&payload, true)?.0, 0);
+        assert!(30 + entries[0].0.len() + payload.len() <= TEST_MAX_ENTRY);
+        assert!(30 + 46 + 2 * entries[0].0.len() + payload.len() + 22 > TEST_MAX_ENTRY);
+        assert!(write_entries(&entries, true, TEST_MAX_ENTRY)?.is_none());
+        let zip = write_with_limit(&entries, TEST_MAX_ENTRY)?;
+        assert!(zip.len() < 68 * 1024);
         let decoded = read(&zip)?;
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].1, payload);
@@ -587,7 +605,7 @@ mod tests {
     #[test]
     fn sampled_deflate_falls_back_to_full_deflate_when_flush_overhead_exceeds_max_entry()
     -> Result<()> {
-        let mut bulk = vec![0u8; MAX_ENTRY - 32 * 1024];
+        let mut bulk = vec![0u8; TEST_MAX_ENTRY - 32 * 1024];
         let mut rng = 0x2468_ace1u32;
         for byte in &mut bulk[32 * 1024..] {
             rng ^= rng << 13;
@@ -595,23 +613,31 @@ mod tests {
             rng ^= rng << 5;
             *byte = rng as u8;
         }
-        let base_len = write_entries(&[("bulk.bin".to_owned(), bulk.clone())], false)?
-            .context("base bulk fits in MAX_ENTRY")?
-            .len();
+        let (sampled_method, sampled, _) = encode_entry(&bulk, true)?;
+        let (full_method, full, _) = encode_entry(&bulk, false)?;
+        assert_eq!((sampled_method, full_method), (8, 8));
+        assert!(sampled.len() > full.len());
+        let base_len = write_entries(
+            &[("bulk.bin".to_owned(), bulk.clone())],
+            false,
+            TEST_MAX_ENTRY,
+        )?
+        .context("base bulk fits in TEST_MAX_ENTRY")?
+        .len();
         let overhead = 30 + "data-0".len() + 46 + "data-0".len();
-        let pad_len = MAX_ENTRY - base_len - overhead;
+        let pad_len = TEST_MAX_ENTRY - base_len - overhead;
         let pad = random_prefix_then_zeros(pad_len, pad_len, 0x1357_9bdf);
         let entries = vec![
             ("bulk.bin".to_owned(), bulk.clone()),
             ("data-0".to_owned(), pad.clone()),
         ];
         assert_eq!(
-            write_entries(&entries, false)?.map(|z| z.len()),
-            Some(MAX_ENTRY)
+            write_entries(&entries, false, TEST_MAX_ENTRY)?.map(|z| z.len()),
+            Some(TEST_MAX_ENTRY)
         );
-        assert!(write_entries(&entries, true)?.is_none());
-        let zip = write(entries)?;
-        assert_eq!(zip.len(), MAX_ENTRY);
+        assert!(write_entries(&entries, true, TEST_MAX_ENTRY)?.is_none());
+        let zip = write_with_limit(&entries, TEST_MAX_ENTRY)?;
+        assert_eq!(zip.len(), TEST_MAX_ENTRY);
         let decoded = read(&zip)?;
         assert_eq!(decoded.len(), 2);
         assert_eq!(decoded[0].1, bulk);

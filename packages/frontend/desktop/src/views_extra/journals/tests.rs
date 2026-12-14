@@ -340,63 +340,65 @@ fn readonly_journal_split_indicator_focuses_the_right_pane_without_navigation() 
 fn journal_header_controls_fit_the_pane_and_keep_actions_available() {
     for readonly in [false, true] {
         for split_open in [false, true] {
-            for (width, sidebar_width) in [
-                (299, 0),
-                (300, 0),
-                (310, 0),
-                (320, 0),
-                (340, 0),
-                (359, 0),
-                (360, 0),
-                (390, 0),
-                (399, 0),
-                (400, 0),
-                (459, 0),
-                (460, 0),
-                (499, 0),
-                (500, 0),
-                (504, 0),
-                (524, 0),
-                (639, 0),
-                (640, 0),
-                (768, 0),
-                (768, 240),
-                (768, 248),
-                (1280, 0),
-                (1280, 248),
-            ] {
+            let mut state = seeded(false);
+            let default_sidebar_width = state.sidebar.width;
+            state.sidebar.open = false;
+            let yesterday =
+                state
+                    .store
+                    .create_doc("Yesterday", DocMode::Page, Some(YESTERDAY.into()), 1_000);
+            if readonly {
+                mark_readonly(&mut state);
+            }
+            state.navigate_active_pane(DesktopRoute::Doc(yesterday.clone()));
+            let shell = TestShell::open(state, 1280);
+            if split_open {
+                shell.split_journal();
+            }
+            let active = shell.state(|state| state.split.active_pane);
+            let pane_count = 1 + usize::from(split_open);
+            let widths = [
+                299, 300, 310, 320, 340, 359, 360, 390, 399, 400, 459, 460, 499, 500, 504, 524,
+                639, 640, 768, 1280,
+            ];
+            let sidebars = [(768, 240), (768, 248), (1280, 248)];
+            for (width, sidebar_width) in widths.into_iter().map(|width| (width, 0)).chain(sidebars)
+            {
                 let case = format!(
                     "window {width}px, sidebar {sidebar_width}px, readonly {readonly}, split {split_open}"
                 );
-                let mut state = seeded(false);
-                state.sidebar.open = sidebar_width > 0;
-                if sidebar_width > 0 {
-                    state.sidebar.width = sidebar_width as f32;
-                }
-                let yesterday = state.store.create_doc(
-                    "Yesterday",
-                    DocMode::Page,
-                    Some(YESTERDAY.into()),
-                    1_000,
-                );
-                if readonly {
-                    mark_readonly(&mut state);
-                }
-                state.navigate_active_pane(DesktopRoute::Doc(yesterday.clone()));
-                let shell = TestShell::open(state, 1280);
-                if split_open {
-                    shell.split_journal();
-                }
+                shell.app.update(|cx| {
+                    shell
+                        .handle
+                        .update(cx, |view, window, cx| {
+                            view.close_header_overlay(window, cx);
+                        })
+                        .unwrap();
+                });
+                shell.state(|state| {
+                    state.sidebar.open = sidebar_width > 0;
+                    state.sidebar.width = if sidebar_width > 0 {
+                        sidebar_width as f32
+                    } else {
+                        default_sidebar_width
+                    };
+                    assert_eq!(state.split.panes.len(), pane_count, "{case}");
+                    state.split.focus_pane(active);
+                    state.open_doc_in_active_pane(&yesterday);
+                });
                 shell.resize(width, 800);
                 assert_doc(&shell, &yesterday);
-                let active = shell.state(|state| state.split.active_pane);
                 let frame = shell.frame();
+                assert!(
+                    !frame.elements.contains_key("desktop.header.menu"),
+                    "{case}"
+                );
                 assert_eq!(
                     frame.elements.contains_key("desktop.topbar.sidebar_toggle"),
                     sidebar_width == 0,
                     "{case}"
                 );
-                let visible: Vec<_> = (0..=usize::from(split_open))
+                let visible: Vec<_> = (0..pane_count)
                     .filter(|index| {
                         frame
                             .elements

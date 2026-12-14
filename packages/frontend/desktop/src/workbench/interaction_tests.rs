@@ -1034,17 +1034,27 @@ mod web_parity {
         // also where the split indicator lies above the control.
         // At 768 px the inspector floats above the panes, so that case opens no inspector.
         for width in [768, 980, 1100, 1280, 1440] {
+            let app = Workbench::new(width, 800);
+            let active = app.shell(|view, _, cx| {
+                view.state.open_doc_in_split("doc-sync");
+                cx.notify();
+                view.state.split.active_pane
+            });
             for inspector in [false, width >= 980] {
                 for pane in [0, 1] {
                     for control in ["title", "mode.edgeless"] {
                         for dy in [0.0, -4.0] {
                             let case = format!("{width} {inspector} {pane} {control} {dy}");
-                            let app = Workbench::new(width, 800);
-                            app.shell(|view, _, cx| {
-                                view.state.open_doc_in_split("doc-sync");
+                            app.shell(|view, window, cx| {
+                                view.finish_title_edit(false, cx);
+                                window.blur(cx);
+                                view.state.split.focus_pane(active);
                                 view.state.inspector_tab =
                                     inspector.then_some(crate::DocInspectorTab::Info);
-                                view.state.split.panes[pane].set_mode(crate::DocViewMode::Page);
+                                for pane in &mut view.state.split.panes {
+                                    pane.set_mode(crate::DocViewMode::Page);
+                                }
+                                assert_eq!(view.state.split.panes.len(), 2, "{case}");
                                 cx.notify();
                             });
                             app.window.request_frame();
@@ -1058,6 +1068,14 @@ mod web_parity {
                             if center.x >= px(width as f32) {
                                 continue;
                             }
+                            app.shell(|view, _, _| {
+                                assert!(view.title_edit.is_none(), "{case}");
+                                assert_eq!(
+                                    view.state.split.panes[pane].active_mode(),
+                                    crate::DocViewMode::Page,
+                                    "{case}"
+                                );
+                            });
                             app.window
                                 .simulate_click(point(center.x, center.y + px(dy)));
                             app.window.request_frame();

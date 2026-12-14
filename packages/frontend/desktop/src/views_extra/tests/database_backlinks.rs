@@ -633,69 +633,74 @@ fn database_backlink_link_cells_edit_and_open_only_links_of_the_workspace_origin
     // Document links at the workspace origin, with and without a view mode, and the same
     // paths at another origin. A mode of `None` keeps the mode the document opens in.
     let edgeless = Some(DocViewMode::Edgeless);
+    let page = Some(DocViewMode::Page);
+    let parent = Some(PARENT);
+    let origin = "https://app.affine.pro";
+    let external = "https://example.org";
+    let path = "/workspace/{ws}/{parent}";
+    let query = "/desktop/?workspace={ws}&doc={parent}";
     let cases = [
-        (
-            "https://app.affine.pro/workspace/{ws}/{parent}",
-            Some(PARENT),
-            None,
-        ),
-        (
-            "https://app.affine.pro/workspace/{ws}/{parent}?mode=edgeless",
-            Some(PARENT),
-            edgeless,
-        ),
-        (
-            "/desktop/?workspace={ws}&doc={parent}&mode=edgeless",
-            Some(PARENT),
-            edgeless,
-        ),
-        ("/workspace/{ws}/{parent}#notes", Some(PARENT), None),
-        (
-            "/workspace/{ws}/{parent}?mode=edgeless#notes",
-            Some(PARENT),
-            edgeless,
-        ),
-        ("/workspace/{ws}/{parent}?commentId=c1", Some(PARENT), None),
-        (
-            "/desktop/?workspace={ws}&doc={parent}#notes",
-            Some(PARENT),
-            None,
-        ),
-        (
-            "/desktop/?workspace={ws}&doc={parent}&mode=edgeless#notes",
-            Some(PARENT),
-            edgeless,
-        ),
-        (
-            "/desktop/?workspace={ws}&doc={parent}&commentId=c1",
-            Some(PARENT),
-            None,
-        ),
-        (
-            "https://example.org/workspace/{ws}/{parent}?commentId=c1#notes",
-            None,
-            None,
-        ),
-        ("/workspace/{ws}/doc-board", Some("doc-board"), None),
-        (
-            "/workspace/{ws}/{parent}?blockIds={db}&commentId=c1#notes",
-            Some(PARENT),
-            Some(DocViewMode::Page),
-        ),
-        ("https://example.org/workspace/{ws}/{parent}", None, None),
-        (
-            "https://example.org/workspace/{ws}/{parent}?blockIds={db}",
-            None,
-            None,
-        ),
-        ("https://example.org/docs", None, None),
+        (origin, path, "", parent, None),
+        (origin, path, "?mode=edgeless", parent, edgeless),
+        ("", query, "&mode=edgeless", parent, edgeless),
+        ("", path, "#notes", parent, None),
+        ("", path, "?mode=edgeless#notes", parent, edgeless),
+        ("", path, "?commentId=c1", parent, None),
+        ("", query, "#notes", parent, None),
+        ("", query, "&mode=edgeless#notes", parent, edgeless),
+        ("", query, "&commentId=c1", parent, None),
+        (external, path, "?commentId=c1#notes", None, None),
+        ("", "/workspace/{ws}/doc-board", "", Some("doc-board"), None),
+        ("", path, "?blockIds={db}&commentId=c1#notes", parent, page),
+        (external, path, "", None, None),
+        (external, path, "?blockIds={db}", None, None),
+        (external, "/docs", "", None, None),
     ];
+    const ORIGINAL_URL: &str = "https://affine.pro";
+    let key = format!("{PARENT}/{DATABASE}/{ROW}");
     for dialog in [false, true] {
-        for (template, opened, mode) in cases {
-            let (prefix, app) = backlink_shell(dialog);
-            let key = format!("{PARENT}/{DATABASE}/{ROW}");
-            app.click(&format!("{prefix}.database.{key}"));
-            let url = |part: &str| format!("{prefix}.database.{key}.cell.col-url.{part}");
+        let (prefix, app) = backlink_shell(dialog);
+        let header = format!("{prefix}.database.{key}");
+        let url = |part: &str| format!("{header}.cell.col-url.{part}");
+        let initial_mode = app.update(|shell, _, _| shell.state.split.active().active_mode());
+        for (index, (origin, path, suffix, opened, mode)) in cases.into_iter().enumerate() {
+            if index != 0 {
+                app.update(|shell, window, cx| {
+                    shell.close_header_overlay(window, cx);
+                    let scope = shell.state.current_scope();
+                    let pane = shell.state.split.active_mut();
+                    pane.push_tab(scope, DesktopRoute::Doc(TARGET.into()), initial_mode);
+                    assert!(pane.close_tab(0));
+                    window.blur(cx);
+                    let store = &mut shell.state.store;
+                    let row = store.database_backlinks(TARGET).remove(0);
+                    assert!(store.edit_database_backlink_cell(
+                        &row,
+                        "col-url",
+                        DatabaseCellEdit::Value(DatabaseCellSpec::Text(ORIGINAL_URL.into())),
+                        500,
+                    ));
+                    cx.notify();
+                });
+                app.window.request_frame();
+                if dialog {
+                    app.open_page_information();
+                }
+                app.collapse_properties_section(prefix);
+            }
+            assert_eq!(app.route(), DesktopRoute::Doc(TARGET.into()));
+            app.update(|shell, _, _| {
+                assert_eq!(shell.state.split.active().active_mode(), initial_mode);
+                assert_eq!(
+                    cell(&shell.state.store, "col-url"),
+                    DatabaseCellValue::Text(ORIGINAL_URL.into())
+                );
+            });
+            assert!(
+                !app.contains(&url("open")),
+                "{prefix}: the row starts collapsed"
+            );
+            app.click(&header);
             assert!(app.contains(&url("open")), "{prefix}");
             app.click(&url("edit"));
             app.window.request_frame();
@@ -703,11 +708,11 @@ fn database_backlink_link_cells_edit_and_open_only_links_of_the_workspace_origin
                 let tabs = shell.state.split.active().tabs.len();
                 (shell.state.store.active_workspace().id.clone(), tabs)
             });
-            let link = template
+            let link = format!("{origin}{path}{suffix}")
                 .replace("{ws}", &workspace)
                 .replace("{parent}", PARENT)
                 .replace("{db}", DATABASE);
-            let old = "https://affine.pro".encode_utf16().count();
+            let old = ORIGINAL_URL.encode_utf16().count();
             app.input(|input| input.replace_text_in_range(Some(0..old), &link));
             app.key("enter");
             app.update(|shell, _, _| {
