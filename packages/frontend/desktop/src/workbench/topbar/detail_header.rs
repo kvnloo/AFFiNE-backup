@@ -2,6 +2,7 @@
 //! navigation and the actions of a document list.
 
 use affine_i18n::Key;
+use affine_store::workspace_db::{FavoriteKind, FavoriteRef};
 use ui::{
     AnyElement, Bounds, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, Styled, canvas, div, point, prelude::FluentBuilder, px, svg,
@@ -508,8 +509,10 @@ pub(in crate::workbench) fn render_detail_header(
                 palette,
                 cx.listener(move |this, _, _, cx| {
                     if target.activate(this) && !this.is_workspace_readonly() {
-                        this.state.store.toggle_favorite(&target.doc);
-                        cx.notify();
+                        this.toggle_favorite_with_toast(
+                            &FavoriteRef::new(FavoriteKind::Doc, &target.doc),
+                            cx,
+                        );
                     }
                 }),
             ))

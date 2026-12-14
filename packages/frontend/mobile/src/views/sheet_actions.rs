@@ -158,7 +158,9 @@ pub(super) fn render_doc_actions_content(
                         this.set_doc_primary_mode_action(&ws_id, &doc_id, mode, t);
                     }
                     DocAction::Favorite { .. } => {
-                        this.toggle_favorite_action(&ws_id, &doc_id, t);
+                        if this.toggle_favorite_action(&ws_id, &doc_id, t) {
+                            this.state.show_favorite_toast_for(&ws_id, &doc_id, t);
+                        }
                         this.state.close_sheet(t);
                     }
                     DocAction::ViewInfo => this.state.open_sheet_from(

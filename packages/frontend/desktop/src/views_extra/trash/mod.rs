@@ -157,16 +157,20 @@ fn resolve_confirmation(
     if confirm && shell.is_workspace_readonly() {
         return;
     }
-    let return_focus = selection.update(cx, |selection, cx| {
+    let (return_focus, toast) = selection.update(cx, |selection, cx| {
         let focus = selection.confirmation_focus.take();
-        if confirm {
-            selection.confirm(&mut shell.state);
+        let toast = if confirm {
+            selection.confirm(&mut shell.state)
         } else {
             selection.dismiss();
-        }
+            None
+        };
         cx.notify();
-        focus.and_then(|focus| focus.return_focus)
+        (focus.and_then(|focus| focus.return_focus), toast)
     });
+    if let Some(toast) = toast {
+        shell.show_line_toast(toast, cx);
+    }
     let shell_id = cx.entity_id();
     cx.global_mut::<TrashConfirmations>().0.remove(&shell_id);
     let target = return_focus
@@ -206,10 +210,10 @@ impl TrashSelection {
         self.pending = None;
     }
 
-    fn confirm(&mut self, state: &mut DesktopAppState) {
-        let Some(ids) = self.pending.take() else {
-            return;
-        };
+    /// Delete the pending documents for good. Returns the toast of `0.27.5` when every
+    /// document went.
+    fn confirm(&mut self, state: &mut DesktopAppState) -> Option<&'static str> {
+        let ids = self.pending.take()?;
         self.failed = false;
         self.visible_count.get_mut().take();
         for id in ids {
@@ -220,6 +224,27 @@ impl TrashSelection {
             }
         }
         self.select_mode &= !self.selected.is_empty();
+        (!self.failed).then(|| Key::ShellToastPermanentlyDeleted.t(state.locale()))
+    }
+}
+
+/// The toast of `0.27.5` after a restore from the trash: the title of one document from its
+/// row or footer, else `doc` or `docs` from the selection bar.
+fn restored_toast(state: &DesktopAppState, restored: &[String], by_title: bool) -> Option<String> {
+    let locale = state.locale();
+    match restored {
+        [] => None,
+        [id] if by_title => {
+            let title = state
+                .store
+                .get_doc(id)
+                .map(|entry| entry.meta.title.trim())
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| Key::ShellWorkbenchUntitled.t(locale));
+            Some(affine_i18n::shell_toast_restored(locale, &title))
+        }
+        [_] => Some(Key::ShellToastDocRestored.t(locale).to_owned()),
+        _ => Some(Key::ShellToastDocsRestored.t(locale).to_owned()),
     }
 }
 
@@ -309,17 +334,22 @@ impl TrashControls {
         ))
     }
 
+    /// Restore the documents of `ids`. `by_title` names one document in the toast.
     fn restore(
         &self,
         ids: impl Fn(&TrashSelection) -> Vec<String> + 'static,
+        by_title: bool,
     ) -> impl Fn(&ui::ClickEvent, &mut Window, &mut App) + 'static {
         self.action(move |selection, state| {
-            for id in ids(selection) {
-                if state.restore_doc(&id) {
-                    selection.selected.remove(&id);
-                }
+            let restored: Vec<String> = ids(selection)
+                .into_iter()
+                .filter(|id| state.restore_doc(id))
+                .collect();
+            for id in &restored {
+                selection.selected.remove(id);
             }
             selection.select_mode &= !selection.selected.is_empty();
+            restored_toast(state, &restored, by_title)
         })
     }
 
@@ -332,6 +362,7 @@ impl TrashControls {
             if !ids.is_empty() {
                 selection.pending = Some(ids);
             }
+            None
         })
     }
 
@@ -359,9 +390,10 @@ impl TrashControls {
         }
     }
 
+    /// Run `action` on the selection and show the line toast that it returns.
     fn action(
         &self,
-        action: impl Fn(&mut TrashSelection, &mut DesktopAppState) + 'static,
+        action: impl Fn(&mut TrashSelection, &mut DesktopAppState) -> Option<String> + 'static,
     ) -> impl Fn(&ui::ClickEvent, &mut Window, &mut App) + 'static {
         let this = self.clone();
         move |_, window, app| {
@@ -372,8 +404,8 @@ impl TrashControls {
                 if shell.is_workspace_readonly() {
                     return;
                 }
-                let pending = this.selection.update(cx, |selection, cx| {
-                    action(selection, &mut shell.state);
+                let (pending, toast) = this.selection.update(cx, |selection, cx| {
+                    let toast = action(selection, &mut shell.state);
                     selection.visible_count.get_mut().take();
                     if selection.pending.is_some() && selection.confirmation_focus.is_none() {
                         let focus = ConfirmationFocus {
@@ -385,8 +417,11 @@ impl TrashControls {
                         selection.confirmation_focus = Some(focus);
                     }
                     cx.notify();
-                    selection.pending.is_some()
+                    (selection.pending.is_some(), toast)
                 });
+                if let Some(toast) = toast {
+                    shell.show_line_toast(toast, cx);
+                }
                 let shell_id = cx.entity_id();
                 if pending {
                     shell.state.split.focus_pane(pane_index);
@@ -499,8 +534,11 @@ impl RenderOnce for TrashView {
                 theme,
             }
             .render(window, app, |buttons| {
-                let leave = controls.action(|selection, _| selection.leave_select_mode());
-                let restore = controls.restore(selected_ids(Rc::clone(&keys)));
+                let leave = controls.action(|selection, _| {
+                    selection.leave_select_mode();
+                    None
+                });
+                let restore = controls.restore(selected_ids(Rc::clone(&keys)), false);
                 let (close_focus, restore_focus) = (focus.clone(), focus.clone());
                 let close = buttons.button(
                     ("selection-close", ui::snap_id!("desktop.trash.select_done")),

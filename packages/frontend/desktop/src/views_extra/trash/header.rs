@@ -83,6 +83,7 @@ impl RenderOnce for TrashHeader {
                 } else {
                     selection.selected = keys.iter().map(|key| key.id.clone()).collect();
                 }
+                None
             });
             let button = div()
                 .id("desktop.trash.select_all")

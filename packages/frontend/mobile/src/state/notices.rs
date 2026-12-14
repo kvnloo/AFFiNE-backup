@@ -1,6 +1,7 @@
 //! Notifications and line toasts of the shell: the `notify` pill and the `toast` line of
 //! `0.27.5` mobile.
 
+use affine_i18n::Key;
 use ui::SharedString;
 use ui_kit::notification::{ClosedNotice, Notification, NotificationId};
 
@@ -10,6 +11,21 @@ impl MobileAppState {
     /// Show a line toast, the mobile form of the `0.27.5` `toast(message)`.
     pub fn show_line_toast(&mut self, message: impl Into<SharedString>, now_ms: f64) {
         self.line_toasts.show(message, now_ms, self.motion_policy);
+    }
+
+    /// Show the line toast of the `0.27.5` `useFavorite` for the favorite state that `doc_id`
+    /// of `ws_id` has after a toggle.
+    pub(crate) fn show_favorite_toast_for(&mut self, ws_id: &str, doc_id: &str, now_ms: f64) {
+        let ws = self.active_workspace();
+        if ws.scope.workspace_id != ws_id {
+            return;
+        }
+        let key = if ws.doc(doc_id).is_some_and(|doc| doc.is_favorite) {
+            Key::ShellToastAddedToFavorites
+        } else {
+            Key::ShellToastRemovedFromFavorites
+        };
+        self.show_line_toast(key.t(self.locale()), now_ms);
     }
 
     /// Show a notification as the top pill, the mobile form of the `0.27.5` `notify`.

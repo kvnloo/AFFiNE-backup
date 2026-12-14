@@ -154,7 +154,7 @@ fn a_modal_dialog_during_a_drag_cancels_it_without_a_write() {
     let tag = ui.bounds(&row("tag", "design")).center();
     ui.hover_drag(&list("doc-sync"), tag);
     ui.shell(|shell, window, cx| {
-        assert!(shell.confirm_drag_to_trash("doc-board", window, cx));
+        assert!(shell.confirm_move_to_trash("doc-board", window, cx));
     });
     ui.frame();
     assert!(ui.has("desktop.header.trash.confirm"));
@@ -345,7 +345,7 @@ fn tab_reorder_release_after_a_cancel_without_a_move_keeps_the_order() {
                 ui.frame();
             }
             Release::Modal => ui.shell(|shell, window, cx| {
-                assert!(shell.confirm_drag_to_trash("doc-sync", window, cx));
+                assert!(shell.confirm_move_to_trash("doc-sync", window, cx));
             }),
         }
         // No pointer move comes between the cancel and the release.

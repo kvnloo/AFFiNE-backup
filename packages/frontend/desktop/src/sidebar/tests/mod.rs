@@ -16,6 +16,7 @@ use crate::{
 
 #[cfg(test)]
 mod fixed_entries;
+mod line_toasts;
 mod name_input;
 mod tree_menu;
 

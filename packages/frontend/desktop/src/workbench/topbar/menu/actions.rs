@@ -1,5 +1,7 @@
 //! The actions of the `More` menu of the document header.
 
+use affine_store::workspace_db::{FavoriteKind, FavoriteRef};
+
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -135,7 +137,7 @@ pub(super) fn run_menu_action(
             return;
         }
         MenuAction::Favorite => {
-            shell.state.store.toggle_favorite(&target.doc);
+            shell.toggle_favorite_with_toast(&FavoriteRef::new(FavoriteKind::Doc, &target.doc), cx);
         }
         MenuAction::ToggleLock => {
             shell.toggle_pane_lock(target.pane, target.tab, &target.doc);

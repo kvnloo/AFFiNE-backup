@@ -46,6 +46,7 @@ pub(super) fn trash_row(
             if !selection.selected.remove(&id) {
                 selection.selected.insert(id.clone());
             }
+            None
         }));
         let select_bar = select_bar.clone();
         move |event: &ui::ClickEvent, window: &mut Window, app: &mut App| {
@@ -178,7 +179,7 @@ pub(super) fn trash_row(
         let restore = action_button(
             restore,
             palette,
-            controls.restore(move |_| vec![id.clone()]),
+            controls.restore(move |_| vec![id.clone()], true),
         );
         let id = doc.id.clone();
         let delete = action_button(delete, palette, controls.delete(move |_| vec![id.clone()]));

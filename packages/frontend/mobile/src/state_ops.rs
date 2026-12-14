@@ -446,7 +446,7 @@ impl MobileAppState {
         if self.route == crate::state::MobileRoute::Page(doc_id.to_string()) {
             self.switch_tab(crate::state::MobileTab::Home, now_ms);
         }
-        self.show_line_toast(Key::MobileShellMovedToTrashToast.t(self.locale()), now_ms);
+        self.show_line_toast(Key::ShellToastMovedToTrash.t(self.locale()), now_ms);
         true
     }
 

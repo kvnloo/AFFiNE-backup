@@ -3,6 +3,7 @@ mod database_backlinks;
 mod explorer_menus;
 mod inspector_outline;
 mod journal_panel;
+mod line_toasts;
 mod outline_rail;
 mod properties_focus;
 mod properties_sections;

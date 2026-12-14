@@ -59,9 +59,9 @@ fn can_trash_target(shell: &DesktopShellView, target: &DocTarget) -> bool {
 }
 
 impl DesktopShellView {
-    /// Ask to move `doc` to the trash after a drop on the Trash row. Confirm checks the
-    /// document and the write access again before it writes.
-    pub(crate) fn confirm_drag_to_trash(
+    /// Ask to move `doc` to the trash after a drop on the Trash row or the Quick Search
+    /// command. Confirm checks the document and the write access again before it writes.
+    pub(crate) fn confirm_move_to_trash(
         &mut self,
         doc: &str,
         window: &mut Window,
@@ -88,8 +88,18 @@ impl DesktopShellView {
             return;
         }
         let doc = overlay.target.doc.clone();
+        let toast = matches!(
+            overlay.kind,
+            OverlayKind::Trash(TrashConfirm {
+                copy: TrashCopy::Sidebar,
+                ..
+            })
+        );
         self.sync_editors(cx);
-        self.state.trash_doc(&doc);
+        // `0.27.5` shows the toast only for a move from the document row of the sidebar.
+        if self.state.trash_doc(&doc) && toast {
+            self.show_line_toast(Key::ShellToastMovedToTrash.t(self.state.locale()), cx);
+        }
         self.close_header_overlay(window, cx);
     }
 

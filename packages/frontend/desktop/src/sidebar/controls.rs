@@ -514,7 +514,7 @@ pub(super) fn command_popup_panel(
     id: (&'static str, ui::SnapshotId),
     palette: DesktopPalette,
     trigger: Option<PopupTriggerBounds>,
-    before_dismiss: Option<fn(&mut DesktopShellView, &ui::App)>,
+    before_dismiss: Option<fn(&mut DesktopShellView, &mut Context<DesktopShellView>)>,
     cx: &Context<DesktopShellView>,
 ) -> Stateful<ui::Div> {
     dismiss_outside(surface(id, palette), trigger, before_dismiss, cx)
@@ -523,7 +523,7 @@ pub(super) fn command_popup_panel(
 fn dismiss_outside(
     panel: Stateful<ui::Div>,
     trigger: Option<PopupTriggerBounds>,
-    before_dismiss: Option<fn(&mut DesktopShellView, &ui::App)>,
+    before_dismiss: Option<fn(&mut DesktopShellView, &mut Context<DesktopShellView>)>,
     cx: &Context<DesktopShellView>,
 ) -> Stateful<ui::Div> {
     panel.on_mouse_down_out(cx.listener(move |this, event: &ui::MouseDownEvent, _, cx| {

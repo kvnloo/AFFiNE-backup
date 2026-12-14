@@ -131,7 +131,9 @@ impl DesktopShellView {
                 }
             }
             DocCommand::ViewInfo => self.show_sidebar_doc_dialog(&doc_id, false, window, cx),
-            DocCommand::MoveToTrash => self.show_sidebar_doc_dialog(&doc_id, true, window, cx),
+            DocCommand::MoveToTrash if live && !self.is_workspace_readonly() => {
+                self.confirm_move_to_trash(&doc_id, window, cx);
+            }
             DocCommand::Favorite(_) if self.can_edit_doc(&doc_id) => {
                 let favorite = self.state.store.toggle_favorite(&doc_id);
                 self.show_line_toast(
@@ -169,6 +171,7 @@ impl DesktopShellView {
             }
             DocCommand::SwitchMode
             | DocCommand::Convert
+            | DocCommand::MoveToTrash
             | DocCommand::Favorite(_)
             | DocCommand::Duplicate
             | DocCommand::RestoreFromTrash => {}

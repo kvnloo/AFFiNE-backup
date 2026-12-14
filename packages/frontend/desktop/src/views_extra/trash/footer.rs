@@ -293,14 +293,14 @@ impl RenderOnce for TrashFooter {
         let restore_action: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>> =
             writable.then(|| {
                 let id = self.doc.clone();
-                Rc::new(controls.action(move |_, state| {
-                    state.restore_doc(&id);
-                })) as Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>
+                Rc::new(controls.restore(move |_| vec![id.clone()], true))
+                    as Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>
             });
         let delete_action: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>> =
             writable.then(|| {
                 Rc::new(controls.action(move |selection, _| {
                     selection.pending = Some(vec![self.doc.clone()]);
+                    None
                 })) as Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>
             });
 

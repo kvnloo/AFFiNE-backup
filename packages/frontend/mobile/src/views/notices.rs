@@ -486,6 +486,7 @@ mod tests {
     use std::{rc::Rc, time::Duration};
 
     use affine_client::{DirectKind, Origin};
+    use affine_i18n::Key;
     use ui::{
         AppContext, Application, ApplicationHandle, HeadlessPlatform, HeadlessWindow, Keystroke,
         Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
@@ -740,6 +741,65 @@ mod tests {
         });
         shell.advance(3_300);
         shell.update(|view, _| assert!(view.state.line_toasts.is_empty()));
+    }
+
+    #[test]
+    fn the_doc_actions_favorite_shows_one_line_toast_and_a_card_star_shows_none() {
+        let toast = |favorited: bool| {
+            if favorited {
+                Key::ShellToastRemovedFromFavorites
+            } else {
+                Key::ShellToastAddedToFavorites
+            }
+            .t(Locale::En)
+        };
+        let favorited = |shell: &Shell| {
+            shell.update(|view, _| {
+                view.state
+                    .active_workspace()
+                    .doc("doc-arch")
+                    .expect("document")
+                    .is_favorite
+            })
+        };
+        let messages = |shell: &Shell| {
+            shell.update(|view, cx| {
+                let now = view.now_ms(cx);
+                view.state
+                    .line_toasts
+                    .views(now)
+                    .into_iter()
+                    .map(|toast| toast.message.to_string())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let shell = Shell::new();
+        // The star of a document card toggles without a toast, as in `0.27.5`.
+        let before = favorited(&shell);
+        shell.update(|view, cx| {
+            let ws = view.state.active_workspace_id().to_string();
+            let now = view.now_ms(cx);
+            assert!(view.toggle_favorite_action(&ws, "doc-arch", now));
+        });
+        assert_ne!(favorited(&shell), before);
+        assert!(messages(&shell).is_empty());
+
+        for _ in 0..2 {
+            let before = favorited(&shell);
+            shell.update(|view, cx| {
+                view.state
+                    .open_doc("doc-arch", Origin::Direct(DirectKind::Home));
+                cx.notify();
+            });
+            shell.frame();
+            shell.tap("mobile.page.more_btn");
+            shell.advance(600);
+            shell.tap("mobile.sheet.doc_action.favorite");
+            assert_ne!(favorited(&shell), before);
+            assert_eq!(messages(&shell), [toast(before)]);
+            shell.advance(3_600);
+        }
+        assert!(messages(&shell).is_empty());
     }
 
     #[test]

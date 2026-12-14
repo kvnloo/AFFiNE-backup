@@ -10,7 +10,7 @@
 
 use std::{borrow::Cow, cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
-use affine_store::directory::DocMode;
+use affine_store::{directory::DocMode, workspace_db::FavoriteRef};
 use playground::{HostNotice, NOTICE_ACTION_VIEW_IN_TOC, PlaygroundView};
 use ui::{
     App, Context, Direction, Entity, IntoElement, KeyDownEvent, SharedString, Task, WeakEntity,
@@ -407,6 +407,24 @@ impl DesktopShellView {
         self.notifications.line_toasts.show(message, now, policy);
         self.schedule_notification_wakeup(now, policy, cx);
         cx.notify();
+    }
+
+    /// Toggle the favorite of `target` and show the line toast of the `0.27.5` `useFavorite`.
+    pub(crate) fn toggle_favorite_with_toast(
+        &mut self,
+        target: &FavoriteRef,
+        cx: &mut Context<Self>,
+    ) {
+        let favorite = self.state.store.is_favorite(target);
+        if self.state.store.toggle_favorite_target(target) == favorite {
+            return;
+        }
+        let key = if favorite {
+            affine_i18n::Key::ShellToastRemovedFromFavorites
+        } else {
+            affine_i18n::Key::ShellToastAddedToFavorites
+        };
+        self.show_line_toast(key.t(self.state.locale()), cx);
     }
 
     /// Read-only access to the desktop notification stack state (for motion telemetry / harness).

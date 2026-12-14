@@ -266,7 +266,7 @@ fn every_cancel_path_clears_the_editor_indicator_and_writes_nothing() {
             Cancel::Escape => ui.key("escape"),
             Cancel::LostFocus => ui.shell(|shell, _, cx| shell.refresh_drag_target(false, cx)),
             Cancel::Modal => ui.shell(|shell, window, cx| {
-                assert!(shell.confirm_drag_to_trash("doc-board", window, cx));
+                assert!(shell.confirm_move_to_trash("doc-board", window, cx));
             }),
             Cancel::PaneClosed => ui.shell(|shell, _, cx| {
                 shell.state.split.close_pane(1);

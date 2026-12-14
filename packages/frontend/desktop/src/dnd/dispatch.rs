@@ -359,7 +359,7 @@ impl DesktopShellView {
                 let now = self.state.next_timestamp_ms();
                 self.state.store.link_child_doc(parent, child, now)
             }
-            DropPlan::Trash(doc) => return self.confirm_drag_to_trash(doc, window, cx),
+            DropPlan::Trash(doc) => return self.confirm_move_to_trash(doc, window, cx),
             DropPlan::AppTab { at, route, mode } => {
                 self.open_dragged_app_tab(*at, route.clone(), *mode);
                 window.focus(&self.focus_handle, cx);

@@ -173,6 +173,9 @@ pub(super) fn perform_sheet_a11y_action(
                 }
                 DocAction::Favorite { .. } => {
                     let ok = state.toggle_favorite_scoped(&ws_id, &doc_id);
+                    if ok {
+                        state.show_favorite_toast_for(&ws_id, &doc_id, now_ms);
+                    }
                     state.close_sheet(now_ms);
                     ok
                 }

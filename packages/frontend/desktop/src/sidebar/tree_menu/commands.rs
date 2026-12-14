@@ -383,7 +383,10 @@ impl Command {
             ) => {
                 match route {
                     DesktopRoute::Tag(id) => {
-                        shell.state.store.delete_tag(id);
+                        if shell.state.store.delete_tag(id) {
+                            let message = Key::ShellToastTagDeleted.t(shell.state.locale());
+                            shell.show_line_toast(message, cx);
+                        }
                     }
                     DesktopRoute::Collection(id) => {
                         shell.state.store.delete_collection(id);

@@ -528,10 +528,13 @@ pub(super) fn row_action(
                 let route = DesktopRoute::Collection(id.to_string());
                 match action {
                     RowAction::Favorite if !shell.is_workspace_readonly() => {
-                        shell.state.store.toggle_favorite_target(&FavoriteRef::new(
-                            favorite_kind(destination),
-                            id.as_ref(),
-                        ));
+                        let target = FavoriteRef::new(favorite_kind(destination), id.as_ref());
+                        // `0.27.5` shows a toast for a collection row and none for a tag row.
+                        if destination == Destination::Collections {
+                            shell.toggle_favorite_with_toast(&target, cx);
+                        } else {
+                            shell.state.store.toggle_favorite_target(&target);
+                        }
                         shell.flush_persistence();
                     }
                     RowAction::Rules if !shell.is_workspace_readonly() => {
@@ -621,6 +624,15 @@ fn delete_rows(controls: &Controls, ids: &[String], window: &mut Window, app: &m
             if changed {
                 shell.flush_persistence();
                 cx.notify();
+                // `0.27.5` shows a toast after the tag delete and none after the collection one.
+                if !collections {
+                    let locale = shell.state.locale();
+                    let message = match ids.len() {
+                        1 => Key::ShellToastTagDeleted.t(locale).to_owned(),
+                        count => affine_i18n::shell_toast_tags_deleted(locale, count as u64),
+                    };
+                    shell.show_line_toast(message, cx);
+                }
             }
         }
     });
@@ -950,6 +962,129 @@ mod tests {
         });
         shell.click(&format!("desktop.explorer.overview.rules.{id}"));
         assert!(shell.contains("desktop.collection_editor"));
+    }
+
+    #[test]
+    fn overview_toasts_a_collection_favorite_and_a_tag_create_update_and_delete_only() {
+        use affine_store::workspace_db::{FavoriteKind, FavoriteRef};
+        use ui_i18n::Locale;
+
+        let t = |key: Key| key.t(Locale::En).to_owned();
+        let tag_count =
+            showcase(ThemeMode::Light).update(|view, _, _| view.state.store.views().tags.len());
+        let cases: [(&str, &dyn Fn(&ExplorerShell), Vec<String>); 9] = [
+            (
+                "collection favorite",
+                &|shell| {
+                    shell.click(COLLECTIONS);
+                    shell.click("desktop.explorer.overview.favorite.col-rust-core");
+                },
+                vec![t(Key::ShellToastAddedToFavorites)],
+            ),
+            (
+                "collection unfavorite",
+                &|shell| {
+                    shell.update(|view, _, _| {
+                        view.state.store.toggle_favorite_target(&FavoriteRef::new(
+                            FavoriteKind::Collection,
+                            "col-rust-core",
+                        ));
+                    });
+                    shell.click(COLLECTIONS);
+                    shell.click("desktop.explorer.overview.favorite.col-rust-core");
+                },
+                vec![t(Key::ShellToastRemovedFromFavorites)],
+            ),
+            (
+                "tag favorite",
+                &|shell| {
+                    shell.click(TAGS);
+                    shell.click("desktop.explorer.overview.favorite.architecture");
+                },
+                vec![],
+            ),
+            (
+                "collection rename",
+                &|shell| {
+                    shell.click(COLLECTIONS);
+                    shell.click("desktop.explorer.overview.edit.col-rust-core");
+                    shell.key("end");
+                    shell.key("q");
+                    shell.click(PROMPT_SAVE);
+                },
+                vec![],
+            ),
+            (
+                "tag create",
+                &|shell| {
+                    shell.click(TAGS);
+                    shell.click(CREATE);
+                    shell.key("q");
+                    shell.key("enter");
+                },
+                vec![t(Key::ShellToastTagCreated)],
+            ),
+            (
+                "tag update",
+                &|shell| {
+                    shell.click(TAGS);
+                    shell.click("desktop.explorer.overview.edit.architecture");
+                    shell.key("end");
+                    shell.key("w");
+                    shell.key("enter");
+                },
+                vec![t(Key::ShellToastTagUpdated)],
+            ),
+            (
+                "tag delete",
+                &|shell| {
+                    shell.click(TAGS);
+                    shell.click("desktop.explorer.overview.more.architecture");
+                    shell.click("desktop.explorer.overview.menu.delete");
+                    shell.click("desktop.explorer.overview.delete.confirm");
+                },
+                vec![t(Key::ShellToastTagDeleted)],
+            ),
+            (
+                "tag batch delete",
+                &|shell| {
+                    shell.click(TAGS);
+                    shell.click(SELECT);
+                    shell.click(SELECT);
+                    shell.click(DELETE);
+                    shell.click("desktop.explorer.overview.delete.confirm");
+                },
+                vec![affine_i18n::shell_toast_tags_deleted(
+                    Locale::En,
+                    tag_count as u64,
+                )],
+            ),
+            (
+                "collection batch delete",
+                &|shell| {
+                    shell.click(COLLECTIONS);
+                    shell.click(SELECT);
+                    shell.click("desktop.explorer.group.0");
+                    shell.click(DELETE);
+                },
+                vec![],
+            ),
+        ];
+        assert!(tag_count > 1);
+        for (name, act, expected) in cases {
+            let shell = showcase(ThemeMode::Light);
+            act(&shell);
+            let toasts = shell.update(|view, _, cx| {
+                let now = crate::motion::now_ms(cx);
+                view.notifications
+                    .line_toasts
+                    .views(now)
+                    .into_iter()
+                    .map(|toast| toast.message.to_string())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(toasts, expected, "{name}");
+        }
     }
 
     #[test]

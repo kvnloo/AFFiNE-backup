@@ -533,7 +533,7 @@ fn edit_name(
     cx.notify();
 }
 
-fn submit_name(shell: &mut DesktopShellView, cx: &App) {
+fn submit_name(shell: &mut DesktopShellView, cx: &mut Context<DesktopShellView>) {
     let Some(Popup::Tree(TreeMenu {
         target,
         rename: Some(rename),
@@ -544,38 +544,45 @@ fn submit_name(shell: &mut DesktopShellView, cx: &App) {
     };
     let input = rename.read(cx);
     if !shell.is_workspace_readonly() && !input.composing() {
-        let name = input.text().trim();
+        let text = input.text().to_owned();
+        let name = text.trim();
+        let changes_name = input.changes_name_to(name);
+        let target = target.clone();
         match target {
             TreeTarget::Section(SidebarSection::Tags) => {
-                shell.state.store.create_tag(input.text());
+                shell.state.store.create_tag(&text);
                 shell
                     .state
                     .sidebar
                     .expanded_sections
                     .insert(SidebarSection::Tags);
             }
-            _ if name.is_empty() || !input.changes_name_to(name) => {}
+            _ if name.is_empty() || !changes_name => {}
             TreeTarget::Doc { id, .. } => {
                 shell.state.logical_clock_ms += 10;
                 let ts = shell.state.logical_clock_ms;
-                shell.state.store.rename_doc(id, name, ts);
+                shell.state.store.rename_doc(&id, name, ts);
             }
             TreeTarget::Folder(id) => {
-                shell.state.store.rename_folder(id, name);
+                shell.state.store.rename_folder(&id, name);
             }
             TreeTarget::Group(DesktopRoute::Tag(id))
             | TreeTarget::FolderLink {
                 route: DesktopRoute::Tag(id),
                 ..
             } => {
-                shell.state.store.rename_tag(id, name);
+                shell.state.store.rename_tag(&id, name);
             }
             TreeTarget::Group(DesktopRoute::Collection(id))
             | TreeTarget::FolderLink {
                 route: DesktopRoute::Collection(id),
                 ..
             } => {
-                shell.state.store.rename_collection(id, name);
+                // `0.27.5` shows a toast after a collection rename in the sidebar only.
+                if shell.state.store.rename_collection(&id, name) {
+                    let message = Key::ShellToastRenamed.t(shell.state.locale());
+                    shell.show_line_toast(message, cx);
+                }
             }
             _ => {}
         }

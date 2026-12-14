@@ -441,7 +441,12 @@ pub(super) fn save_name(controls: &Controls, window: &mut Window, app: &mut App)
         };
         if done {
             shell.flush_persistence();
-            cx.notify();
+            let key = if id.is_some() {
+                Key::ShellToastTagUpdated
+            } else {
+                Key::ShellToastTagCreated
+            };
+            shell.show_line_toast(key.t(shell.state.locale()), cx);
         }
         done
     });

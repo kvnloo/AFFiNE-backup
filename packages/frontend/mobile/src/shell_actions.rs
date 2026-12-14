@@ -666,6 +666,26 @@ impl MobileShellView {
                 self.state.close_sheet(now_ms);
                 Some(self.set_doc_primary_mode_action(&ws_id, &doc_id, mode, now_ms))
             }
+            "mobile.sheet.doc_action.favorite"
+                if self.state.active_sheet == crate::state::MobileSheet::DocActions =>
+            {
+                let ws_id = self.state.active_workspace_id().to_string();
+                let doc_id = self.state.page_doc_id()?.to_string();
+                if !self
+                    .state
+                    .doc_actions(&doc_id)
+                    .iter()
+                    .any(|action| matches!(action, crate::state::DocAction::Favorite { .. }))
+                {
+                    return Some(false);
+                }
+                let done = self.toggle_favorite_action(&ws_id, &doc_id, now_ms);
+                if done {
+                    self.state.show_favorite_toast_for(&ws_id, &doc_id, now_ms);
+                }
+                self.state.close_sheet(now_ms);
+                Some(done)
+            }
             "mobile.sheet.journal_conflict.remove_mark"
                 if self.state.active_sheet == crate::state::MobileSheet::JournalConflictOps =>
             {
