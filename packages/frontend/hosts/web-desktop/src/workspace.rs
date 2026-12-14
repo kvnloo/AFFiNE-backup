@@ -103,24 +103,12 @@ impl Replica {
         };
         let persisted = self.persist(&mut session);
         self.sync_progress = if online {
-            let progress = session.workspace_sync_progress(docs);
-            if (sync.is_err() || persisted.is_err() || self.io.storage_failed())
-                && matches!(
-                    progress,
-                    Some(WorkspaceSyncProgress::Synced | WorkspaceSyncProgress::Syncing { .. })
-                )
-            {
-                Some(WorkspaceSyncProgress::Failed)
-            } else if progress == Some(WorkspaceSyncProgress::Synced)
-                && matches!(persisted, Ok(true))
-            {
-                Some(WorkspaceSyncProgress::Syncing {
-                    settled: 0,
-                    total: 0,
-                })
-            } else {
-                progress
-            }
+            crate::replica_sync_progress(
+                self.sync_progress,
+                session.workspace_sync_progress(docs),
+                matches!(persisted, Ok(true)),
+                sync.is_err() || persisted.is_err() || self.io.storage_failed(),
+            )
         } else {
             Some(WorkspaceSyncProgress::Offline)
         };

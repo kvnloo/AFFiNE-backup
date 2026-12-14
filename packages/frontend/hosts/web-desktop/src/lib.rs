@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(any(target_arch = "wasm32", test))]
+use affine_client::WorkspaceSyncProgress;
 use affine_client::remote::PublicDocAddress;
 
 fn public_address(url: &str, origin: &str) -> Option<PublicDocAddress> {
@@ -13,6 +15,24 @@ fn public_address(url: &str, origin: &str) -> Option<PublicDocAddress> {
 #[cfg(any(target_arch = "wasm32", test))]
 fn resumes_replica(active: bool, status: &affine_client::WorkspaceSyncStatus) -> bool {
     !active || matches!(status, affine_client::WorkspaceSyncStatus::AuthRequired)
+}
+
+/// Keep the last sync progress while its final writes are pending.
+/// A store write can also follow a remote update when the replica is already in sync.
+#[cfg(any(target_arch = "wasm32", test))]
+fn replica_sync_progress(
+    previous: Option<WorkspaceSyncProgress>,
+    progress: Option<WorkspaceSyncProgress>,
+    storage_pending: bool,
+    failed: bool,
+) -> Option<WorkspaceSyncProgress> {
+    use WorkspaceSyncProgress::{Failed, Synced, Syncing};
+
+    match progress {
+        Some(Synced | Syncing { .. }) if failed => Some(Failed),
+        Some(Synced) if storage_pending && matches!(previous, Some(Syncing { .. })) => previous,
+        _ => progress,
+    }
 }
 
 /// The user that the `affine_user_id` cookie names. A missing or empty cookie names none, so
@@ -457,7 +477,54 @@ mod mount {
 mod tests {
     use affine_client::WorkspaceSyncStatus;
 
-    use super::{cookie_user_id, is_web_desktop_public_url, resumes_replica};
+    use super::{
+        cookie_user_id, is_web_desktop_public_url, replica_sync_progress, resumes_replica,
+    };
+
+    #[test]
+    fn indexed_db_writes_only_change_progress_for_sync_completion_or_failure() {
+        use affine_client::WorkspaceSyncProgress::{Connecting, Failed, Offline, Synced, Syncing};
+
+        let syncing = Syncing {
+            settled: 2,
+            total: 3,
+        };
+        // Previously shown status, peer status, store pending, failure, shown status, changes.
+        let mut previous = Some(Synced);
+        let mut changes = 0;
+        for (peer, pending, failed, expected, total_changes) in [
+            (Synced, true, false, Synced, 0),
+            (Synced, false, false, Synced, 0),
+            (
+                Syncing {
+                    settled: 0,
+                    total: 3,
+                },
+                true,
+                false,
+                Syncing {
+                    settled: 0,
+                    total: 3,
+                },
+                1,
+            ),
+            (syncing, true, false, syncing, 2),
+            (Synced, true, false, syncing, 2),
+            (Synced, false, false, Synced, 3),
+            (Synced, false, false, Synced, 3),
+            (Synced, true, true, Failed, 4),
+            (Synced, true, true, Failed, 4),
+            (Offline, true, true, Offline, 5),
+            (Connecting, true, false, Connecting, 6),
+            (Synced, false, false, Synced, 7),
+        ] {
+            let next = replica_sync_progress(previous, Some(peer), pending, failed);
+            assert_eq!(next, Some(expected));
+            changes += usize::from(next != previous);
+            assert_eq!(changes, total_changes, "{peer:?}, pending: {pending}");
+            previous = next;
+        }
+    }
 
     #[test]
     fn only_a_non_empty_cookie_names_an_account() {

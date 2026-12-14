@@ -19,8 +19,7 @@ use crate::{
 /// The tick that drives reconnects, heartbeats, and protocol deadlines without a wake.
 const MAINTENANCE_TICK: Duration = Duration::from_millis(250);
 
-/// The shortest time between two ticks that wakes start, so that a stream of wakes costs at
-/// most one tick a frame.
+/// Group wakes for one frame after a wake changes the shell.
 const WAKE_SPACING: Duration = Duration::from_millis(16);
 
 /// The replica revisions that the native shell projected for the bound workspace.
@@ -88,14 +87,12 @@ impl DesktopShellView {
         cx.spawn(async move |shell, cx| {
             loop {
                 let woken = waiter.wait_or(clock.timer(MAINTENANCE_TICK)).await;
-                let ticked = shell.update(cx, |shell, cx| {
+                let Ok(changed) = shell.update(cx, |shell, cx| {
                     shell.tick_web_cloud(pump.as_deref_mut(), now(), cx)
-                });
-                if ticked.is_err() {
+                }) else {
                     break;
-                }
-                // Wakes that come during the next frame join one tick.
-                if woken {
+                };
+                if woken && changed {
                     clock.timer(WAKE_SPACING).await;
                 }
             }
@@ -135,8 +132,9 @@ impl DesktopShellView {
         pump: Option<&mut (dyn DesktopCloudHost + 'static)>,
         now: i64,
         cx: &mut Context<Self>,
-    ) {
-        if self.cloud.retry_web_catalog && !self.cloud.busy {
+    ) -> bool {
+        let retry_catalog = self.cloud.retry_web_catalog && !self.cloud.busy;
+        if retry_catalog {
             self.web_cloud_online(cx);
         }
         let linked_doc = self.pending_native_link_doc_to_hydrate();
@@ -146,7 +144,7 @@ impl DesktopShellView {
                 Some(cloud) => cloud.host.as_mut(),
                 None => {
                     self.save_bound_cloud_route();
-                    return;
+                    return retry_catalog;
                 }
             },
         };
@@ -194,34 +192,34 @@ impl DesktopShellView {
                     .insert(id.to_owned(), (epoch, state));
             }
         });
-        if self.cloud.sync_progress != progress {
+        let mut changed = self.cloud.sync_progress != progress;
+        if changed {
             self.cloud.sync_progress = progress;
-            cx.notify();
         }
         #[cfg(target_arch = "wasm32")]
         {
             let storage_failed = host.web_workspace_storage_failed();
-            if std::mem::replace(&mut self.cloud.web_storage_failed, storage_failed)
-                != storage_failed
-            {
-                cx.notify();
-            }
+            changed |= std::mem::replace(&mut self.cloud.web_storage_failed, storage_failed)
+                != storage_failed;
         }
         // A route of the start link opens once the replica holds its target.
         let projected = self.project_web_cloud(&visible);
         self.cloud.workspace_avatars.release_retired(cx);
         if self.retry_cloud_link_route(cx) || projected {
             self.sync_editors(cx);
-            cx.notify();
-        } else if self.cloud.binding.is_some()
-            && self.editor_host.sync_fetched_blobs(&self.state.store, cx)
-        {
+            changed = true;
+        } else if self.cloud.binding.is_some() {
+            changed |= self.editor_host.sync_fetched_blobs(&self.state.store, cx);
+        }
+        if changed {
             cx.notify();
         }
         self.save_bound_cloud_route();
+        let reported_error = !errors.is_empty();
         for (scope, workspace, error) in errors {
             self.cloud_remote_error(scope, workspace, error, cx);
         }
+        changed || retry_catalog || reported_error
     }
 
     /// Keep the route of the page on the bound cloud workspace, so that a reload of the page
@@ -370,13 +368,16 @@ mod frame_budget_tests {
     //! Window frames that an idle shell draws on the scheduler clock (`FrameProbe` records).
 
     use std::{
+        cell::Cell,
         collections::BTreeMap,
         rc::Rc,
         sync::{Arc, Mutex, OnceLock, PoisonError},
         time::Duration,
     };
 
-    use affine_client::{AccountAccess, HostKind, WorkspaceSession, remote::RemoteWorkspace};
+    use affine_client::{
+        AccountAccess, HostKind, WorkspaceSession, doc_sync::SyncWake, remote::RemoteWorkspace,
+    };
     use affine_store::{
         AccountScope, CanonicalOrigin,
         workspace_db::{USERDATA_TABLE_NAMES, WORKSPACE_DB_TABLE_NAMES},
@@ -396,7 +397,7 @@ mod frame_budget_tests {
     use ui_tokens::ThemeMode;
     use y_octo::{TextDeltaOp, TextInsert};
 
-    use super::ProjectedRevisions;
+    use super::{ProjectedRevisions, WAKE_SPACING};
     use crate::{
         DesktopAppState, DesktopShellView, WorkspaceKind,
         cloud::{
@@ -525,7 +526,11 @@ mod frame_budget_tests {
 
     /// A shell whose active workspace is bound to a cloud session holding the shown page, with
     /// every revision marked as projected and the replica clock running.
-    fn bind_cloud(shell: &Shell) -> (Arc<Mutex<WorkspaceSession>>, String) {
+    fn bind_cloud(
+        shell: &Shell,
+        pump: Ports,
+        wake: SyncWake,
+    ) -> (Arc<Mutex<WorkspaceSession>>, String) {
         let doc = shell.update(|shell, _, _| {
             let pane = shell.state.split.active();
             pane.active_route().doc_id().unwrap().to_owned()
@@ -598,17 +603,22 @@ mod frame_budget_tests {
                 doc_id: None,
                 collaborators: Vec::new(),
             });
-            let pump = Box::new(Ports(Rc::new(Fake::default())));
-            view.start_cloud_replica_clock(pump, Default::default(), || 0, cx);
+            view.start_cloud_replica_clock(Box::new(pump), wake, || 0, cx);
             session
         });
         (session, doc)
     }
 
     /// Another client inserts `text` at the start of `block` of the shown page.
-    fn remote_insert(session: &Mutex<WorkspaceSession>, doc: &str, block: &str, text: &str) {
+    fn remote_insert(
+        session: &Mutex<WorkspaceSession>,
+        doc: &str,
+        block: &str,
+        text: &str,
+        client_seed: u64,
+    ) {
         let mut session = session.lock().unwrap();
-        let mut peer = PageDocSession::new(doc, client_id_from_seed(9_001)).unwrap();
+        let mut peer = PageDocSession::new(doc, client_id_from_seed(client_seed)).unwrap();
         peer.apply_remote_update_v1(&session.doc_update_v1(doc).unwrap())
             .unwrap();
         let before = peer.encode_state_vector_v1().unwrap();
@@ -715,12 +725,13 @@ mod frame_budget_tests {
             ThemeMode::Light,
             "2026-12-12",
         ));
-        let (session, doc) = bind_cloud(&shell);
+        let (session, doc) =
+            bind_cloud(&shell, Ports(Rc::new(Fake::default())), SyncWake::default());
         shell.vsyncs(VSYNC * 60);
         frames.take(scope);
         shell.vsyncs(VSYNC * 60);
         assert_eq!(frames.take(scope), 0, "a bound idle shell draws nothing");
-        remote_insert(&session, &doc, "p-1", "R");
+        remote_insert(&session, &doc, "p-1", "R", 9_001);
         shell.vsyncs(VSYNC * 60);
         assert_eq!(frames.take(scope), 1, "one remote edit draws one frame");
         let editor = shell.editor(0);
@@ -729,6 +740,56 @@ mod frame_budget_tests {
             page.read_editable_text("p-1").unwrap().0.plain
         });
         assert!(text.starts_with('R'), "{text}");
+    }
+
+    #[test]
+    fn idle_wakes_leave_the_first_remote_edit_immediate_and_later_edits_coalesce() {
+        let shell = Shell::open(DesktopAppState::seed_showcase(
+            ThemeMode::Light,
+            "2026-12-12",
+        ));
+        let fake = Rc::new(Fake::default());
+        let wake = SyncWake::default();
+        let (session, doc) = bind_cloud(&shell, Ports(fake.clone()), wake.clone());
+        shell.platform.run_until_parked();
+        let editor = shell.editor(0);
+        let notifications = Rc::new(Cell::new(0));
+        let _observer = shell.update(|_, _, cx| {
+            let count = notifications.clone();
+            cx.observe(&cx.entity(), move |_, _, _| count.set(count.get() + 1))
+        });
+        let first_edit = Duration::from_micros(600);
+        let half_frame = WAKE_SPACING / 2;
+        // Time after the preceding step, edit, wakes, total ticks, notifications, text prefix.
+        let steps = [
+            (Duration::ZERO, "", 1, 1, 0, ""),
+            (first_edit, "A", 1, 2, 1, "A"),
+            (half_frame, "B", 2, 2, 1, "A"),
+            (Duration::ZERO, "C", 1, 2, 1, "A"),
+            (half_frame, "", 0, 3, 2, "CBA"),
+            (WAKE_SPACING * 2, "", 0, 3, 2, "CBA"),
+        ];
+        for (step, (advance, edit, wakes, ticks, redraws, prefix)) in steps.into_iter().enumerate()
+        {
+            shell.platform.advance_clock(advance);
+            if !edit.is_empty() {
+                remote_insert(&session, &doc, "p-1", edit, 9_001 + step as u64);
+            }
+            for _ in 0..wakes {
+                wake.wake();
+            }
+            shell.platform.run_until_parked();
+            assert_eq!(fake.ticks.borrow().len(), ticks, "edit {edit:?}");
+            assert_eq!(notifications.get(), redraws, "edit {edit:?}");
+            let text = shell.app.update(|cx| {
+                let page = editor.read(cx).document().workspace.page(&doc).unwrap();
+                page.read_editable_text("p-1").unwrap().0.plain
+            });
+            assert!(
+                text.starts_with(prefix),
+                "expected {prefix:?}, got {text:?}"
+            );
+        }
     }
 }
 
