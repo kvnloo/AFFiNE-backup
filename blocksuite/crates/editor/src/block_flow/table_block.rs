@@ -531,7 +531,8 @@ mod tests {
     use y_octo::{Any, TextDeltaOp, TextInsert};
 
     use crate::block_flow::{
-        BlockBody, BlockFlow, BlockPaint, FlowInput, FlowRect, FormFactor, Prim, TableCells,
+        BlockBody, BlockFlow, BlockPaint, FlowInput, FlowRect, FormFactor, Prim, TableCellHit,
+        TableCells,
     };
     use crate::theme::{PlaygroundTheme, register_bundled_fonts};
 
@@ -837,6 +838,94 @@ mod tests {
                 1,
                 "placeholder box"
             );
+        });
+    }
+
+    #[test]
+    fn table_cell_lookups_match_a_scan_of_every_cell() {
+        with_table(table_page(plain_rows(60), &[], &[]), |body, _| {
+            let laid_out = body.table_cells.to_vec();
+            let reach = body.table_cells.ink_reach().expect("ordered rows");
+            let mut reversed = laid_out.clone();
+            reversed.reverse();
+            // Row IDs that repeat: in a later run, and in two adjacent runs.
+            let mut repeated = laid_out.clone();
+            for (from, to) in [(0, 30), (12, 15)] {
+                for col in 0..3 {
+                    repeated[to * 3 + col].row_id = laid_out[from * 3].row_id.clone();
+                }
+            }
+            let mut column_ids = laid_out.clone();
+            column_ids[7].column_id = laid_out[6].column_id.clone();
+            let ids = |cells: &[TableCellHit]| {
+                let mut ids: Vec<(String, String)> = cells
+                    .iter()
+                    .map(|c| (c.row_id.clone(), c.column_id.clone()))
+                    .collect();
+                ids.push(("missing".into(), laid_out[0].column_id.clone()));
+                ids.push((laid_out[0].row_id.clone(), "missing".into()));
+                ids
+            };
+            for (label, cells) in [
+                ("laid out", TableCells::new(laid_out.clone(), reach)),
+                ("reversed", TableCells::new(reversed, reach)),
+                ("repeated row IDs", TableCells::new(repeated, reach)),
+                ("repeated column ID", TableCells::new(column_ids, reach)),
+                ("empty", TableCells::default()),
+            ] {
+                let fold = cells.iter().fold(
+                    (
+                        f32::INFINITY,
+                        f32::INFINITY,
+                        f32::NEG_INFINITY,
+                        f32::NEG_INFINITY,
+                    ),
+                    |(l, t, r, b), c| {
+                        (
+                            l.min(c.rect.x),
+                            t.min(c.rect.y),
+                            r.max(c.rect.right()),
+                            b.max(c.rect.bottom()),
+                        )
+                    },
+                );
+                assert_eq!(cells.extent(), fold, "{label}: extent");
+                let last = |edge: fn(&FlowRect) -> f32| {
+                    cells
+                        .iter()
+                        .max_by(|a, b| edge(&a.rect).total_cmp(&edge(&b.rect)))
+                        .map(|c| c as *const TableCellHit)
+                };
+                let ptr = |c: Option<&TableCellHit>| c.map(|c| c as *const TableCellHit);
+                assert_eq!(
+                    ptr(cells.last_column_cell()),
+                    last(FlowRect::right),
+                    "{label}"
+                );
+                assert_eq!(
+                    ptr(cells.last_row_cell()),
+                    last(FlowRect::bottom),
+                    "{label}"
+                );
+                for (row, column) in ids(&cells) {
+                    let scan = cells
+                        .iter()
+                        .find(|c| c.row_id == row && c.column_id == column);
+                    assert_eq!(
+                        ptr(cells.find(&row, &column)),
+                        ptr(scan),
+                        "{label}: {row} {column}"
+                    );
+                    let row_scan: Vec<_> = cells
+                        .iter()
+                        .filter(|c| c.row_id == row)
+                        .map(|c| c as *const TableCellHit)
+                        .collect();
+                    let row_cells: Vec<_> =
+                        cells.row(&row).map(|c| c as *const TableCellHit).collect();
+                    assert_eq!(row_cells, row_scan, "{label}: row {row}");
+                }
+            }
         });
     }
 

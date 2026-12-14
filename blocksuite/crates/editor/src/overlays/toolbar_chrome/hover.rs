@@ -36,22 +36,7 @@ impl TableScreenBox {
         scroll_y: f32,
         (viewport_w, viewport_h): (f32, f32),
     ) -> Option<Self> {
-        let (min_x, min_y, max_r, max_b) = block.body.table_cells.iter().fold(
-            (
-                f32::INFINITY,
-                f32::INFINITY,
-                f32::NEG_INFINITY,
-                f32::NEG_INFINITY,
-            ),
-            |(lx, ty, mr, mb), c| {
-                (
-                    lx.min(c.rect.x),
-                    ty.min(c.rect.y),
-                    mr.max(c.rect.right()),
-                    mb.max(c.rect.bottom()),
-                )
-            },
-        );
+        let (min_x, min_y, max_r, max_b) = block.body.table_cells.extent();
         if !min_x.is_finite() || !min_y.is_finite() {
             return None;
         }

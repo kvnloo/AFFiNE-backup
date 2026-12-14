@@ -8,12 +8,12 @@ use ui::{Bounds, Context, MouseButton, MouseMoveEvent, Pixels, Point, Window, po
 use super::{TableAddDragKind as Kind, TableCellDragMode};
 use crate::{
     PlaygroundMode, PlaygroundView,
-    block_flow::{FlowLayout, FlowRect, PageViewport, TableCellHit},
+    block_flow::{FlowLayout, FlowRect, PageViewport, TableCellHit, TableCells},
     overlays::{OverlayScreenTransform, Presence},
 };
 
 fn table_drag_target(
-    cells: &[TableCellHit],
+    cells: &TableCells,
     anchor: FlowRect,
     (x, y): (f32, f32),
     visible_x: Range<f32>,
@@ -37,7 +37,8 @@ fn table_drag_target(
             start <= point && point < end
         }
     };
-    cells.iter().find(|cell| {
+    // Only the rows within a pixel of `y` can hold it.
+    cells[cells.in_band(y - 1.0, y + 1.0)].iter().find(|cell| {
         let rect = cell.rect;
         spans(x, rect.x.max(left), rect.right().min(right), use_right_edge)
             && spans(y, rect.y, rect.bottom(), use_bottom_edge)
@@ -419,12 +420,7 @@ impl PlaygroundView {
         let Some(code) = block.body.code_scroll else {
             return;
         };
-        let Some(hit) = block
-            .body
-            .table_cells
-            .iter()
-            .find(|c| c.row_id == cell.row_id && c.column_id == cell.column_id)
-        else {
+        let Some(hit) = block.body.table_cells.find(&cell.row_id, &cell.column_id) else {
             return;
         };
         let (cx_local, _) = hit.text.caret(cell.input.focus());

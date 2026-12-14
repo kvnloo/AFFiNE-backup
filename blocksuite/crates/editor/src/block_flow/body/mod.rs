@@ -1,4 +1,5 @@
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, HashMap},
     rc::Rc,
     sync::Arc,
@@ -223,11 +224,25 @@ pub struct TableCellHit {
 
 /// Cell hit boxes of an `affine:table` block in row order, with how far the paint of a
 /// row can reach past the top and bottom of its row box.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct TableCells {
     cells: Vec<TableCellHit>,
     /// `None` when the rows cannot be bisected: then every row paints.
     ink_reach: Option<f32>,
+    /// Smallest left and top and largest right and bottom of the cell boxes.
+    extent: (f32, f32, f32, f32),
+    /// The last cell with the largest right edge, and the last one with the largest bottom.
+    last_column: Option<usize>,
+    last_row: Option<usize>,
+    /// Starts of the runs of cells that share a row ID, sorted by that ID and then by
+    /// position. The first lookup by ID builds it.
+    row_runs: OnceCell<Box<[usize]>>,
+}
+
+impl Default for TableCells {
+    fn default() -> Self {
+        Self::new(Vec::new(), f32::NAN)
+    }
 }
 
 impl TableCells {
@@ -240,10 +255,74 @@ impl TableCells {
         }) && cells
             .iter()
             .all(|cell| cell.rect.y.is_finite() && cell.rect.bottom().is_finite());
+        let extent = cells.iter().fold(
+            (
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ),
+            |(l, t, r, b), c| {
+                (
+                    l.min(c.rect.x),
+                    t.min(c.rect.y),
+                    r.max(c.rect.right()),
+                    b.max(c.rect.bottom()),
+                )
+            },
+        );
+        let last_by = |edge: fn(&FlowRect) -> f32| {
+            (0..cells.len()).max_by(|&a, &b| edge(&cells[a].rect).total_cmp(&edge(&cells[b].rect)))
+        };
         Self {
-            cells,
             ink_reach: (ordered && ink_reach.is_finite() && ink_reach >= 0.0).then_some(ink_reach),
+            extent,
+            last_column: last_by(FlowRect::right),
+            last_row: last_by(FlowRect::bottom),
+            row_runs: OnceCell::new(),
+            cells,
         }
+    }
+
+    /// Smallest left and top and largest right and bottom of the cell boxes: infinite
+    /// when there are no cells.
+    pub fn extent(&self) -> (f32, f32, f32, f32) {
+        self.extent
+    }
+
+    /// The last cell with the largest right edge.
+    pub fn last_column_cell(&self) -> Option<&TableCellHit> {
+        self.last_column.map(|i| &self.cells[i])
+    }
+
+    /// The last cell with the largest bottom edge.
+    pub fn last_row_cell(&self) -> Option<&TableCellHit> {
+        self.last_row.map(|i| &self.cells[i])
+    }
+
+    /// The cells of the row `row_id`, in table order.
+    pub fn row<'a>(&'a self, row_id: &str) -> impl Iterator<Item = &'a TableCellHit> {
+        let runs = self.row_runs.get_or_init(|| {
+            let mut runs: Vec<usize> = (0..self.cells.len())
+                .filter(|&i| i == 0 || self.cells[i - 1].row_id != self.cells[i].row_id)
+                .collect();
+            // A stable sort keeps runs of one ID in table order.
+            runs.sort_by(|&a, &b| self.cells[a].row_id.cmp(&self.cells[b].row_id));
+            runs.into()
+        });
+        let id_at = |start: usize| self.cells[start].row_id.as_str();
+        let first = runs.partition_point(|&start| id_at(start) < row_id);
+        let count = runs[first..].partition_point(|&start| id_at(start) == row_id);
+        runs[first..first + count].iter().flat_map(move |&start| {
+            self.cells[start..]
+                .iter()
+                .take_while(move |cell| cell.row_id == row_id)
+        })
+    }
+
+    /// The first cell of row `row_id` and column `column_id` in table order.
+    pub fn find(&self, row_id: &str, column_id: &str) -> Option<&TableCellHit> {
+        self.row(row_id).find(|cell| cell.column_id == column_id)
     }
 
     #[cfg(test)]

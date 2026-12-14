@@ -56,11 +56,28 @@ impl PlaygroundView {
         let mut rects = Vec::new();
         let mut preview_kind: u8 = 0;
         if let Some((cell, axis)) = axis {
-            for hit in cells.iter().filter(|h| match axis {
-                TableAxisMenu::Row => h.row_id == cell.row_id,
-                TableAxisMenu::Column => h.column_id == cell.column_id,
-            }) {
-                rects.extend(clip_rect(frame, origin, bounds, hit.rect));
+            match axis {
+                TableAxisMenu::Row => {
+                    for hit in cells.row(&cell.row_id) {
+                        rects.extend(clip_rect(frame, origin, bounds, hit.rect));
+                    }
+                }
+                TableAxisMenu::Column => {
+                    // In a Page, only the rows that can reach the layer can give a rect.
+                    let rows = match frame {
+                        TablePaintFrame::Page(v) => {
+                            let roundoff = 2.0
+                                * f32::EPSILON
+                                * (block.y.abs() + v.scroll_y.abs() + height.abs());
+                            let top = v.scroll_y - block.y;
+                            cells.in_band(top - roundoff, top + height + roundoff)
+                        }
+                        TablePaintFrame::Note { .. } => 0..cells.len(),
+                    };
+                    for hit in cells[rows].iter().filter(|h| h.column_id == cell.column_id) {
+                        rects.extend(clip_rect(frame, origin, bounds, hit.rect));
+                    }
+                }
             }
         } else if let Some(drag) = drag {
             let (rows, cols) = (drag.preview_rows, drag.preview_cols);

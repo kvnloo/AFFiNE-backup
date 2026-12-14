@@ -20,17 +20,7 @@ use crate::{
 const ACTIVE_NOTE_TABLE_ADD_ICON: &crate::theme::icons::IconDef = &crate::theme::icons::PLUS;
 
 fn active_note_table_rect(block: &FlowBlock, frame: TablePaintFrame, scroll_x: f32) -> FlowRect {
-    let (l, t, r, b) = block.body.table_cells.iter().fold(
-        (f32::INFINITY, f32::INFINITY, f32::MIN, f32::MIN),
-        |(l, t, r, b), c| {
-            (
-                l.min(c.rect.x),
-                t.min(c.rect.y),
-                r.max(c.rect.right()),
-                b.max(c.rect.bottom()),
-            )
-        },
-    );
+    let (l, t, r, b) = block.body.table_cells.extent();
     frame.map(FlowRect::new(
         block.x + l - scroll_x,
         block.y + t,
@@ -46,11 +36,7 @@ fn active_note_axis_pill_rects(
     row_id: &str,
     column_id: &str,
 ) -> Option<(FlowRect, FlowRect)> {
-    let hit = block
-        .body
-        .table_cells
-        .iter()
-        .find(|c| c.row_id == row_id && c.column_id == column_id)?;
+    let hit = block.body.table_cells.find(row_id, column_id)?;
     let table = active_note_table_rect(block, frame, scroll_x);
     let focus = frame.map(hit.rect.translated(block.x - scroll_x, block.y));
     let round_rect = |x: f32, y: f32, w: f32, h: f32| FlowRect::new(x.round(), y.round(), w, h);
@@ -239,7 +225,7 @@ impl PlaygroundView {
 
         // Column resize dividers on the first row's right borders.
         let first_row = cells[0].row_id.clone();
-        for hit in cells.iter().filter(|c| c.row_id == first_row) {
+        for hit in cells.row(&first_row) {
             let drag = cell
                 .and_then(|c| c.col_resize_drag.as_ref())
                 .filter(|d| d.column_id == hit.column_id);

@@ -110,12 +110,7 @@ impl PlaygroundView {
                 .theme
                 .css_var("--affine-v2-table-indicator-activated")
                 .unwrap_or(palette.brand);
-            for c_hit in block
-                .body
-                .table_cells
-                .iter()
-                .filter(|c| c.row_id == first_row_id)
-            {
+            for c_hit in block.body.table_cells.row(first_row_id) {
                 let base_edge_x = v.column_x + block.x + c_hit.rect.right() - scroll_x;
                 let active_drag = focused_cell
                     .and_then(|c| c.col_resize_drag.as_ref())
@@ -299,14 +294,12 @@ impl PlaygroundView {
         let last_column_id = block
             .body
             .table_cells
-            .iter()
-            .max_by(|a, b| a.rect.right().total_cmp(&b.rect.right()))
+            .last_column_cell()
             .map(|c| c.column_id.as_str());
         let last_row_id = block
             .body
             .table_cells
-            .iter()
-            .max_by(|a, b| a.rect.bottom().total_cmp(&b.rect.bottom()))
+            .last_row_cell()
             .map(|c| c.row_id.as_str());
         let shown = |kind: TableAddDragKind| -> bool {
             if let Some(drag) = drag_kind {
@@ -430,11 +423,7 @@ impl PlaygroundView {
 
         if !dragging_axis
             && let (Some(rid), Some(cid)) = (target_row_id, target_col_id)
-            && let Some(cell_hit) = block
-                .body
-                .table_cells
-                .iter()
-                .find(|c| c.row_id == rid && c.column_id == cid)
+            && let Some(cell_hit) = block.body.table_cells.find(rid, cid)
         {
             let col_cx = v.column_x + block.x + cell_hit.rect.x + cell_hit.rect.w * 0.5 - scroll_x;
             let col_x = (col_cx - 14.0)

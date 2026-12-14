@@ -577,11 +577,7 @@ impl PlaygroundView {
         column_id: &str,
     ) -> Option<(f32, f32, &'a crate::block_flow::TableCellHit)> {
         let block = layout.block(block_id)?;
-        let hit = block
-            .body
-            .table_cells
-            .iter()
-            .find(|c| c.row_id == row_id && c.column_id == column_id)?;
+        let hit = block.body.table_cells.find(row_id, column_id)?;
         Some((block.x, block.y, hit))
     }
 }
