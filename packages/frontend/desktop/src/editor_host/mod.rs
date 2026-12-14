@@ -63,6 +63,7 @@ struct MountedEditor {
 impl MountedEditor {
     fn hide(&mut self, cx: &mut Context<DesktopShellView>) {
         self.entity.update(cx, |view, cx| {
+            view.dismiss_host_undo_notice(cx);
             view.cancel_media_pick();
             view.invalidate_download_feedback();
             view.clear_wasm_html_embeds();

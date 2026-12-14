@@ -257,6 +257,7 @@ impl DesktopEditorHost {
                 view.set_on_presentation_fullscreen_change(move |_| fullscreen_callback.set(true));
             }
             view.set_doc_directory(Box::new(directory.clone()));
+            crate::workbench::bind_editor_notices(view, pane_id, workspace_id, shell.clone(), cx);
             let settings_shell = shell.clone();
             view.set_on_doc_canvas_view_change(Some(Box::new(move |doc_canvas_view, app| {
                 let shell = settings_shell.clone();

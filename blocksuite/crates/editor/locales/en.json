@@ -380,6 +380,8 @@
   "editor.edgeless_copy_as_image.copied": "Image copied",
   "editor.edgeless_copy_as_image.failed": "Image copy failed",
   "editor.edgeless_copy_as_image.web_unavailable": "The 'Copy as image' feature is only available on our desktop app",
+  "editor.edgeless_frame.inserted_message": "Frame has been inserted into doc",
+  "editor.edgeless_frame.inserted_title": "Frame inserted into Page.",
   "editor.edgeless_label_format.background": "Background",
   "editor.edgeless_label_link.placeholder": "Paste or type a link",
   "editor.edgeless_link_picker.create_named": "Create \"{query}\"",

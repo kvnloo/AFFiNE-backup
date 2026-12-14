@@ -28,6 +28,7 @@ pub use registry::LOCAL_REGISTRY_WORKSPACE_ID;
 pub(crate) use interaction::backdrop;
 use interaction::{ResizeDrag, pointer_capture};
 use motion::WorkbenchMotion;
+pub(crate) use notifications::bind_editor_notices;
 pub(crate) use search_input::search_input_handler;
 pub(crate) use topbar::{APP_TABS_HEIGHT, HEADER_HEIGHT};
 use topbar::{

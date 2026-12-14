@@ -7,18 +7,24 @@
 //! Note: desktop does not currently expose a browser `visibilitychange` signal, so
 //! `set_window_hidden` is intentionally not wired to `Window::is_window_active()`.
 
-use std::{borrow::Cow, collections::HashMap, time::Duration};
+use std::{borrow::Cow, cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
-use ui::{Context, Direction, IntoElement, KeyDownEvent, SharedString, Task, Window};
+use playground::{HostNotice, PlaygroundView};
+use ui::{
+    App, Context, Direction, Entity, IntoElement, KeyDownEvent, SharedString, Task, WeakEntity,
+    Window,
+};
 use ui_kit::notification::{
     ClosedNotice, DesktopNotificationEvent, DesktopNotificationLayer, DesktopNotificationState,
-    Notification, NotificationCheck, NotificationId, NotificationPalette,
+    Notification, NotificationAction, NotificationCheck, NotificationId, NotificationPalette,
 };
 use ui_tokens::{Rgba, ThemeMode};
 
-use crate::{motion, theme_color, theme_shadow, theme_tokens_for};
+use crate::{motion, split_view::PaneId, theme_color, theme_shadow, theme_tokens_for};
 
 use super::DesktopShellView;
+
+const EDITOR_UNDO_ACTION: &str = "undo";
 
 /// Host-owned desktop notification state, deduplicated single wakeup task, and callback map.
 #[derive(Default)]
@@ -35,12 +41,132 @@ pub(crate) struct NotificationCallbacks {
     pub on_close: Option<
         Box<dyn FnOnce(ClosedNotice, &mut DesktopShellView, &mut Context<DesktopShellView>)>,
     >,
-    pub on_action:
-        Option<Box<dyn Fn(&'static str, &mut DesktopShellView, &mut Context<DesktopShellView>)>>,
+    pub on_action: Option<
+        Box<
+            dyn Fn(
+                &'static str,
+                &mut DesktopShellView,
+                &mut Window,
+                &mut Context<DesktopShellView>,
+            ),
+        >,
+    >,
     pub on_check: Option<Box<dyn Fn(bool, &mut DesktopShellView, &mut Context<DesktopShellView>)>>,
 }
 
+pub(crate) fn bind_editor_notices(
+    view: &mut PlaygroundView,
+    pane: Option<PaneId>,
+    workspace: &str,
+    shell: WeakEntity<DesktopShellView>,
+    cx: &mut Context<PlaygroundView>,
+) {
+    let editor = cx.weak_entity();
+    let workspace: Rc<str> = workspace.into();
+    let active = Rc::new(Cell::new(None));
+    view.set_on_host_notice(
+        Box::new(move |event, app| {
+            let (shell, editor, workspace, active) = (
+                shell.clone(),
+                editor.clone(),
+                workspace.clone(),
+                active.clone(),
+            );
+            app.defer(move |app| {
+                let _ = shell.update(app, |shell, cx| match event {
+                    HostNotice::DismissUndo(undo) => {
+                        if let Some((_, id)) = active.get().filter(|(token, _)| *token == undo) {
+                            active.set(None);
+                            shell.dismiss_notification(id, cx);
+                        }
+                    }
+                    HostNotice::Show {
+                        notification,
+                        undo: None,
+                    } => {
+                        shell.notify(notification, cx);
+                    }
+                    HostNotice::Show {
+                        notification,
+                        undo: Some(undo),
+                    } => {
+                        if !editor.upgrade().is_some_and(|view| {
+                            writable_notice_editor(shell, pane, &workspace, &view, cx)
+                                && view.read(cx).can_undo_host_notice(undo)
+                        }) {
+                            return;
+                        }
+                        let label =
+                            affine_i18n::Key::SettingsGeneralShortcutUndo.t(shell.state.locale());
+                        let id = shell.notify(
+                            notification.action(NotificationAction::new(EDITOR_UNDO_ACTION, label)),
+                            cx,
+                        );
+                        active.set(Some((undo, id)));
+                        shell.set_notification_callbacks(
+                            id,
+                            NotificationCallbacks {
+                                on_close: Some(Box::new(move |closed, _, _| {
+                                    if active.get() == Some((undo, closed.id)) {
+                                        active.set(None);
+                                    }
+                                })),
+                                on_action: Some(Box::new(move |key, shell, window, cx| {
+                                    if key != EDITOR_UNDO_ACTION {
+                                        return;
+                                    }
+                                    let Some(view) = editor.upgrade() else { return };
+                                    if writable_notice_editor(shell, pane, &workspace, &view, cx) {
+                                        let _ = view.update(cx, |view, cx| {
+                                            view.undo_host_notice(undo, window, cx)
+                                        });
+                                    }
+                                })),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                });
+            });
+        }),
+        cx,
+    );
+}
+
+fn writable_notice_editor(
+    shell: &DesktopShellView,
+    pane: Option<PaneId>,
+    workspace: &str,
+    editor: &Entity<PlaygroundView>,
+    cx: &App,
+) -> bool {
+    if shell.state.store.active_workspace().id != workspace {
+        return false;
+    }
+    let Some(doc_id) = editor.read(cx).active_page_id() else {
+        return false;
+    };
+    if let Some(pane) = pane {
+        shell.live_pane(pane).is_some_and(|live| {
+            live.editor_id == editor.entity_id() && live.scope.doc_id == doc_id && !live.readonly
+        })
+    } else {
+        shell.editor_host().peek_entity().as_ref() == Some(editor)
+            && shell.state.peek_view.doc_id.as_deref() == Some(doc_id)
+            && shell.can_edit_doc(doc_id)
+    }
+}
+
 impl DesktopShellView {
+    fn dismiss_notification(&mut self, id: NotificationId, cx: &mut Context<Self>) {
+        let now = motion::now_ms(cx);
+        let policy = motion::policy(cx);
+        if self.notifications.state.dismiss(id, now, policy) {
+            self.schedule_notification_wakeup(now, policy, cx);
+            cx.notify();
+        }
+    }
+
     /// Enqueue a desktop notification card and wake the shell.
     pub fn notify(&mut self, notification: Notification, cx: &mut Context<Self>) -> NotificationId {
         let now = motion::now_ms(cx);
@@ -172,7 +298,7 @@ impl DesktopShellView {
         DesktopNotificationLayer::new(&self.notifications.state, palette, now, policy)
             .direction(Direction::Ltr)
             .snapshot_prefix("desktop.notify.card.", Some("desktop.shell.root"))
-            .on_event(move |event, _window, app| {
+            .on_event(move |event, window, app| {
                 if let DesktopNotificationEvent::MeasureHeight(id, height) = event {
                     let weak = weak.clone();
                     app.defer(move |app| {
@@ -192,7 +318,7 @@ impl DesktopShellView {
                     return;
                 }
                 let _ = weak.update(app, |shell, cx| {
-                    shell.handle_notification_event(event, cx);
+                    shell.handle_notification_event(event, window, cx);
                 });
             })
     }
@@ -220,6 +346,7 @@ impl DesktopShellView {
     fn handle_notification_event(
         &mut self,
         event: DesktopNotificationEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let now = motion::now_ms(cx);
@@ -244,7 +371,7 @@ impl DesktopShellView {
                 {
                     if let Some(hooks) = self.notifications.callbacks.remove(&id) {
                         if let Some(on_action) = &hooks.on_action {
-                            on_action(action_key, self, cx);
+                            on_action(action_key, self, window, cx);
                         }
                         self.notifications.callbacks.insert(id, hooks);
                     }
@@ -372,13 +499,18 @@ pub(crate) fn notification_palette_for(mode: ThemeMode) -> NotificationPalette {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
+    use blocksuite_playground_doc::{
+        read::BlockContent,
+        schema::{BlockSpec, ParagraphType},
+    };
+    use playground::{PlaygroundView, edgeless::EdgelessElementAction};
     use ui::{
         AppContext, Application, Bounds, HeadlessPlatform, Modifiers, MouseButton, MouseDownEvent,
         MouseUpEvent, PlatformInput, WindowBounds, WindowOptions, point, px, size,
     };
     use ui_kit::{
         MotionPolicy,
-        notification::{CloseCause, Notification, NotificationAction},
+        notification::{CloseCause, DesktopNotificationEvent, Notification, NotificationAction},
     };
     use ui_tokens::ThemeMode;
 
@@ -416,6 +548,254 @@ mod tests {
         });
         let window = platform.windows().into_iter().next().unwrap();
         (platform, app, handle, window)
+    }
+
+    fn frame_references(view: &PlaygroundView) -> usize {
+        view.page_snapshot()
+            .and_then(|page| page.block("note-board"))
+            .map_or(0, |note| {
+                note.children.iter().filter(|block| {
+                    matches!(&block.content, BlockContent::SurfaceRef { reference, .. } if reference == "frame-workbench")
+                }).count()
+            })
+    }
+
+    fn insert_frame(view: &mut PlaygroundView, cx: &mut ui::Context<PlaygroundView>) {
+        view.edgeless_set_selection(["frame-workbench".to_owned()], cx);
+        view.apply_edgeless_element_action(EdgelessElementAction::InsertFrameIntoPage, cx);
+    }
+
+    fn edit_board(view: &mut PlaygroundView, cx: &mut ui::Context<PlaygroundView>) {
+        view.edit_page(cx, |page| {
+            page.add_block(
+                "new-edit",
+                BlockSpec::Paragraph {
+                    paragraph_type: ParagraphType::Text,
+                    text: "Keep this edit".into(),
+                },
+                Some("note-board"),
+                None,
+                0,
+            )
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn editor_undo_notice_restores_or_closes_after_history_and_document_changes() {
+        for (change, references_after, active_after) in [
+            ("click", 0, 0),
+            ("edit", 1, 0),
+            ("stale click", 1, 0),
+            ("undo", 0, 0),
+            ("empty redo", 1, 1),
+            ("clear", 1, 0),
+            ("sync", 1, 0),
+            ("render sync", 1, 0),
+            ("navigate", 0, 0),
+            ("leave page", 1, 0),
+            ("split edit", 1, 0),
+            ("insert again", 2, 1),
+        ] {
+            let (_platform, app, handle, headless) = start_test_shell(MotionPolicy::INSTANT);
+            app.update(|app| {
+                handle
+                    .update(app, |shell, _, cx| {
+                        shell.state.open_doc_in_active_pane("doc-board");
+                        if change == "split edit" {
+                            shell.state.open_split_edgeless_for_active_doc();
+                        }
+                        cx.notify();
+                    })
+                    .unwrap();
+            });
+            headless.request_frame();
+            let editor = app.update(|app| {
+                handle
+                    .update(app, |shell, _, cx| {
+                        let editor = shell
+                            .editor_host()
+                            .pane_entity(shell.state.split.panes[0].id)
+                            .unwrap();
+                        editor.update(cx, |view, cx| {
+                            assert_eq!(frame_references(view), 0, "{change}");
+                            insert_frame(view, cx);
+                            assert_eq!(frame_references(view), 1, "{change}");
+                        });
+                        assert_eq!(shell.notification_state().active_count(), 0, "{change}");
+                        editor
+                    })
+                    .unwrap()
+            });
+            headless.request_frame();
+            let (id, center) = app.update(|app| {
+                handle
+                    .update(app, |shell, window, cx| {
+                        let entries = shell
+                            .notification_state()
+                            .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                        assert_eq!(entries.len(), 1, "{change}");
+                        assert_eq!(entries[0].notification.actions[0].label.as_ref(), "Undo");
+                        let bounds =
+                            window.frame_snapshot().elements["desktop.notify.card.0"].bounds;
+                        (
+                            entries[0].id,
+                            point(
+                                px(bounds.x + bounds.width - 44.0),
+                                px(bounds.y + bounds.height - 31.0),
+                            ),
+                        )
+                    })
+                    .unwrap()
+            });
+
+            if change == "click" {
+                headless.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: center,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }));
+                headless.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: center,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }));
+            } else {
+                app.update(|app| {
+                    handle
+                        .update(app, |shell, window, cx| {
+                            match change {
+                                "edit" | "stale click" => {
+                                    editor.update(cx, edit_board);
+                                    if change == "stale click" {
+                                        // The click reaches the card before the editor's dismissal.
+                                        assert_eq!(shell.notification_state().active_count(), 1);
+                                        shell.handle_notification_event(
+                                            DesktopNotificationEvent::Action(id, "undo"),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }
+                                "undo" | "empty redo" => editor.update(cx, |view, cx| {
+                                    view.history(change == "empty redo", window, cx).unwrap();
+                                }),
+                                "split edit" => {
+                                    let right = shell
+                                        .editor_host()
+                                        .pane_entity(shell.state.split.panes[1].id)
+                                        .unwrap();
+                                    assert_ne!(right, editor);
+                                    assert_eq!(frame_references(right.read(cx)), 1);
+                                    right.update(cx, edit_board);
+                                }
+                                "insert again" => editor.update(cx, insert_frame),
+                                "clear" => editor.update(cx, |view, cx| {
+                                    view.edit_document(cx, |doc| {
+                                        let page = doc.workspace.page_mut("doc-board").unwrap();
+                                        let history = page.undo_stack_id();
+                                        page.inner_mut()
+                                            .clear_stack_history(history, true, true)
+                                            .unwrap();
+                                    });
+                                }),
+                                "sync" | "render sync" => {
+                                    shell
+                                        .state
+                                        .store
+                                        .append_paragraph("doc-board", "Another replica edit", 10)
+                                        .unwrap();
+                                    if change == "sync" {
+                                        shell.sync_editors(cx);
+                                    } else {
+                                        cx.notify();
+                                    }
+                                    assert_eq!(
+                                        shell.notification_state().active_count(),
+                                        1,
+                                        "Dismiss must be deferred during sync"
+                                    );
+                                }
+                                "navigate" => {
+                                    shell.state.open_doc_in_active_pane("doc-sync");
+                                    cx.notify();
+                                }
+                                "leave page" => {
+                                    shell
+                                        .state
+                                        .navigate_active_pane(crate::DesktopRoute::AllDocs);
+                                    cx.notify();
+                                }
+                                _ => unreachable!(),
+                            }
+                        })
+                        .unwrap();
+                });
+            }
+            headless.request_frame();
+            app.update(|app| {
+                handle
+                    .update(app, |shell, window, cx| {
+                        assert_eq!(
+                            shell.notification_state().active_count(),
+                            active_after,
+                            "{change}"
+                        );
+                        assert_eq!(
+                            frame_references(editor.read(cx)),
+                            references_after,
+                            "{change}"
+                        );
+                        if change == "empty redo" {
+                            let entries = shell
+                                .notification_state()
+                                .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                            assert_eq!(entries[0].id, id);
+                            return;
+                        }
+                        let commits = editor.read(cx).local_commits();
+                        shell.handle_notification_event(
+                            DesktopNotificationEvent::Action(id, "undo"),
+                            window,
+                            cx,
+                        );
+                        assert_eq!(editor.read(cx).local_commits(), commits, "{change}");
+                        assert_eq!(
+                            frame_references(editor.read(cx)),
+                            references_after,
+                            "{change}"
+                        );
+                        if change == "insert again" {
+                            let entries = shell
+                                .notification_state()
+                                .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                            let next = entries[0].id;
+                            assert_ne!(next, id);
+                            shell.handle_notification_event(
+                                DesktopNotificationEvent::Action(next, "undo"),
+                                window,
+                                cx,
+                            );
+                            assert_eq!(frame_references(editor.read(cx)), 1);
+                            assert_eq!(shell.notification_state().active_count(), 0);
+                        }
+                        if matches!(change, "edit" | "stale click" | "split edit") {
+                            assert!(
+                                editor
+                                    .read(cx)
+                                    .page_snapshot()
+                                    .unwrap()
+                                    .block("new-edit")
+                                    .is_some()
+                            );
+                        }
+                    })
+                    .unwrap();
+            });
+        }
     }
 
     #[test]
@@ -599,6 +979,7 @@ mod tests {
                     // Toggling the checkbox suppresses subsequent warnings in memory.
                     view.handle_notification_event(
                         ui_kit::notification::DesktopNotificationEvent::ToggleCheck(first_id),
+                        window,
                         cx,
                     );
                     assert!(view.hide_split_folder_warning);
@@ -607,6 +988,7 @@ mod tests {
                     // Unchecking before dismissal re-enables the warning.
                     view.handle_notification_event(
                         ui_kit::notification::DesktopNotificationEvent::ToggleCheck(first_id),
+                        window,
                         cx,
                     );
                     assert!(!view.hide_split_folder_warning);

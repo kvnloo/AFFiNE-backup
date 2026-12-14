@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use blocksuite_editor::i18n::Key;
 use blocksuite_playground_doc::{
     DocResult,
     read::{BlockContent, PageSnapshot, SurfaceElementKind},
@@ -9,6 +10,7 @@ use blocksuite_playground_doc::{
     session::PageDocSession,
 };
 use ui::Context;
+use ui_kit::notification::Notification;
 use y_octo::{Any, SessionValue};
 
 use crate::PlaygroundView;
@@ -612,6 +614,13 @@ impl PlaygroundView {
         });
         if let Some(commit) = commit {
             self.did_edgeless_doc_commit(commit, cx);
+            let message = Key::EditorEdgelessFrameInsertedMessage.t(self.locale);
+            let notification =
+                Notification::success(Key::EditorEdgelessFrameInsertedTitle.t(self.locale))
+                    .message(message);
+            if !self.emit_host_notice(notification, true, cx) {
+                self.show_timed_context_toast(message, cx);
+            }
             return true;
         }
         false

@@ -26,11 +26,13 @@ mod edgeless_find;
 #[cfg(any(not(target_arch = "wasm32"), feature = "standalone-web"))]
 mod full_doc_capture;
 mod host_actions;
+mod host_notices;
 #[cfg(any(not(target_arch = "wasm32"), feature = "standalone-web"))]
 pub use full_doc_capture::{CaptureError, DocumentCapture, PaperSize};
 pub use host_actions::{
     EditorSelection, HostAction, HostActionEvent, HostActionHandler, HostActionSurface, HostActions,
 };
+pub use host_notices::{HostNotice, HostNoticeHandler, UndoNotice};
 pub mod editor_session;
 mod editor_typography;
 #[cfg(test)]
@@ -183,6 +185,7 @@ pub(crate) use touch_interaction::{ModalTouchTarget, PopoverFlingTarget, TouchSt
 pub struct PlaygroundView {
     pub(crate) comment_hooks: comments::CommentHooks,
     pub(crate) host_actions: host_actions::HostActionState,
+    host_notices: host_notices::HostNotices,
     pub(crate) mode: PlaygroundMode,
     pub(crate) theme: PlaygroundTheme,
     pub(crate) locale: ui_i18n::Locale,
@@ -377,6 +380,7 @@ impl PlaygroundView {
         let mut view = Self {
             comment_hooks: Default::default(),
             host_actions: Default::default(),
+            host_notices: Default::default(),
             mode: options.mode,
             theme: options.theme,
             locale: options.locale,
@@ -729,6 +733,7 @@ impl PlaygroundView {
         self.capture_reading_anchor();
         let result = edit(&mut self.state);
         self.refresh_document();
+        self.refresh_host_undo_notice(cx);
         self.resolve_remote_selection(cx);
         cx.notify();
         result
