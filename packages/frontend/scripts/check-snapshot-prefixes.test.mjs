@@ -327,6 +327,7 @@ const DATABASE_HOVER_OP_PREFIXES = [
   'overlay.kanban_card_op',
   'overlay.kanban_lane_op',
 ];
+const DESKTOP_EXPLORER_DRAG_HANDLE_PREFIXES = ['desktop.explorer.drag_handle.'];
 const RATCHET_312_BROAD_PARENTS = new Set([
   'desktop.settings.appearance.',
   'desktop.settings.delete_workspace_confirm',
@@ -450,8 +451,8 @@ test('rejects bare snapshot container IDs in Wasm Data segments', () => {
   }
 });
 
-test('verifies all 320 live prefixes including desktop production sources', () => {
-  assert.equal(ZERO_IN_PRODUCTION.length, 320);
+test('verifies all 321 live prefixes including desktop production sources', () => {
+  assert.equal(ZERO_IN_PRODUCTION.length, 321);
   const firstBatchAdditions = ZERO_IN_PRODUCTION.slice(81, 175);
   assert.deepEqual(
     firstBatchAdditions,
@@ -561,9 +562,14 @@ test('verifies all 320 live prefixes including desktop production sources', () =
     'Desktop line toast prefixes must match appended order'
   );
   assert.deepEqual(
-    ZERO_IN_PRODUCTION.slice(316),
+    ZERO_IN_PRODUCTION.slice(316, 320),
     DATABASE_HOVER_OP_PREFIXES,
     'Database hover op prefixes must match appended order'
+  );
+  assert.deepEqual(
+    ZERO_IN_PRODUCTION.slice(320),
+    DESKTOP_EXPLORER_DRAG_HANDLE_PREFIXES,
+    'Explorer drag handle prefixes must match appended order'
   );
   assert.equal(
     new Set(ZERO_IN_PRODUCTION).size,
@@ -664,7 +670,7 @@ test('verifies all 320 live prefixes including desktop production sources', () =
     true,
     `Missing prefixes in repo: ${result.missing.join(', ')}`
   );
-  assert.equal(Object.keys(result.counts).length, 320);
+  assert.equal(Object.keys(result.counts).length, 321);
   for (const prefix of [
     ...DESKTOP_PREFIXES,
     ...NEW_DESKTOP_PREFIXES,
@@ -684,6 +690,7 @@ test('verifies all 320 live prefixes including desktop production sources', () =
     ...LINKED_DOC_DATE_PICKER_PREFIXES,
     ...DATABASE_SEARCH_CARET_PREFIXES,
     ...DESKTOP_LINE_TOAST_PREFIXES,
+    ...DESKTOP_EXPLORER_DRAG_HANDLE_PREFIXES,
   ]) {
     assert.ok(
       result.counts[prefix] >= 1,
@@ -891,7 +898,7 @@ test('fails CLI gate on desktop prefixes in Section 11 and ignores custom/code s
       encoding: 'utf8',
     });
     assert.equal(passRun.status, 0, passRun.stderr);
-    assert.match(passRun.stdout, /320\/320 prefixes at 0/);
+    assert.match(passRun.stdout, /321\/321 prefixes at 0/);
 
     const desktopOnlyOptWasm = join(dir, 'affine_desktop_bg.opt.wasm');
     writeFileSync(
@@ -904,7 +911,7 @@ test('fails CLI gate on desktop prefixes in Section 11 and ignores custom/code s
       { encoding: 'utf8' }
     );
     assert.equal(singleRun.status, 0, singleRun.stderr);
-    assert.match(singleRun.stdout, /320\/320 prefixes at 0/);
+    assert.match(singleRun.stdout, /321\/321 prefixes at 0/);
     assert.match(singleRun.stdout, /affine_desktop_bg\.opt\.wasm/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

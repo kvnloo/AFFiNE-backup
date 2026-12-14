@@ -91,6 +91,92 @@ fn explorer_list_and_row_menu_use_their_own_hover_colors() -> Result<()> {
 }
 
 #[test]
+fn all_docs_list_row_hover_reveals_six_dot_drag_handle_in_left_gutter() -> Result<()> {
+    const ROW: &str = "desktop.list.doc.doc-sync";
+    const HANDLE: &str = "desktop.explorer.drag_handle.doc-sync";
+
+    for theme in [ThemeMode::Light, ThemeMode::Dark] {
+        let mut state = DesktopAppState::seed_showcase(theme, "2026-12-02");
+        state.navigate_active_pane(DesktopRoute::AllDocs);
+        let shell = Shell::new(state)?;
+
+        let row_bounds = shell.bounds(ROW)?;
+        let gutter_x0 = (row_bounds.x - 16.0).max(0.0) as u32;
+        let gutter_x1 = (row_bounds.x - 2.0).max(0.0) as u32;
+        let gutter_y0 = row_bounds.y as u32;
+        let gutter_y1 = (row_bounds.y + row_bounds.height) as u32;
+        let row_sample_x = (row_bounds.x + row_bounds.width * 0.5) as u32;
+        let row_sample_y = (row_bounds.y + row_bounds.height * 0.5) as u32;
+
+        let count_gutter_ink = |bg: [u8; 4]| -> Result<usize> {
+            shell.frame(|window| {
+                let image = window.render_to_image()?;
+                let mut ink = 0usize;
+                for y in gutter_y0..gutter_y1 {
+                    for x in gutter_x0..gutter_x1 {
+                        if image.get_pixel(x, y).0 != bg {
+                            ink += 1;
+                        }
+                    }
+                }
+                Ok(ink)
+            })
+        };
+
+        shell.hover(point(px(1278.0), px(798.0)));
+        let canvas_bg = shell.pixel(gutter_x0, gutter_y0)?;
+        let row_bg_rest = shell.pixel(row_sample_x, row_sample_y)?;
+        assert_eq!(count_gutter_ink(canvas_bg)?, 0, "{theme:?}: hidden at rest");
+
+        // Hovering the row paints the six-dot grip in the left gutter and highlights the row.
+        shell.hover(point(
+            px(row_bounds.x + row_bounds.width * 0.5),
+            px(row_bounds.y + row_bounds.height * 0.5),
+        ));
+        let handle_bounds = shell.bounds(HANDLE)?;
+        assert!(
+            handle_bounds.x + handle_bounds.width <= row_bounds.x,
+            "{theme:?}: handle {handle_bounds:?} must sit left of row {row_bounds:?}"
+        );
+        let row_bg_hover = shell.pixel(row_sample_x, row_sample_y)?;
+        assert_ne!(row_bg_hover, row_bg_rest, "{theme:?}: row hover fill");
+        assert!(
+            count_gutter_ink(canvas_bg)? > 0,
+            "{theme:?}: grip must paint on row hover"
+        );
+
+        // Moving onto the drag handle itself keeps both the grip and row hover highlight active,
+        // and lights up the handle's own hover overlay without painting it during row-only hover.
+        let handle_bg_x = (handle_bounds.x + handle_bounds.width - 11.0) as u32;
+        let handle_bg_y = (handle_bounds.y + handle_bounds.height * 0.5 - 13.0) as u32;
+        assert_eq!(
+            shell.pixel(handle_bg_x, handle_bg_y)?,
+            canvas_bg,
+            "{theme:?}: handle hover overlay stays off when only row is hovered"
+        );
+        shell.hover(point(
+            px(handle_bounds.x + handle_bounds.width * 0.5),
+            px(handle_bounds.y + handle_bounds.height * 0.5),
+        ));
+        assert_eq!(
+            shell.pixel(row_sample_x, row_sample_y)?,
+            row_bg_hover,
+            "{theme:?}: row stays hovered while pointer is on handle"
+        );
+        assert_ne!(
+            shell.pixel(handle_bg_x, handle_bg_y)?,
+            canvas_bg,
+            "{theme:?}: handle hover overlay paints when pointer is on handle"
+        );
+        assert!(
+            count_gutter_ink(canvas_bg)? > 0,
+            "{theme:?}: grip stays visible while pointer is on handle"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn explorer_grid_hover_keeps_card_fill_and_highlights_the_edge() -> Result<()> {
     let card = "desktop.list.doc.doc-sync";
     for (theme, fill, border, hover_border) in [

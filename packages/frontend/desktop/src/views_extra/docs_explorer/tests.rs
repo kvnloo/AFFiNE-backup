@@ -104,6 +104,88 @@ mod cloud_reader {
                 .is_empty()
         );
     }
+
+    #[test]
+    fn readonly_cloud_all_docs_list_hides_drag_handle() {
+        use std::sync::{Arc, Mutex};
+
+        use affine_client::{AccountAccess, remote::RemoteWorkspace};
+        use affine_store::{AccountScope, directory::DocMode};
+
+        use crate::{
+            WorkspaceKind,
+            cloud::CloudBinding,
+            doc_store::{PendingUpdates, SessionWriter},
+            workbench::StoredWorkspaces,
+        };
+
+        const TIME: i64 = 1_796_385_600_000;
+        let (mut state, mut sessions) = DesktopAppState::open_local(
+            &StoredWorkspaces::new(),
+            ThemeMode::Light,
+            "2026-12-03",
+            TIME,
+        )
+        .expect("open workspace");
+        let doc_id = state
+            .store
+            .create_doc("Readonly Note", DocMode::Page, None, TIME);
+        let workspace = state.store.active_workspace().id.clone();
+        let index = sessions
+            .iter()
+            .position(|(id, _)| id == &workspace)
+            .expect("active session");
+        let (_, mut session) = sessions.swap_remove(index);
+        let _ = session.drain_persist_updates();
+        let session = Arc::new(Mutex::new(session));
+        let editor_updates = PendingUpdates::default();
+        state.store.bind_writer(SessionWriter::new(
+            &workspace,
+            session.clone(),
+            editor_updates.clone(),
+            TIME,
+        ));
+        state.store.workspaces[state.store.active_workspace_idx].kind = WorkspaceKind::Cloud;
+        let scope = AccountScope {
+            origin: "https://example.com".parse().expect("origin"),
+            user_id: "reader".into(),
+        };
+        let shell = ExplorerShell::open(1280, 800, state);
+        shell.update(|view, _, cx| {
+            view.cloud.active_scope = Some(scope.clone());
+            view.cloud
+                .access
+                .insert(scope.clone(), AccountAccess::Active);
+            view.cloud
+                .accounts
+                .entry(scope.clone())
+                .or_default()
+                .workspaces
+                .push(RemoteWorkspace {
+                    id: "remote-ws".into(),
+                    name: "Team Cloud".into(),
+                    read_only: true,
+                });
+            view.cloud.binding = Some(CloudBinding {
+                scope,
+                remote_id: "remote-ws".into(),
+                shell_id: workspace,
+                session,
+                editor_updates,
+                doc_id: None,
+                collaborators: Vec::new(),
+                #[cfg(target_arch = "wasm32")]
+                web_root_revision: None,
+                #[cfg(target_arch = "wasm32")]
+                web_doc_revisions: Default::default(),
+            });
+            assert!(view.is_cloud_workspace_readonly());
+            cx.notify();
+        });
+        shell.window.request_frame();
+        assert!(shell.contains(&format!("desktop.list.doc.{doc_id}")));
+        assert!(!shell.contains(&format!("desktop.explorer.drag_handle.{doc_id}")));
+    }
 }
 
 pub(super) struct ExplorerShell {
@@ -2082,6 +2164,126 @@ mod explorer_interactions {
             }
             assert_eq!(search_text().as_deref(), Some(expected), "{keys:?}");
         }
+    }
+
+    #[test]
+    fn all_docs_list_drag_handle_keeps_alignment_drags_to_sidebar_and_hides_in_select() {
+        const ROW: &str = "desktop.list.doc.doc-arch";
+        const HANDLE: &str = "desktop.explorer.drag_handle.doc-arch";
+        const FAV_HEADER: &str = "desktop.sidebar.sec.favorites";
+
+        let shell = ExplorerShell::open(
+            1280,
+            800,
+            DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-05"),
+        );
+
+        let header_x = shell
+            .update(|_, window, _| {
+                window
+                    .frame_snapshot()
+                    .elements
+                    .iter()
+                    .find(|(id, _)| {
+                        ui::harness::local_id_of(id).starts_with("desktop.explorer.group_header.")
+                    })
+                    .map(|(_, el)| el.bounds.x)
+            })
+            .expect("group header");
+        let row_bounds = shell.bounds(ROW);
+        assert_eq!(row_bounds.x, header_x);
+
+        // Hover the row so the six-dot drag handle becomes visible and interactive in the left gutter.
+        shell
+            .window
+            .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(
+                    px(row_bounds.x + row_bounds.width / 2.0),
+                    px(row_bounds.y + row_bounds.height / 2.0),
+                ),
+                ..Default::default()
+            }));
+        shell.window.request_frame();
+
+        let handle_bounds = shell.bounds(HANDLE);
+        assert!(handle_bounds.width >= 24.0 && handle_bounds.height >= 32.0);
+        assert!((row_bounds.x - (handle_bounds.x + handle_bounds.width)).abs() <= 0.5);
+        shell.update(|_, window, _| {
+            let violations = ui::audit_frame_snapshot(window.frame_snapshot());
+            assert!(violations.is_empty(), "{violations:?}");
+        });
+
+        // Dragging from the drag handle onto the Favorites sidebar section favorites the doc.
+        let from = point(
+            px(handle_bounds.x + handle_bounds.width / 2.0),
+            px(handle_bounds.y + handle_bounds.height / 2.0),
+        );
+        let fav_bounds = shell.bounds(FAV_HEADER);
+        let to = point(
+            px(fav_bounds.x + fav_bounds.width / 2.0),
+            px(fav_bounds.y + fav_bounds.height / 2.0),
+        );
+        shell
+            .window
+            .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+        shell
+            .window
+            .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }));
+        shell.window.request_frame();
+        shell
+            .window
+            .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: to,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }));
+        shell.window.request_frame();
+        shell.update(|view, _, _| {
+            assert!(
+                view.state
+                    .store
+                    .get_doc("doc-arch")
+                    .is_some_and(|doc| doc.meta.is_favorite)
+            );
+        });
+
+        // Select mode hides the drag handle while keeping row alignment invariant.
+        shell.shift_click(ROW);
+        assert!(!shell.contains(HANDLE));
+        assert_eq!(shell.bounds(ROW).x, header_x);
+        shell.key("escape");
+        assert!(shell.contains(HANDLE));
+        assert_eq!(shell.bounds(ROW).x, header_x);
+
+        // Clicking the drag handle without dragging opens the document like clicking the row.
+        shell
+            .window
+            .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(
+                    px(row_bounds.x + row_bounds.width / 2.0),
+                    px(row_bounds.y + row_bounds.height / 2.0),
+                ),
+                ..Default::default()
+            }));
+        shell.window.request_frame();
+        shell.click(HANDLE);
+        shell.update(|view, _, _| {
+            assert_eq!(
+                view.state.split.active().active_route(),
+                &DesktopRoute::Doc("doc-arch".into())
+            );
+        });
     }
 }
 

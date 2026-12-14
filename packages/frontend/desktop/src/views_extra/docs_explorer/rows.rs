@@ -29,6 +29,7 @@ use crate::{
 pub(super) fn doc_row(
     key: &DocRowKey,
     (grid, writable, can_split): (bool, bool, bool),
+    padding_x: f32,
     cached: &CachedExplorerOrder,
     prefs: &DisplayPreference,
     locale: Locale,
@@ -44,7 +45,7 @@ pub(super) fn doc_row(
             return div().into_any_element();
         };
         let collapsed = state.collapsed_groups.contains(group_key);
-        return render_group_header(
+        let header = render_group_header(
             group,
             collapsed,
             (selecting, writable),
@@ -53,12 +54,22 @@ pub(super) fn doc_row(
             controls,
             app,
         );
+        return if grid || padding_x <= 0.0 {
+            header
+        } else {
+            div()
+                .w_full()
+                .px(px(padding_x))
+                .child(header)
+                .into_any_element()
+        };
     }
 
     doc_card(
         &key.id,
         key.group.first().map(String::as_str),
         (grid, writable, can_split),
+        padding_x,
         cached,
         prefs,
         locale,
@@ -73,6 +84,7 @@ pub(super) fn doc_card(
     doc_id: &str,
     group: Option<&str>,
     (grid, writable, can_split): (bool, bool, bool),
+    padding_x: f32,
     cached: &CachedExplorerOrder,
     prefs: &DisplayPreference,
     locale: Locale,
@@ -93,7 +105,7 @@ pub(super) fn doc_card(
         doc,
         group,
         &cached.row_display(doc, store, theme, locale),
-        (grid, writable, can_split),
+        (grid, writable, can_split, padding_x),
         (selecting, state.selected.contains(&doc.id)),
         prefs,
         (&cached.props, locale),
@@ -119,7 +131,7 @@ fn doc_item(
     doc: &DesktopDocMeta,
     doc_group: Option<&str>,
     display: &CachedRowDisplay,
-    (grid, writable, can_split): (bool, bool, bool),
+    (grid, writable, can_split, padding_x): (bool, bool, bool, f32),
     (selecting, selected): (bool, bool),
     prefs: &DisplayPreference,
     (props, locale): (&ExplorerPropertySnapshot, Locale),
@@ -128,6 +140,7 @@ fn doc_item(
 ) -> AnyElement {
     let id = &display.doc_id;
     let identity = doc_identity(id);
+    let row_group = "desktop-explorer-row";
     let state = &controls.shell.read(app).state;
     let icon = doc_icon(doc, &state.today_date);
     let custom_icon = state.store.doc_icon(id);
@@ -137,24 +150,73 @@ fn doc_item(
             ui::snap_id!("desktop.list.doc.{id}"),
             Some("desktop.workbench"),
         )
-        .when_some(doc_group, |row, key| {
-            row.snapshot_surface(ui::snap_id!("group.{key}"))
+        .when(grid, |row| {
+            row.when_some(doc_group, |row, key| {
+                row.snapshot_surface(ui::snap_id!("group.{key}"))
+            })
         })
         .min_w_0()
         .cursor_pointer();
     let mut base = base.on_click(controls.row_click(id.clone(), order.clone(), writable));
-    if writable && !selecting {
+    let begin_drag = (writable && !selecting).then(|| {
         let shell = controls.shell.clone();
         let id = id.clone();
-        base = base.on_mouse_down(MouseButton::Left, move |event, window, app| {
+        move |event: &ui::MouseDownEvent, window: &mut ui::Window, app: &mut App| {
             let source = DragSource::doc(id.as_str(), DragOrigin::List);
             shell.update(app, |shell, _| {
                 shell.begin_drag(source, event.position, window)
             });
-        });
+        }
+    });
+    if let Some(ref on_drag) = begin_drag {
+        base = base.on_mouse_down(MouseButton::Left, on_drag.clone());
     }
     base.interactivity()
         .on_aux_click(controls.row_aux_click(id.clone()));
+
+    let drag_handle = (!grid).then_some(begin_drag).flatten().map(|on_drag| {
+        let handle_group = "desktop-explorer-drag-handle";
+        let mut handle = div()
+            .id(("DesktopExplorerDragHandle", identity))
+            .snapshot(
+                ui::snap_id!("desktop.explorer.drag_handle.{id}"),
+                Some("desktop.workbench"),
+            )
+            .group(handle_group)
+            .absolute()
+            .left(px((padding_x - 24.0).max(0.0)))
+            .top_0()
+            .bottom(px(0.0))
+            .w(px(24.0))
+            .pl(px((padding_x - 18.0).max(2.0)))
+            .flex()
+            .items_center()
+            .cursor_grab()
+            .on_mouse_down(MouseButton::Left, on_drag)
+            .on_click(controls.row_click(id.clone(), order.clone(), writable))
+            .child(
+                div()
+                    .rounded(px(8.0))
+                    .px(px(2.0))
+                    .py(px(5.0))
+                    .group_hover(handle_group, |style| style.bg(palette.hover_overlay))
+                    .child(
+                        svg()
+                            .data(icons::DRAG_HANDLE_GRIP.svg.as_bytes())
+                            .w(px(10.0))
+                            .h(px(22.0))
+                            .text_color(palette.icon_secondary),
+                    ),
+            );
+        handle
+            .interactivity()
+            .on_aux_click(controls.row_aux_click(id.clone()));
+        handle.style().visibility = Some(ui::Visibility::Hidden);
+        handle.group_hover(row_group, |mut style| {
+            style.visibility = Some(ui::Visibility::Visible);
+            style
+        })
+    });
 
     let actions = build_quick_actions(
         doc,
@@ -307,6 +369,7 @@ fn doc_item(
                     .children(badges)
                     .children(inline_dates),
             )
+            .into_any_element()
     } else {
         let mut row = base
             .flex()
@@ -322,16 +385,25 @@ fn doc_item(
             } else {
                 ui::transparent_black()
             })
-            .hover(move |style| style.bg(palette.hover_overlay))
+            .group_hover(row_group, move |style| style.bg(palette.hover_overlay))
             .child(title_row.flex_1().min_w(px(96.0)))
             .children(badges)
             .children(inline_dates);
         for act in actions {
             row = row.child(act);
         }
-        row
+        div()
+            .w_full()
+            .px(px(padding_x))
+            .relative()
+            .group(row_group)
+            .when_some(doc_group, |wrap, key| {
+                wrap.snapshot_surface(ui::snap_id!("group.{key}"))
+            })
+            .child(row)
+            .children(drag_handle)
+            .into_any_element()
     }
-    .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -695,6 +767,25 @@ fn render_inline_dates(
         row = row.child(display.updated_label.clone());
     }
     Some(row)
+}
+
+pub(super) fn wrap_list_scroll(
+    list_scroll: impl IntoElement,
+    grid: bool,
+    padding_x: f32,
+) -> AnyElement {
+    if grid {
+        list_scroll.into_any_element()
+    } else {
+        div()
+            .flex_1()
+            .min_h_0()
+            .mx(px(-padding_x))
+            .flex()
+            .flex_col()
+            .child(list_scroll)
+            .into_any_element()
+    }
 }
 
 #[cfg(test)]

@@ -70,6 +70,7 @@ const CORE_ICONS = [
   ['STRIKETHROUGH', 'StrikeThroughIcon'],
   ['DELETE', 'DeleteIcon'],
   ['DRAG_HANDLE', 'DragCursorIcon'],
+  ['DRAG_HANDLE_GRIP', 'DragHandleIcon'],
   ['UNDO', 'UndoIcon'],
   ['REDO', 'RedoIcon'],
   ['RIGHT_TAB', 'RightTabIcon'],
@@ -1782,6 +1783,13 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
     ),
     'utf8'
   );
+  const dragHandleSource = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      '../../frontend/component/src/ui/drag-handle/index.tsx'
+    ),
+    'utf8'
+  );
   const localSources = new Map([
     ['TextColorIcon', keyboardSource],
     ['TextBackgroundDuotoneIcon', keyboardSource],
@@ -1792,6 +1800,13 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
     ['ScribbledDiamondIcon', shapeSource],
     ['ScribbledTriangleIcon', shapeSource],
     ['ScribbledRoundedRectangleIcon', shapeSource],
+    [
+      'DragHandleIcon',
+      dragHandleSource.replace(
+        'export const DragHandle =',
+        'export const DragHandleIcon ='
+      ),
+    ],
   ]);
   const extracted = [];
   for (const [rustConstName, exportName] of definitions) {
@@ -1812,7 +1827,7 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
 
     const paths = [];
     for (const pm of svgTemplate.matchAll(
-      source ? /<(path|rect)\b([^>]*)>/g : /<(path)\b([^>]*)>/g
+      source ? /<(path|rect|circle)\b([^>]*)>/g : /<(path)\b([^>]*)>/g
     )) {
       const attrs = parseSvgAttributes(pm[2]);
       const rect =
@@ -1821,11 +1836,21 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
               .filter(name => attrs[name] !== undefined)
               .map(name => [name, attrs[name]])
           : null;
-      if (!attrs.d && !rect) continue;
+      const circleD =
+        pm[1] === 'circle' && Number(attrs.r) > 0
+          ? (() => {
+              const cx = Number(attrs.cx ?? 0);
+              const cy = Number(attrs.cy ?? 0);
+              const r = Number(attrs.r);
+              return `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0-${2 * r} 0`;
+            })()
+          : undefined;
+      const d = attrs.d ?? circleD;
+      if (!d && !rect) continue;
       const strokeWidthNum =
         attrs['stroke-width'] !== undefined ? Number(attrs['stroke-width']) : 0;
       paths.push({
-        d: attrs.d,
+        d,
         rect,
         fill_rule: attrs['fill-rule'] ?? attrs.fillRule ?? 'nonzero',
         clip_rule: attrs['clip-rule'] ?? attrs.clipRule ?? 'nonzero',

@@ -56,7 +56,7 @@ use header::{
 use menu::{render_menu, render_selection_controls};
 use pinned_collections::{render_add_pinned_menu, render_pinned_collections};
 use popup_anchor::{MenuAnchor, MenuPlacement};
-use rows::{doc_card, doc_row};
+use rows::{doc_card, doc_row, wrap_list_scroll};
 
 use super::{
     PaneLocation, button, display_time,
@@ -656,6 +656,7 @@ impl RenderOnce for DocsExplorer {
                         doc_id,
                         group,
                         (true, writable, can_split),
+                        0.0,
                         &card_cached,
                         &card_prefs,
                         t,
@@ -718,7 +719,7 @@ impl RenderOnce for DocsExplorer {
                     active_pinned_col.as_deref().unwrap_or_default(),
                 )
                     .hash(&mut key);
-                root.child(virtual_scroll(
+                let list_scroll = virtual_scroll(
                     scroll_key,
                     ("desktop.explorer.scroll.layout", key.finish()),
                     Rc::clone(&cached.row_keys),
@@ -727,6 +728,7 @@ impl RenderOnce for DocsExplorer {
                         doc_row(
                             key,
                             (grid, writable, can_split),
+                            padding_x,
                             &cached,
                             &prefs,
                             t,
@@ -735,7 +737,8 @@ impl RenderOnce for DocsExplorer {
                             app,
                         )
                     },
-                ))
+                );
+                root.child(wrap_list_scroll(list_scroll, grid, padding_x))
             }
         } else if let Some(empty_view) = empty_view {
             root.child(empty_view)

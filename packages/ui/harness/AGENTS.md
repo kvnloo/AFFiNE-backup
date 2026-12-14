@@ -123,6 +123,7 @@ to find their hover controls.
 
 The controls show on every row, as in `0.27.5`. The favorite button uses
 `desktop.explorer.favorite.<doc-id>`. The More button uses `desktop.explorer.doc_menu.<doc-id>`.
+Writable list rows show `desktop.explorer.drag_handle.<doc-id>` in the left gutter on hover outside select mode.
 
 After the menu opens, click a menu item by its `desktop.explorer.menu.<action>` ID,
 such as `desktop.explorer.menu.favorite`.
