@@ -888,14 +888,14 @@ impl CommentService {
     .await
     .map_err(|e| DomainError::Internal(format!("load owner for comment attachment quota lock: {e}")))?;
     if let Some(ref oid) = owner_id {
-      let _ = sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+      let _ = sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE")
         .bind(oid)
         .fetch_optional(&mut **tx.tx_mut())
         .await
         .map_err(|e| DomainError::Internal(format!("lock owner user for comment attachment quota: {e}")))?;
     }
 
-    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
       .bind(workspace_id)
       .fetch_optional(&mut **tx.tx_mut())
       .await
@@ -1014,7 +1014,7 @@ impl CommentService {
       .begin_tiered(WorkloadTier::InteractiveWrite)
       .await
       .map_err(|e| DomainError::Unavailable(format!("begin finalize_comment_attachment: {e}")))?;
-    let locked: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+    let locked: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
       .bind(workspace_id)
       .fetch_optional(&mut **tx.tx_mut())
       .await

@@ -1622,7 +1622,7 @@ async fn lock_workspace_license_in_tx(
     .execute(&mut **tx)
     .await
     .map_err(|e| DomainError::Internal(format!("lock selfhost license advisory: {e}")))?;
-  let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+  let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
     .bind(workspace_id)
     .fetch_optional(&mut **tx)
     .await

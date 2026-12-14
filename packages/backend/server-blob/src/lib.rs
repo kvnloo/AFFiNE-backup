@@ -119,7 +119,7 @@ pub(crate) fn db_error(context: &'static str) -> impl FnOnce(sqlx::Error) -> Dom
 }
 
 async fn lock_user(tx: &mut Transaction<'_, Postgres>, user_id: &str) -> Result<(), DomainError> {
-  sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+  sqlx::query("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE")
     .bind(user_id)
     .execute(&mut **tx)
     .await
@@ -168,13 +168,13 @@ async fn assert_blobs_manage_in_tx(
     }
     lock_user_ids.sort();
     for uid in &lock_user_ids {
-      sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+      sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
         .bind(uid)
         .fetch_optional(&mut **tx)
         .await
         .map_err(db_error("lock user for blob manage"))?;
     }
-    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE")
+    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE")
       .bind(workspace_id)
       .fetch_optional(&mut **tx)
       .await
@@ -976,13 +976,13 @@ impl BlobService {
     .await
     .map_err(db_error("load workspace quota owner"))?;
     if let Some(ref oid) = owner_id {
-      sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+      sqlx::query("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE")
         .bind(oid)
         .fetch_optional(&mut **tx)
         .await
         .map_err(db_error("lock quota owner"))?;
     }
-    let locked: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+    let locked: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
       .bind(workspace_id)
       .fetch_optional(&mut **tx)
       .await
@@ -1229,7 +1229,7 @@ impl BlobService {
       if let Some(owner_id) = &owner_before_lock {
         lock_user(tx.tx_mut(), owner_id).await?;
       }
-      let locked: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+      let locked: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
         .bind(workspace_id)
         .fetch_optional(&mut **tx.tx_mut())
         .await

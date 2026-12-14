@@ -850,7 +850,7 @@ impl DocSharingService {
       .begin_tiered(WorkloadTier::InteractiveWrite)
       .await
       .map_err(|e| DomainError::Unavailable(format!("begin grant_doc_roles: {e}")))?;
-    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
       .bind(workspace_id)
       .fetch_optional(&mut **tx.tx_mut())
       .await
@@ -982,7 +982,7 @@ impl DocSharingService {
       .map_err(|e| DomainError::Internal(format!("transition_doc_role clock: {e}")))?;
 
     // Lock workspace row first to match domain_command/roles.rs lock order.
-    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
       .bind(workspace_id)
       .fetch_optional(&mut **tx.tx_mut())
       .await
@@ -1157,7 +1157,7 @@ impl DocSharingService {
       .begin_tiered(WorkloadTier::InteractiveWrite)
       .await
       .map_err(|e| DomainError::Unavailable(format!("begin set_doc_default_role: {e}")))?;
-    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+    let ws_exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
       .bind(workspace_id)
       .fetch_optional(&mut **tx.tx_mut())
       .await

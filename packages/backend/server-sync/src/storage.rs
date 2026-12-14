@@ -1999,7 +1999,9 @@ async fn lock_permission_facts_in(
   workspace_id: &str,
   doc_id: Option<&str>,
 ) -> Result<(), SyncError> {
-  sqlx::query("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+  // Use FOR NO KEY UPDATE to serialize with DELETE FROM workspaces and other workspace write locks
+  // without blocking child foreign key FOR KEY SHARE locks.
+  sqlx::query("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
     .bind(workspace_id)
     .execute(&mut **tx)
     .await?;

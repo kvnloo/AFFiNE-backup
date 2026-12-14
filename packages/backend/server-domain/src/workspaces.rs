@@ -651,7 +651,7 @@ impl WorkspaceService {
     Ok(row_to_workspace(row))
   }
 
-  /// Invites a user by email to a workspace. Locks `workspaces FOR UPDATE`
+  /// Invites a user by email to a workspace. Locks `workspaces FOR NO KEY UPDATE`
   /// before calling [`QuotaGate::check_seat_admission`] so concurrent invites
   /// can never exceed the workspace's seat limit.
   pub async fn invite_member(
@@ -835,7 +835,7 @@ impl WorkspaceService {
     }
     users_to_lock.sort();
     users_to_lock.dedup();
-    sqlx::query("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE")
+    sqlx::query("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE")
       .bind(&users_to_lock)
       .fetch_all(&mut **tx.tx_mut())
       .await
@@ -1123,7 +1123,7 @@ impl WorkspaceService {
     let mut users_to_lock = vec![owner_id.clone(), invitee_user_id.to_owned()];
     users_to_lock.sort();
     users_to_lock.dedup();
-    sqlx::query("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE")
+    sqlx::query("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE")
       .bind(&users_to_lock)
       .fetch_all(&mut **tx.tx_mut())
       .await
@@ -2066,7 +2066,14 @@ impl WorkspaceService {
       .begin_tiered(WorkloadTier::InteractiveWrite)
       .await
       .map_err(|e| DomainError::Internal(format!("begin delete_workspace: {e}")))?;
-    lock_workspace_row(tx.tx_mut(), workspace_id).await?;
+    let exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+      .bind(workspace_id)
+      .fetch_optional(&mut **tx.tx_mut())
+      .await
+      .map_err(|e| DomainError::Internal(format!("lock workspace for delete: {e}")))?;
+    if exists.is_none() {
+      return Err(DomainError::NotFound(format!("workspace {workspace_id} not found")));
+    }
     let actor_role = require_active_member_role(tx.tx_mut(), workspace_id, actor_user_id).await?;
     if actor_role != WorkspaceRole::Owner {
       return Err(DomainError::Forbidden(
@@ -2234,7 +2241,7 @@ impl WorkspaceService {
     user_ids.sort_unstable();
     user_ids.dedup();
     for uid in user_ids {
-      let row = sqlx::query("SELECT id, disabled FROM users WHERE id = $1 FOR UPDATE")
+      let row = sqlx::query("SELECT id, disabled FROM users WHERE id = $1 FOR NO KEY UPDATE")
         .bind(uid)
         .fetch_optional(&mut **tx.tx_mut())
         .await
@@ -2803,7 +2810,7 @@ impl WorkspaceService {
     let mut users_to_lock = vec![owner_id.clone(), invitee_user_id.to_owned()];
     users_to_lock.sort();
     users_to_lock.dedup();
-    sqlx::query("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE")
+    sqlx::query("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE")
       .bind(&users_to_lock)
       .fetch_all(&mut **tx.tx_mut())
       .await
@@ -3540,7 +3547,7 @@ pub async fn load_effective_storage_usage_in_tx(
 }
 
 async fn lock_workspace_row(tx: &mut Transaction<'_, Postgres>, workspace_id: &str) -> Result<(), DomainError> {
-  let exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+  let exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
     .bind(workspace_id)
     .fetch_optional(&mut **tx)
     .await

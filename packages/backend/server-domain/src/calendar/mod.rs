@@ -943,7 +943,7 @@ impl CalendarService {
     let mut tx = self
       .begin_tx(WorkloadTier::InteractiveWrite, "begin update_workspace_calendars")
       .await?;
-    sqlx::query("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
       .bind(workspace_id)
       .fetch_optional(&mut **tx.tx_mut())
       .await

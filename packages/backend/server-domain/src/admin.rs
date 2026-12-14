@@ -740,7 +740,7 @@ impl AdminService {
       .await
       .map_err(|e| DomainError::Unavailable(format!("begin admin update_workspace: {e}")))?;
 
-    let exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
+    let exists: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
       .bind(&input.id)
       .fetch_optional(&mut **tx.tx_mut())
       .await
