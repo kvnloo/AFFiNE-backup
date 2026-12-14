@@ -89,8 +89,8 @@ pub use calendar::{
     get_calendar_visible_month_range, local_day_index, weekday_from_days,
 };
 pub use calendar_edit::{
-    create_calendar_row_on_day, day_index_to_local_midnight_ms, reschedule_calendar_row_to_day,
-    resolve_calendar_date_columns,
+    create_calendar_row_on_day, create_row_at_start, day_index_to_local_midnight_ms,
+    reschedule_calendar_row_to_day, resolve_calendar_date_columns,
 };
 pub use cell_editor::{
     ParsedCellInput, initial_cell_draft, is_editable_column_type, next_editable_cell,

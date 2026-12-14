@@ -98,6 +98,7 @@ pub fn database_authoring_hit_cursor(
         | DatabaseAuthoringHitKind::ReorderProperty { .. }
         | DatabaseAuthoringHitKind::CreateView { .. }
         | DatabaseAuthoringHitKind::AddView
+        | DatabaseAuthoringHitKind::ToolbarNewRecord
         | DatabaseAuthoringHitKind::OpenColumnMenu { .. }
         | DatabaseAuthoringHitKind::OpenRowMenu { .. }
         | DatabaseAuthoringHitKind::RowMenuBackFromMoveTo

@@ -85,6 +85,8 @@ mod tests_view_controls_calc;
 #[cfg(test)]
 mod tests_view_controls_parity;
 #[cfg(test)]
+mod tests_view_creation_parity;
+#[cfg(test)]
 mod tests_view_state_layout_reuse;
 
 pub(crate) use dnd::DatabaseDropSettle;
@@ -640,6 +642,9 @@ impl PlaygroundView {
         }
         if let DatabaseAuthoringHitKind::CalendarAddRowOnDay { day_index } = &hit.kind {
             return self.add_database_calendar_row(block_id, None, *day_index, window, cx);
+        }
+        if hit.kind == DatabaseAuthoringHitKind::ToolbarNewRecord {
+            return self.add_database_record_at_start(block_id, window, cx);
         }
         if let DatabaseAuthoringHitKind::OpenRowPeek { row_id } = &hit.kind {
             self.flow

@@ -3,6 +3,7 @@
 
 mod filter_panel;
 mod json_ops;
+mod new_record;
 mod panel_chrome;
 mod panels;
 mod sort_panel;
@@ -23,10 +24,10 @@ pub(super) use super::{
     calendar_edit::resolve_calendar_date_columns,
     cell_editor::parse_date_input_ms,
     column_icon_name,
-    column_ops::{has_title_column, implicit_title_col_id, ordered_properties},
+    column_ops::{has_title_column, implicit_title_col_id},
     format_database_date, resolve_tag_color,
     row_ops::{ROW_MENU_ITEM_H, push_menu_item},
-    view_settings::property_hidden,
+    view_settings::{implicit_title_property, property_hidden, settings_properties},
 };
 
 pub(in crate::database) use json_ops::append_filter_group_json;
@@ -40,6 +41,7 @@ pub use json_ops::{
     set_sort_rule_dir_json, toggle_filter_group_op_json, upsert_sort_rule_json,
 };
 pub(super) use json_ops::{append_filter_condition_to_group_json, insert_filter_condition};
+use panels::{group_by_candidates, removes_grouping};
 pub use toolbar::{desktop_view_tools_hover_only, view_toolbar_active_rules};
 pub(super) use toolbar::{
     render_active_rule_chips, render_inline_toolbar_triggers, render_view_toolbar,
@@ -201,24 +203,10 @@ pub(super) fn measure_toolbar_panel_size(
                 (310.0, 108.0 + extra_chips_h + rows_h)
             }
         },
-        _ => {
-            let count = if matches!(
-                panel,
-                ActiveToolbarPanel::CalendarStart | ActiveToolbarPanel::CalendarEnd
-            ) {
-                ctx.data
-                    .columns
-                    .iter()
-                    .filter(|col| col.column_type == "date")
-                    .count()
-            } else {
-                ctx.data.columns.len()
-            };
-            (
-                248.0,
-                (36.0 + 28.0 * panel_row_count(count, panel) as f32).min(360.0),
-            )
-        }
+        _ => (
+            248.0,
+            (36.0 + 28.0 * panel_row_count(ctx.data, view, panel) as f32).min(360.0),
+        ),
     }
 }
 
@@ -677,15 +665,28 @@ fn render_filter_draft_body(
     input_rect_out
 }
 
-pub fn panel_row_count(cols: usize, panel: ActiveToolbarPanel) -> usize {
+/// The rows of a column list popover.
+fn panel_row_count(data: &DatabaseData, view: &DatabaseView, panel: ActiveToolbarPanel) -> usize {
+    let dates = || {
+        data.columns
+            .iter()
+            .filter(|col| col.column_type == "date")
+            .count()
+    };
     match panel {
         ActiveToolbarPanel::NewView => 3,
         ActiveToolbarPanel::NewProperty => COLUMN_TYPES.len() - 1,
-        ActiveToolbarPanel::Sort
-        | ActiveToolbarPanel::GroupBy
-        | ActiveToolbarPanel::CalendarStart => cols + 1,
-        ActiveToolbarPanel::CalendarEnd => cols + 2,
-        _ => cols,
+        ActiveToolbarPanel::Properties => {
+            let title = implicit_title_property(data, view, Locale::En);
+            settings_properties(data, view, title.as_ref()).len()
+        }
+        ActiveToolbarPanel::GroupBy => {
+            group_by_candidates(data, view).count() + usize::from(removes_grouping(view))
+        }
+        ActiveToolbarPanel::CalendarStart => dates() + 1,
+        ActiveToolbarPanel::CalendarEnd => dates() + 2,
+        ActiveToolbarPanel::Sort => data.columns.len() + 1,
+        _ => data.columns.len(),
     }
 }
 
@@ -746,7 +747,6 @@ pub fn toolbar_panel_scroll_limit(
                 0.0
             }
         }
-        _ => (36.0 + 28.0 * panel_row_count(data.columns.len(), panel) as f32 - panel_height)
-            .max(0.0),
+        _ => (36.0 + 28.0 * panel_row_count(data, view, panel) as f32 - panel_height).max(0.0),
     }
 }

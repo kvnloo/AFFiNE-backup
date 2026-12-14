@@ -548,7 +548,7 @@ pub fn handle_authoring_hit(
             now_ms,
         ),
         DatabaseAuthoringHitKind::CreateView { mode } => {
-            super::row_ops::handle_add_view(page, flow_state, block_id, data, mode, now_ms)
+            super::view_layout::add_view(page, flow_state, block_id, data, mode, now_ms)
         }
         DatabaseAuthoringHitKind::RowMenuBackFromMoveTo => {
             if let Some(menu) = &mut flow_state.authoring_mut(block_id).row_menu {
@@ -593,6 +593,7 @@ pub fn handle_authoring_hit(
         | DatabaseAuthoringHitKind::ResizeColumnHandle { .. }
         | DatabaseAuthoringHitKind::SetProgress { .. }
         | DatabaseAuthoringHitKind::OpenRowPeek { .. }
+        | DatabaseAuthoringHitKind::ToolbarNewRecord
         | DatabaseAuthoringHitKind::RowMenuCopyRows
         | DatabaseAuthoringHitKind::RowMenuDeleteRows
         | DatabaseAuthoringHitKind::OpenLinkUrl { .. }

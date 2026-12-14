@@ -642,7 +642,7 @@ pub fn build_group_by_for_column(col: &DatabaseColumn) -> DatabaseGroupBy {
     let name = match col.column_type.as_str() {
         "select" => "select",
         "multi-select" => "multi-select",
-        "checkbox" => "checkbox",
+        "checkbox" => "boolean",
         "number" | "progress" => "number",
         "date" | "created-time" => "date-month",
         _ => "text",

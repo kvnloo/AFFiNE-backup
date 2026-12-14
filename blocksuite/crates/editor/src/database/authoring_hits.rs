@@ -172,6 +172,8 @@ pub enum DatabaseAuthoringHitKind {
         view_id: String,
     },
     AddView,
+    /// `New Record` at the end of the view tools: a new first row opened in the record peek.
+    ToolbarNewRecord,
     CreateView {
         mode: blocksuite_playground_doc::read::DatabaseViewMode,
     },

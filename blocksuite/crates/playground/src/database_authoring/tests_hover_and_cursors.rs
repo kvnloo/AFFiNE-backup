@@ -370,7 +370,7 @@ fn database_view_tools_are_visible_on_desktop_hover() {
                     .unwrap()
             })
         };
-        let tools = ["filter", "sort", "search", "view_settings"]
+        let tools = ["filter", "sort", "search", "view_settings", "new_record"]
             .map(|name| format!("page.block.{db_id}.toolbar.{name}"));
         let assert_tools = |snapshot: &ui::harness::FrameSnapshot, visible| {
             for id in &tools {

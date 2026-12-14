@@ -1,16 +1,19 @@
 //! Database toolbar triggers and active rule chips.
 
+use std::rc::Rc;
+
 use blocksuite_playground_doc::read::{DatabaseView, DatabaseViewMode};
 use serde_json::Value as JsonValue;
 use ui_tokens::icons;
 
 use crate::{
-    block_flow::{FlowRect, InlineStyle},
+    block_flow::{FlowRect, InlineLayout, InlineStyle},
     i18n::{self, Key},
     theme::{FONT_SANS, IconPaint, TYPOGRAPHY},
 };
 
 use super::json_ops::{filter_conditions, sort_rule_entries};
+use super::new_record;
 use super::{
     ActiveToolbarPanel, DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabasePrim,
     DatabaseUiState, DatabaseViewAction, DbRenderCtx, InlineAxis, parse_filter_chips,
@@ -120,6 +123,13 @@ impl DatabaseAuthoringHitKind {
                 "toolbar.view_settings",
                 Key::EditorDatabaseViewSettingsTitle,
             ),
+            Self::ToolbarNewRecord => {
+                return Some((
+                    &icons::PLUS,
+                    "toolbar.new_record",
+                    Key::EditorDatabaseToolbarNewRecord,
+                ));
+            }
             _ => return None,
         };
         Some((toolbar_icon(panel), suffix, label))
@@ -127,15 +137,18 @@ impl DatabaseAuthoringHitKind {
 }
 
 /// Render right-aligned borderless `Filter`, `Sort`, `Search`, and view settings triggers on the same horizontal
-/// toolbar row as the desktop view-switcher tabs (`databaseToolbarRowStyles`).
+/// toolbar row as the desktop view-switcher tabs (`databaseToolbarRowStyles`), and `New Record`
+/// after them when the database is `writable`.
 ///
 /// Returns `(total_width_used, active_panel_trigger_anchor)`.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::database) fn render_inline_toolbar_triggers(
     ctx: &DbRenderCtx<'_>,
     view: &DatabaseView,
     row_y: f32,
     row_h: f32,
     strip_right: f32,
+    writable: bool,
     prims: &mut Vec<DatabasePrim>,
     authoring_hits: &mut Vec<DatabaseAuthoringHit>,
 ) -> (f32, Option<FlowRect>) {
@@ -191,11 +204,22 @@ pub(in crate::database) fn render_inline_toolbar_triggers(
         total_w += btn_w;
         measured.push((is_open, is_active_rule, hit_kind, tool, btn_w, ink));
     }
+    if writable {
+        let tool = ToolFace::NewRecord(new_record::label(ctx, row_h));
+        let btn_w = tool.width();
+        total_w += gap + btn_w;
+        let hit = DatabaseAuthoringHitKind::ToolbarNewRecord;
+        measured.push((false, false, hit, tool, btn_w, ctx.palette.icon));
+    }
 
     let mut cursor = (strip_right - total_w).max(8.0);
     let mut panel_anchor = None;
     for (is_open, is_active_rule, hit_kind, tool, btn_w, ink) in measured {
-        let rect = axis.map_rect(FlowRect::new(cursor, btn_y, btn_w, btn_h));
+        let (y, h) = match tool {
+            ToolFace::NewRecord(_) => (row_y, row_h),
+            _ => (btn_y, btn_h),
+        };
+        let rect = axis.map_rect(FlowRect::new(cursor, y, btn_w, h));
         emit_toolbar_item(
             ctx,
             rect,
@@ -224,6 +248,7 @@ const TOOL_ICON_BUTTON: f32 = TOOL_ICON + 12.0;
 enum ToolFace<'a> {
     Icon(&'static icons::IconDef),
     InlineSearch { open: bool, query: &'a str },
+    NewRecord(Rc<InlineLayout>),
 }
 
 impl ToolFace<'_> {
@@ -231,6 +256,7 @@ impl ToolFace<'_> {
         match self {
             Self::Icon(_) => TOOL_ICON_BUTTON,
             Self::InlineSearch { .. } => INLINE_SEARCH_W,
+            Self::NewRecord(label) => new_record::width(label),
         }
     }
 }
@@ -249,6 +275,16 @@ fn emit_toolbar_item(
     authoring_hits: &mut Vec<DatabaseAuthoringHit>,
 ) {
     match tool {
+        ToolFace::NewRecord(label) => {
+            if !hover_only {
+                new_record::paint(ctx, rect, label, ink, prims);
+            }
+            authoring_hits.push(DatabaseAuthoringHit {
+                rect,
+                kind: hit_kind,
+                scrolls_x: false,
+            });
+        }
         ToolFace::Icon(icon) => {
             let fill = if is_open {
                 Some(ctx.palette.brand.opacity(0.14))
@@ -623,6 +659,7 @@ pub(in crate::database) fn render_view_toolbar(
     ctx: &DbRenderCtx<'_>,
     view: &DatabaseView,
     start_y: f32,
+    writable: bool,
     prims: &mut Vec<DatabasePrim>,
     authoring_hits: &mut Vec<DatabaseAuthoringHit>,
 ) -> (f32, Option<FlowRect>) {
@@ -659,14 +696,26 @@ pub(in crate::database) fn render_view_toolbar(
         && desktop_view_tools_hover_only(&view.mode, Some(ctx.ui_state));
     let search_expanded = auth.search_open || !ctx.ui_state.search_query.is_empty();
     let buttons = toolbar_buttons(view, filter_chips.len(), sort_rules.len(), search_expanded);
-    for (panel_kind, is_inline_search, is_active_rule, hit_kind) in buttons {
+    let new_record = (writable && !ctx.form_factor.is_touch_form_factor()).then(|| {
+        (
+            None,
+            false,
+            false,
+            DatabaseAuthoringHitKind::ToolbarNewRecord,
+        )
+    });
+    for (panel_kind, is_inline_search, is_active_rule, hit_kind) in buttons.chain(new_record) {
         let is_open = panel_kind.is_some() && active_panel == panel_kind;
         let ink = if is_open || is_active_rule {
             ctx.palette.brand
+        } else if hit_kind == DatabaseAuthoringHitKind::ToolbarNewRecord {
+            ctx.palette.icon
         } else {
             ctx.palette.text_secondary
         };
-        let tool = if is_inline_search {
+        let tool = if hit_kind == DatabaseAuthoringHitKind::ToolbarNewRecord {
+            ToolFace::NewRecord(new_record::label(ctx, btn_h))
+        } else if is_inline_search {
             ToolFace::InlineSearch {
                 open: auth.search_open,
                 query: &ctx.ui_state.search_query,

@@ -392,7 +392,7 @@ mod properties_and_view_options {
     use super::*;
 
     #[test]
-    fn database_properties_pin_title_and_map_reorder_past_omitted_view_entries() {
+    fn database_properties_list_title_first_and_map_reorder_past_omitted_view_entries() {
         use blocksuite_editor::{database::DatabasePrim, theme::IconPaint};
 
         let table = Table::new();
@@ -418,33 +418,16 @@ mod properties_and_view_options {
             DatabasePrim::Icon { rect, icon, .. }
                 if icon.svg_str() == eye.svg_str() && (rect.y - (first_toggle.rect.y - 23.0)).abs() < 0.1
         )), "the pinned title eye is in the row above the first editable column");
-        assert!(overlay.hits.iter().all(|hit| match &hit.kind {
-            Hit::ReorderProperty {
-                column_id,
-                to_index,
-            } => column_id != "title" && *to_index != 0,
-            _ => true,
-        }));
-
-        for kind in [
-            Hit::ReorderProperty {
-                column_id: "title".into(),
-                to_index: 1,
-            },
-            Hit::ReorderProperty {
-                column_id: "c-status".into(),
-                to_index: 0,
-            },
-        ] {
-            table.update(|view, _, cx| {
-                let hit = blocksuite_editor::database::DatabaseAuthoringHit {
-                    rect: first_toggle.rect,
-                    kind,
-                    scrolls_x: false,
-                };
-                view.dispatch_database_authoring_hit(&table.db, &hit, 0.0, None, cx);
-            });
-            assert_eq!(table.read().views, before.views);
+        // `0.27.5` `properties.ts` lets the title move like any other property.
+        for (column_id, to_index) in [("title", 1), ("c-status", 0)] {
+            assert!(
+                overlay.hits.iter().any(|hit| hit.kind
+                    == Hit::ReorderProperty {
+                        column_id: column_id.into(),
+                        to_index,
+                    }),
+                "{column_id} to {to_index}"
+            );
         }
         table.click(|hit| matches!(hit, Hit::ReorderProperty { column_id, to_index: 2 } if column_id == "c-status"));
         let moved = table.read();

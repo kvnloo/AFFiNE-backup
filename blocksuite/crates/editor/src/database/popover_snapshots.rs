@@ -129,7 +129,7 @@ fn hit_item(kind: &DatabaseAuthoringHitKind) -> Cow<'static, str> {
         K::ToolbarClosePanel => "close".into(),
         K::ToolbarSetGroupBy { column_id } => match column_id {
             Some(column_id) => format!("column.{}", key(column_id)).into(),
-            None => "none".into(),
+            None => "remove_grouping".into(),
         },
         K::FilterPickColumn { column_id } => format!("column.{}", key(column_id)).into(),
         K::FilterPickGroup => "add_group".into(),
@@ -276,9 +276,9 @@ fn selected(
                 .unwrap_or("number");
             Some(current == format.wire())
         }
-        K::ToolbarSetGroupBy { column_id } => Some(
-            view.group_by.as_ref().map(|group| group.column_id.as_str()) == column_id.as_deref(),
-        ),
+        K::ToolbarSetGroupBy {
+            column_id: Some(column_id),
+        } => Some(view.group_by.as_ref().map(|group| &group.column_id) == Some(column_id)),
         K::View(DatabaseViewAction::SetCalc { column_id, calc }) => Some(
             canonical_stat_calc(
                 view.columns
@@ -488,7 +488,7 @@ mod tests {
                 },
                 "column.col%2Ea",
             ),
-            (K::ToolbarSetGroupBy { column_id: None }, "none"),
+            (K::ToolbarSetGroupBy { column_id: None }, "remove_grouping"),
             (
                 K::ColumnMenuSelectType {
                     column_id: "c".into(),

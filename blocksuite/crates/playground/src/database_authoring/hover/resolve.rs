@@ -263,6 +263,7 @@ impl PlaygroundView {
                 && matches!(
                     h.kind,
                     DatabaseAuthoringHitKind::AddView
+                        | DatabaseAuthoringHitKind::ToolbarNewRecord
                         | DatabaseAuthoringHitKind::View(_)
                         | DatabaseAuthoringHitKind::AddColumn
                         | DatabaseAuthoringHitKind::ToolbarToggleFilter

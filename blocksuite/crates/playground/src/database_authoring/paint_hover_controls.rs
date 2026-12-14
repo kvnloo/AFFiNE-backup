@@ -10,7 +10,7 @@ use blocksuite_editor::{
     theme::{IconPaint, Palette, TYPOGRAPHY, icons},
 };
 use blocksuite_playground_doc::read::DatabaseViewMode;
-use ui::{AnyElement, Window, canvas, div, prelude::*, px};
+use ui::{AnyElement, FontWeight, Window, canvas, div, prelude::*, px};
 
 use crate::PlaygroundView;
 
@@ -171,6 +171,55 @@ pub(super) fn paint_op_button(
         .shadow(palette.theme.shadows("--affine-button-shadow").into())
         .snapshot(snapshot_id, None)
         .child(inner)
+        .into_any_element()
+}
+
+/// The `New Record` button of the view tools (`0.27.5` `DataViewHeaderToolsAddRow`): a bordered
+/// button with a 20 px `PlusIcon` and a medium 14 px label.
+fn paint_new_record_button(
+    rect: FlowRect,
+    snapshot_id: ui::SnapshotId,
+    label: &'static str,
+    scale: f32,
+    palette: &Palette,
+) -> AnyElement {
+    let icon = IconPaint::from_def(&icons::PLUS);
+    let color = palette.icon;
+    div()
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.w))
+        .h(px(rect.h))
+        .flex()
+        .items_center()
+        .gap(px(4.0 * scale))
+        .px(px(8.0 * scale))
+        .rounded(px(4.0 * scale))
+        .border_1()
+        .border_color(
+            palette
+                .theme
+                .css_var("--affine-v2-layer-insideBorder-border")
+                .unwrap_or(palette.border),
+        )
+        .font_family(blocksuite_editor::theme::FONT_SANS)
+        .text_size(px(TYPOGRAPHY.font_sm_px * scale))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.text_primary)
+        .whitespace_nowrap()
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, cx| icon.paint(bounds, color, window, cx),
+            )
+            .flex_shrink(0.0)
+            .w(px(20.0 * scale))
+            .h(px(20.0 * scale)),
+        )
+        .child(label)
+        .snapshot(snapshot_id, None)
+        .snapshot_text(label)
         .into_any_element()
 }
 
@@ -413,6 +462,16 @@ impl PlaygroundView {
                 DatabaseAuthoringHitKind::ToolbarToggleSort if has_sort => palette.brand,
                 _ => palette.icon,
             };
+            if hit.kind == DatabaseAuthoringHitKind::ToolbarNewRecord {
+                out.push(paint_new_record_button(
+                    rect,
+                    ui::snap_id!("{}.{}", block.snapshot_id(), suffix),
+                    label.t(self.locale),
+                    transform.scale,
+                    palette,
+                ));
+                continue;
+            }
             let size = px(16.0 * transform.scale);
             out.push(
                 div()

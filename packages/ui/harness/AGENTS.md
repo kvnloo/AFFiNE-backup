@@ -84,8 +84,9 @@ descendants of `page.block.<id>`.
 
 - `views`, `views.tab.<view-id>`, `views.more`, and `views.add` identify the
   view bar and its controls. `toolbar.filter`, `toolbar.sort`, `toolbar.search`,
-  and `toolbar.view_settings` identify the tools when they are available. The dump includes a tool
-  only while it is visible, for example when the pointer hovers over the database on desktop.
+  `toolbar.view_settings`, and `toolbar.new_record` identify the tools when they are available.
+  The dump includes a tool only while it is visible, for example when the pointer hovers over
+  the database on desktop.
 - A Table view uses `header.<column-id>`, `cell.<row-id>.<column-id>`, and
   `new_record`. Empty visible cells carry empty text. A grouped cell adds
   `.group.<group-key>` so repeated records have distinct IDs.

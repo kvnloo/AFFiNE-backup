@@ -18,10 +18,11 @@ use crate::{
 use super::{
     AuthoringActionResult, DatabaseAuthoringHit, DatabaseAuthoringHitKind as Hit,
     DatabaseFlowState, DatabasePrim, DatabaseViewAction, ViewMenuAction, ViewMenuState,
-    column_ops::{ordered_properties, stored_column_order},
+    column_ops::{
+        has_title_column, implicit_title_col_id, ordered_properties, stored_column_order,
+    },
     filter_sort_bar::parse_sort_rules,
     render::DbRenderCtx,
-    view_layout::kanban_group,
     wire_entries::set_view_nested_field,
 };
 
@@ -58,8 +59,9 @@ pub(super) fn measure(data: &DatabaseData, menu: &ViewMenuState, touch: bool) ->
     } else {
         (if calendar { 5.0 } else { 4.0 }) * GROUP_DIVIDER
     };
+    // `popViewOptions` fixes the desktop menu at 380 px.
     (
-        268.0,
+        if touch { 268.0 } else { 380.0 },
         126.0 + LAYOUT_CARD - ROW + dividers + rows as f32 * ROW,
     )
 }
@@ -102,17 +104,17 @@ pub(super) fn render_rows(
     let options = [
         (
             DatabaseViewMode::Table,
-            Key::EditorDatabaseViewModeTable,
+            Key::EditorDatabaseViewTabsTableView,
             &icons::DATABASE_TABLE_VIEW,
         ),
         (
             DatabaseViewMode::Kanban,
-            Key::EditorDatabaseViewModeKanban,
+            Key::EditorDatabaseViewTabsKanbanView,
             &icons::DATABASE_KANBAN_VIEW,
         ),
         (
             DatabaseViewMode::Calendar,
-            Key::EditorDatabaseViewModeCalendar,
+            Key::EditorDatabaseViewTabsCalendarView,
             &icons::TODAY,
         ),
     ];
@@ -149,13 +151,10 @@ pub(super) fn render_rows(
             LAYOUT_CARD,
         );
         let selected = mode == ctx.view.mode;
-        let available = mode != DatabaseViewMode::Kanban || kanban_group(ctx.data).is_some();
         let ink = if selected {
             ctx.palette.brand
-        } else if available {
-            ctx.palette.text_primary
         } else {
-            ctx.palette.placeholder
+            ctx.palette.text_primary
         };
         prims.push(DatabasePrim::Quad {
             rect,
@@ -180,7 +179,7 @@ pub(super) fn render_rows(
             ink,
             InlineAlign::Center,
         ));
-        if available && !selected {
+        if !selected {
             hits.push(DatabaseAuthoringHit {
                 rect,
                 kind: Hit::SetViewLayout { mode },
@@ -352,10 +351,54 @@ pub(super) fn render_rows(
     }
 }
 
+/// The implicit `title` property of a database whose columns hold none, which the Table shows
+/// (`has_title_column`). `0.27.5` lists it among the properties of every view
+/// (`fixedProperties$`).
+pub(super) fn implicit_title_property(
+    data: &DatabaseData,
+    view: &DatabaseView,
+    locale: i18n::Locale,
+) -> Option<DatabaseColumn> {
+    let id = implicit_title_col_id(data, view);
+    (has_title_column(data, view)
+        && data
+            .columns
+            .iter()
+            .all(|col| col.id != id && col.column_type != "title"))
+    .then(|| DatabaseColumn {
+        id: id.into(),
+        column_type: "title".into(),
+        name: Key::EditorDatabaseColumnTitle.t(locale).into(),
+        data: serde_json::Value::Null,
+    })
+}
+
+/// The properties of a view in their order (`0.27.5` `propertiesRaw$`): `ordered_properties`
+/// with the implicit `title` property at its place in `view.columns`, else first.
+pub(super) fn settings_properties<'a>(
+    data: &'a DatabaseData,
+    view: &DatabaseView,
+    title: Option<&'a DatabaseColumn>,
+) -> Vec<&'a DatabaseColumn> {
+    let mut properties = ordered_properties(data, view);
+    if let Some(title) = title {
+        let place = |id: &str| view.columns.iter().position(|col| col.id == id);
+        let at = place(&title.id).map_or(0, |at| {
+            properties
+                .iter()
+                .filter(|col| place(&col.id).is_some_and(|i| i < at))
+                .count()
+        });
+        properties.insert(at, title);
+    }
+    properties
+}
+
 fn shown_property_count(data: &DatabaseData, view: &DatabaseView) -> usize {
-    data.columns
-        .iter()
-        .filter(|col| col.id != "type" && !property_hidden(view, col))
+    let title = implicit_title_property(data, view, i18n::Locale::En);
+    settings_properties(data, view, title.as_ref())
+        .into_iter()
+        .filter(|col| !property_hidden(view, col))
         .count()
 }
 
@@ -481,15 +524,12 @@ pub(super) fn handle_properties(
             column_id,
             to_index,
         } => {
-            let columns = ordered_properties(data, view);
+            let title = implicit_title_property(data, view, i18n::Locale::En);
+            let columns = settings_properties(data, view, title.as_ref());
             let source = columns.iter().find(|col| col.id == *column_id);
             let target = columns.get(*to_index);
             let to_index = match (source, target) {
-                (Some(source), Some(target))
-                    if view.mode != DatabaseViewMode::Calendar
-                        && source.column_type != "title"
-                        && target.column_type != "title" =>
-                {
+                (Some(_), Some(target)) if view.mode != DatabaseViewMode::Calendar => {
                     stored_column_order(data, view)
                         .iter()
                         .position(|id| *id == target.id)
@@ -523,6 +563,164 @@ mod tests {
 
     use super::*;
     use crate::database::view_tabs::{default_table_view, measure_view_menu};
+
+    #[test]
+    fn properties_list_and_shown_count_include_the_implicit_title() {
+        let column = |id: &str, column_type: &str| DatabaseColumn {
+            id: id.into(),
+            column_type: column_type.into(),
+            name: id.into(),
+            data: serde_json::Value::Null,
+        };
+        let hidden = |id: &str| blocksuite_playground_doc::read::DatabaseViewColumn {
+            id: id.into(),
+            width: None,
+            hide: Some(true),
+            stat_calc_type: None,
+        };
+        let shown = |id: &str| blocksuite_playground_doc::read::DatabaseViewColumn {
+            hide: None,
+            ..hidden(id)
+        };
+        // (columns, view columns, listed IDs, shown count)
+        let cases = [
+            (
+                vec![column("num", "number")],
+                vec![],
+                vec!["title", "num"],
+                2,
+            ),
+            (
+                vec![column("num", "number"), column("sel", "select")],
+                vec![shown("num"), shown("title"), hidden("sel")],
+                vec!["num", "title", "sel"],
+                2,
+            ),
+            (
+                vec![column("name", "title"), column("num", "number")],
+                vec![],
+                vec!["name", "num"],
+                2,
+            ),
+        ];
+        for (columns, view_columns, listed, count) in cases {
+            let mut view = default_table_view(crate::i18n::Locale::En);
+            view.columns = view_columns;
+            view.header = Some(blocksuite_playground_doc::read::DatabaseViewHeader {
+                title_column: Some("title".into()),
+                icon_column: None,
+                image_column: None,
+                cover_column: None,
+            });
+            let data = DatabaseData {
+                title: RichText::default(),
+                columns,
+                rows: Vec::new(),
+                views: vec![view.clone()],
+                cells: BTreeMap::new(),
+            };
+            let title = implicit_title_property(&data, &view, crate::i18n::Locale::En);
+            let ids: Vec<_> = settings_properties(&data, &view, title.as_ref())
+                .iter()
+                .map(|col| col.id.as_str())
+                .collect();
+            assert_eq!(ids, listed);
+            assert_eq!(shown_property_count(&data, &view), count, "{listed:?}");
+        }
+    }
+
+    #[test]
+    fn calendar_properties_list_the_implicit_title_that_the_card_names() {
+        let mut view = default_table_view(crate::i18n::Locale::En);
+        view.mode = DatabaseViewMode::Calendar;
+        view.card = Some(blocksuite_playground_doc::read::DatabaseCalendarCard {
+            title_column_id: Some("title".into()),
+            visible_property_ids: Vec::new(),
+        });
+        let data = DatabaseData {
+            title: RichText::default(),
+            columns: vec![DatabaseColumn {
+                id: "due".into(),
+                column_type: "date".into(),
+                name: "Due".into(),
+                data: serde_json::Value::Null,
+            }],
+            rows: Vec::new(),
+            views: vec![view.clone()],
+            cells: BTreeMap::new(),
+        };
+        let title = implicit_title_property(&data, &view, crate::i18n::Locale::En);
+        let ids: Vec<_> = settings_properties(&data, &view, title.as_ref())
+            .iter()
+            .map(|col| col.id.as_str())
+            .collect();
+        assert_eq!(ids, ["title", "due"]);
+        assert_eq!(shown_property_count(&data, &view), 1);
+    }
+
+    #[test]
+    fn properties_reorder_moves_the_implicit_title_and_a_property_past_each_other() {
+        use blocksuite_playground_doc::{
+            read::BlockContent,
+            schema::{BlockSpec, DatabaseColumnSpec, DatabaseSpec, DatabaseViewSpec},
+        };
+
+        let mut page = PageDocSession::new("properties", 11).unwrap();
+        page.add_block(
+            "db",
+            BlockSpec::Database(DatabaseSpec {
+                columns: vec![DatabaseColumnSpec {
+                    id: "num".into(),
+                    column_type: "number".into(),
+                    name: "num".into(),
+                    data: json!({}),
+                }],
+                views: vec![DatabaseViewSpec {
+                    id: "table".into(),
+                    name: "Table View".into(),
+                    mode: "table".into(),
+                    raw: json!({ "columns": [], "header": { "titleColumn": "title" } }),
+                }],
+                ..Default::default()
+            }),
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+        let read = |page: &PageDocSession| {
+            let snapshot = page.read_page_snapshot().unwrap();
+            let BlockContent::Database(data) = &snapshot.block("db").unwrap().content else {
+                panic!("expected a database");
+            };
+            data.clone()
+        };
+        // (moved property, target row, listed IDs after the move)
+        let moves = [
+            ("num", 0, ["num", "title"]),
+            ("title", 0, ["title", "num"]),
+            ("title", 1, ["num", "title"]),
+        ];
+        for (at, (column_id, to_index, listed)) in moves.into_iter().enumerate() {
+            let data = read(&page);
+            let view = data.views[0].clone();
+            let kind = Hit::ReorderProperty {
+                column_id: column_id.into(),
+                to_index,
+            };
+            let result =
+                handle_properties(&mut page, "db", &data, &view, &kind, 2 + at as u64).unwrap();
+            assert!(result.doc_mutated, "{column_id} to {to_index}");
+            let data = read(&page);
+            let view = &data.views[0];
+            let title = implicit_title_property(&data, view, crate::i18n::Locale::En);
+            let ids: Vec<_> = settings_properties(&data, view, title.as_ref())
+                .iter()
+                .map(|col| col.id.as_str())
+                .collect();
+            assert_eq!(ids, listed, "{column_id} to {to_index}");
+        }
+    }
 
     #[test]
     fn view_settings_and_view_menu_measure_include_desktop_input_and_calendar_dividers() {

@@ -514,3 +514,39 @@ pub(super) fn active_render_view<'a>(
         .and_then(|id| data.views.iter().find(|view| view.id == id))
         .or_else(|| data.views.first())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use blocksuite_playground_doc::read::RichText;
+
+    use super::*;
+
+    #[test]
+    fn view_menu_offers_delete_only_with_two_or_more_views() {
+        for (views, delete) in [(1, false), (2, true)] {
+            let data = DatabaseData {
+                title: RichText::default(),
+                columns: Vec::new(),
+                rows: Vec::new(),
+                views: (0..views)
+                    .map(|i| DatabaseView {
+                        id: format!("view-{i}"),
+                        ..default_table_view(Locale::En)
+                    })
+                    .collect(),
+                cells: BTreeMap::new(),
+            };
+            let menu = ViewMenuState {
+                view_id: "view-0".into(),
+                name_draft: String::new(),
+                initial_name: String::new(),
+                settings: false,
+            };
+            let has_delete =
+                view_menu_rows(&data, &menu).any(|(action, ..)| action == ViewMenuAction::Delete);
+            assert_eq!(has_delete, delete, "{views} views");
+        }
+    }
+}

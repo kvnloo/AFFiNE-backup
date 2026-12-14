@@ -55,22 +55,30 @@ pub(super) struct ResolvedTableCol<'a> {
     pub schema: Option<&'a DatabaseColumn>,
 }
 
-pub(super) fn has_title_column(data: &DatabaseData, view: &DatabaseView) -> bool {
+/// The title property that a view names: `header.titleColumn`, or the `card.titleColumnId` of a
+/// Calendar view.
+fn named_title_col_id(view: &DatabaseView) -> Option<&str> {
     view.header
         .as_ref()
         .and_then(|h| h.title_column.as_deref())
-        .is_some_and(|id| !id.is_empty())
+        .or_else(|| {
+            view.card
+                .as_ref()
+                .and_then(|c| c.title_column_id.as_deref())
+        })
+        .filter(|id| !id.is_empty())
+}
+
+pub(super) fn has_title_column(data: &DatabaseData, view: &DatabaseView) -> bool {
+    named_title_col_id(view).is_some()
         || data.columns.iter().any(|c| c.column_type == "title")
         || data.columns.is_empty()
 }
 
-/// Single-source implicit title column ID for a view (`view.header.title_column` -> first
-/// `title` schema column -> fallback `"title"`).
+/// Single-source implicit title column ID for a view (the title property that the view names ->
+/// first `title` schema column -> fallback `"title"`).
 pub(super) fn implicit_title_col_id<'a>(data: &'a DatabaseData, view: &'a DatabaseView) -> &'a str {
-    view.header
-        .as_ref()
-        .and_then(|h| h.title_column.as_deref())
-        .filter(|id| !id.is_empty())
+    named_title_col_id(view)
         .or_else(|| {
             data.columns
                 .iter()

@@ -12,7 +12,7 @@ use ui::Window;
 use crate::{
     block_flow::{CodeScroll, FlowRect, InlineBaseline, InlineStyle, layout_inline},
     i18n::Key,
-    theme::{FONT_SANS, PlaygroundTheme, TYPOGRAPHY},
+    theme::{FONT_SANS, IconPaint, PlaygroundTheme, TYPOGRAPHY},
 };
 
 pub(super) use super::render_types::DbRenderCtx;
@@ -171,8 +171,19 @@ pub(crate) fn layout_database_block_cached(
     if is_touch {
         const FADE_STEP_W: f32 = 2.0;
         const FADE_W: f32 = FADE_STEP_W * 4.0;
+        // A writable view bar ends with the `+` of `0.27.5` `DataViewHeaderViews.renderMore`.
+        let add_view_w = if mobile_readonly || write_readonly {
+            0.0
+        } else {
+            tab_h
+        };
         let total_w: f32 = measured_tabs.iter().map(|t| t.w).sum::<f32>()
-            + measured_tabs.len().saturating_sub(1) as f32 * tab_gap;
+            + measured_tabs.len().saturating_sub(1) as f32 * tab_gap
+            + if add_view_w > 0.0 {
+                tab_gap + add_view_w
+            } else {
+                0.0
+            };
         let max_scroll = (total_w - strip_w).max(0.0);
         view_tabs_max_scroll_px = max_scroll;
         let mut scroll_x = ui_state.view_tabs_scroll_px.clamp(0.0, max_scroll);
@@ -240,6 +251,29 @@ pub(crate) fn layout_database_block_cached(
             }
             cursor += tab.w + tab_gap;
         }
+        // Only a fully shown `+` takes presses; the strip scrolls to reveal it.
+        // Half a pixel of slack keeps the `+` after the scroll snaps to the device pixel grid.
+        if add_view_w > 0.0
+            && cursor >= strip_left - 0.5
+            && cursor + add_view_w <= strip_right + 0.5
+        {
+            let rect = axis.map_rect(FlowRect::new(cursor, y, add_view_w, tab_h));
+            prims.push(DatabasePrim::Icon {
+                rect: FlowRect::new(
+                    rect.x + (add_view_w - 16.0) * 0.5,
+                    rect.y + (tab_h - 16.0) * 0.5,
+                    16.0,
+                    16.0,
+                ),
+                icon: IconPaint::from_def(&ui_tokens::icons::PLUS),
+                color: palette.icon,
+            });
+            authoring_hits.push(DatabaseAuthoringHit {
+                rect,
+                kind: DatabaseAuthoringHitKind::AddView,
+                scrolls_x: false,
+            });
+        }
         let right_overlaps =
             active_bounds.is_some_and(|(l, r)| r > strip_right - FADE_W && l < strip_right);
         let left_overlaps =
@@ -284,6 +318,7 @@ pub(crate) fn layout_database_block_cached(
             strip_left,
             strip_right,
             hover_filled,
+            !(mobile_readonly || write_readonly),
             &mut prims,
             &mut hits,
             &mut authoring_hits,
@@ -374,7 +409,15 @@ pub(crate) fn layout_database_block_cached(
     //     compact wrapping toolbar on Touch / narrow Desktop containers. Open dropdown panels
     //     render in screen-space `Overlays` so opening a panel never changes block height.
     let (y, toolbar_anchor) = if is_touch || wrap_toolbar_below {
-        filter_sort_bar::render_view_toolbar(&ctx, active_view, y, &mut prims, &mut authoring_hits)
+        let writable = !(mobile_readonly || write_readonly);
+        filter_sort_bar::render_view_toolbar(
+            &ctx,
+            active_view,
+            y,
+            writable,
+            &mut prims,
+            &mut authoring_hits,
+        )
     } else {
         let next_y = filter_sort_bar::render_active_rule_chips(
             &ctx,

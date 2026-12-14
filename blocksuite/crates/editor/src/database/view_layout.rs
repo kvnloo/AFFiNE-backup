@@ -9,18 +9,163 @@ use blocksuite_playground_doc::{
 use serde_json::json;
 use y_octo::{Any, SessionReadValue, SessionValue, TypeTarget};
 
+use crate::i18n::{Key, Locale};
+
 use super::{
     AuthoringActionResult, DatabaseFlowState,
+    authoring_id::DatabaseIdAllocator,
+    column_ops::next_column_name,
     filter_sort_bar::build_group_by_for_column,
+    next_tag_color,
     wire_entries::{database_field, field, find_entry},
 };
 
+/// `0.27.5` `KANBAN_DEFAULT_STATUS_OPTIONS`, written as document data like the JS defaults.
+const KANBAN_STATUS_OPTIONS: [&str; 3] = ["Todo", "In Progress", "Done"];
+
+/// The first property that a Kanban view can group by (`0.27.5` `pickKanbanGroupColumn`).
 pub(super) fn kanban_group(data: &DatabaseData) -> Option<&DatabaseColumn> {
     data.columns.iter().find(|col| {
         matches!(
             col.column_type.as_str(),
             "select" | "multi-select" | "checkbox"
         )
+    })
+}
+
+/// The `groupBy` and the property IDs of a new Kanban view (`0.27.5` `resolveKanbanGroupBy`
+/// and `kanbanViewModel.defaultData`). Without a property to group by, it appends a `Status`
+/// select property with the default options to `prop:columns` in the open transaction of `page`,
+/// as `ensureKanbanGroupColumn` does, with the IDs that [`kanban_group_or_status_ids`] gave.
+pub(super) fn kanban_view_fields(
+    page: &mut PageDocSession,
+    block_id: &str,
+    data: &DatabaseData,
+    group: Result<&DatabaseColumn, &[String; 4]>,
+) -> DocResult<(serde_json::Value, serde_json::Value)> {
+    let mut properties: Vec<&str> = Vec::new();
+    if data.columns.iter().all(|col| col.column_type != "title") {
+        properties.push("title");
+    }
+    properties.extend(data.columns.iter().map(|col| col.id.as_str()));
+    let (column_id, name) = match group {
+        Ok(column) => (column.id.clone(), build_group_by_for_column(column).name),
+        Err([id, options @ ..]) => {
+            let options: Vec<_> = KANBAN_STATUS_OPTIONS
+            .iter()
+            .zip(options)
+            .enumerate()
+            .map(|(i, (value, option))| {
+                json!({ "id": option, "value": value, "color": next_tag_color(i) })
+            })
+            .collect();
+            let column = json_to_session_value(&json!({
+                "id": id,
+                "type": "select",
+                "name": next_column_name(data, "Status"),
+                "data": { "options": options },
+            }));
+            page.inner_mut()
+                .array_push(&database_field(block_id, "prop:columns"), vec![column])?;
+            (id.clone(), "select".into())
+        }
+    };
+    if data.columns.iter().all(|col| col.id != column_id) {
+        properties.push(&column_id);
+    }
+    let columns: Vec<_> = properties.iter().map(|id| json!({ "id": id })).collect();
+    let hide_empty = !matches!(name.as_str(), "select" | "multi-select");
+    let group_by = json!({
+        "type": "groupBy", "columnId": column_id, "name": name, "hideEmpty": hide_empty,
+    });
+    Ok((group_by, json!(columns)))
+}
+
+/// The property to group a new Kanban view by, else the property and option IDs of the `Status`
+/// property that the view adds.
+fn kanban_group_or_status_ids<'a>(
+    data: &'a DatabaseData,
+    ids: &mut DatabaseIdAllocator<'_>,
+) -> Result<&'a DatabaseColumn, [String; 4]> {
+    kanban_group(data).ok_or_else(|| {
+        [
+            ids.next("col"),
+            ids.next("opt"),
+            ids.next("opt"),
+            ids.next("opt"),
+        ]
+    })
+}
+
+/// Append a new view of `mode` with the `0.27.5` `defaultName` and `defaultData` of its view
+/// model and activate it (`ViewManagerBase.viewAdd`). A Kanban view without a property to group
+/// by adds a `Status` property in the same undo step.
+pub(super) fn add_view(
+    page: &mut PageDocSession,
+    flow: &mut DatabaseFlowState,
+    block_id: &str,
+    data: &DatabaseData,
+    mode: &DatabaseViewMode,
+    now_ms: u64,
+) -> DocResult<AuthoringActionResult> {
+    let name = match mode {
+        DatabaseViewMode::Table => Key::EditorDatabaseViewTabsTableView,
+        DatabaseViewMode::Kanban => Key::EditorDatabaseViewTabsKanbanView,
+        DatabaseViewMode::Calendar => Key::EditorDatabaseViewTabsCalendarView,
+        DatabaseViewMode::Unknown(_) => {
+            return Ok(AuthoringActionResult {
+                handled: false,
+                doc_mutated: false,
+            });
+        }
+    };
+    let mut ids = DatabaseIdAllocator::new(page, data);
+    let view_id = ids.next("view");
+    let group =
+        (*mode == DatabaseViewMode::Kanban).then(|| kanban_group_or_status_ids(data, &mut ids));
+    let title = data
+        .columns
+        .iter()
+        .find(|col| col.column_type == "title")
+        .map_or("title", |col| col.id.as_str());
+    let filter = json!({ "type": "group", "op": "and", "conditions": [] });
+    let commit = page.structural_edit(now_ms, |page| {
+        let mut view = json!({
+            "id": view_id,
+            // The view name is document data in the language of `0.27.5`.
+            "name": name.t(Locale::En),
+            "mode": mode.as_str(),
+            "filter": filter,
+        });
+        if *mode == DatabaseViewMode::Calendar {
+            view["date"] = json!({});
+            view["card"] = json!({ "titleColumnId": title, "visiblePropertyIds": [] });
+            view["sources"] = json!({ "workspaceCalendar": { "enabled": true } });
+            view["ui"] = json!({});
+        } else {
+            view["columns"] = json!([]);
+            view["header"] = json!({ "titleColumn": title, "iconColumn": "type" });
+        }
+        if let Some(group) = &group {
+            let group = group.as_ref().map(|column| *column);
+            let (group_by, columns) = kanban_view_fields(page, block_id, data, group)?;
+            view["columns"] = columns;
+            view["groupBy"] = group_by;
+            view["groupProperties"] = json!([]);
+        }
+        page.inner_mut().array_push(
+            &database_field(block_id, "prop:views"),
+            vec![json_to_session_value(&view)],
+        )?;
+        Ok(())
+    })?;
+    if commit.is_some() {
+        flow.set_active_view(block_id, view_id);
+        flow.authoring_mut(block_id).dismiss_popovers();
+    }
+    Ok(AuthoringActionResult {
+        handled: true,
+        doc_mutated: commit.is_some(),
     })
 }
 
@@ -45,10 +190,7 @@ pub(super) fn set_layout(
             doc_mutated: false,
         });
     };
-    if view.mode == *mode
-        || matches!(mode, DatabaseViewMode::Unknown(_))
-        || *mode == DatabaseViewMode::Kanban && kanban_group(data).is_none()
-    {
+    if view.mode == *mode || matches!(mode, DatabaseViewMode::Unknown(_)) {
         return Ok(AuthoringActionResult {
             handled: true,
             doc_mutated: false,
@@ -58,8 +200,10 @@ pub(super) fn set_layout(
         .columns
         .iter()
         .find(|col| col.column_type == "title")
-        .map(|col| col.id.as_str());
+        .map_or("title", |col| col.id.as_str());
     let name = (menu.name_draft != menu.initial_name).then_some(&menu.name_draft);
+    let group = (*mode == DatabaseViewMode::Kanban)
+        .then(|| kanban_group_or_status_ids(data, &mut DatabaseIdAllocator::new(page, data)));
     let updated = page.structural_edit(now_ms, |page| {
         let views = database_field(block_id, "prop:views");
         let entries = page.inner().read_array(&views)?;
@@ -81,11 +225,14 @@ pub(super) fn set_layout(
                 replacement["ui"] = json!({});
             }
             DatabaseViewMode::Table | DatabaseViewMode::Kanban => {
-                replacement["columns"] = if *mode == DatabaseViewMode::Kanban {
-                    json!(data.columns.iter().map(|col| json!({ "id": col.id })).collect::<Vec<_>>())
-                } else {
-                    json!([])
-                };
+                replacement["columns"] = json!([]);
+                if let Some(group) = &group {
+                    let group = group.as_ref().map(|column| *column);
+                    let (group_by, columns) = kanban_view_fields(page, block_id, data, group)?;
+                    replacement["columns"] = columns;
+                    replacement["groupBy"] = group_by;
+                    replacement["groupProperties"] = json!([]);
+                }
                 replacement["header"] = if view.mode == DatabaseViewMode::Calendar {
                     let title = if field(page, &entries[index], "card")?.is_some() {
                         view.card.as_ref().and_then(|card| card.title_column_id.as_deref())
@@ -98,15 +245,6 @@ pub(super) fn set_layout(
                 } else {
                     json!({ "titleColumn": title_column, "iconColumn": "type" })
                 };
-                if *mode == DatabaseViewMode::Kanban {
-                    if let Some(column) = kanban_group(data) {
-                        let group = build_group_by_for_column(column);
-                        replacement["groupBy"] = json!({
-                            "type": group.kind, "columnId": group.column_id, "name": group.name,
-                        });
-                    }
-                    replacement["groupProperties"] = json!([]);
-                }
             }
             DatabaseViewMode::Unknown(_) => return Ok(()),
         }
@@ -250,6 +388,185 @@ mod tests {
                 .unwrap()
                 .doc_mutated
         );
+    }
+
+    /// A database without a title column, with the given columns and one Table view.
+    fn seed_columns(columns: &[(&str, &str, &str)]) -> PageDocSession {
+        let mut page = PageDocSession::new("layouts", 11).unwrap();
+        page.add_block(
+            "db",
+            BlockSpec::Database(DatabaseSpec {
+                columns: columns
+                    .iter()
+                    .map(|(id, column_type, name)| DatabaseColumnSpec {
+                        id: (*id).into(),
+                        name: (*name).into(),
+                        column_type: (*column_type).into(),
+                        data: json!({}),
+                    })
+                    .collect(),
+                views: vec![DatabaseViewSpec {
+                    id: "table".into(),
+                    name: "Table View".into(),
+                    mode: "table".into(),
+                    raw: json!({}),
+                }],
+                ..Default::default()
+            }),
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+        page.stop_capturing().unwrap();
+        page
+    }
+
+    #[test]
+    fn new_views_take_default_names_and_kanban_adds_status_in_one_undo_step() {
+        let modes = [
+            (DatabaseViewMode::Table, "Table View"),
+            (DatabaseViewMode::Kanban, "Kanban View"),
+            (DatabaseViewMode::Calendar, "Calendar View"),
+        ];
+        for (mode, name) in modes {
+            let mut page = seed_columns(&[("note", "rich-text", "Status")]);
+            let before = data(&page);
+            let mut flow = DatabaseFlowState::default();
+            let result = add_view(&mut page, &mut flow, "db", &before, &mode, 2).unwrap();
+            assert!(result.doc_mutated, "{mode:?}");
+            let after = data(&page);
+            let view = after.views.last().unwrap();
+            assert_eq!((view.name.as_str(), &view.mode), (name, &mode));
+            assert_eq!(
+                flow.state_for("db").active_view_id.as_deref(),
+                Some(view.id.as_str())
+            );
+            if mode == DatabaseViewMode::Kanban {
+                let status = after.columns.last().unwrap();
+                // `newPropertyName` skips the name of the text property.
+                assert_eq!(
+                    (status.name.as_str(), status.column_type.as_str()),
+                    ("Status 2", "select")
+                );
+                let options: Vec<_> = status
+                    .select_options()
+                    .into_iter()
+                    .map(|o| o.value)
+                    .collect();
+                assert_eq!(options, ["Todo", "In Progress", "Done"]);
+                let group = view.group_by.as_ref().unwrap();
+                assert_eq!(
+                    (group.column_id.as_str(), group.name.as_str()),
+                    (status.id.as_str(), "select")
+                );
+                assert_eq!(group.hide_empty, Some(false));
+                let ids: Vec<_> = view.columns.iter().map(|col| col.id.as_str()).collect();
+                assert_eq!(ids, ["title", "note", status.id.as_str()]);
+            } else {
+                assert_eq!(after.columns, before.columns);
+            }
+            if mode == DatabaseViewMode::Calendar {
+                assert_eq!(
+                    view.date
+                        .as_ref()
+                        .and_then(|d| d.start_column_id.as_deref()),
+                    None
+                );
+            }
+            assert!(page.undo().unwrap().is_some());
+            assert_eq!(data(&page), before);
+        }
+    }
+
+    #[test]
+    fn kanban_groups_by_the_first_groupable_property_without_a_new_column() {
+        for (columns, column_id, name, hide_empty) in [
+            (
+                vec![("chk", "checkbox", "Done"), ("sel", "select", "Stage")],
+                "chk",
+                "boolean",
+                true,
+            ),
+            (
+                vec![("num", "number", "Cost"), ("tags", "multi-select", "Tags")],
+                "tags",
+                "multi-select",
+                false,
+            ),
+        ] {
+            let mut page = seed_columns(&columns);
+            let before = data(&page);
+            let mut flow = DatabaseFlowState::default();
+            add_view(
+                &mut page,
+                &mut flow,
+                "db",
+                &before,
+                &DatabaseViewMode::Kanban,
+                2,
+            )
+            .unwrap();
+            let after = data(&page);
+            assert_eq!(after.columns, before.columns);
+            let group = after.views.last().unwrap().group_by.clone().unwrap();
+            assert_eq!(
+                (
+                    group.column_id.as_str(),
+                    group.name.as_str(),
+                    group.hide_empty
+                ),
+                (column_id, name, Some(hide_empty))
+            );
+        }
+    }
+
+    #[test]
+    fn title_only_table_converts_to_kanban_with_a_status_property_in_one_undo_step() {
+        let mut page = seed_columns(&[]);
+        let before = data(&page);
+        let view = &before.views[0];
+        let mut flow = DatabaseFlowState::default();
+        flow.set_active_view("db", view.id.clone());
+        super::super::view_tabs::open_view_settings(&mut flow, "db", view);
+        let mode = DatabaseViewMode::Kanban;
+        let result = set_layout(&mut page, &mut flow, "db", &before, view, &mode, 2).unwrap();
+        assert!(result.doc_mutated);
+        let after = data(&page);
+        let status = &after.columns[0];
+        assert_eq!(
+            (status.name.as_str(), status.column_type.as_str()),
+            ("Status", "select")
+        );
+        let converted = &after.views[0];
+        assert_eq!(converted.mode, DatabaseViewMode::Kanban);
+        assert_eq!(converted.group_by.as_ref().unwrap().column_id, status.id);
+        assert!(page.undo().unwrap().is_some());
+        assert_eq!(data(&page), before);
+    }
+
+    #[test]
+    fn kanban_from_a_table_without_header_names_the_implicit_title() {
+        let mut page = seed_columns(&[("sel", "select", "Stage")]);
+        let before = data(&page);
+        let view = &before.views[0];
+        let mut flow = DatabaseFlowState::default();
+        flow.set_active_view("db", view.id.clone());
+        super::super::view_tabs::open_view_settings(&mut flow, "db", view);
+        let mode = DatabaseViewMode::Kanban;
+        set_layout(&mut page, &mut flow, "db", &before, view, &mode, 2).unwrap();
+        let after = data(&page);
+        let kanban = &after.views[0];
+        let header = kanban.header.as_ref().unwrap();
+        assert_eq!(header.title_column.as_deref(), Some("title"));
+        let title =
+            super::super::view_settings::implicit_title_property(&after, kanban, Locale::En);
+        let ids: Vec<_> =
+            super::super::view_settings::settings_properties(&after, kanban, title.as_ref())
+                .iter()
+                .map(|col| col.id.as_str())
+                .collect();
+        assert_eq!(ids, ["title", "sel"]);
     }
 
     #[test]

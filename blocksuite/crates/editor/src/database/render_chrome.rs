@@ -231,6 +231,7 @@ pub(super) fn render_desktop_view_tabs(
     strip_left: f32,
     strip_right: f32,
     hover_filled: ui::Hsla,
+    writable: bool,
     prims: &mut Vec<DatabasePrim>,
     hits: &mut Vec<DatabaseHitTarget>,
     authoring_hits: &mut Vec<DatabaseAuthoringHit>,
@@ -244,6 +245,7 @@ pub(super) fn render_desktop_view_tabs(
         y,
         tab_h,
         strip_right,
+        writable,
         &mut inline_tool_prims,
         &mut inline_tool_hits,
     );
@@ -326,7 +328,7 @@ pub(super) fn render_desktop_view_tabs(
         });
         cursor = more_x + more_w + tab_gap;
     }
-    if !ctx.mobile_readonly {
+    if writable {
         row_ops::push_add_view_button(
             axis,
             cursor,
@@ -360,5 +362,101 @@ mod icon_tests {
         ] {
             assert_eq!(icons::icon_by_name(view_icon_name(&mode)), Some(&icon));
         }
+    }
+}
+
+#[cfg(test)]
+mod view_bar_tests {
+    use std::collections::BTreeMap;
+
+    use blocksuite_playground_doc::read::{DatabaseData, RichText};
+    use ui::{AppContext as _, Application, Direction, HeadlessPlatform, WindowOptions};
+
+    use crate::{
+        block_flow::FormFactor,
+        database::{
+            DatabaseAuthoringHitKind as Hit, DatabaseUiState, layout_database_block_cached,
+            view_tabs::default_table_view,
+        },
+        i18n::Locale,
+        theme::PlaygroundTheme,
+    };
+
+    fn data(views: usize) -> DatabaseData {
+        DatabaseData {
+            title: RichText::default(),
+            columns: Vec::new(),
+            rows: Vec::new(),
+            views: (0..views)
+                .map(|i| {
+                    let mut view = default_table_view(Locale::En);
+                    view.id = format!("view-{i}");
+                    view
+                })
+                .collect(),
+            cells: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn writable_view_bars_show_new_record_on_desktop_and_add_view_on_phone() {
+        let titles = BTreeMap::new();
+        let app = Application::with_platform(HeadlessPlatform::new(900, 800, 1.0))
+            .run_embedded(|cx| crate::register_bundled_fonts(cx).unwrap());
+        let win = app
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| ui::EmptyView))
+            })
+            .unwrap();
+        // (form factor, width, views, mobile read-only, write read-only, `New Record`, `+`).
+        // The 340 px desktop wraps the tools below the tabs, and twelve phone tabs scroll the
+        // strip to its end, where the `+` sits.
+        let cases = [
+            (FormFactor::Desktop, 860.0, 1, false, false, true, true),
+            (FormFactor::Desktop, 340.0, 1, false, false, true, true),
+            (FormFactor::Desktop, 860.0, 1, false, true, false, false),
+            (FormFactor::Desktop, 860.0, 1, true, false, false, false),
+            (FormFactor::Phone, 390.0, 1, false, false, false, true),
+            (FormFactor::Phone, 375.5, 12, false, false, false, true),
+            (FormFactor::Phone, 390.0, 1, false, true, false, false),
+            (FormFactor::Phone, 390.0, 1, true, false, false, false),
+        ];
+        let ui_state = DatabaseUiState {
+            view_tabs_scroll_px: 10_000.0,
+            ..Default::default()
+        };
+        app.update(|cx| {
+            win.update(cx, |_, window, _| {
+                for (form_factor, width, views, mobile_readonly, write_readonly, new_record, add) in
+                    cases
+                {
+                    let out = layout_database_block_cached(
+                        &data(views),
+                        &[],
+                        &ui_state,
+                        width,
+                        PlaygroundTheme::Light,
+                        Direction::Ltr,
+                        Locale::En,
+                        form_factor,
+                        mobile_readonly,
+                        write_readonly,
+                        false,
+                        0,
+                        &|_| 0,
+                        &titles,
+                        window,
+                        None,
+                    );
+                    let has = |kind: Hit| out.authoring_hits.iter().any(|hit| hit.kind == kind);
+                    let case = format!(
+                        "{form_factor:?} {width} {views} views, read-only {mobile_readonly} {write_readonly}"
+                    );
+                    assert_eq!(has(Hit::ToolbarNewRecord), new_record, "{case}");
+                    assert_eq!(has(Hit::AddView), add, "{case}");
+                }
+            })
+            .unwrap()
+        });
     }
 }

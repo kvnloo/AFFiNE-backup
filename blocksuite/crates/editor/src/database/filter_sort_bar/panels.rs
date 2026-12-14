@@ -1,6 +1,8 @@
 //! Sort and GroupBy screen-space popover panel renderers for `affine:database`.
 
-use blocksuite_playground_doc::read::{DatabaseColumn, DatabaseView, DatabaseViewMode};
+use blocksuite_playground_doc::read::{
+    DatabaseColumn, DatabaseData, DatabaseView, DatabaseViewMode,
+};
 use ui_tokens::icons;
 
 use crate::{
@@ -11,8 +13,8 @@ use crate::{
 
 use super::{
     ActiveToolbarPanel, COLUMN_TYPES, DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabasePrim,
-    DatabaseViewAction, DbRenderCtx, column_icon_name, ordered_properties, parse_sort_rules,
-    property_hidden, resolve_calendar_date_columns,
+    DatabaseViewAction, DbRenderCtx, column_icon_name, implicit_title_property, parse_sort_rules,
+    property_hidden, resolve_calendar_date_columns, settings_properties,
 };
 
 pub(super) fn column_name_for<'a>(
@@ -117,19 +119,7 @@ pub(super) fn render_column_list(
         InlineAlign::Left,
     ));
     let top = rect.y + 30.0;
-    let columns = if matches!(
-        panel,
-        ActiveToolbarPanel::CalendarStart | ActiveToolbarPanel::CalendarEnd
-    ) {
-        ctx.data
-            .columns
-            .iter()
-            .filter(|col| col.column_type == "date")
-            .count()
-    } else {
-        ctx.data.columns.len()
-    };
-    let count = super::panel_row_count(columns, panel);
+    let count = super::panel_row_count(ctx.data, view, panel);
     let max_scroll = (count as f32 * 28.0 - (rect.h - 36.0)).max(0.0);
     let scroll = ctx
         .ui_state
@@ -203,17 +193,17 @@ pub(super) fn render_column_list(
     if panel == ActiveToolbarPanel::NewView {
         for (i, (label, mode, icon)) in [
             (
-                Key::EditorDatabaseViewModeTable,
+                Key::EditorDatabaseViewTabsTableView,
                 DatabaseViewMode::Table,
                 &icons::DATABASE_TABLE_VIEW,
             ),
             (
-                Key::EditorDatabaseViewModeKanban,
+                Key::EditorDatabaseViewTabsKanbanView,
                 DatabaseViewMode::Kanban,
                 &icons::DATABASE_KANBAN_VIEW,
             ),
             (
-                Key::EditorDatabaseViewModeCalendar,
+                Key::EditorDatabaseViewTabsCalendarView,
                 DatabaseViewMode::Calendar,
                 &icons::TODAY,
             ),
@@ -284,52 +274,120 @@ pub(super) fn render_column_list(
         );
         return;
     }
-    let sort = parse_sort_rules(view.sort.as_ref());
-    let group = view.group_by.as_ref().map(|g| &g.column_id);
     if panel == ActiveToolbarPanel::GroupBy {
-        button(
-            0,
-            Key::EditorDatabaseNone.t(ctx.locale),
-            None,
-            done(group.is_none()),
-            Hit::ToolbarSetGroupBy { column_id: None },
-        );
+        let group = view.group_by.as_ref().map(|g| &g.column_id);
+        let mut count = 0;
+        for (i, col) in group_by_candidates(ctx.data, view).enumerate() {
+            button(
+                i,
+                &col.name,
+                Some(IconPaint::named(column_icon_name(&col.column_type))),
+                done(group == Some(&col.id)),
+                Hit::ToolbarSetGroupBy {
+                    column_id: Some(col.id.clone()),
+                },
+            );
+            count = i + 1;
+        }
+        if removes_grouping(view) {
+            render_remove_grouping(ctx, rect, top + count as f32 * 28.0 - scroll, prims, hits);
+        }
+        return;
     }
+    let sort = parse_sort_rules(view.sort.as_ref());
     for (i, col) in ctx.data.columns.iter().enumerate() {
         let id = &col.id;
-        let prefix = Some(IconPaint::named(column_icon_name(&col.column_type)));
-        match panel {
-            ActiveToolbarPanel::GroupBy => {
-                button(
-                    i + 1,
-                    &col.name,
-                    prefix,
-                    done(group == Some(id)),
-                    Hit::ToolbarSetGroupBy {
-                        column_id: Some(id.clone()),
-                    },
-                );
-            }
-            _ => {
-                let suffix = sort.iter().find(|rule| rule.column_id == *id).map(|rule| {
-                    IconPaint::from_def(if rule.desc {
-                        &icons::SORT_DOWN
-                    } else {
-                        &icons::SORT_UP
-                    })
-                });
-                button(
-                    i,
-                    &col.name,
-                    prefix,
-                    suffix,
-                    Hit::ToolbarAddOrFlipSort {
-                        column_id: id.clone(),
-                    },
-                );
-            }
-        }
+        let suffix = sort.iter().find(|rule| rule.column_id == *id).map(|rule| {
+            IconPaint::from_def(if rule.desc {
+                &icons::SORT_DOWN
+            } else {
+                &icons::SORT_UP
+            })
+        });
+        button(
+            i,
+            &col.name,
+            Some(IconPaint::named(column_icon_name(&col.column_type))),
+            suffix,
+            Hit::ToolbarAddOrFlipSort {
+                column_id: id.clone(),
+            },
+        );
     }
+}
+
+/// The properties that a view can group by (`0.27.5` `buildGroupSelectItems`): a Kanban view
+/// takes the select, multi-select, and checkbox properties (`canGroupable`), and a Table every
+/// property but the title and images, which no `group-by/define.ts` matcher takes.
+pub(super) fn group_by_candidates<'a>(
+    data: &'a DatabaseData,
+    view: &DatabaseView,
+) -> impl Iterator<Item = &'a DatabaseColumn> {
+    let kanban = view.mode == DatabaseViewMode::Kanban;
+    data.columns.iter().filter(move |col| {
+        col.id != "type"
+            && if kanban {
+                matches!(
+                    col.column_type.as_str(),
+                    "select" | "multi-select" | "checkbox"
+                )
+            } else {
+                !matches!(col.column_type.as_str(), "title" | "image")
+            }
+    })
+}
+
+/// `Remove Grouping` shows for a grouped view that is no Kanban view.
+pub(super) fn removes_grouping(view: &DatabaseView) -> bool {
+    view.mode != DatabaseViewMode::Kanban && view.group_by.is_some()
+}
+
+/// The red `Remove Grouping` row in its own menu group below the properties.
+fn render_remove_grouping(
+    ctx: &DbRenderCtx<'_>,
+    rect: FlowRect,
+    y: f32,
+    prims: &mut Vec<DatabasePrim>,
+    hits: &mut Vec<DatabaseAuthoringHit>,
+) {
+    let top = rect.y + 30.0;
+    let row = FlowRect::new(rect.x + 8.0, y, rect.w - 16.0, 28.0);
+    if y < top || row.bottom() > rect.bottom() - 6.0 {
+        return;
+    }
+    prims.push(DbRenderCtx::hairline(
+        FlowRect::new(row.x, row.y, row.w, 1.0),
+        ctx.palette.border,
+    ));
+    let (bg, icon_color, ink) = ctx.menu_item_colors(row, true);
+    if let Some(fill) = bg {
+        prims.push(DatabasePrim::Quad {
+            rect: row,
+            fill: Some(fill),
+            border: None,
+            radius: 4.0,
+            dashed: false,
+        });
+    }
+    prims.push(DatabasePrim::Icon {
+        rect: FlowRect::new(row.x + 4.0, row.y + 6.0, 16.0, 16.0),
+        icon: IconPaint::from_def(&icons::DELETE),
+        color: icon_color,
+    });
+    let style = InlineStyle::new(FONT_SANS, TYPOGRAPHY.font_xs_px + 1.0, 500.0, ink);
+    let label = Key::EditorDatabaseRemoveGrouping.t(ctx.locale);
+    let (_, layout) = ctx.truncate_text(label, style, row.w - 30.0, row.h);
+    prims.push(DatabasePrim::Text {
+        x: row.x + 26.0,
+        y: row.y,
+        layout,
+        clip: Some(row),
+    });
+    hits.push(DatabaseAuthoringHit {
+        rect: row,
+        kind: DatabaseAuthoringHitKind::ToolbarSetGroupBy { column_id: None },
+        scrolls_x: false,
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -345,7 +403,8 @@ fn render_properties(
 ) {
     use DatabaseAuthoringHitKind as Hit;
     use ui_tokens::icons;
-    let columns = ordered_properties(ctx.data, view);
+    let title = implicit_title_property(ctx.data, view, ctx.locale);
+    let columns = settings_properties(ctx.data, view, title.as_ref());
     let calendar = view.mode == DatabaseViewMode::Calendar;
     for (i, col) in columns.iter().enumerate() {
         let y = top + i as f32 * 28.0 - scroll;
@@ -390,23 +449,20 @@ fn render_properties(
             row.right() - 26.0,
             IconPaint::from_def(eye),
             if can_hide {
-                ctx.palette.text_primary
+                ctx.palette.icon
             } else {
-                ctx.palette.text_secondary
+                ctx.theme
+                    .css_var("--affine-text-disable-color")
+                    .unwrap_or(ctx.palette.placeholder)
             },
             can_hide.then(|| Hit::SetColumnHidden {
                 column_id: col.id.clone(),
                 hidden: !hidden,
             }),
         );
-        if !calendar && can_hide {
+        if !calendar {
             for (target, def, x) in [
-                (
-                    i.checked_sub(1)
-                        .filter(|previous| columns[*previous].column_type != "title"),
-                    &icons::ARROW_UP_SMALL,
-                    row.right() - 78.0,
-                ),
+                (i.checked_sub(1), &icons::ARROW_UP_SMALL, row.right() - 78.0),
                 (
                     (i + 1 < columns.len()).then_some(i + 1),
                     &icons::ARROW_DOWN_SMALL,
@@ -460,4 +516,78 @@ pub(super) fn push_back(
         kind: DatabaseAuthoringHitKind::View(DatabaseViewAction::ToggleViewOptions),
         scrolls_x: false,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use blocksuite_playground_doc::read::{DatabaseGroupBy, RichText};
+
+    use super::*;
+    use crate::database::view_tabs::default_table_view;
+
+    #[test]
+    fn group_by_lists_groupable_properties_and_remove_grouping_only_for_grouped_tables() {
+        let column = |id: &str, column_type: &str| DatabaseColumn {
+            id: id.into(),
+            column_type: column_type.into(),
+            name: id.into(),
+            data: serde_json::Value::Null,
+        };
+        let data = DatabaseData {
+            title: RichText::default(),
+            columns: [
+                "title",
+                "select",
+                "multi-select",
+                "checkbox",
+                "number",
+                "date",
+            ]
+            .map(|kind| column(kind, kind))
+            .into(),
+            rows: Vec::new(),
+            views: Vec::new(),
+            cells: BTreeMap::new(),
+        };
+        let group = DatabaseGroupBy {
+            kind: "groupBy".into(),
+            column_id: "select".into(),
+            name: "select".into(),
+            sort: None,
+            hide_empty: None,
+        };
+        // (mode, grouped, listed IDs, `Remove Grouping`)
+        let cases = [
+            (
+                DatabaseViewMode::Table,
+                false,
+                vec!["select", "multi-select", "checkbox", "number", "date"],
+                false,
+            ),
+            (
+                DatabaseViewMode::Table,
+                true,
+                vec!["select", "multi-select", "checkbox", "number", "date"],
+                true,
+            ),
+            (
+                DatabaseViewMode::Kanban,
+                true,
+                vec!["select", "multi-select", "checkbox"],
+                false,
+            ),
+        ];
+        for (mode, grouped, listed, removes) in cases {
+            let mut view = default_table_view(Locale::En);
+            view.mode = mode;
+            view.group_by = grouped.then(|| group.clone());
+            let ids: Vec<_> = group_by_candidates(&data, &view)
+                .map(|col| col.id.as_str())
+                .collect();
+            assert_eq!(ids, listed, "{:?}", view.mode);
+            assert_eq!(removes_grouping(&view), removes, "{:?}", view.mode);
+        }
+    }
 }

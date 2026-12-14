@@ -541,6 +541,26 @@ pub fn create_calendar_row_on_day(
     if view.mode != DatabaseViewMode::Calendar {
         return Ok(None);
     }
+    let (title, mut cells) = filter_default_cells(data, filter, offset_at_ms);
+    cells.retain(|(id, _)| id != start_col);
+    let ts_ms = day_index_to_local_midnight_ms(day_index, offset_at_ms);
+    cells.push((start_col.to_string(), DatabaseCellSpec::Integer(ts_ms)));
+    page.add_database_row_capturing_with_cells(
+        block_id,
+        row_id,
+        title.as_deref().unwrap_or_default(),
+        cells,
+        now_ms,
+    )
+}
+
+/// The title and the cells that a view filter gives a new row (`0.27.5`
+/// `generateDefaultValues`): only unique top-level rules set a default.
+fn filter_default_cells(
+    data: &DatabaseData,
+    filter: Option<&Value>,
+    offset_at_ms: &dyn Fn(i64) -> i32,
+) -> (Option<String>, Vec<(String, DatabaseCellSpec)>) {
     let mut title = None;
     let mut cells = Vec::new();
     if let Some(conditions) = filter
@@ -574,7 +594,7 @@ pub fn create_calendar_row_on_day(
                 if let DatabaseCellSpec::RichText(text) = value {
                     title = Some(text);
                 }
-            } else if column.id != start_col {
+            } else {
                 cells.push((column.id.clone(), value));
             }
         }
@@ -585,13 +605,31 @@ pub fn create_calendar_row_on_day(
             title = Some(text);
         }
     }
-    let ts_ms = day_index_to_local_midnight_ms(day_index, offset_at_ms);
-    cells.push((start_col.to_string(), DatabaseCellSpec::Integer(ts_ms)));
-    page.add_database_row_capturing_with_cells(
+    (title, cells)
+}
+
+/// Inserts an empty row before the first row for `New Record` (`0.27.5` `addRow('start')`). A
+/// Table row takes the defaults of the view filter, as `TableSingleView.rowAdd` does.
+pub fn create_row_at_start(
+    page: &mut PageDocSession,
+    block_id: &str,
+    view: &DatabaseView,
+    data: &DatabaseData,
+    row_id: &str,
+    offset_at_ms: &dyn Fn(i64) -> i32,
+    now_ms: u64,
+) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
+    let filter = (view.mode == DatabaseViewMode::Table)
+        .then_some(view.filter.as_ref())
+        .flatten();
+    let (title, cells) = filter_default_cells(data, filter, offset_at_ms);
+    page.insert_database_row_at_with_cells(
         block_id,
         row_id,
+        data.rows.first().map(|row| row.row_id.as_str()),
         title.as_deref().unwrap_or_default(),
         cells,
+        false,
         now_ms,
     )
 }
