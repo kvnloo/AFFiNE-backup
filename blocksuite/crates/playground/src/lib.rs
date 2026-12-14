@@ -32,7 +32,7 @@ pub use full_doc_capture::{CaptureError, DocumentCapture, PaperSize};
 pub use host_actions::{
     EditorSelection, HostAction, HostActionEvent, HostActionHandler, HostActionSurface, HostActions,
 };
-pub use host_notices::{HostNotice, HostNoticeHandler, UndoNotice};
+pub use host_notices::{HostNotice, HostNoticeHandler, NOTICE_ACTION_VIEW_IN_TOC, UndoNotice};
 pub mod editor_session;
 mod editor_typography;
 #[cfg(test)]

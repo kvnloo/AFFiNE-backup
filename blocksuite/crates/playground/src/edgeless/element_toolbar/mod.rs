@@ -4,10 +4,12 @@
 
 mod host;
 
+use blocksuite_editor::i18n::Key;
 use blocksuite_playground_doc::read::{
     ColorValue, EndpointStyle, NoteDisplayMode, ShapeStyle, StrokeStyle, SurfaceElementKind,
 };
 use ui::Context;
+use ui_kit::notification::{Notification, NotificationAction};
 use y_octo::{Any, SessionValue};
 
 use crate::PlaygroundView;
@@ -347,6 +349,12 @@ impl PlaygroundView {
                 )
             });
 
+        let is_note_toggle = action == EdgelessElementAction::ToggleNoteDisplayMode;
+        let note_toggled = is_note_toggle
+            && selected
+                .iter()
+                .any(|(_, kind, _)| *kind == SpatialItemKind::Note);
+
         let now_ms = self.now_ms(cx) as u64;
         let Ok(page) = self.page_mut() else {
             return;
@@ -611,6 +619,28 @@ impl PlaygroundView {
         });
         if let Ok(Some(commit)) = commit_res {
             self.did_edgeless_doc_commit(commit, cx);
+            if note_toggled {
+                let (title_key, msg_key) =
+                    if next_note_mode == NoteDisplayMode::EdgelessOnly.as_str() {
+                        (
+                            Key::EditorEdgelessNoteRemovedFromPageTitle,
+                            Key::EditorEdgelessNoteRemovedFromPageMessage,
+                        )
+                    } else {
+                        (
+                            Key::EditorEdgelessNoteDisplayedInPageTitle,
+                            Key::EditorEdgelessNoteDisplayedInPageMessage,
+                        )
+                    };
+                let notification = Notification::success(title_key.t(self.locale))
+                    .message(msg_key.t(self.locale))
+                    .duration_ms(5_000.0)
+                    .action(NotificationAction::new(
+                        crate::NOTICE_ACTION_VIEW_IN_TOC,
+                        Key::EditorEdgelessNoteViewInToc.t(self.locale),
+                    ));
+                let _ = self.emit_host_notice(notification, true, cx);
+            }
         }
     }
 

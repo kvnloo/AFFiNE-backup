@@ -226,12 +226,16 @@ impl PlaygroundView {
             }
             Ok(())
         })?;
-        if let Some(before) = before {
+        let has_commit = commit.is_some();
+        if has_commit && let Some(before) = before {
             page.set_undo_selection_snapshot(before)?;
         }
         self.editor.selection = None;
         self.clear_block_selection_fields();
         self.did_edit(commit, None, window, cx);
+        if has_commit {
+            self.emit_linked_doc_created_notice(cx);
+        }
         Ok(())
     }
 }

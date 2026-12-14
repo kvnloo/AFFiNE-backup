@@ -289,7 +289,7 @@ impl PlaygroundView {
         cx.notify();
     }
 
-    pub(super) fn set_media_card_alias(
+    pub(crate) fn set_media_card_alias(
         &mut self,
         block_id: &str,
         title: Option<String>,
@@ -313,6 +313,7 @@ impl PlaygroundView {
         {
             return Ok(());
         }
+        let is_reset = title.is_none() && description.is_none();
         let before = self.selection_snapshot();
         let now = self.now_ms(cx) as u64;
         let page = self.page_mut()?;
@@ -327,14 +328,22 @@ impl PlaygroundView {
             }
             Ok(())
         })?;
-        if commit.is_some()
-            && let Some(before) = before
-        {
+        let has_commit = commit.is_some();
+        if has_commit && let Some(before) = before {
             page.set_undo_selection_snapshot(before)?;
         }
         self.editor.last_typing = None;
         self.did_edit(commit, None, window, cx);
         self.editor.reveal = false;
+        if has_commit && is_reset {
+            let title = Key::EditorLinkedDocClearedAliasesTitle.t(self.locale);
+            let notification = ui_kit::notification::Notification::info(title)
+                .message(Key::EditorLinkedDocClearedAliasesMessage.t(self.locale))
+                .duration_ms(10_000.0);
+            if !self.emit_host_notice(notification, true, cx) {
+                self.show_timed_context_toast(title, cx);
+            }
+        }
         Ok(())
     }
 

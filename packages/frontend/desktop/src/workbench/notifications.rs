@@ -10,7 +10,7 @@
 use std::{borrow::Cow, cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 use affine_store::directory::DocMode;
-use playground::{HostNotice, PlaygroundView};
+use playground::{HostNotice, NOTICE_ACTION_VIEW_IN_TOC, PlaygroundView};
 use ui::{
     App, Context, Direction, Entity, IntoElement, KeyDownEvent, SharedString, Task, WeakEntity,
     Window,
@@ -26,6 +26,117 @@ use crate::{motion, split_view::PaneId, theme_color, theme_shadow, theme_tokens_
 use super::DesktopShellView;
 
 const EDITOR_UNDO_ACTION: &str = "undo";
+
+fn open_outline_for_notice_pane(
+    pane: Option<PaneId>,
+    workspace: &str,
+    shell: &mut DesktopShellView,
+) {
+    if let Some(pane) = pane
+        && shell.state.store.active_workspace().id == workspace
+        && !shell.has_blocking_modal()
+        && let Some(index) = shell.state.split.panes.iter().position(|p| p.id == pane)
+    {
+        shell.state.split.focus_pane(index);
+        shell.state.inspector_tab = Some(crate::DocInspectorTab::Outline);
+    }
+}
+
+fn deliver_editor_notice(
+    event: HostNotice,
+    pane: Option<PaneId>,
+    workspace: &Rc<str>,
+    editor: &WeakEntity<PlaygroundView>,
+    active: &Rc<Cell<Option<(playground::UndoNotice, NotificationId)>>>,
+    shell: &mut DesktopShellView,
+    cx: &mut Context<DesktopShellView>,
+) {
+    match event {
+        HostNotice::DismissUndo(undo) => {
+            if let Some((_, id)) = active.get().filter(|(token, _)| *token == undo) {
+                active.set(None);
+                shell.dismiss_notification(id, cx);
+            }
+        }
+        HostNotice::Show {
+            mut notification,
+            undo: None,
+        } => {
+            if pane.is_none() {
+                notification
+                    .actions
+                    .retain(|action| action.key != NOTICE_ACTION_VIEW_IN_TOC);
+            }
+            let has_toc = notification
+                .actions
+                .iter()
+                .any(|action| action.key == NOTICE_ACTION_VIEW_IN_TOC);
+            let id = shell.notify(notification, cx);
+            if has_toc {
+                let workspace = workspace.clone();
+                shell.set_notification_callbacks(
+                    id,
+                    NotificationCallbacks {
+                        on_action: Some(Box::new(move |key, shell, _, _| {
+                            if key == NOTICE_ACTION_VIEW_IN_TOC {
+                                open_outline_for_notice_pane(pane, &workspace, shell);
+                            }
+                        })),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        HostNotice::Show {
+            mut notification,
+            undo: Some(undo),
+        } => {
+            if !editor.upgrade().is_some_and(|view| {
+                writable_notice_editor(shell, pane, workspace, &view, cx)
+                    && view.read(cx).can_undo_host_notice(undo)
+            }) {
+                return;
+            }
+            if pane.is_none() {
+                notification
+                    .actions
+                    .retain(|action| action.key != NOTICE_ACTION_VIEW_IN_TOC);
+            }
+            let label = affine_i18n::Key::SettingsGeneralShortcutUndo.t(shell.state.locale());
+            notification
+                .actions
+                .insert(0, NotificationAction::new(EDITOR_UNDO_ACTION, label));
+            let id = shell.notify(notification, cx);
+            active.set(Some((undo, id)));
+            let (editor, workspace, active) = (editor.clone(), workspace.clone(), active.clone());
+            shell.set_notification_callbacks(
+                id,
+                NotificationCallbacks {
+                    on_close: Some(Box::new(move |closed, _, _| {
+                        if active.get() == Some((undo, closed.id)) {
+                            active.set(None);
+                        }
+                    })),
+                    on_action: Some(Box::new(move |key, shell, window, cx| {
+                        if key == NOTICE_ACTION_VIEW_IN_TOC {
+                            open_outline_for_notice_pane(pane, &workspace, shell);
+                            return;
+                        }
+                        if key != EDITOR_UNDO_ACTION {
+                            return;
+                        }
+                        let Some(view) = editor.upgrade() else { return };
+                        if writable_notice_editor(shell, pane, &workspace, &view, cx) {
+                            let _ =
+                                view.update(cx, |view, cx| view.undo_host_notice(undo, window, cx));
+                        }
+                    })),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}
 
 /// Host-owned desktop notification state, deduplicated single wakeup task, and callback map.
 #[derive(Default)]
@@ -74,59 +185,8 @@ pub(crate) fn bind_editor_notices(
                 active.clone(),
             );
             app.defer(move |app| {
-                let _ = shell.update(app, |shell, cx| match event {
-                    HostNotice::DismissUndo(undo) => {
-                        if let Some((_, id)) = active.get().filter(|(token, _)| *token == undo) {
-                            active.set(None);
-                            shell.dismiss_notification(id, cx);
-                        }
-                    }
-                    HostNotice::Show {
-                        notification,
-                        undo: None,
-                    } => {
-                        shell.notify(notification, cx);
-                    }
-                    HostNotice::Show {
-                        notification,
-                        undo: Some(undo),
-                    } => {
-                        if !editor.upgrade().is_some_and(|view| {
-                            writable_notice_editor(shell, pane, &workspace, &view, cx)
-                                && view.read(cx).can_undo_host_notice(undo)
-                        }) {
-                            return;
-                        }
-                        let label =
-                            affine_i18n::Key::SettingsGeneralShortcutUndo.t(shell.state.locale());
-                        let id = shell.notify(
-                            notification.action(NotificationAction::new(EDITOR_UNDO_ACTION, label)),
-                            cx,
-                        );
-                        active.set(Some((undo, id)));
-                        shell.set_notification_callbacks(
-                            id,
-                            NotificationCallbacks {
-                                on_close: Some(Box::new(move |closed, _, _| {
-                                    if active.get() == Some((undo, closed.id)) {
-                                        active.set(None);
-                                    }
-                                })),
-                                on_action: Some(Box::new(move |key, shell, window, cx| {
-                                    if key != EDITOR_UNDO_ACTION {
-                                        return;
-                                    }
-                                    let Some(view) = editor.upgrade() else { return };
-                                    if writable_notice_editor(shell, pane, &workspace, &view, cx) {
-                                        let _ = view.update(cx, |view, cx| {
-                                            view.undo_host_notice(undo, window, cx)
-                                        });
-                                    }
-                                })),
-                                ..Default::default()
-                            },
-                        );
-                    }
+                let _ = shell.update(app, |shell, cx| {
+                    deliver_editor_notice(event, pane, &workspace, &editor, &active, shell, cx);
                 });
             });
         }),
@@ -583,13 +643,18 @@ pub(crate) fn notification_palette_for(mode: ThemeMode) -> NotificationPalette {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     use blocksuite_playground_doc::{
         read::BlockContent,
         schema::{BlockSpec, ParagraphType},
     };
-    use playground::{PlaygroundView, edgeless::EdgelessElementAction};
+    use playground::{
+        HostNotice, NOTICE_ACTION_VIEW_IN_TOC, PlaygroundView, edgeless::EdgelessElementAction,
+    };
     use ui::{
         AppContext, Application, Bounds, HeadlessPlatform, Modifiers, MouseButton, MouseDownEvent,
         MouseUpEvent, PlatformInput, WindowBounds, WindowOptions, point, px, size,
@@ -604,7 +669,7 @@ mod tests {
         DesktopAppState, DesktopShellView, register_desktop_fonts, set_desktop_motion_policy,
     };
 
-    use super::NotificationCallbacks;
+    use super::{NotificationCallbacks, deliver_editor_notice};
 
     fn start_test_shell(
         policy: MotionPolicy,
@@ -1359,6 +1424,185 @@ mod tests {
                         .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
                     assert_eq!(entries[0].notification.title.as_ref(), "Copied as Markdown");
                     assert_eq!(entries[0].notification.message.as_deref(), None);
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn editor_note_display_mode_notice_opens_outline_and_undoes() {
+        let (_platform, app, handle, headless) = start_test_shell(MotionPolicy::INSTANT);
+        app.update(|app| {
+            handle
+                .update(app, |shell, _, cx| {
+                    shell.state.open_doc_in_active_pane("doc-board");
+                    cx.notify();
+                })
+                .unwrap();
+        });
+        headless.request_frame();
+        let editor = app.update(|app| {
+            handle
+                .update(app, |shell, _, cx| {
+                    let editor = shell
+                        .editor_host()
+                        .pane_entity(shell.state.split.panes[0].id)
+                        .unwrap();
+                    editor.update(cx, |view, cx| {
+                        view.edgeless_set_selection(["note-board".to_owned()], cx);
+                        view.apply_edgeless_element_action(
+                            EdgelessElementAction::ToggleNoteDisplayMode,
+                            cx,
+                        );
+                    });
+                    editor
+                })
+                .unwrap()
+        });
+        headless.request_frame();
+        app.update(|app| {
+            handle
+                .update(app, |shell, window, cx| {
+                    let entries = shell
+                        .notification_state()
+                        .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                    assert_eq!(entries.len(), 1);
+                    assert_eq!(
+                        entries[0].notification.title.as_ref(),
+                        "Note removed from Page Mode"
+                    );
+                    assert_eq!(entries[0].notification.actions.len(), 2);
+                    assert_eq!(entries[0].notification.actions[0].key, "undo");
+                    assert_eq!(
+                        entries[0].notification.actions[1].key,
+                        NOTICE_ACTION_VIEW_IN_TOC
+                    );
+
+                    shell.handle_notification_event(
+                        DesktopNotificationEvent::Action(entries[0].id, NOTICE_ACTION_VIEW_IN_TOC),
+                        window,
+                        cx,
+                    );
+                    assert_eq!(
+                        shell.state.inspector_tab,
+                        Some(crate::DocInspectorTab::Outline)
+                    );
+                })
+                .unwrap();
+        });
+        headless.request_frame();
+        app.update(|app| {
+            handle
+                .update(app, |_shell, _, cx| {
+                    editor.update(cx, |view, cx| {
+                        view.edgeless_set_selection(["note-board".to_owned()], cx);
+                        view.apply_edgeless_element_action(
+                            EdgelessElementAction::ToggleNoteDisplayMode,
+                            cx,
+                        );
+                    });
+                })
+                .unwrap();
+        });
+        headless.request_frame();
+        app.update(|app| {
+            handle
+                .update(app, |shell, window, cx| {
+                    let entries = shell
+                        .notification_state()
+                        .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                    assert_eq!(entries.len(), 1);
+                    assert_eq!(
+                        entries[0].notification.title.as_ref(),
+                        "Note displayed in Page Mode"
+                    );
+                    shell.handle_notification_event(
+                        DesktopNotificationEvent::Action(entries[0].id, "undo"),
+                        window,
+                        cx,
+                    );
+                    assert_eq!(shell.notification_state().active_count(), 0);
+                })
+                .unwrap();
+        });
+        app.update(|app| {
+            editor.read_with(app, |view, _| {
+                assert!(matches!(
+                    view.page_snapshot()
+                        .unwrap()
+                        .block("note-board")
+                        .unwrap()
+                        .content,
+                    BlockContent::Note {
+                        display_mode:
+                            blocksuite_playground_doc::read::NoteDisplayMode::EdgelessOnly,
+                        ..
+                    }
+                ));
+            });
+        });
+    }
+
+    #[test]
+    fn editor_notice_without_undo_still_opens_outline_on_view_in_toc() {
+        let (_platform, app, handle, headless) = start_test_shell(MotionPolicy::INSTANT);
+        app.update(|app| {
+            handle
+                .update(app, |shell, _, cx| {
+                    shell.state.open_doc_in_active_pane("doc-board");
+                    cx.notify();
+                })
+                .unwrap();
+        });
+        headless.request_frame();
+        app.update(|app| {
+            handle
+                .update(app, |shell, window, cx| {
+                    let pane_id = shell.state.split.panes[0].id;
+                    let workspace: Rc<str> =
+                        shell.state.store.active_workspace().id.as_str().into();
+                    let editor = shell
+                        .editor_host()
+                        .pane_entity(pane_id)
+                        .unwrap()
+                        .downgrade();
+                    let active = Rc::new(Cell::new(None));
+                    let notification = Notification::success("Note removed from Page Mode")
+                        .message("Content removed from your page.")
+                        .action(NotificationAction::new(
+                            NOTICE_ACTION_VIEW_IN_TOC,
+                            "View in Toc",
+                        ));
+                    deliver_editor_notice(
+                        HostNotice::Show {
+                            notification,
+                            undo: None,
+                        },
+                        Some(pane_id),
+                        &workspace,
+                        &editor,
+                        &active,
+                        shell,
+                        cx,
+                    );
+                    let entries = shell
+                        .notification_state()
+                        .entries(crate::motion::now_ms(cx), MotionPolicy::INSTANT);
+                    assert_eq!(entries.len(), 1);
+                    assert_eq!(entries[0].notification.actions.len(), 1);
+                    assert_eq!(
+                        entries[0].notification.actions[0].key,
+                        NOTICE_ACTION_VIEW_IN_TOC
+                    );
+                    shell.handle_notification_event(
+                        DesktopNotificationEvent::Action(entries[0].id, NOTICE_ACTION_VIEW_IN_TOC),
+                        window,
+                        cx,
+                    );
+                    assert_eq!(
+                        shell.state.inspector_tab,
+                        Some(crate::DocInspectorTab::Outline)
+                    );
                 })
                 .unwrap();
         });

@@ -427,6 +427,7 @@ impl PlaygroundView {
                     Any::String(s) if !s.is_empty() => Some(s.clone()),
                     _ => None,
                 });
+                let had_title_alias = is_embed && alias_title.is_some();
                 let doc_title =
                     self.resolve_ref_title(&page_id, alias_title.as_deref().unwrap_or(""));
                 let ref_description = ref_obj.get("description").cloned();
@@ -508,6 +509,15 @@ impl PlaygroundView {
                         self.editor.last_typing = None;
                         self.did_edit(commit, None, window, cx);
                         self.set_block_selection(vec![new_id], false, window, cx);
+                        if had_title_alias {
+                            let title = Key::EditorLinkedDocSwitchedToEmbedTitle.t(self.locale);
+                            let notification = ui_kit::notification::Notification::info(title)
+                                .message(Key::EditorLinkedDocSwitchedToEmbedMessage.t(self.locale))
+                                .duration_ms(10_000.0);
+                            if !self.emit_host_notice(notification, true, cx) {
+                                self.show_timed_context_toast(title, cx);
+                            }
+                        }
                     }
                 }
             }

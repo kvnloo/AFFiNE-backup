@@ -285,6 +285,7 @@ impl PlaygroundView {
         if let Ok(Some(commit)) = page.structural_edit(now, edit) {
             self.edgeless.authoring.selection = BTreeSet::from([card]);
             self.did_edgeless_doc_commit(commit, cx);
+            self.emit_linked_doc_created_notice(cx);
         }
     }
 
@@ -381,6 +382,7 @@ impl PlaygroundView {
         if let Ok(Some(commit)) = page.structural_edit(now, edit) {
             self.edgeless.authoring.selection = BTreeSet::from([card]);
             self.did_edgeless_doc_commit(commit, cx);
+            self.emit_linked_doc_created_notice(cx);
         }
     }
 }
