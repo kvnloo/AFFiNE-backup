@@ -66,8 +66,9 @@ EOF
     apt_opts=(
       -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15
       -o Acquire::Retries=1 -o Acquire::Languages=none
-      -o Dpkg::Use-Pty=0 -o Dpkg::Options::=--force-unsafe-io
+      -o DPkg::Lock::Timeout=60 -o Dpkg::Use-Pty=0 -o Dpkg::Options::=--force-unsafe-io
     )
+    dpkg --configure -a --force-unsafe-io
     apt-get "${apt_opts[@]}" update
     apt-get "${apt_opts[@]}" install -y --no-install-recommends "$@"
   ' _ "${missing[@]}"; then
