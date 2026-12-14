@@ -715,8 +715,24 @@ impl SyncStorage {
 
     let creating = !source_exists && !reserved;
 
+    // Lock the actor user row before workspace permission and generation locks.
+    // This keeps lock order aligned with `delete_user` and prevents 40P01 deadlocks
+    // when `INSERT INTO updates` checks the `created_by` foreign key.
+    let actor_exists: Option<String> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR KEY SHARE")
+      .bind(actor_user_id)
+      .fetch_optional(&mut **tx.tx_mut())
+      .await?;
+    if actor_exists.is_none() {
+      let msg = if creating {
+        "Document create access denied"
+      } else {
+        "Document write access denied"
+      };
+      return Err(SyncError::AccessDenied(msg.into()));
+    }
+
     // Align doc creation lock order with domain_command/mod.rs:207-210, 346-397:
-    // storage_shared -> doc_update -> domain:workspace -> permission_facts -> permission_generation.
+    // storage_shared -> doc_update -> users(FOR KEY SHARE) -> domain:workspace -> permission_facts -> permission_generation.
     if creating {
       lock_domain_workspace(tx.tx_mut(), space_id).await?;
       lock_permission_facts_in(tx.tx_mut(), actor_user_id, space_id, Some(doc_id)).await?;

@@ -12,6 +12,9 @@
 //!    child-table foreign key `FOR KEY SHARE` locks during
 //!    `INSERT INTO updates` (`updates.created_by -> users(id)`) and
 //!    `INSERT INTO doc_grants` (`doc_grants.workspace_id -> workspaces(id)`).
+//! 4. Concurrent `SyncStorage::push_doc_update` (both creating and updating a
+//!    doc) and `UserService::delete_user` on a non-owner workspace member must
+//!    serialize on `users(U)` without PostgreSQL `40P01` deadlocks.
 
 use std::{
   sync::{
@@ -26,10 +29,12 @@ use postgres::{Client, NoTls};
 use server_db::{DbConfig, ServerDb, WorkloadTier};
 use server_domain::{
   events::{InvalidationHintV1, InvalidationPublisher},
+  users::UserService,
   workspaces::WorkspaceService,
 };
-use server_spi::QuotaGate;
+use server_spi::{CommunityBillingSpi, QuotaGate};
 use server_sync::{
+  error::SyncError,
   protocol::{PushDocIntent, SpaceType},
   storage::SyncStorage,
 };
@@ -239,7 +244,7 @@ async fn seed_owner_member_and_workspace(db: &ServerDb) -> (String, String, Stri
   (owner_id, member_id, workspace_id)
 }
 
-async fn wait_for_workspace_lock_waiter(db: &ServerDb) {
+async fn wait_for_lock_waiter_matching(db: &ServerDb, query_like_patterns: &[&str], label: &str) {
   let deadline = Instant::now() + Duration::from_secs(10);
   loop {
     let waiting: bool = sqlx::query_scalar(
@@ -248,9 +253,10 @@ async fn wait_for_workspace_lock_waiter(db: &ServerDb) {
          WHERE datname = current_database() \
            AND pid <> pg_backend_pid() \
            AND wait_event_type = 'Lock' \
-           AND query LIKE '%FROM workspaces WHERE id = $1%'\
+           AND query LIKE ANY($1)\
        )",
     )
+    .bind(query_like_patterns)
     .fetch_one(db.pool())
     .await
     .expect("query pg_stat_activity");
@@ -259,10 +265,14 @@ async fn wait_for_workspace_lock_waiter(db: &ServerDb) {
     }
     assert!(
       Instant::now() < deadline,
-      "timed out waiting for backend to block on workspaces row lock"
+      "timed out waiting for backend to block on {label}"
     );
     tokio::task::yield_now().await;
   }
+}
+
+async fn wait_for_workspace_lock_waiter(db: &ServerDb) {
+  wait_for_lock_waiter_matching(db, &["%FROM workspaces WHERE id = $1%"], "workspaces row lock").await;
 }
 
 #[test]
@@ -496,4 +506,295 @@ fn workspace_no_key_update_allows_child_foreign_key_insert_without_blocking() {
 
     tx1.commit().await.expect("commit tx1");
   });
+}
+
+#[test]
+fn push_doc_update_and_delete_non_owner_member_do_not_deadlock() {
+  let mut failures = Vec::new();
+  for creating in [true, false] {
+    let guard = empty_test_database("deadlock_delete_user");
+    let db_url = guard.url.clone();
+    let case_failure = runtime().block_on(async move {
+      let db = connect_ready_db(db_url).await;
+      let (owner_id, member_id, workspace_id) = seed_owner_member_and_workspace(&db).await;
+      let doc_id = Uuid::new_v4().to_string();
+      let update = make_valid_update();
+      let user_service = Arc::new(UserService::new(db.clone()));
+
+      let mut release_tx = None;
+      let mut blocker_tx = None;
+
+      let sync_storage = if creating {
+        let (ws_locked_tx, ws_locked_rx) = oneshot::channel();
+        let (rel_tx, rel_rx) = oneshot::channel();
+        release_tx = Some((ws_locked_rx, rel_tx));
+        let sync_gate = Arc::new(PauseAfterWorkspaceLockGate {
+          calls: AtomicUsize::new(0),
+          ws_locked_tx: Mutex::new(Some(ws_locked_tx)),
+          release_rx: Mutex::new(Some(rel_rx)),
+        });
+        Arc::new(SyncStorage::with_quota_gate(db.clone(), sync_gate))
+      } else {
+        let storage = Arc::new(SyncStorage::with_quota_gate(db.clone(), Arc::new(DefaultQuotaGate)));
+        storage
+          .push_doc_update(
+            SpaceType::Workspace,
+            &workspace_id,
+            &doc_id,
+            &update,
+            &owner_id,
+            PushDocIntent::Create,
+            None,
+            None,
+          )
+          .await
+          .expect("seed existing doc");
+        sqlx::query(
+          "INSERT INTO doc_blob_ref_projections(workspace_id, doc_id, parser_version, status) \
+           VALUES ($1, $2, 1, 'pending')",
+        )
+        .bind(&workspace_id)
+        .bind(&doc_id)
+        .execute(db.pool())
+        .await
+        .expect("seed doc_blob_ref_projections");
+
+        let mut tx = db
+          .begin_tiered(WorkloadTier::InteractiveWrite)
+          .await
+          .expect("begin blocker tx");
+        sqlx::query("SELECT 1 FROM doc_blob_ref_projections WHERE workspace_id = $1 AND doc_id = $2 FOR UPDATE")
+          .bind(&workspace_id)
+          .bind(&doc_id)
+          .fetch_one(&mut **tx.tx_mut())
+          .await
+          .expect("lock doc_blob_ref_projections");
+        blocker_tx = Some(tx);
+        storage
+      };
+
+      let sync_storage_task = Arc::clone(&sync_storage);
+      let ws_id_sync = workspace_id.clone();
+      let member_id_sync = member_id.clone();
+      let doc_id_sync = doc_id.clone();
+      let intent = if creating {
+        PushDocIntent::Create
+      } else {
+        PushDocIntent::Update
+      };
+      let mut sync_handle = tokio::spawn(async move {
+        sync_storage_task
+          .push_doc_update(
+            SpaceType::Workspace,
+            &ws_id_sync,
+            &doc_id_sync,
+            &update,
+            &member_id_sync,
+            intent,
+            None,
+            None,
+          )
+          .await
+      });
+
+      let rel_sender = if let Some((ws_locked_rx, rel_tx)) = release_tx {
+        tokio::select! {
+          res = ws_locked_rx => {
+            res.expect("SyncStorage dropped before reaching post-workspace-lock gate");
+          }
+          early = &mut sync_handle => {
+            panic!("push_doc_update(creating={creating}) exited early: {early:?}");
+          }
+          _ = tokio::time::sleep(Duration::from_secs(10)) => {
+            panic!("timed out waiting for SyncStorage(creating={creating}) to hold workspace lock");
+          }
+        }
+        Some(rel_tx)
+      } else {
+        wait_for_lock_waiter_matching(
+          &db,
+          &["%UPDATE doc_blob_ref_projections%"],
+          "doc_blob_ref_projections row lock",
+        )
+        .await;
+        None
+      };
+
+      let user_svc_task = Arc::clone(&user_service);
+      let member_id_del = member_id.clone();
+      let delete_handle = tokio::spawn(async move {
+        user_svc_task
+          .delete_user(None, &member_id_del, &DefaultQuotaGate, &CommunityBillingSpi)
+          .await
+      });
+
+      // Before the fix, delete_user holds users(U) FOR UPDATE and blocks on
+      // DELETE FROM users cascading to workspace_members / permission_generations.
+      // After the fix, delete_user blocks on SELECT ... FROM users FOR UPDATE.
+      wait_for_lock_waiter_matching(
+        &db,
+        &[
+          "%FROM users WHERE id = $1 FOR UPDATE%",
+          "%DELETE FROM users WHERE id = $1%",
+        ],
+        "delete_user user/cascade lock",
+      )
+      .await;
+
+      if let Some(tx) = rel_sender {
+        let _ = tx.send(());
+      }
+      if let Some(tx) = blocker_tx {
+        tx.commit().await.expect("commit blocker tx");
+      }
+
+      let (sync_res, delete_res) = tokio::join!(sync_handle, delete_handle);
+      let sync_out = sync_res.expect("sync task join");
+      let delete_out = delete_res.expect("delete_user task join");
+      if sync_out.is_err() || delete_out.is_err() {
+        return Some(format!(
+          "creating={creating}: sync={sync_out:?}, delete_user={delete_out:?}"
+        ));
+      }
+
+      let remaining_user: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = $1")
+        .bind(&member_id)
+        .fetch_one(db.pool())
+        .await
+        .expect("count deleted member user");
+      assert_eq!(remaining_user, 0);
+
+      let expected_updates = if creating { 1 } else { 2 };
+      let update_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE workspace_id = $1 AND guid = $2")
+        .bind(&workspace_id)
+        .bind(&doc_id)
+        .fetch_one(db.pool())
+        .await
+        .expect("count updates");
+      assert_eq!(update_count, expected_updates);
+      None
+    });
+    if let Some(err) = case_failure {
+      failures.push(err);
+    }
+  }
+  assert!(
+    failures.is_empty(),
+    "concurrent push_doc_update and delete_user failed:\n{}",
+    failures.join("\n")
+  );
+}
+
+#[test]
+fn push_doc_update_after_concurrent_delete_user_returns_access_denied() {
+  for creating in [true, false] {
+    let guard = empty_test_database("deadlock_delete_first");
+    let db_url = guard.url.clone();
+    runtime().block_on(async move {
+      let db = connect_ready_db(db_url).await;
+      let (owner_id, member_id, workspace_id) = seed_owner_member_and_workspace(&db).await;
+      let doc_id = Uuid::new_v4().to_string();
+      let update = make_valid_update();
+      let sync_storage = Arc::new(SyncStorage::with_quota_gate(db.clone(), Arc::new(DefaultQuotaGate)));
+      let user_service = Arc::new(UserService::new(db.clone()));
+
+      if !creating {
+        sync_storage
+          .push_doc_update(
+            SpaceType::Workspace,
+            &workspace_id,
+            &doc_id,
+            &update,
+            &owner_id,
+            PushDocIntent::Create,
+            None,
+            None,
+          )
+          .await
+          .expect("seed existing doc");
+      }
+
+      // Hold a row lock on user_snapshots so delete_user pauses after taking
+      // users(U) FOR UPDATE and before committing.
+      sqlx::query(
+        "INSERT INTO user_snapshots(user_id, id, blob, created_at, updated_at) \
+         VALUES ($1, 'hold-delete', $2, clock_timestamp(), clock_timestamp())",
+      )
+      .bind(&member_id)
+      .bind(&update)
+      .execute(db.pool())
+      .await
+      .expect("seed user_snapshots");
+
+      let mut blocker_tx = db
+        .begin_tiered(WorkloadTier::InteractiveWrite)
+        .await
+        .expect("begin blocker tx");
+      sqlx::query("SELECT id FROM user_snapshots WHERE user_id = $1 AND id = 'hold-delete' FOR UPDATE")
+        .bind(&member_id)
+        .fetch_one(&mut **blocker_tx.tx_mut())
+        .await
+        .expect("lock user_snapshots");
+
+      let user_svc_task = Arc::clone(&user_service);
+      let member_id_del = member_id.clone();
+      let delete_handle = tokio::spawn(async move {
+        user_svc_task
+          .delete_user(None, &member_id_del, &DefaultQuotaGate, &CommunityBillingSpi)
+          .await
+      });
+
+      wait_for_lock_waiter_matching(
+        &db,
+        &["%DELETE FROM user_snapshots WHERE user_id = $1%"],
+        "delete_user user_snapshots lock",
+      )
+      .await;
+
+      let sync_storage_task = Arc::clone(&sync_storage);
+      let ws_id_sync = workspace_id.clone();
+      let member_id_sync = member_id.clone();
+      let doc_id_sync = doc_id.clone();
+      let intent = if creating {
+        PushDocIntent::Create
+      } else {
+        PushDocIntent::Update
+      };
+      let sync_handle = tokio::spawn(async move {
+        sync_storage_task
+          .push_doc_update(
+            SpaceType::Workspace,
+            &ws_id_sync,
+            &doc_id_sync,
+            &update,
+            &member_id_sync,
+            intent,
+            None,
+            None,
+          )
+          .await
+      });
+
+      wait_for_lock_waiter_matching(
+        &db,
+        &["%FROM users WHERE id = $1 FOR KEY SHARE%"],
+        "push_doc_update users FOR KEY SHARE lock",
+      )
+      .await;
+
+      blocker_tx.commit().await.expect("commit blocker tx");
+
+      let (delete_res, sync_res) = tokio::join!(delete_handle, sync_handle);
+      let delete_out = delete_res.expect("delete_user task join");
+      let sync_out = sync_res.expect("sync task join");
+      assert!(
+        delete_out.is_ok(),
+        "delete_user(creating={creating}) must commit cleanly: {delete_out:?}"
+      );
+      assert!(
+        matches!(sync_out, Err(SyncError::AccessDenied(_))),
+        "push_doc_update(creating={creating}) after delete_user must return AccessDenied, got: {sync_out:?}"
+      );
+    });
+  }
 }
