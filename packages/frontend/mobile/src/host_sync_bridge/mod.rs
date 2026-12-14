@@ -1275,11 +1275,10 @@ mod tests {
         assert_eq!(port.uploads.get(), 1);
 
         mount.update(|shell, _| shell.wake_workspace_sync());
-        mount.platform.advance_clock(Duration::from_millis(16));
         mount.platform.run_until_parked();
         assert_eq!(
             started.recv_timeout(Duration::from_secs(4)).unwrap(),
-            BLOB_TIME + 16
+            BLOB_TIME
         );
         mount.platform.advance_clock(Duration::from_millis(300));
         response

@@ -24,8 +24,7 @@ use std::{
 };
 use ui::Context;
 
-/// The shortest time between two ticks that wakes start, so that a stream of edits costs at
-/// most one tick a frame.
+/// Group wakes for one frame after a wake changes the workspace or shell.
 const WAKE_SPACING: Duration = Duration::from_millis(16);
 
 pub(crate) struct ConnectedWorkspace {
@@ -237,6 +236,7 @@ impl MobileShellView {
                     woken = woke;
                     let mut ticked = None;
                     let mut result = None;
+                    let mut active = false;
                     if docs {
                         last_tick = clock.now();
                         let time = sync_time();
@@ -250,16 +250,17 @@ impl MobileShellView {
                                 return Some(Ok(None));
                             };
                             let merged = bridge.sync_from_state(&shell.state, time);
-                            Some(
-                                merged.map(|_| Some((Arc::clone(shared), connection.work.clone()))),
-                            )
+                            Some(merged.map(|merged| {
+                                Some((merged, Arc::clone(shared), connection.work.clone()))
+                            }))
                         }) else {
                             break;
                         };
                         match prepared {
-                            Ok(Some((bridge, work))) => {
-                                result = Some(
-                                    host.run_tick(
+                            Ok(Some((merged, bridge, work))) => {
+                                active |= merged > 0;
+                                let tick_result = host
+                                    .run_tick(
                                         Arc::clone(&bridge),
                                         move |bridge, runtime, store, transport, url| {
                                             runtime.block_on(
@@ -267,12 +268,19 @@ impl MobileShellView {
                                             )
                                         },
                                     )
-                                    .await,
-                                );
+                                    .await;
+                                active |= match &tick_result {
+                                    Ok(events) => !events.is_empty(),
+                                    Err(_) => true,
+                                };
+                                result = Some(tick_result);
                                 ticked = Some((bridge, work));
                             }
                             Ok(None) => continue,
-                            Err(error) => result = Some(Err(error)),
+                            Err(error) => {
+                                active = true;
+                                result = Some(Err(error));
+                            }
                         }
                         last_tick = clock.now();
                     }
@@ -280,7 +288,7 @@ impl MobileShellView {
                         let work = current_connection(shell, &identity)?.work.clone();
                         let shared = shell.workspace_bridge.as_ref()?;
                         let Ok(mut bridge) = try_workspace_bridge(shared) else {
-                            return Some(None);
+                            return Some((None, true));
                         };
                         let time = sync_time();
                         let mut changed = false;
@@ -290,6 +298,7 @@ impl MobileShellView {
                         }
                         let mut fetched = Vec::new();
                         let mut needs_flush = false;
+                        let mut blob_active = false;
                         if let Some(blobs) = &mut blobs {
                             let access = shell.workspace_blob_access();
                             let page = shell.visible_blob_page().map(str::to_owned);
@@ -308,6 +317,7 @@ impl MobileShellView {
                                 match blobs.poll(&mut bridge, access, page.as_deref(), time) {
                                     Ok(true) if bridge.session().has_pending_blob_writes() => {
                                         needs_flush = true;
+                                        blob_active = true;
                                     }
                                     Ok(true) if access != BlobSyncAccess::Paused => {
                                         fetched.extend(blobs.project(
@@ -315,17 +325,26 @@ impl MobileShellView {
                                             shell.state.active_workspace_mut(),
                                             page.as_deref(),
                                         ));
+                                        blob_active = true;
                                     }
-                                    Ok(_) => {}
-                                    Err(error) => result = Some(Err(error)),
+                                    Ok(true) => {
+                                        blob_active = true;
+                                    }
+                                    Ok(false) => {}
+                                    Err(error) => {
+                                        result = Some(Err(error));
+                                        blob_active = true;
+                                    }
                                 }
                             }
                         }
                         let save = needs_flush.then(|| (Arc::clone(shared), work));
                         // The cards of the pages that a committed flush wrote check their clocks.
                         let written = bridge.take_written_docs();
+                        let wrote_docs = !written.is_empty();
                         drop(bridge);
-                        if !fetched.is_empty()
+                        let fetched_any = !fetched.is_empty();
+                        if fetched_any
                             && let Some(editor) = shell.page_editor()
                             && editor.read(cx).active_page_id() == shell.state.page_doc_id()
                         {
@@ -333,18 +352,22 @@ impl MobileShellView {
                                 editor.edit_document(cx, |doc| doc.blobs.extend_synced(fetched));
                             });
                         }
-                        if !written.is_empty() {
+                        if wrote_docs {
                             shell.recheck_preview_cards(written, cx);
                         }
                         let resumed = shell.maybe_resume_waiting_sign_out(cx);
                         if changed || resumed {
                             cx.notify();
                         }
-                        Some(save)
+                        Some((
+                            save,
+                            changed || resumed || fetched_any || wrote_docs || blob_active,
+                        ))
                     });
-                    let Ok(Some(save)) = projected else {
+                    let Ok(Some((save, projected_active))) = projected else {
                         break;
                     };
+                    active |= projected_active;
                     if let Some((bridge, work)) = save {
                         let saved = host
                             .run_local(bridge, move |bridge, runtime, store| {
@@ -362,6 +385,7 @@ impl MobileShellView {
                     if let Some(result) = result {
                         completed(result);
                     }
+                    woken = woke && active;
                 }
             }),
         });
@@ -559,5 +583,290 @@ impl MobileShellView {
     /// The workspace that a selection asked for while sync work kept the shown one attached.
     pub(crate) fn take_deferred_switch(&mut self) -> Option<WorkspaceKey> {
         self.connection.as_mut()?.deferred.take()
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::WAKE_SPACING;
+    use crate::{
+        Locale, MobileShellView, MobileWorkspaceBridge, seed_showcase_state, show_session_workspace,
+    };
+    use affine_client::{
+        HostKind, MemoryHostBridge, SqliteSyncHost, SqliteWorkspaceStore,
+        remote::{DocumentPeer, PeerInput, PeerTransportAction, PushUpdate, RemoteResult},
+    };
+    use affine_store::{DocAddress, DocRoute, PeerSyncEvent, PeerSyncState, WorkspaceResource};
+    use blocksuite_playground_doc::{
+        client_id_from_seed, read::BlockContent, session::PageDocSession,
+    };
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+    use ui::{Application, HeadlessPlatform, WindowOptions, prelude::*};
+    use ui_tokens::ThemeMode;
+
+    const SERVER: &str = "affine-cloud";
+    const WS_URL: &str = "https://app.affine.pro";
+    const WS_ID: &str = "ws-wake-spacing";
+
+    #[derive(Clone, Default)]
+    struct FakeDocumentPeer {
+        events: Arc<Mutex<Vec<PeerSyncEvent>>>,
+    }
+
+    impl FakeDocumentPeer {
+        fn push_event(&self, event: PeerSyncEvent) {
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    impl DocumentPeer for FakeDocumentPeer {
+        fn state(&self) -> PeerSyncState {
+            PeerSyncState::Ready
+        }
+        fn pending_pushes(&self) -> usize {
+            0
+        }
+        fn load(&mut self, _: DocAddress, _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn diff(&mut self, _: DocAddress, _: Vec<u8>, _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn push(&mut self, _: PushUpdate, _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn subscribe(&mut self, _: &[DocAddress], _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn unsubscribe(&mut self, _: &[DocAddress], _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn delete(&mut self, _: DocAddress, _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn discard(&mut self, _: &DocAddress) {}
+        fn request_inventory(&mut self, _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn request_awareness(&mut self, _: DocAddress, _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn publish_awareness(&mut self, _: DocAddress, _: Vec<u8>, _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn drain_events(&mut self) -> Vec<PeerSyncEvent> {
+            std::mem::take(&mut *self.events.lock().unwrap())
+        }
+        fn on_input(&mut self, _: PeerInput<'_>, _: i64) -> RemoteResult<()> {
+            Ok(())
+        }
+        fn next_transport_action(&mut self) -> Option<PeerTransportAction> {
+            None
+        }
+    }
+
+    #[test]
+    fn idle_wakes_leave_the_first_remote_edit_immediate_and_later_edits_coalesce() {
+        let dir = std::env::temp_dir().join(format!("affine-mobile-wake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (store, mut session) = rt.block_on(async {
+            let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                .await
+                .unwrap();
+            let session = store
+                .load_workspace_session("u-wake", 9921, HostKind::Native, SERVER, WS_URL, 2_000)
+                .await
+                .unwrap();
+            (Arc::new(store), session)
+        });
+        let peer = FakeDocumentPeer::default();
+        session.bind_document_peer(Box::new(peer.clone())).unwrap();
+        let mut bridge = MobileWorkspaceBridge::new(session);
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-12");
+        show_session_workspace(&mut state, bridge.session());
+        let doc = bridge
+            .create_and_open_document_in_folder(&mut state, "Wake", None, None, 2_000)
+            .unwrap()
+            .id
+            .as_str()
+            .to_owned();
+        let base_update = state
+            .active_workspace()
+            .doc_crdt_updates()
+            .get(doc.as_str())
+            .cloned()
+            .unwrap();
+        let mut seed_doc = PageDocSession::new(&doc, client_id_from_seed(101)).unwrap();
+        seed_doc.apply_remote_update_v1(&base_update).unwrap();
+        let block_id = seed_doc
+            .read_page_snapshot()
+            .unwrap()
+            .root
+            .as_ref()
+            .unwrap()
+            .walk()
+            .find(|node| matches!(node.content, BlockContent::Paragraph { .. }))
+            .unwrap()
+            .id
+            .clone();
+        rt.block_on(bridge.commit_to_store(&store, 2_000)).unwrap();
+        bridge.take_written_docs();
+
+        let transport = Arc::new(Mutex::new(MemoryHostBridge::new(
+            HostKind::Native,
+            "inst-wake-spacing",
+        )));
+        let host =
+            SqliteSyncHost::new(store.clone(), transport, WS_URL.into(), rt.handle().clone());
+        let address = DocAddress {
+            scope: bridge.session().account_scope().unwrap().clone(),
+            route: DocRoute::Workspace {
+                id: WS_ID.into(),
+                resource: WorkspaceResource::Page(doc.clone()),
+            },
+        };
+
+        let platform = HeadlessPlatform::new(390, 844, 1.0);
+        let ticks = Rc::new(Cell::new(0usize));
+        let ticks_cb = ticks.clone();
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let window = app.update(|cx| {
+            crate::register_mobile_fonts(cx).unwrap();
+            cx.open_window(WindowOptions::default(), |_, cx| {
+                cx.new(|cx| {
+                    let mut shell = MobileShellView::new(state, cx);
+                    shell
+                        .connect_workspace(
+                            bridge,
+                            host,
+                            2_000,
+                            move |result| {
+                                result.unwrap();
+                                ticks_cb.set(ticks_cb.get() + 1);
+                            },
+                            cx,
+                        )
+                        .unwrap();
+                    shell
+                })
+            })
+            .unwrap()
+        });
+        platform.run_until_parked();
+        let redraws = Rc::new(Cell::new(0usize));
+        let _observer = app.update(|cx| {
+            let count = redraws.clone();
+            window
+                .update(cx, |_, _, cx| {
+                    cx.observe(&cx.entity(), move |_, _, _| count.set(count.get() + 1))
+                })
+                .unwrap()
+        });
+
+        let first_edit = Duration::from_micros(600);
+        let half_frame = WAKE_SPACING / 2;
+        let to_maintenance = SqliteSyncHost::INTERVAL - WAKE_SPACING * 2;
+        // Time after the preceding step, edit, wakes, total ticks, notifications, text prefix.
+        let steps = [
+            (Duration::ZERO, "", 1usize, 1usize, 0usize, ""),
+            (first_edit, "A", 1, 2, 1, "A"),
+            (half_frame, "B", 2, 2, 1, "A"),
+            (Duration::ZERO, "C", 1, 2, 1, "A"),
+            (half_frame, "", 0, 3, 2, "BCA"),
+            (WAKE_SPACING * 2, "", 0, 3, 2, "BCA"),
+            (to_maintenance, "", 0, 4, 2, "BCA"),
+        ];
+        for (step, (advance, edit, wakes, expected_ticks, expected_redraws, prefix)) in
+            steps.into_iter().enumerate()
+        {
+            platform.advance_clock(advance);
+            if !edit.is_empty() {
+                let current_update = app.update(|cx| {
+                    window
+                        .update(cx, |shell, _, _| {
+                            shell
+                                .state
+                                .active_workspace()
+                                .doc_crdt_updates()
+                                .get(doc.as_str())
+                                .cloned()
+                                .unwrap()
+                        })
+                        .unwrap()
+                });
+                let mut remote =
+                    PageDocSession::new(&doc, client_id_from_seed(9_001 + step as u64)).unwrap();
+                remote.apply_remote_update_v1(&current_update).unwrap();
+                let before = remote.encode_state_vector_v1().unwrap();
+                remote
+                    .insert_text(&block_id, "prop:text", 0, edit, 1)
+                    .unwrap();
+                let delta = remote.encode_diff_v1(&before).unwrap();
+                peer.push_event(PeerSyncEvent::Updated {
+                    address: address.clone(),
+                    updates_v1: vec![delta],
+                    timestamp_ms: 2_000,
+                });
+            }
+            if wakes > 0 {
+                app.update(|cx| {
+                    window
+                        .update(cx, |shell, _, _| {
+                            for _ in 0..wakes {
+                                shell.wake_workspace_sync();
+                            }
+                        })
+                        .unwrap()
+                });
+            }
+            for _ in 0..5_000 {
+                platform.run_until_parked();
+                if ticks.get() >= expected_ticks {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            for _ in 0..32 {
+                platform.run_until_parked();
+                std::thread::yield_now();
+            }
+            assert_eq!(ticks.get(), expected_ticks, "step {step} edit {edit:?}");
+            assert_eq!(redraws.get(), expected_redraws, "step {step} edit {edit:?}");
+            let update = app.update(|cx| {
+                window
+                    .update(cx, |shell, _, _| {
+                        shell
+                            .state
+                            .active_workspace()
+                            .doc_crdt_updates()
+                            .get(doc.as_str())
+                            .cloned()
+                            .unwrap()
+                    })
+                    .unwrap()
+            });
+            let mut reader = PageDocSession::new(&doc, client_id_from_seed(999)).unwrap();
+            reader.apply_remote_update_v1(&update).unwrap();
+            let text = reader.read_editable_text(&block_id).unwrap().0.plain;
+            assert!(
+                text.starts_with(prefix),
+                "step {step}: expected {prefix:?}, got {text:?}"
+            );
+        }
+
+        drop((_observer, window, app));
+        rt.block_on(store.close());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
