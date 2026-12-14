@@ -195,7 +195,9 @@ jobs:
 
       - name: Run deterministic affine-cloud Playwright E2E against Rust affine-server
         run: |
-          yarn --cwd tests/affine-cloud playwright test \
+          # Keep at most 2 workers while server-http strict IP throttle (20 req/60s on
+          # 127.0.0.1 for preflight + sign-in) is enabled; 3+ workers can exceed 20/60s.
+          yarn --cwd tests/affine-cloud playwright test --workers=2 \
             e2e/login.spec.ts \
             e2e/workspace.spec.ts \
             e2e/storage.spec.ts \
