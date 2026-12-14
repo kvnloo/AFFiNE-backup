@@ -1,8 +1,10 @@
 //! Mobile `Settings` view organized around a top Account profile card and native grouped
-//! preference cards (`General`, `Workspace`, `Editor`, `About`, and signed-in `Sign out`).
+//! preference cards (`Plans`, `General`, `Workspace`, `Editor`, `About`, `Support us`,
+//! `Privacy & others`, and signed-in `Sign out`).
 
 mod account_card;
 mod groups;
+mod promo;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +30,7 @@ use self::{
         GroupRenderCtx, render_about_group, render_editor_group, render_general_group,
         render_others_group, render_sign_out_card, render_workspace_group,
     },
+    promo::{PLANS_ROW_H, render_plans_group, render_support_group, support_links},
 };
 
 pub(super) const MEMBERS_ROW_ID: &str = "mobile.settings.row.members";
@@ -104,33 +107,38 @@ pub(in crate::views) fn render_settings(
         .active_account_info()
         .is_some_and(|info| state.cloud.effective_access(&info.scope) != AccountAccess::Sealed);
     let is_cloud_ws = state.active_workspace().summary.is_cloud;
+    let platform = state.cloud.registry.platform();
 
     let avail_h = (viewport_h - 52.0).max(44.0);
     let pad = if landscape { 10.0 } else { 14.0 };
     let gap = if landscape { 10.0 } else { 12.0 };
     let ws_rows = if is_cloud_ws { 3 } else { 2 };
     let account_h = 68.0;
+    let plans_h = 26.0 + PLANS_ROW_H + 2.0;
     let general_h = 26.0 + 3.0 * 44.0 + 2.0;
     let workspace_h = 26.0 + 54.0 + (ws_rows as f32) * 44.0 + 2.0;
     let editor_h = 26.0 + 44.0 + 2.0;
     let about_h = 26.0 + 2.0 * 44.0 + 2.0;
+    let support_h = 26.0 + (support_links(platform).count() as f32) * 44.0 + 2.0;
     let others_h = 26.0 + 5.0 * 44.0 + 2.0;
     let sign_out_h = if is_signed_in { 46.0 + gap } else { 0.0 };
 
     let content_h = if landscape {
-        let left_h = account_h + gap + general_h + gap + editor_h;
-        let right_h = workspace_h + gap + about_h + gap + others_h + sign_out_h;
+        let left_h = account_h + gap + plans_h + gap + general_h + gap + editor_h;
+        let right_h = workspace_h + gap + about_h + gap + support_h + gap + others_h + sign_out_h;
         pad * 2.0 + left_h.max(right_h) + 8.0
     } else {
         pad * 2.0
             + account_h
+            + plans_h
             + general_h
             + workspace_h
             + editor_h
             + about_h
+            + support_h
             + others_h
             + sign_out_h
-            + gap * 5.0
+            + gap * 7.0
             + 8.0
     };
     let max_scroll = (content_h - avail_h).max(0.0);
@@ -151,16 +159,20 @@ pub(in crate::views) fn render_settings(
         let left_y0 = pad;
         let account = render_account_card(state, &gctx, left_y0, cx);
         let left_y1 = left_y0 + account_h + gap;
-        let general = render_general_group(state, &gctx, left_y1, cx);
-        let left_y2 = left_y1 + general_h + gap;
-        let editor = render_editor_group(state, &gctx, left_y2, cx);
+        let plans = render_plans_group(platform, &gctx, left_y1, cx);
+        let left_y2 = left_y1 + plans_h + gap;
+        let general = render_general_group(state, &gctx, left_y2, cx);
+        let left_y3 = left_y2 + general_h + gap;
+        let editor = render_editor_group(state, &gctx, left_y3, cx);
 
         let right_y0 = pad;
         let workspace = render_workspace_group(state, &gctx, right_y0, cx);
         let right_y1 = right_y0 + workspace_h + gap;
         let about = render_about_group(state, &gctx, right_y1);
         let right_y2 = right_y1 + about_h + gap;
-        let others = render_others_group(&gctx, right_y2, cx);
+        let support = render_support_group(platform, &gctx, right_y2, cx);
+        let right_y3 = right_y2 + support_h + gap;
+        let others = render_others_group(&gctx, right_y3, cx);
 
         let left_col = div()
             .flex_1()
@@ -169,6 +181,7 @@ pub(in crate::views) fn render_settings(
             .flex_col()
             .gap(px(gap))
             .child(account)
+            .child(plans)
             .child(general)
             .child(editor);
 
@@ -180,10 +193,11 @@ pub(in crate::views) fn render_settings(
             .gap(px(gap))
             .child(workspace)
             .child(about)
+            .child(support)
             .child(others);
         if is_signed_in {
-            let right_y3 = right_y2 + others_h + gap;
-            right_col = right_col.child(render_sign_out_card(&gctx, right_y3, cx));
+            let right_y4 = right_y3 + others_h + gap;
+            right_col = right_col.child(render_sign_out_card(&gctx, right_y4, cx));
         }
 
         row_dir(dir)
@@ -197,15 +211,19 @@ pub(in crate::views) fn render_settings(
         let y0 = pad;
         let account = render_account_card(state, &gctx, y0, cx);
         let y1 = y0 + account_h + gap;
-        let general = render_general_group(state, &gctx, y1, cx);
-        let y2 = y1 + general_h + gap;
-        let workspace = render_workspace_group(state, &gctx, y2, cx);
-        let y3 = y2 + workspace_h + gap;
-        let editor = render_editor_group(state, &gctx, y3, cx);
-        let y4 = y3 + editor_h + gap;
-        let about = render_about_group(state, &gctx, y4);
-        let y5 = y4 + about_h + gap;
-        let others = render_others_group(&gctx, y5, cx);
+        let plans = render_plans_group(platform, &gctx, y1, cx);
+        let y2 = y1 + plans_h + gap;
+        let general = render_general_group(state, &gctx, y2, cx);
+        let y3 = y2 + general_h + gap;
+        let workspace = render_workspace_group(state, &gctx, y3, cx);
+        let y4 = y3 + workspace_h + gap;
+        let editor = render_editor_group(state, &gctx, y4, cx);
+        let y5 = y4 + editor_h + gap;
+        let about = render_about_group(state, &gctx, y5);
+        let y6 = y5 + about_h + gap;
+        let support = render_support_group(platform, &gctx, y6, cx);
+        let y7 = y6 + support_h + gap;
+        let others = render_others_group(&gctx, y7, cx);
 
         let mut col = div()
             .w_full()
@@ -213,14 +231,16 @@ pub(in crate::views) fn render_settings(
             .flex_col()
             .gap(px(gap))
             .child(account)
+            .child(plans)
             .child(general)
             .child(workspace)
             .child(editor)
             .child(about)
+            .child(support)
             .child(others);
         if is_signed_in {
-            let y6 = y5 + others_h + gap;
-            col = col.child(render_sign_out_card(&gctx, y6, cx));
+            let y8 = y7 + others_h + gap;
+            col = col.child(render_sign_out_card(&gctx, y8, cx));
         }
         col.into_any_element()
     };

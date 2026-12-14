@@ -32,6 +32,9 @@ fn settings_publishes_only_painted_rows_and_preserves_actions_and_focus() {
     const EXPERIMENTAL: &str = "mobile.settings.row.experimental";
     const EDITOR_VERSION: &str = "mobile.settings.row.editor_version";
     const TERMS: &str = "mobile.settings.row.others_terms";
+    const TEAMS: &str = "mobile.settings.row.plans_teams";
+    const RATE: &str = "mobile.settings.row.support_rate";
+    const INVITE: &str = "mobile.settings.row.support_invite";
     const BACK: &str = "mobile.settings.back_btn";
 
     for locale in [Locale::En, Locale::De, Locale::Ar] {
@@ -107,6 +110,11 @@ fn settings_publishes_only_painted_rows_and_preserves_actions_and_focus() {
         assert_eq!(top.nodes["app.main"].children[0], BACK);
         assert!(top.nodes.contains_key(ACCOUNT));
         assert!(top.nodes.contains_key(APPEARANCE));
+        assert_eq!(top.nodes[TEAMS].role, AccessibilityRole::Link);
+        assert_eq!(
+            top.nodes[TEAMS].value.as_deref(),
+            Some(Key::MobileAuthPlansTeamsDescription.t(locale))
+        );
         assert!(!top.nodes.contains_key(TERMS));
         assert!(!top.nodes.contains_key(SIGN_OUT_ROW_ID));
         assert!(!action(OLD_SCALE_ROW, MobileA11yAction::Activate));
@@ -157,9 +165,12 @@ fn settings_publishes_only_painted_rows_and_preserves_actions_and_focus() {
 
         let end = scroll(2_000.0);
         assert_eq!(end.nodes[TERMS].role, AccessibilityRole::Link);
+        for id in [RATE, INVITE] {
+            assert_eq!(end.nodes[id].role, AccessibilityRole::Link, "{id}");
+        }
         assert_eq!(end.nodes[EDITOR_VERSION].role, AccessibilityRole::Region);
-        assert!(end.nodes.contains_key(EXPERIMENTAL));
         assert!(!end.nodes.contains_key(SIGN_OUT_ROW_ID));
+        assert!(scroll(-200.0).nodes.contains_key(EXPERIMENTAL));
         assert!(action(EXPERIMENTAL, MobileA11yAction::Activate));
         let modal = frame();
         assert_eq!(
@@ -194,11 +205,16 @@ fn settings_publishes_only_painted_rows_and_preserves_actions_and_focus() {
             ("wheel", vec![scroll_event(-2_000.0)]),
             (
                 "touch pan",
-                vec![
-                    touch(TouchPhase::Started, 96.0),
-                    touch(TouchPhase::Moved, 608.0),
-                    touch(TouchPhase::Ended, 608.0),
-                ],
+                [0, 1]
+                    .into_iter()
+                    .flat_map(|_| {
+                        [
+                            touch(TouchPhase::Started, 96.0),
+                            touch(TouchPhase::Moved, 608.0),
+                            touch(TouchPhase::Ended, 608.0),
+                        ]
+                    })
+                    .collect(),
             ),
         ] {
             assert!(scroll(2_000.0).nodes.contains_key(TERMS));
@@ -242,11 +258,9 @@ fn settings_publishes_only_painted_rows_and_preserves_actions_and_focus() {
             assert!(action(APPEARANCE, focus));
         }
 
-        let notifications = SettingsGroupId::Notifications.a11y_id();
         for (position, tree) in [("start", top), ("middle", middle), ("end", end)] {
             let errors = validate_accessibility_tree(&tree);
             assert!(errors.is_empty(), "{locale:?} {position}: {errors:?}");
-            assert!(!tree.nodes.contains_key(&notifications));
             assert!(!tree.nodes.contains_key(OLD_SCALE_ROW));
             for id in &tree.nodes["app.main"].children {
                 if id == BACK {

@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ui_tokens::ThemeMode;
 
+use affine_client::PlatformKind;
+
 use crate::ShellPreferencesStore;
 
 use super::MobileSheet;
@@ -42,7 +44,6 @@ pub enum SettingsGroupId {
     Language,
     SyncOffline,
     Storage,
-    Notifications,
     Experimental,
     About,
     FontStyle,
@@ -58,14 +59,13 @@ pub enum SettingRowInteraction {
 }
 
 impl SettingsGroupId {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Self::Account,
         Self::Workspace,
         Self::Appearance,
         Self::Language,
         Self::SyncOffline,
         Self::Storage,
-        Self::Notifications,
         Self::Experimental,
         Self::About,
         Self::FontStyle,
@@ -77,9 +77,7 @@ impl SettingsGroupId {
             Self::Appearance | Self::Language | Self::FontStyle => SettingRowInteraction::Cycle,
             Self::Workspace => SettingRowInteraction::Sheet(MobileSheet::WorkspaceSelector),
             Self::Experimental => SettingRowInteraction::Sheet(MobileSheet::Experimental),
-            Self::SyncOffline | Self::Storage | Self::Notifications | Self::About => {
-                SettingRowInteraction::Info
-            }
+            Self::SyncOffline | Self::Storage | Self::About => SettingRowInteraction::Info,
         }
     }
 
@@ -88,7 +86,6 @@ impl SettingsGroupId {
         match self {
             Self::SyncOffline => "mobile.settings.group.5".to_string(),
             Self::Storage => "mobile.settings.group.6".to_string(),
-            Self::Notifications => "mobile.settings.group.7".to_string(),
             Self::About => "mobile.settings.group.9".to_string(),
             _ => format!("mobile.settings.row.{}", self.a11y_key()),
         }
@@ -102,7 +99,6 @@ impl SettingsGroupId {
             Self::Language => Key::MobileShellSettingsGroupsLanguage,
             Self::SyncOffline => Key::MobileShellSettingsGroupsSyncOffline,
             Self::Storage => Key::MobileShellSettingsGroupsStorage,
-            Self::Notifications => Key::MobileShellSettingsGroupsNotifications,
             Self::Experimental => Key::MobileShellSettingsGroupsExperimental,
             Self::About => Key::MobileShellSettingsGroupsAbout,
             Self::FontStyle => Key::MobileShellSettingsGroupsFontStyle,
@@ -118,7 +114,6 @@ impl SettingsGroupId {
             Self::Language => "language",
             Self::SyncOffline => "sync_offline",
             Self::Storage => "storage",
-            Self::Notifications => "notifications",
             Self::Experimental => "experimental",
             Self::About => "about",
             Self::FontStyle => "font_style",
@@ -174,6 +169,55 @@ impl SettingsOthersLink {
             Self::Website => Key::MobileAuthOthersWebsite.t(locale),
             Self::Privacy => Key::MobileAuthOthersPrivacy.t(locale),
             Self::Terms => Key::MobileAuthOthersTerms.t(locale),
+        }
+    }
+
+    pub fn from_a11y_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|link| link.a11y_id() == id)
+    }
+}
+
+/// External links of `Settings -> Plans` (`AFFiNE for teams`) and `Settings -> Support us`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettingsPromoLink {
+    Teams,
+    Rate,
+    Invite,
+}
+
+impl SettingsPromoLink {
+    pub const ALL: [Self; 3] = [Self::Teams, Self::Rate, Self::Invite];
+
+    pub const fn a11y_id(self) -> &'static str {
+        match self {
+            Self::Teams => "mobile.settings.row.plans_teams",
+            Self::Rate => "mobile.settings.row.support_rate",
+            Self::Invite => "mobile.settings.row.support_invite",
+        }
+    }
+
+    /// The page that the row opens on `platform`, or `None` where the row does not show.
+    /// `Rate AFFiNE` needs the store of an iOS or Android app. The host has no share sheet, so
+    /// `Invite a friend` opens the download page.
+    pub const fn url(self, platform: PlatformKind) -> Option<&'static str> {
+        match (self, platform) {
+            (Self::Teams, _) => Some("https://affine.pro/teamhub"),
+            (Self::Rate, PlatformKind::Ios) => {
+                Some("https://apps.apple.com/app/notes-whiteboard-ai-affine/id6736937980")
+            }
+            (Self::Rate, PlatformKind::Android) => {
+                Some("https://play.google.com/store/apps/details?id=app.affine.pro")
+            }
+            (Self::Rate, PlatformKind::Web | PlatformKind::Desktop) => None,
+            (Self::Invite, _) => Some("https://affine.pro/download"),
+        }
+    }
+
+    pub fn label(self, locale: Locale) -> &'static str {
+        match self {
+            Self::Teams => Key::MobileAuthPlansTeamsTitle.t(locale),
+            Self::Rate => Key::MobileAuthSupportRate.t(locale),
+            Self::Invite => Key::MobileAuthSupportInvite.t(locale),
         }
     }
 

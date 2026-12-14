@@ -1,5 +1,5 @@
 //! Deterministic mobile shell application state, isolated multi-workspace data slices,
-//! 10-group settings, and `MobileBackCoordinator`.
+//! nine-group settings, and `MobileBackCoordinator`.
 
 mod block_search;
 mod cloud;
@@ -86,7 +86,7 @@ pub use page_chrome::{
 pub use page_session::{DocAction, PageSession, TocEntry, VIEW_MODE_SWITCH};
 pub use settings::{
     EDITOR_VERSION_ROW_ID, ExperimentalFlag, SettingRowInteraction, SettingsGroupId,
-    SettingsOthersLink, SettingsState, ThemePreference,
+    SettingsOthersLink, SettingsPromoLink, SettingsState, ThemePreference,
 };
 pub use text_field::FieldScroll;
 pub(crate) use text_field::{CaretMove, SEARCH_TEXT_SIZE, TextFieldMut, utf16_to_byte};
@@ -646,9 +646,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_has_10_groups_clean_defaults_and_never_exposes_enable_editor_rtl() {
+    fn settings_has_9_groups_clean_defaults_and_never_exposes_enable_editor_rtl() {
         let settings = SettingsState::default();
-        assert_eq!(SettingsGroupId::ALL.len(), 10);
+        assert_eq!(SettingsGroupId::ALL.len(), 9);
         assert_eq!(settings.app_version, "0.27.5");
         assert_eq!(settings.editor_version, "0.27.5");
         assert_eq!(
@@ -666,12 +666,38 @@ mod tests {
     }
 
     #[test]
+    fn settings_promo_links_open_store_pages_only_on_ios_and_android() {
+        use affine_client::PlatformKind::{Android, Desktop, Ios, Web};
+
+        const TEAMS: &str = "https://affine.pro/teamhub";
+        const DOWNLOAD: &str = "https://affine.pro/download";
+        const APP_STORE: &str =
+            "https://apps.apple.com/app/notes-whiteboard-ai-affine/id6736937980";
+        const PLAY: &str = "https://play.google.com/store/apps/details?id=app.affine.pro";
+        for (platform, rate) in [
+            (Ios, Some(APP_STORE)),
+            (Android, Some(PLAY)),
+            (Web, None),
+            (Desktop, None),
+        ] {
+            assert_eq!(
+                SettingsPromoLink::ALL.map(|link| link.url(platform)),
+                [Some(TEAMS), rate, Some(DOWNLOAD)],
+                "{platform:?}"
+            );
+        }
+        for link in SettingsPromoLink::ALL {
+            assert_eq!(SettingsPromoLink::from_a11y_id(link.a11y_id()), Some(link));
+        }
+    }
+
+    #[test]
     fn settings_rows_show_honest_values_and_open_their_sheets() {
         use affine_client::WorkspaceSyncStatus;
 
         let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-11-25");
         state.open_settings();
-        let rows: [(SettingsGroupId, &str, &str, Option<MobileSheet>); 6] = [
+        let rows: [(SettingsGroupId, &str, &str, Option<MobileSheet>); 5] = [
             (
                 SettingsGroupId::Account,
                 "mobile.settings.row.account",
@@ -694,12 +720,6 @@ mod tests {
                 SettingsGroupId::Storage,
                 "mobile.settings.group.6",
                 "On this device",
-                None,
-            ),
-            (
-                SettingsGroupId::Notifications,
-                "mobile.settings.group.7",
-                "Off",
                 None,
             ),
             (

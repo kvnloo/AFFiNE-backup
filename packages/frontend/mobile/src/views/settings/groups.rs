@@ -61,7 +61,7 @@ impl GroupRenderCtx<'_> {
     }
 }
 
-fn section_shell(title: &str, gctx: &GroupRenderCtx<'_>, card: ui::Div) -> ui::Div {
+pub(super) fn section_shell(title: &str, gctx: &GroupRenderCtx<'_>, card: ui::Div) -> ui::Div {
     div()
         .w_full()
         .flex()
@@ -81,7 +81,7 @@ fn section_shell(title: &str, gctx: &GroupRenderCtx<'_>, card: ui::Div) -> ui::D
         .child(card)
 }
 
-fn group_card(palette: MobilePalette) -> ui::Div {
+pub(super) fn group_card(palette: MobilePalette) -> ui::Div {
     div()
         .w_full()
         .rounded(px(14.0))
@@ -480,7 +480,7 @@ pub(super) fn render_editor_group(
     section_shell(Key::MobileAuthSectionEditor.t(gctx.locale), gctx, card)
 }
 
-fn static_row(
+pub(super) fn static_row(
     id: &str,
     icon: IconDef,
     title: &str,

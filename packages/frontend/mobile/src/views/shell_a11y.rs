@@ -21,6 +21,7 @@ use crate::{
     },
     state::{
         DocMode, MobileAppState, MobileRoute, MobileSheet, SettingsGroupId, SettingsOthersLink,
+        SettingsPromoLink,
     },
 };
 
@@ -327,6 +328,13 @@ impl MobileShellView {
             {
                 if let Some(link) = SettingsOthersLink::from_a11y_id(id) {
                     cx.open_url(link.url());
+                    return true;
+                }
+                if let Some(link) = SettingsPromoLink::from_a11y_id(id) {
+                    let Some(url) = link.url(self.state.cloud.registry.platform()) else {
+                        return false;
+                    };
+                    cx.open_url(url);
                     return true;
                 }
                 match id {

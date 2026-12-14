@@ -646,7 +646,6 @@ impl MobileAppState {
                 Key::MobileShellStorageCloud.t(locale).to_string()
             }
             SettingsGroupId::Storage => Key::MobileShellStorageLocal.t(locale).to_string(),
-            SettingsGroupId::Notifications => Key::MobileShellToggleOff.t(locale).to_string(),
             SettingsGroupId::Experimental => {
                 let enabled = ExperimentalFlag::ALL
                     .iter()
