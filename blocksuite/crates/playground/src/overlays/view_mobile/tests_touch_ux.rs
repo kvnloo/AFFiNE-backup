@@ -1,7 +1,7 @@
 //! Deterministic tests for soft-keyboard viewport occlusion, KeyboardToolbar positioning,
 //! Touch UX interactions (database record sheet, phone calendar, responsive view tabs,
 //! scroll axis lock, context menu keyboard navigation, FormFactor gates, todo pulse,
-//! and Edgeless zoom controls), plus optional offscreen PNG evidence capture.
+//! and the Edgeless zoom pill), plus optional offscreen PNG evidence capture.
 
 use std::time::Duration;
 
@@ -362,7 +362,7 @@ fn database_readonly_toast_record_sheet_phone_calendar_and_responsive_tabs() {
 }
 
 #[test]
-fn touch_scroll_axis_lock_context_menu_keyboard_nav_todo_pulse_and_edgeless_zoom() {
+fn touch_scroll_axis_lock_context_menu_keyboard_nav_todo_pulse_and_edgeless_zoom_ruler() {
     // Todo pulse duration is 600ms.
     assert_eq!(TODO_PULSE_MS, 600.0);
 
@@ -396,8 +396,69 @@ fn touch_scroll_axis_lock_context_menu_keyboard_nav_todo_pulse_and_edgeless_zoom
     let closed = desktop.frame();
     assert!(!closed.elements.contains_key("overlay.context_menu"));
 
-    // Edgeless zoom controls on Phone have >= 44pt targets and +/- 0.25 additive steps.
-    let phone_edgeless = MobileSession::open_with_options(
+    // Phone Edgeless shows the `mobile-zoom-ruler` pill: the percentage and a Fit button with
+    // a >= 44pt target, which a read-only canvas disables.
+    for edgeless_readonly in [false, true] {
+        let phone_edgeless = MobileSession::open_with_options(
+            390,
+            844,
+            PlaygroundOptions {
+                theme: PlaygroundTheme::Light,
+                mode: PlaygroundMode::Edgeless,
+                edgeless_readonly,
+                ..PlaygroundOptions::for_form_factor(FormFactor::Phone)
+            },
+        );
+        phone_edgeless.app.update(|cx| {
+            phone_edgeless
+                .window
+                .update(cx, |v, _, cx| v.set_edgeless_zoom(2.5, cx))
+                .unwrap();
+        });
+        let z_snap = phone_edgeless.frame();
+        let pill = z_snap.elements["chrome.edgeless_zoom"].bounds;
+        assert_eq!(
+            (pill.x, pill.width, pill.height),
+            (12.0, 107.0, 34.0),
+            "{edgeless_readonly}"
+        );
+        if edgeless_readonly {
+            assert_eq!(pill.y + pill.height, 844.0 - 10.0, "pill bottom");
+        }
+        assert_eq!(
+            z_snap.elements["chrome.edgeless_zoom.label"]
+                .text
+                .as_deref(),
+            Some("250%")
+        );
+        for gone in ["in", "out", "reset"] {
+            assert!(
+                !z_snap
+                    .elements
+                    .contains_key(&format!("chrome.edgeless_zoom.{gone}")),
+                "{gone}"
+            );
+        }
+        let fit = z_snap.elements["chrome.edgeless_zoom.fit"].bounds;
+        assert!(
+            fit.width >= 44.0 && fit.height >= 44.0,
+            "Touch Fit target must be >= 44pt, got {fit:?}"
+        );
+        phone_edgeless.click_id(&z_snap, "chrome.edgeless_zoom.fit");
+        phone_edgeless
+            .platform
+            .advance_clock(Duration::from_millis(220));
+        let _ = phone_edgeless.frame();
+        let zoom = phone_edgeless.view(|v| v.edgeless_camera().zoom);
+        assert_eq!(
+            (zoom - 2.5).abs() < 1e-3,
+            edgeless_readonly,
+            "Fit must change the zoom only on a writable canvas, got {zoom}"
+        );
+    }
+
+    // In RTL the pill mirrors to the end edge and the Fit target stays clear of the label.
+    let rtl_edgeless = MobileSession::open_with_options(
         390,
         844,
         PlaygroundOptions {
@@ -406,39 +467,25 @@ fn touch_scroll_axis_lock_context_menu_keyboard_nav_todo_pulse_and_edgeless_zoom
             ..PlaygroundOptions::for_form_factor(FormFactor::Phone)
         },
     );
-    phone_edgeless.app.update(|cx| {
-        phone_edgeless
+    rtl_edgeless.app.update(|cx| {
+        rtl_edgeless
             .window
-            .update(cx, |v, _, cx| v.set_edgeless_zoom(1.0, cx))
+            .update(cx, |_, w, cx| {
+                w.set_root_layout_direction(ui::Direction::Rtl);
+                cx.notify();
+            })
             .unwrap();
     });
-    let z_snap = phone_edgeless.frame();
-    let zoom_in_b = z_snap.elements["chrome.edgeless_zoom.in"].bounds;
+    let rtl_snap = rtl_edgeless.frame();
+    let pill = rtl_snap.elements["chrome.edgeless_zoom"].bounds;
+    let fit = rtl_snap.elements["chrome.edgeless_zoom.fit"].bounds;
+    let label = rtl_snap.elements["chrome.edgeless_zoom.label"].bounds;
+    assert_eq!((pill.x, pill.width), (390.0 - 12.0 - 107.0, 107.0));
     assert!(
-        zoom_in_b.width >= 44.0 && zoom_in_b.height >= 44.0,
-        "Touch Edgeless zoom button must be >= 44pt, got {zoom_in_b:?}"
+        fit.x + fit.width <= label.x,
+        "RTL Fit target {fit:?} overlaps the label {label:?}"
     );
-    phone_edgeless.click_id(&z_snap, "chrome.edgeless_zoom.in");
-    phone_edgeless
-        .platform
-        .advance_clock(Duration::from_millis(220));
-    let _ = phone_edgeless.frame();
-    let zoomed = phone_edgeless.view(|v| v.edgeless_camera().zoom);
-    assert!(
-        (zoomed - 1.25).abs() < 1e-3,
-        "zoom in from 1.0 must step by +0.25 to 1.25, got {zoomed}"
-    );
-    let z_snap2 = phone_edgeless.frame();
-    phone_edgeless.click_id(&z_snap2, "chrome.edgeless_zoom.out");
-    phone_edgeless
-        .platform
-        .advance_clock(Duration::from_millis(220));
-    let _ = phone_edgeless.frame();
-    let back = phone_edgeless.view(|v| v.edgeless_camera().zoom);
-    assert!(
-        (back - 1.0).abs() < 1e-3,
-        "zoom out from 1.25 must step by -0.25 back to 1.0, got {back}"
-    );
+    assert!(fit.width >= 44.0 && fit.height >= 44.0, "{fit:?}");
 
     // Vertical touch scroll locks axis and ignores horizontal jitter.
     let touch_page = MobileSession::open_with_options(

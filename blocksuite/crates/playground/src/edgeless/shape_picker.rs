@@ -66,27 +66,8 @@ impl PlaygroundView {
         })
         .max(0.0);
         let safe_bottom = f32::from(safe.bottom).max(0.0);
-        let zoom_controls = super::build_zoom_controls(
-            self.edgeless.camera.zoom,
-            viewport_width,
-            toolbar_visible,
-            self.form_factor.is_touch_form_factor(),
-            direction,
-            safe_start,
-            safe_bottom,
-            palette,
-            self.theme,
-            self.locale,
-            move |this: &mut Self, _, _, cx| {
-                this.animate_edgeless_camera(vp_size, |cam| cam.zoom_out(vp_origin, vp_size), cx);
-            },
-            move |this: &mut Self, _, _, cx| {
-                this.animate_edgeless_camera(vp_size, |cam| cam.reset_zoom(vp_origin, vp_size), cx);
-            },
-            move |this: &mut Self, _, _, cx| {
-                this.animate_edgeless_camera(vp_size, |cam| cam.zoom_in(vp_origin, vp_size), cx);
-            },
-            move |this: &mut Self, _, _, cx| {
+        let on_fit =
+            move |this: &mut Self, _: &ui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                 if let Some(snap) = this.snapshot.clone() {
                     let bounds = this.edgeless.scene_world_bounds(&snap);
                     this.animate_edgeless_camera(
@@ -95,9 +76,58 @@ impl PlaygroundView {
                         cx,
                     );
                 }
-            },
-            cx,
-        );
+            };
+        let zoom_controls = if self.form_factor.is_touch_form_factor() {
+            super::build_mobile_zoom_ruler(
+                self.edgeless.camera.zoom,
+                viewport_width,
+                toolbar_visible,
+                !self.edgeless_readonly && !self.is_page_write_readonly(),
+                direction,
+                safe_start,
+                safe_bottom,
+                palette,
+                self.theme,
+                self.locale,
+                on_fit,
+                cx,
+            )
+        } else {
+            super::build_zoom_controls(
+                self.edgeless.camera.zoom,
+                viewport_width,
+                toolbar_visible,
+                direction,
+                safe_start,
+                safe_bottom,
+                palette,
+                self.theme,
+                self.locale,
+                move |this: &mut Self, _, _, cx| {
+                    this.animate_edgeless_camera(
+                        vp_size,
+                        |cam| cam.zoom_out(vp_origin, vp_size),
+                        cx,
+                    );
+                },
+                move |this: &mut Self, _, _, cx| {
+                    this.animate_edgeless_camera(
+                        vp_size,
+                        |cam| cam.reset_zoom(vp_origin, vp_size),
+                        cx,
+                    );
+                },
+                move |this: &mut Self, _, _, cx| {
+                    this.animate_edgeless_camera(
+                        vp_size,
+                        |cam| cam.zoom_in(vp_origin, vp_size),
+                        cx,
+                    );
+                },
+                on_fit,
+                cx,
+            )
+        };
         // Skip presence layout when neither the room nor the host has remote state.
         if self.state.awareness.has_remote_clients() || !self.embedded_remote_awareness().is_empty()
         {

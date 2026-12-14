@@ -5,6 +5,7 @@ pub(super) mod mindmap_menu;
 mod motion;
 mod presets;
 mod zoom_bar;
+mod zoom_ruler;
 
 use blocksuite_playground_doc::read::MindmapStyle;
 use ui::{AnyElement, Context, MouseButton, Window, canvas, div, prelude::*, px};
@@ -28,6 +29,7 @@ use presets::TooltipOwner;
 pub(crate) use presets::{BRUSH_TOOL_SWATCH_SPECS, ChromeHoverTarget};
 pub use zoom_bar::build_zoom_controls;
 use zoom_bar::{zoom_bar_bottom, zoom_bar_height, zoom_bar_stacks_above_toolbar, zoom_bar_width};
+pub use zoom_ruler::build_mobile_zoom_ruler;
 
 /// Shape variant selectable in the Edgeless Shape tool subpanel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -786,7 +788,6 @@ mod tests {
                     1.0,
                     width,
                     true,
-                    false,
                     ui::Direction::Ltr,
                     0.0,
                     0.0,

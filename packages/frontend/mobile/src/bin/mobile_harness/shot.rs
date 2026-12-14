@@ -38,6 +38,8 @@ struct MobileHostConfig {
     safe_area: Option<[f32; 2]>,
     /// Height of a docked software keyboard over the bottom edge, for example `334`.
     ime_bottom: Option<f32>,
+    /// Turns on the `Enable Edgeless Editing` experimental setting.
+    edgeless_editing: bool,
 }
 
 impl ShotHost for MobileSession {
@@ -367,6 +369,7 @@ fn load_fixture(
     let theme = parse_theme(host.theme.as_deref())?;
     let locale = parse_locale(host.locale.as_deref(), host.rtl)?;
     let mut state = seed_showcase_state(locale, theme, DEFAULT_SHOWCASE_DATE);
+    state.settings.enable_mobile_edgeless_editing = host.edgeless_editing;
     let route = host.route.as_deref().unwrap_or("home");
     let requested = host.doc_id.as_deref();
     let bridge = match host.fixture.as_deref().unwrap_or("showcase") {

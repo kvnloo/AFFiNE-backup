@@ -1,4 +1,5 @@
-//! Screen-space Edgeless zoom toolbar (`chrome.edgeless_zoom`).
+//! Screen-space desktop Edgeless zoom toolbar (`chrome.edgeless_zoom`). Touch form factors
+//! show the pill of `zoom_ruler.rs` in its place.
 
 use ui::{AnyElement, MouseButton, Window, canvas, div, prelude::*, px};
 
@@ -10,22 +11,33 @@ use super::motion::{
     bind_chrome_button, chrome_motion_for_view, chrome_tooltip_element, chrome_viewport_probe,
 };
 use super::presets::{ChromeHoverTarget, TooltipOwner};
+use super::zoom_ruler::{RULER_BOTTOM, RULER_HEIGHT, RULER_WIDTH};
 use super::{
     BAR_MARGIN, EDGELESS_VIEWPORT_ID, FlowRect, Palette, PlaygroundTheme, ToolbarLayout,
     ZOOM_BAR_MARGIN, ZOOM_BAR_PAD, ZOOM_BAR_RADIUS, ZOOM_BTN_HEIGHT, ZOOM_BTN_RADIUS,
 };
 
+/// Widths of the desktop step, reset, and Fit buttons.
+const W_STEP: f32 = 28.0;
+const W_RESET: f32 = 48.0;
+const W_FIT: f32 = 28.0;
+
+/// Width of the zoom control: the touch pill or the desktop toolbar.
 pub(super) fn zoom_bar_width(touch_mode: bool) -> f32 {
-    let (w_step, w_reset, w_fit) = if touch_mode {
-        (44.0, 56.0, 44.0)
+    if touch_mode {
+        RULER_WIDTH
     } else {
-        (28.0, 48.0, 28.0)
-    };
-    w_fit + w_step + w_reset + w_step + 3.0 * 4.0 + 2.0 * (ZOOM_BAR_PAD + 1.0)
+        W_FIT + W_STEP + W_RESET + W_STEP + 3.0 * 4.0 + 2.0 * (ZOOM_BAR_PAD + 1.0)
+    }
 }
 
+/// Height of the zoom control: the touch pill or the desktop toolbar.
 pub(super) fn zoom_bar_height(touch_mode: bool) -> f32 {
-    (if touch_mode { 44.0 } else { ZOOM_BTN_HEIGHT }) + 2.0 * (ZOOM_BAR_PAD + 1.0)
+    if touch_mode {
+        RULER_HEIGHT
+    } else {
+        ZOOM_BTN_HEIGHT + 2.0 * (ZOOM_BAR_PAD + 1.0)
+    }
 }
 
 pub(super) fn zoom_bar_stacks_above_toolbar(
@@ -50,13 +62,15 @@ pub(super) fn zoom_bar_bottom(
 ) -> f32 {
     let margin = if toolbar_visible && zoom_bar_overlaps_toolbar(layout, touch_mode) {
         BAR_MARGIN + layout.height + 8.0
+    } else if touch_mode {
+        RULER_BOTTOM
     } else {
         ZOOM_BAR_MARGIN
     };
     margin + safe_bottom.max(0.0)
 }
 
-/// Build the logical bottom-left screen-space zoom control bar (`chrome.edgeless_zoom`):
+/// Build the desktop logical bottom-left screen-space zoom toolbar (`chrome.edgeless_zoom`):
 /// LTR bottom-left, RTL automatically mirrored to bottom-right, ordered `[FitIcon] [−] [100%] [+]`.
 /// If the bars would overlap, place the zoom bar above the creation toolbar.
 #[allow(clippy::too_many_arguments)]
@@ -64,7 +78,6 @@ pub fn build_zoom_controls<V: 'static>(
     zoom: f32,
     viewport_width: f32,
     toolbar_visible: bool,
-    touch_mode: bool,
     direction: ui::Direction,
     safe_start: f32,
     safe_bottom: f32,
@@ -80,12 +93,7 @@ pub fn build_zoom_controls<V: 'static>(
     let pct_label = format!("{}%", (zoom * 100.0).round() as i32);
     let shadows = theme.shadows("--affine-toolbar-shadow");
     let motion = chrome_motion_for_view(cx);
-    let btn_h = if touch_mode { 44.0 } else { ZOOM_BTN_HEIGHT };
-    let (w_step, w_reset, w_fit) = if touch_mode {
-        (44.0, 56.0, 44.0)
-    } else {
-        (28.0, 48.0, 28.0)
-    };
+    let btn_h = ZOOM_BTN_HEIGHT;
     let icon_color = palette.icon;
 
     let make_button = |idx: usize,
@@ -104,7 +112,7 @@ pub fn build_zoom_controls<V: 'static>(
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(if touch_mode { 14.0 } else { 12.0 }))
+            .text_size(px(12.0))
             .font_weight(ui::FontWeight::MEDIUM)
             .text_color(palette.text_primary)
             .cursor_pointer()
@@ -113,7 +121,7 @@ pub fn build_zoom_controls<V: 'static>(
                 m_down.update(cx, |s, cx| s.on_mouse_down(target, cx));
             })
             .snapshot(
-                format_args!("chrome.edgeless_zoom.{snap_suffix}"),
+                ui::snap_id!("chrome.edgeless_zoom.{snap_suffix}"),
                 Some("chrome.edgeless_zoom"),
             )
             .snapshot_text(&label)
@@ -136,7 +144,7 @@ pub fn build_zoom_controls<V: 'static>(
     let m_fit_down = motion.clone();
     let fit_btn = div()
         .id("edgeless-zoom-fit")
-        .w(px(w_fit))
+        .w(px(W_FIT))
         .h(px(btn_h))
         .rounded(px(ZOOM_BTN_RADIUS))
         .flex()
@@ -148,7 +156,10 @@ pub fn build_zoom_controls<V: 'static>(
             m_fit_down.update(cx, |s, cx| s.on_mouse_down(fit_target, cx));
         })
         .on_click(cx.listener(on_fit))
-        .snapshot("chrome.edgeless_zoom.fit", Some("chrome.edgeless_zoom"))
+        .snapshot(
+            ui::snap_id!("chrome.edgeless_zoom.fit"),
+            Some("chrome.edgeless_zoom"),
+        )
         .snapshot_text(Key::EditorEdgelessZoomFitToScreen.t(locale))
         .child(
             canvas(
@@ -163,7 +174,7 @@ pub fn build_zoom_controls<V: 'static>(
 
     let zoom_bottom = zoom_bar_bottom(
         &ToolbarLayout::for_viewport(viewport_width),
-        touch_mode,
+        false,
         toolbar_visible,
         safe_bottom,
     );
@@ -184,7 +195,10 @@ pub fn build_zoom_controls<V: 'static>(
         .items_center()
         .gap(px(4.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .snapshot("chrome.edgeless_zoom", Some(EDGELESS_VIEWPORT_ID))
+        .snapshot(
+            ui::snap_id!("chrome.edgeless_zoom"),
+            Some(EDGELESS_VIEWPORT_ID),
+        )
         .child(fit_btn)
         .child(
             make_button(
@@ -192,7 +206,7 @@ pub fn build_zoom_controls<V: 'static>(
                 "edgeless-zoom-out",
                 "out",
                 Key::EditorEdgelessZoomZoomOut.t(locale).into(),
-                w_step,
+                W_STEP,
                 Some(&icons::MINUS),
             )
             .on_click(cx.listener(on_out)),
@@ -203,7 +217,7 @@ pub fn build_zoom_controls<V: 'static>(
                 "edgeless-zoom-reset",
                 "reset",
                 pct_label.into(),
-                w_reset,
+                W_RESET,
                 None,
             )
             .on_click(cx.listener(on_reset)),
@@ -214,7 +228,7 @@ pub fn build_zoom_controls<V: 'static>(
                 "edgeless-zoom-in",
                 "in",
                 Key::EditorEdgelessZoomZoomIn.t(locale).into(),
-                w_step,
+                W_STEP,
                 Some(&icons::PLUS),
             )
             .on_click(cx.listener(on_in)),
@@ -226,12 +240,12 @@ pub fn build_zoom_controls<V: 'static>(
 
     let fallback_x = match direction {
         ui::Direction::Ltr => zoom_start + ZOOM_BAR_PAD,
-        ui::Direction::Rtl => (viewport_width - zoom_start - zoom_bar_width(touch_mode)).max(8.0),
+        ui::Direction::Rtl => (viewport_width - zoom_start - zoom_bar_width(false)).max(8.0),
     };
     let fallback_anchor = FlowRect::new(
         fallback_x,
-        (720.0 - zoom_bottom - zoom_bar_height(touch_mode)).max(8.0),
-        w_fit,
+        (720.0 - zoom_bottom - zoom_bar_height(false)).max(8.0),
+        W_FIT,
         btn_h,
     );
     let zoom_tooltip = chrome_tooltip_element(
