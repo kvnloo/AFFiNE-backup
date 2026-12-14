@@ -2,7 +2,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+import { readMenuMetric } from './compare-menu.mjs';
+import { loadDeviations, validateDeviations } from './deviations.mjs';
 import {
+  COLLECTION_METRICS,
   COLOR_METRICS,
   DISCRETE_METRICS,
   GEOMETRY_METRICS,
@@ -10,6 +13,15 @@ import {
   OPACITY_METRICS,
   validateScenario,
 } from './parity-schema.mjs';
+import {
+  collectPrefixItems,
+  effectiveBounds,
+  normalizeSnapshotElements,
+  resolveSnapshotTarget,
+  sortVisually,
+} from './snapshot-elements.mjs';
+
+export { loadDeviations, resolveSnapshotTarget, validateDeviations };
 
 export const GEOMETRY_TOLERANCE_PX = 1.0;
 export const TEXT_AXIS_MIN_TOLERANCE_PX = 2.0;
@@ -37,193 +49,35 @@ function deepEqual(a, b) {
   return false;
 }
 
-function hasWildcard(text) {
-  return /[*?[\]]/.test(text);
-}
-
-export function validateDeviations(raw) {
-  if (!isPlainObject(raw)) {
-    throw new Error('intentional-deviations must be a JSON object');
-  }
-  if ((raw.schema_version ?? 1) !== 1) {
-    throw new Error(
-      `unsupported deviations schema_version ${raw.schema_version}`
-    );
-  }
-  if (!Array.isArray(raw.deviations)) {
-    throw new Error('intentional-deviations.deviations must be an array');
-  }
-
-  const seen = new Set();
-  return raw.deviations.map((entry, index) => {
-    const prefix = `deviations[${index}]`;
-    if (!isPlainObject(entry)) {
-      throw new Error(`${prefix} must be an object`);
-    }
-    for (const key of ['scenario_scope', 'selector', 'field', 'decision_ref']) {
-      if (typeof entry[key] !== 'string' || entry[key].trim().length === 0) {
-        throw new Error(`${prefix}.${key} must be a non-empty string`);
-      }
-    }
-    for (const key of ['scenario_scope', 'selector', 'field']) {
-      if (hasWildcard(entry[key])) {
-        throw new Error(
-          `${prefix}.${key} "${entry[key]}" must not use wildcards; register each deviation explicitly`
-        );
-      }
-    }
-    if (
-      !Object.hasOwn(entry, 'js_expected') ||
-      entry.js_expected === undefined
-    ) {
-      throw new Error(`${prefix}.js_expected is required`);
-    }
-    if (
-      !Object.hasOwn(entry, 'native_expected') ||
-      entry.native_expected === undefined
-    ) {
-      throw new Error(`${prefix}.native_expected is required`);
-    }
-    const dedupKey = `${entry.scenario_scope}\0${entry.selector}\0${entry.field}`;
-    if (seen.has(dedupKey)) {
-      throw new Error(
-        `duplicate deviation entry for ${entry.scenario_scope} / ${entry.selector} / ${entry.field}`
-      );
-    }
-    seen.add(dedupKey);
-    return {
-      scenario_scope: entry.scenario_scope,
-      selector: entry.selector,
-      field: entry.field,
-      js_expected: entry.js_expected,
-      native_expected: entry.native_expected,
-      decision_ref: entry.decision_ref,
-    };
-  });
-}
-
-export function loadDeviations(path) {
-  return validateDeviations(JSON.parse(readFileSync(path, 'utf8')));
-}
-
-function normalizeSnapshotElements(snapshot) {
-  if (!isPlainObject(snapshot)) {
-    throw new Error('snapshot must be a JSON object');
-  }
-  const map = new Map();
-  const repeated = new Map();
-
-  if (isPlainObject(snapshot.repeated_ids)) {
-    for (const [key, count] of Object.entries(snapshot.repeated_ids)) {
-      if (typeof count === 'number' && count > 1) {
-        repeated.set(key, count);
-      }
-    }
-  }
-
-  const rawElements = snapshot.elements;
-  if (isPlainObject(rawElements)) {
-    for (const [key, el] of Object.entries(rawElements)) {
-      if (!isPlainObject(el)) continue;
-      map.set(key, {
-        ...el,
-        id: el.id ?? key,
-        local_id:
-          el.local_id && el.local_id.length > 0 ? el.local_id : (el.id ?? key),
-        surface: Array.isArray(el.surface) ? el.surface : [],
-      });
-    }
-  } else if (Array.isArray(rawElements)) {
-    for (const el of rawElements) {
-      if (!isPlainObject(el) || typeof el.id !== 'string') continue;
-      if (map.has(el.id)) {
-        repeated.set(el.id, (repeated.get(el.id) ?? 1) + 1);
-      }
-      map.set(el.id, {
-        ...el,
-        local_id: el.local_id && el.local_id.length > 0 ? el.local_id : el.id,
-        surface: Array.isArray(el.surface) ? el.surface : [],
-      });
-    }
-  }
-
-  return { map, repeated };
-}
-
-export function resolveSnapshotTarget(snapshot, target) {
-  const { map, repeated } = normalizeSnapshotElements(snapshot);
-  const exact = map.get(target);
-  const matches = [];
-  if (exact) {
-    matches.push(exact);
-  }
-  for (const el of map.values()) {
-    if (
-      el.surface.length > 0 &&
-      el.local_id === target &&
-      (!exact || exact.id !== el.id)
-    ) {
-      matches.push(el);
-    }
-  }
-
-  if (matches.length === 0) {
-    return { status: 'missing' };
-  }
-  if (matches.length > 1) {
-    const candidates = matches.map(el => el.id).sort();
-    return {
-      status: 'fault',
-      code: 'AmbiguousTarget',
-      message: `AmbiguousTarget: ${target} matches multiple surfaces: ${candidates.join(', ')}`,
-      candidates,
-    };
-  }
-  const found = matches[0];
-  const repeatedCount = repeated.get(found.id);
-  if (repeatedCount !== undefined) {
-    return {
-      status: 'fault',
-      code: 'DuplicateSnapshotId',
-      message: `DuplicateSnapshotId: ${found.id} was recorded ${repeatedCount} times`,
-      key: found.id,
-      count: repeatedCount,
-    };
-  }
-  return { status: 'ok', element: found };
-}
-
-function effectiveBounds(element) {
-  const candidate = element.paint?.bounds ?? element.bounds;
-  if (!isPlainObject(candidate)) {
-    return null;
-  }
-  for (const field of ['x', 'y', 'width', 'height']) {
-    if (
-      typeof candidate[field] !== 'number' ||
-      !Number.isFinite(candidate[field])
-    ) {
-      return null;
-    }
-  }
-  return candidate;
-}
-
-function sortVisually(items) {
-  return [...items].sort((a, b) => {
-    if (Math.abs(a.bounds.y - b.bounds.y) > 1) {
-      return a.bounds.y - b.bounds.y;
-    }
-    if (Math.abs(a.bounds.x - b.bounds.x) > 1) {
-      return a.bounds.x - b.bounds.x;
-    }
-    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-  });
+// A target whose JS selector could not be filled (`unresolved_targets` of the snapshot) is
+// unmeasured for every metric, `exists` and the collection metrics included.
+function unresolvedReason(snapshot, check, metric) {
+  const unresolved = isPlainObject(snapshot.unresolved_targets)
+    ? snapshot.unresolved_targets
+    : {};
+  const keys = [
+    check.target,
+    metric === 'dx' || metric === 'dy' ? check.anchor : undefined,
+    ...(check.targets ?? []),
+    check.prefix,
+  ].filter(key => typeof key === 'string' && Object.hasOwn(unresolved, key));
+  return keys.length > 0
+    ? keys.map(key => `"${key}": ${unresolved[key]}`).join('; ')
+    : null;
 }
 
 function readSingleMetric(snapshot, check, metric) {
+  const unresolved = unresolvedReason(snapshot, check, metric);
+  if (unresolved) {
+    return {
+      status: 'unmeasured',
+      reason: `unresolved selector ${unresolved}`,
+    };
+  }
+  if (metric.startsWith('menu.')) {
+    return readMenuMetric(snapshot, check, metric);
+  }
   if (metric === 'count' || metric === 'order') {
-    const { map, repeated } = normalizeSnapshotElements(snapshot);
     const items = [];
     if (check.targets) {
       for (const target of check.targets) {
@@ -236,40 +90,14 @@ function readSingleMetric(snapshot, check, metric) {
         }
       }
     } else {
-      const surfaces = new Set();
-      const matched = [];
-      for (const el of map.values()) {
-        if (
-          el.id.startsWith(check.prefix) ||
-          el.local_id.startsWith(check.prefix)
-        ) {
-          if (repeated.has(el.id)) {
-            return {
-              status: 'fault',
-              code: 'DuplicateSnapshotId',
-              message: `DuplicateSnapshotId: ${el.id} was recorded ${repeated.get(el.id)} times`,
-              key: el.id,
-              count: repeated.get(el.id),
-            };
-          }
-          if (!check.prefix.includes('/') && el.surface.length > 0) {
-            surfaces.add(el.surface.join('/'));
-          }
-          matched.push(el);
-        }
+      const found = collectPrefixItems(snapshot, check.prefix, {
+        direct: check.direct,
+        exclude: check.exclude,
+      });
+      if (found.status === 'fault') {
+        return found;
       }
-      if (!check.prefix.includes('/') && surfaces.size > 1) {
-        const candidates = matched.map(el => el.id).sort();
-        return {
-          status: 'fault',
-          code: 'AmbiguousTarget',
-          message: `AmbiguousTarget: prefix "${check.prefix}" matches multiple surfaces (${[...surfaces].sort().join(', ')})`,
-          candidates,
-        };
-      }
-      for (const el of matched) {
-        items.push({ key: el.local_id, element: el });
-      }
+      items.push(...found.items);
     }
 
     if (metric === 'count') {
@@ -358,6 +186,26 @@ function readSingleMetric(snapshot, check, metric) {
         status: 'unmeasured',
         reason: 'missing text_metrics.first_line.width',
       };
+    }
+    return { status: 'ok', value };
+  }
+
+  if (metric === 'text_metrics.overflowed') {
+    const value = el.text_metrics?.overflowed;
+    if (typeof value !== 'boolean') {
+      return {
+        status: 'unmeasured',
+        reason: 'missing text_metrics.overflowed',
+      };
+    }
+    return { status: 'ok', value };
+  }
+
+  if (metric.startsWith('state.')) {
+    const name = metric.slice('state.'.length);
+    const value = isPlainObject(el.state) ? el.state[name] : undefined;
+    if (value === undefined || value === null) {
+      return { status: 'unmeasured', reason: `missing ${metric}` };
     }
     return { status: 'ok', value };
   }
@@ -467,6 +315,22 @@ function compareValues(expected, actual, spec) {
   return { pass: false, delta: null };
 }
 
+// A label that the native frame cuts off without an intended ellipsis, where the JS element of
+// the same key does not overflow too. JS overflows are listed for context only.
+// Labels cut off without an intended ellipsis, element by element. Each Native one fails the
+// gate whatever the JS side shows; the JS ones are listed for context only.
+function collectTextOverflows(jsSnapshot, nativeSnapshot) {
+  const overflowing = snapshot =>
+    [...normalizeSnapshotElements(snapshot).map.values()]
+      .filter(
+        el =>
+          el.text_metrics?.overflowed === true &&
+          el.text_metrics.ellipsis_allowed !== true
+      )
+      .map(el => ({ key: el.id, text: el.text ?? null }));
+  return { native: overflowing(nativeSnapshot), js: overflowing(jsSnapshot) };
+}
+
 function collectSnapshotFaults(snapshot, side) {
   const { repeated } = normalizeSnapshotElements(snapshot);
   const faults = [];
@@ -572,7 +436,8 @@ export function compareParity({
         };
       } else if (
         ((metric === 'count' && jsRead.value === 0 && nativeRead.value === 0) ||
-          (metric === 'order' &&
+          (COLLECTION_METRICS.has(metric) &&
+            Array.isArray(jsRead.value) &&
             jsRead.value.length === 0 &&
             nativeRead.value.length === 0)) &&
         !check.expect_empty
@@ -656,6 +521,7 @@ export function compareParity({
     }
   }
 
+  const textOverflows = collectTextOverflows(jsSnapshot, nativeSnapshot);
   const summary = {
     total: results.length,
     passed: results.filter(r => r.status === 'PASS').length,
@@ -668,13 +534,15 @@ export function compareParity({
     deviation_drifts: results.filter(
       r => r.status.startsWith('DEVIATION_') && r.status !== 'DEVIATION_MATCHED'
     ).length,
+    text_overflows: textOverflows.native.length,
   };
 
   const passed =
     summary.failed === 0 &&
     summary.unmeasured === 0 &&
     summary.faults === 0 &&
-    summary.deviation_drifts === 0;
+    summary.deviation_drifts === 0 &&
+    summary.text_overflows === 0;
 
   return {
     schema_version: 1,
@@ -685,6 +553,7 @@ export function compareParity({
     passed,
     summary,
     snapshot_faults: snapshotFaults,
+    text_overflows: textOverflows,
     results,
   };
 }
@@ -692,10 +561,15 @@ export function compareParity({
 export function formatParitySummary(report) {
   const lines = [
     `[parity] ${report.scenario_id} (${report.host}) -> ${report.passed ? 'PASS' : 'FAIL'}`,
-    `  total=${report.summary.total} pass=${report.summary.passed} dev_ok=${report.summary.deviation_matched} fail=${report.summary.failed} unmeasured=${report.summary.unmeasured} faults=${report.summary.faults} dev_drift=${report.summary.deviation_drifts}`,
+    `  total=${report.summary.total} pass=${report.summary.passed} dev_ok=${report.summary.deviation_matched} fail=${report.summary.failed} unmeasured=${report.summary.unmeasured} faults=${report.summary.faults} dev_drift=${report.summary.deviation_drifts} text_overflow=${report.summary.text_overflows}`,
   ];
   for (const fault of report.snapshot_faults) {
     lines.push(`  [FAULT] ${fault.code}: ${fault.message}`);
+  }
+  for (const overflow of report.text_overflows.native) {
+    lines.push(
+      `  [TEXT_OVERFLOW] ${overflow.key}: native cuts off ${JSON.stringify(overflow.text)} without an intended ellipsis`
+    );
   }
   for (const row of report.results) {
     if (row.status === 'PASS' || row.status === 'DEVIATION_MATCHED') continue;

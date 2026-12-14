@@ -662,6 +662,7 @@ fn edgeless_crdt_themed_color_encoding_group_naming_mindmap_bounds_mixed_brush_a
 
 /// A text button of the element toolbar is as wide as its padding, icon, and shaped label, so its
 /// label never ends in an ellipsis, as BlockSuite `editor-icon-button` sizes `.label` to its text.
+/// The button reports this as `text_metrics` that the harness host writes into the frame.
 #[test]
 fn element_toolbar_text_buttons_fit_their_labels() {
     let (_platform, app, win, hw) = start_edgeless_toolbar_view();
@@ -689,7 +690,8 @@ fn element_toolbar_text_buttons_fit_their_labels() {
         hw.request_frame();
         app.update(|cx| {
             win.update(cx, |_, window, _| {
-                let snap = window.frame_snapshot().clone();
+                let mut snap = window.frame_snapshot().clone();
+                ui_kit::apply_snapshot_meta(&mut snap);
                 let el = snap.elements.get(button).unwrap_or_else(|| {
                     let keys = snap
                         .elements
@@ -697,29 +699,22 @@ fn element_toolbar_text_buttons_fit_their_labels() {
                         .filter(|k| k.contains("element_toolbar"));
                     panic!("{button} missing: {:?}", keys.collect::<Vec<_>>())
                 });
-                let label = el.text.clone().unwrap();
-                let mut font = ui::font(crate::theme::FONT_SANS);
-                font.weight = ui::FontWeight::MEDIUM;
-                font.fallbacks = Some(blocksuite_editor::default_font_fallbacks());
-                let shaped = window.text_system().shape_line(
-                    label.clone().into(),
-                    px(crate::theme::TYPOGRAPHY.font_xs_px),
-                    &[ui::TextRun {
-                        len: label.len(),
-                        font,
-                        color: ui::transparent_black(),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    }],
-                    None,
-                );
-                // 4 px padding on each side, then the 20 px icon and its 2 px gap.
-                let needed = 8.0 + 22.0 + f32::from(shaped.width());
+                let metrics = el
+                    .text_metrics
+                    .unwrap_or_else(|| panic!("{button} has no text_metrics"));
+                let line = metrics.first_line;
                 assert!(
-                    el.bounds.width >= needed,
-                    "{button} `{label}`: {} < {needed}",
-                    el.bounds.width
+                    !metrics.overflowed,
+                    "{button}: {metrics:?} in {:?}",
+                    el.bounds
+                );
+                assert_eq!(metrics.line_count, 1, "{button}");
+                assert!(
+                    line.width > 0.0
+                        && line.x >= el.bounds.x
+                        && line.right() <= el.bounds.right() + 0.5,
+                    "{button}: {line:?} outside {:?}",
+                    el.bounds
                 );
             })
         })

@@ -50,6 +50,8 @@ mod tests_kanban_picker;
 #[cfg(test)]
 mod tests_keyboard_reveal;
 #[cfg(test)]
+mod tests_popover_snapshot_ids;
+#[cfg(test)]
 mod tests_record_peek_edit;
 #[cfg(test)]
 mod tests_row_edit_and_popover_hover;

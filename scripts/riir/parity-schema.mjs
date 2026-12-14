@@ -55,7 +55,32 @@ export const DISCRETE_METRICS = new Set([
   'line_count',
   'paint.has_shadow',
   'paint.font_weight',
+  'text_metrics.overflowed',
+  'menu.items',
+  'menu.text',
+  'menu.selected',
+  'menu.disabled',
+  'menu.submenu',
 ]);
+
+// Semantic states (`state.checked`, `state.expanded`, `state.select_mode`, ...). They are
+// discrete, and a state that a side does not report is UNMEASURED.
+export const STATE_METRIC = /^state\.[a-z][a-z0-9_]*$/;
+
+// Metrics over the elements that `targets[]` or `prefix` select instead of one target.
+export const COLLECTION_METRICS = new Set([
+  'count',
+  'order',
+  'menu.items',
+  'menu.text',
+  'menu.selected',
+  'menu.disabled',
+  'menu.submenu',
+]);
+
+export function isDiscreteMetric(metric) {
+  return DISCRETE_METRICS.has(metric) || STATE_METRIC.test(metric);
+}
 
 export const GEOMETRY_METRICS = new Set([
   'dx',
@@ -84,6 +109,57 @@ export const ALLOWED_METRICS = new Set([
   ...COLOR_METRICS,
   ...OPACITY_METRICS,
 ]);
+
+// A JS selector can name `{{binding}}` placeholders that `js-driver.mjs` fills from the live
+// JS 0.27.5 page, because its model IDs differ from the native fixture IDs:
+// - `value`: the text as given.
+// - `row_title`: `data-row-id` of the one database table cell whose text is this.
+// - `column_name`: `data-column-id` of the one column header whose text is this.
+// - `tag_option`: `data-wc-dnd-draggable-id` of the one open tag option with this name.
+export const JS_BINDING_KINDS = new Set([
+  'value',
+  'row_title',
+  'column_name',
+  'tag_option',
+]);
+const PLACEHOLDER = /\{\{([a-z][a-z0-9_]*)\}\}/g;
+
+export function jsBindingNames(selector) {
+  return [...selector.matchAll(PLACEHOLDER)].map(match => match[1]);
+}
+
+function validateJsBindings(raw) {
+  assert(isPlainObject(raw), 'js_bindings must be an object');
+  const out = {};
+  for (const [name, spec] of Object.entries(raw)) {
+    assert(
+      /^[a-z][a-z0-9_]*$/.test(name),
+      `js_bindings name "${name}" must be snake_case`
+    );
+    assert(
+      isPlainObject(spec) && Object.keys(spec).length === 1,
+      `js_bindings.${name} must have exactly one of ${[...JS_BINDING_KINDS].join(', ')}`
+    );
+    const [kind, value] = Object.entries(spec)[0];
+    assert(
+      JS_BINDING_KINDS.has(kind),
+      `js_bindings.${name}.${kind} is not a supported binding`
+    );
+    assertNonEmptyString(value, `js_bindings.${name}.${kind}`);
+    out[name] = { [kind]: value };
+  }
+  return out;
+}
+
+function jsSelectorsOf(item) {
+  const out = [];
+  for (const [key, value] of Object.entries(item)) {
+    if (!key.startsWith('js_')) continue;
+    if (typeof value === 'string') out.push(value);
+    else if (isPlainObject(value)) out.push(...Object.values(value));
+  }
+  return out;
+}
 
 function assert(condition, message) {
   if (!condition) {
@@ -353,7 +429,7 @@ function validateCheck(check, index) {
   for (const metric of check.metrics) {
     assertNonEmptyString(metric, `${prefix}.metrics[]`);
     assert(
-      ALLOWED_METRICS.has(metric),
+      ALLOWED_METRICS.has(metric) || STATE_METRIC.test(metric),
       `${prefix}.metrics contains unsupported metric "${metric}"`
     );
     if (!seenMetrics.has(metric)) {
@@ -362,8 +438,15 @@ function validateCheck(check, index) {
     }
   }
 
-  const hasCollection = metrics.includes('count') || metrics.includes('order');
-  const hasSingle = metrics.some(m => m !== 'count' && m !== 'order');
+  const hasCollection = metrics.some(m => COLLECTION_METRICS.has(m));
+  const hasSingle = metrics.some(m => !COLLECTION_METRICS.has(m));
+  if (metrics.some(m => m.startsWith('menu.'))) {
+    assertNonEmptyString(check.prefix, `${prefix}.prefix`);
+    assert(
+      check.targets === undefined,
+      `${prefix} menu metrics read a subtree by prefix and take no targets[]`
+    );
+  }
   if (hasSingle) {
     assertNonEmptyString(check.target, `${prefix}.target`);
   }
@@ -404,6 +487,21 @@ function validateCheck(check, index) {
     typeof out.expect_empty === 'boolean',
     `${prefix}.expect_empty must be a boolean`
   );
+  if (check.direct !== undefined) {
+    assert(
+      typeof check.direct === 'boolean',
+      `${prefix}.direct must be a boolean`
+    );
+    out.direct = check.direct;
+  }
+  if (check.exclude !== undefined) {
+    assert(
+      Array.isArray(check.exclude) &&
+        check.exclude.every(v => typeof v === 'string' && v.length > 0),
+      `${prefix}.exclude must be an array of non-empty strings`
+    );
+    out.exclude = [...check.exclude];
+  }
   if (check.target !== undefined) out.target = check.target;
   if (check.anchor !== undefined) out.anchor = check.anchor;
   if (check.targets !== undefined) out.targets = [...check.targets];
@@ -487,6 +585,19 @@ export function validateScenario(raw) {
     return normalized;
   });
 
+  const jsBindings =
+    raw.js_bindings === undefined ? {} : validateJsBindings(raw.js_bindings);
+  for (const item of [...steps, ...checks]) {
+    for (const selector of jsSelectorsOf(item)) {
+      for (const name of jsBindingNames(selector)) {
+        assert(
+          Object.hasOwn(jsBindings, name),
+          `selector "${selector}" names undeclared js_bindings entry "${name}"`
+        );
+      }
+    }
+  }
+
   const capture = raw.capture ?? {};
   assert(isPlainObject(capture), 'capture must be an object');
   const normalizedCapture = {
@@ -525,6 +636,9 @@ export function validateScenario(raw) {
     checks,
     capture: normalizedCapture,
   };
+  if (Object.keys(jsBindings).length > 0) {
+    out.js_bindings = jsBindings;
+  }
   if (raw.description !== undefined) {
     assert(typeof raw.description === 'string', 'description must be a string');
     out.description = raw.description;

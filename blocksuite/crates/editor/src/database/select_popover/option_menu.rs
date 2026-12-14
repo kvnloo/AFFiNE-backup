@@ -57,12 +57,14 @@ pub(super) fn layout_option_menu(
         rect: pop_rect,
         text: None,
         focused: false,
+        ..Default::default()
     });
     snapshots.push(DatabasePopoverSnapshotNode {
         suffix: "select.option_menu.input".into(),
         rect: input_rect,
         text: Some(editor.select_filter.clone()),
         focused: true,
+        ..Default::default()
     });
 
     let fits = |rect: FlowRect| !fit_option_menu || rect.bottom() <= pop_rect.bottom();
@@ -99,6 +101,7 @@ pub(super) fn layout_option_menu(
             rect,
             text: None,
             focused: false,
+            ..Default::default()
         });
     }
     for (i, (suffix, label, kind)) in [
@@ -148,6 +151,7 @@ pub(super) fn layout_option_menu(
             rect,
             text: Some(text.to_string()),
             focused: false,
+            ..Default::default()
         });
     }
     Some(SelectPopoverOutput {

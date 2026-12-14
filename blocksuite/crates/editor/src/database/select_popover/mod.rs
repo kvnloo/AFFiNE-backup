@@ -231,6 +231,7 @@ pub(super) fn layout_select_popover(
         rect: pop_rect,
         text: None,
         focused: false,
+        ..Default::default()
     });
 
     // Inline selected tag capsules in the flex-wrap input container (bottom-aligned when clamped
@@ -297,12 +298,14 @@ pub(super) fn layout_select_popover(
             rect: chip,
             text: Some(chip_item.label),
             focused: false,
+            ..Default::default()
         });
         snapshots.push(DatabasePopoverSnapshotNode {
             suffix: format!("select.selected.{safe_id}.remove"),
             rect: close_hit,
             text: None,
             focused: false,
+            ..Default::default()
         });
     }
 
@@ -322,6 +325,7 @@ pub(super) fn layout_select_popover(
         rect: input_rect,
         text: Some(editor.select_filter.clone()),
         focused: true,
+        ..Default::default()
     });
 
     // Hairline divider below the input container.
@@ -355,6 +359,7 @@ pub(super) fn layout_select_popover(
             rect: tips_rect,
             text: Some(tips_text.to_string()),
             focused: false,
+            ..Default::default()
         });
     }
 
@@ -489,6 +494,7 @@ pub(super) fn layout_select_popover(
                 rect: vis_row,
                 text: Some(label.to_string()),
                 focused: false,
+                ..Default::default()
             });
 
             let more_top = (row_rect.y + 4.0).max(list_top);
@@ -516,6 +522,7 @@ pub(super) fn layout_select_popover(
                     rect: more_rect,
                     text: None,
                     focused: false,
+                    ..Default::default()
                 });
             }
         }
@@ -598,6 +605,7 @@ pub(super) fn layout_select_popover(
             rect: create_rect,
             text: Some(format!("{create_label} {query}")),
             focused: false,
+            ..Default::default()
         });
     }
 

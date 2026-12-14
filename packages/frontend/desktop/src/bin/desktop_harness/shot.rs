@@ -72,6 +72,10 @@ impl ShotHost for DesktopSession {
         playground::with_database_snapshots(run)
     }
 
+    fn annotate_snapshot(&self, snapshot: &mut ui::FrameSnapshot) {
+        ui_kit::apply_snapshot_meta(snapshot);
+    }
+
     fn dump_fields(&self, frame: &ui::FrameSnapshot) -> Result<DumpFields> {
         self.app.update(|cx| {
             self.window_handle.read_with(cx, |view, cx| {

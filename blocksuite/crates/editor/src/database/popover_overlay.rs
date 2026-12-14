@@ -18,6 +18,7 @@ use super::{
     ActiveToolbarPanel, DatabaseUiState, add_group,
     authoring::{DatabaseAuthoringHit, DatabaseAuthoringHitKind},
     calculate, column_ops, date_picker, filter_search_and_sort_view_rows, filter_sort_bar,
+    popover_snapshots::{PopoverScope, push_popover_snapshots, toolbar_panel_scope},
     render::{DatabasePrim, DbRenderCtx},
     row_ops::{ROW_MENU_ITEM_H, ROW_MENU_PAD, ROW_MENU_W, RowMenuState, push_menu_item},
     search, select_popover,
@@ -25,12 +26,14 @@ use super::{
 };
 
 /// Semantic snapshot entry for a child control inside a database popover.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct DatabasePopoverSnapshotNode {
     pub suffix: String,
     pub rect: FlowRect,
     pub text: Option<String>,
     pub focused: bool,
+    /// Semantic states for the harness (`disabled`, `selected`, `submenu`, `expanded`).
+    pub states: Vec<(&'static str, ui_kit::SnapshotState)>,
 }
 
 /// Screen-space geometry, paint primitives, and hit targets for an active database popover.
@@ -230,12 +233,12 @@ pub fn layout_database_popover_overlay(
     let mut select_filtered_len = 0;
     let mut select_hit_nav_indices = Vec::new();
     let touch = form_factor.is_touch_form_factor();
-    let (bounds, submenu_bounds, text_input_rect) = if !mobile_readonly
+    let (bounds, submenu_bounds, text_input_rect, scope) = if !mobile_readonly
         && let Some(menu) = &auth.view_menu
     {
         let bounds = place(super::view_tabs::measure_view_menu(data, menu, touch));
         let input = super::view_tabs::render_view_menu(&ctx, menu, bounds, &mut prims, &mut hits);
-        (bounds, None, Some(input))
+        (bounds, None, Some(input), Some("view_menu"))
     } else if !mobile_readonly && let Some(menu) = &auth.column_menu {
         let size = column_ops::measure_column_menu_size(ctx.view, data, menu, viewport.h, touch);
         let placed = place_popover(
@@ -254,7 +257,12 @@ pub fn layout_database_popover_overlay(
             &mut prims,
             &mut hits,
         );
-        (placed.rect, submenu_rect, Some(input_rect))
+        (
+            placed.rect,
+            submenu_rect,
+            Some(input_rect),
+            Some("column_menu"),
+        )
     } else if !mobile_readonly && let Some(menu) = &auth.row_menu {
         let bounds = place(measure_row_menu_size(menu, touch));
         let submenu_x = move_to_submenu_x(bounds, viewport, direction);
@@ -266,13 +274,13 @@ pub fn layout_database_popover_overlay(
         }) {
             move_to_scroll_limit = scroll_limit;
             if submenu_x.is_some() {
-                (bounds, Some((rect, start)), None)
+                (bounds, Some((rect, start)), None, Some("row_menu"))
             } else {
-                (rect, None, None)
+                (rect, None, None, Some("row_menu.move_to_menu"))
             }
         } else {
             super::row_ops::render_row_menu_at(&ctx, menu, bounds, &mut prims, &mut hits);
-            (bounds, None, None)
+            (bounds, None, None, Some("row_menu"))
         }
     } else if !mobile_readonly && let Some(menu) = &auth.lane_menu {
         let size = super::row_ops::measure_lane_menu_size(menu, form_factor.is_touch_form_factor());
@@ -285,7 +293,7 @@ pub fn layout_database_popover_overlay(
             POPOVER_MARGIN,
         );
         super::row_ops::render_lane_menu_at(&ctx, menu, placed.rect, &mut prims, &mut hits);
-        (placed.rect, None, None)
+        (placed.rect, None, None, Some("lane_menu"))
     } else if !mobile_readonly
         && let Some(ed) = auth
             .active_cell
@@ -327,25 +335,25 @@ pub fn layout_database_popover_overlay(
         select_list_h = out.list_h;
         select_filtered_len = out.filtered_len;
         select_hit_nav_indices = out.hit_nav_indices;
-        (out.bounds, None, out.input_rect)
+        (out.bounds, None, out.input_rect, None)
     } else if !mobile_readonly
         && let Some(ed) = auth.active_cell.as_ref().filter(|e| e.col_type == "date")
     {
         let placed = place(date_picker::measure_date_picker());
         date_picker::render_date_picker_at(&ctx, ed, placed, &mut prims, &mut hits);
-        (placed, None, None)
+        (placed, None, None, Some("date_picker"))
     } else if !mobile_readonly && let Some((column_id, _)) = &auth.calc_menu {
         let placed = place(calculate::measure_calc_menu(&ctx, column_id));
         calculate::render_calc_menu_at(&ctx, column_id, placed, &mut prims, &mut hits);
-        (placed, None, None)
+        (placed, None, None, Some("calc_menu"))
     } else if !mobile_readonly && auth.toolbar_panel == Some(ActiveToolbarPanel::Search) {
         let placed = place(search::measure_search_panel());
         let field = search::render_search_panel_at(&ctx, placed, &mut prims, &mut hits);
-        (placed, None, Some(field))
+        (placed, None, Some(field), Some("search"))
     } else if !mobile_readonly && auth.toolbar_panel == Some(ActiveToolbarPanel::AddGroup) {
         let placed = place(add_group::measure_add_group_panel());
         let field = add_group::render_add_group_panel_at(&ctx, placed, &mut prims, &mut hits);
-        (placed, None, Some(field))
+        (placed, None, Some(field), Some("add_group"))
     } else if !mobile_readonly && let Some(panel) = auth.toolbar_panel {
         let size = filter_sort_bar::measure_toolbar_panel_size(&ctx, active_view, panel);
         let placed = place_popover(
@@ -364,7 +372,12 @@ pub fn layout_database_popover_overlay(
             &mut prims,
             &mut hits,
         );
-        (placed.rect, None, input_rect)
+        (
+            placed.rect,
+            None,
+            input_rect,
+            Some(toolbar_panel_scope(panel)),
+        )
     } else if has_more_views {
         if overflow_tabs.is_empty() {
             return None;
@@ -388,10 +401,29 @@ pub fn layout_database_popover_overlay(
             &mut prims,
             &mut hits,
         );
-        (placed.rect, None, None)
+        (placed.rect, None, None, Some("more_views"))
     } else {
         return None;
     };
+
+    push_popover_snapshots(
+        PopoverScope {
+            scope,
+            bounds,
+            submenu: submenu_bounds,
+            number_format_open: auth.number_format_open,
+            menu_column: auth
+                .column_menu
+                .as_ref()
+                .map(|menu| menu.column_id.as_str()),
+            input: text_input_rect,
+            data,
+            view: active_view,
+        },
+        &hits,
+        &prims,
+        &mut snapshots,
+    );
 
     Some(DatabasePopoverOverlay {
         bounds,

@@ -27,6 +27,7 @@ mod group_label;
 #[cfg(test)]
 mod map_array_tests;
 mod popover_overlay;
+mod popover_snapshots;
 mod query;
 mod render;
 mod render_calendar;
@@ -43,7 +44,7 @@ mod search;
 mod select_popover;
 mod snapshot_regions;
 pub use snapshot_regions::{
-    DatabaseSnapshotLayout, DatabaseSnapshotRegion, database_snapshots_enabled,
+    DatabaseSnapshotLayout, DatabaseSnapshotRegion, calendar_date_id, database_snapshots_enabled,
     snapshot_id_component, with_database_snapshots,
 };
 mod sort_key;

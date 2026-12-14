@@ -47,6 +47,7 @@ function parseCliArgs(argv) {
     gate: false,
     reportAll: false,
     allowNativeFixture: false,
+    jsBindings: {},
   };
   const valueFlags = new Map([
     ['--scenario', 'scenario'],
@@ -73,6 +74,11 @@ function parseCliArgs(argv) {
       opts.reportAll = true;
     } else if (arg === '--allow-native-fixture') {
       opts.allowNativeFixture = true;
+    } else if (arg === '--js-bind') {
+      const value = argv[++i] ?? '';
+      const eq = value.indexOf('=');
+      if (eq <= 0) throw new Error('--js-bind requires <name>=<value>');
+      opts.jsBindings[value.slice(0, eq)] = value.slice(eq + 1);
     } else if (valueFlags.has(arg)) {
       const value = argv[++i];
       if (!value) throw new Error(`${arg} requires a value`);
@@ -86,7 +92,7 @@ function parseCliArgs(argv) {
   }
   if (!opts.scenario) {
     throw new Error(
-      'usage: run-parity.mjs --scenario <file> [--native-bin <path>] [--oracle <file>] [--js-url <url>] [--record-oracle <file>] [--allow-native-fixture] [--out-dir <dir>] [--gate] [--report-all] [--left-label <text>] [--right-label <text>] [--js-image <png>]'
+      'usage: run-parity.mjs --scenario <file> [--native-bin <path>] [--oracle <file>] [--js-url <url>] [--record-oracle <file>] [--allow-native-fixture] [--out-dir <dir>] [--gate] [--report-all] [--left-label <text>] [--right-label <text>] [--js-image <png>] [--js-bind <name>=<value>]...'
     );
   }
   return opts;
@@ -129,7 +135,7 @@ function runNativeBatch({ binaryPath, scenario, outDir }) {
   return { batchPath, snapshotPath, imagePath, snapshot };
 }
 
-async function createPlaywrightDriverForUrl(scenario) {
+async function createPlaywrightDriverForUrl(scenario, bindingOverrides) {
   const pw = await import('playwright');
   const browser = await pw.chromium.launch({ headless: true });
   const context = await browser.newContext({
@@ -138,7 +144,7 @@ async function createPlaywrightDriverForUrl(scenario) {
     colorScheme: scenario.theme,
   });
   const page = await context.newPage();
-  const baseDriver = createVirtualClockDriver(page);
+  const baseDriver = createVirtualClockDriver(page, { bindingOverrides });
   return {
     async run(targetScenario, runOpts) {
       try {
@@ -177,7 +183,10 @@ export async function runParityOrchestration(opts) {
   let jsImagePath = opts.jsImage ? resolve(opts.jsImage) : null;
   let liveDriver = opts.driver ?? null;
   if (!liveDriver && opts.jsUrl) {
-    liveDriver = await createPlaywrightDriverForUrl(scenario);
+    liveDriver = await createPlaywrightDriverForUrl(
+      scenario,
+      opts.jsBindings ?? {}
+    );
     if (!jsImagePath) {
       jsImagePath = join(outDir, 'js.png');
     }

@@ -230,6 +230,8 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
             row.push(
                 width,
                 text_action_btn(
+                    window,
+                    None,
                     "el-tb-media-open",
                     ui::snap_id!("chrome.edgeless_element_toolbar.media_open"),
                     domain,
@@ -306,6 +308,8 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
             ElementSubMenu::MediaView,
             width,
             text_action_btn(
+                window,
+                None,
                 "el-tb-media-view",
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_view"),
                 view_label,
@@ -404,6 +408,8 @@ pub(super) fn append_media_toolbar_items<V: EdgelessElementToolbarHost>(
             ElementSubMenu::MediaScale,
             width,
             text_action_btn(
+                window,
+                None,
                 "el-tb-media-scale",
                 ui::snap_id!("chrome.edgeless_element_toolbar.media_scale"),
                 label,

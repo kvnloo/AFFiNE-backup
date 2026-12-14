@@ -773,7 +773,7 @@ impl PlaygroundView {
                     if node.focused {
                         el = el.snapshot_focused(true);
                     }
-                    markers.push(el.into_any_element());
+                    markers.push(el.children(node.meta_marker()).into_any_element());
                 }
             }));
         }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -10,6 +11,11 @@ import {
   formatParitySummary,
   validateDeviations,
 } from './compare-parity.mjs';
+import {
+  buildJsBindingLookup,
+  createJsBindings,
+  fillJsSelector,
+} from './js-bindings.mjs';
 import {
   buildDomSnapshotEvaluator,
   collectJsTargetSpecs,
@@ -1177,5 +1183,752 @@ void test('jsUrl --record-oracle round-trips cleanly into offline --oracle repla
     assert.equal(replayed.report.scenario_id, scenario.id);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function menuItem(id, y, text, state, surface = []) {
+  return {
+    id: surface.length > 0 ? `${surface.join('/')}/${id}` : id,
+    local_id: id,
+    surface,
+    bounds: { x: 100, y, width: 160, height: 28 },
+    text,
+    state,
+  };
+}
+
+function menuSnapshot(items) {
+  return {
+    viewport: { x: 0, y: 0, width: 1280, height: 800 },
+    scale_factor: 1.0,
+    elements: Object.fromEntries(items.map(item => [item.id, item])),
+    hit_probes: [],
+  };
+}
+
+void test('menu subtree metrics pair items by text across semantic and indexed keys', () => {
+  const prefix = 'overlay.database_popover.column_menu.';
+  const scenario = makeScenario({
+    checks: [
+      {
+        id: 'column-menu',
+        prefix,
+        direct: true,
+        metrics: [
+          'menu.items',
+          'menu.text',
+          'menu.selected',
+          'menu.disabled',
+          'menu.submenu',
+        ],
+      },
+    ],
+  });
+  const native = menuSnapshot([
+    menuItem(`${prefix}type`, 40, 'Type', {
+      disabled: false,
+      selected: false,
+      submenu: 'overlay.database_popover.column_menu.type_menu',
+    }),
+    menuItem(`${prefix}hide`, 68, 'Hide In View', {
+      disabled: false,
+      selected: false,
+      submenu: false,
+    }),
+    // Deeper than the direct items: a row of the open submenu.
+    menuItem(`${prefix}type_menu.number`, 40, 'Number', { disabled: false }),
+  ]);
+  const js = menuSnapshot([
+    menuItem(`${prefix}0`, 40, ' Type ', {
+      disabled: false,
+      selected: false,
+      submenu: true,
+    }),
+    menuItem(`${prefix}1`, 68, 'Hide  In View', {
+      disabled: false,
+      selected: false,
+      submenu: false,
+    }),
+  ]);
+  const report = compareParity({
+    scenario,
+    jsSnapshot: js,
+    nativeSnapshot: native,
+    reportAll: true,
+  });
+  assert.equal(report.passed, true, formatParitySummary(report));
+  assert.deepEqual(
+    report.results.find(r => r.metric === 'menu.submenu').native_value,
+    [
+      ['Type', true],
+      ['Hide In View', false],
+    ]
+  );
+
+  // A reordered native menu, a missing state, and a missing text: FAIL, then UNMEASURED.
+  const cases = [
+    [
+      'order',
+      menuSnapshot([
+        {
+          ...native.elements[`${prefix}type`],
+          bounds: { x: 100, y: 96, width: 160, height: 28 },
+        },
+        native.elements[`${prefix}hide`],
+      ]),
+      { 'menu.items': 'PASS', 'menu.text': 'FAIL', 'menu.submenu': 'FAIL' },
+    ],
+    [
+      'state',
+      menuSnapshot([
+        { ...native.elements[`${prefix}type`], state: { disabled: false } },
+        native.elements[`${prefix}hide`],
+      ]),
+      {
+        'menu.text': 'PASS',
+        'menu.selected': 'UNMEASURED',
+        'menu.submenu': 'UNMEASURED',
+      },
+    ],
+    [
+      'text',
+      menuSnapshot([
+        { ...native.elements[`${prefix}type`], text: null },
+        native.elements[`${prefix}hide`],
+      ]),
+      { 'menu.items': 'UNMEASURED', 'menu.text': 'UNMEASURED' },
+    ],
+  ];
+  for (const [name, nativeSnapshot, expected] of cases) {
+    const r = compareParity({
+      scenario,
+      jsSnapshot: js,
+      nativeSnapshot,
+      reportAll: true,
+    });
+    for (const [metric, status] of Object.entries(expected)) {
+      assert.equal(
+        r.results.find(row => row.metric === metric).status,
+        status,
+        `${name} ${metric}`
+      );
+    }
+  }
+
+  assert.throws(
+    () =>
+      makeScenario({
+        checks: [{ id: 'bad', targets: ['a'], metrics: ['menu.items'] }],
+      }),
+    /prefix/
+  );
+});
+
+void test('state metrics, text_metrics.overflowed, and native text overflow gate', () => {
+  const target = 'chrome.edgeless_element_toolbar.font_family';
+  const scenario = makeScenario({
+    checks: [
+      {
+        id: 'font-family',
+        target,
+        metrics: ['state.expanded', 'text_metrics.overflowed'],
+      },
+    ],
+  });
+  const element = (overflowed, ellipsis, state) => ({
+    id: target,
+    local_id: target,
+    surface: [],
+    bounds: { x: 0, y: 0, width: 40, height: 24 },
+    text: 'Inter',
+    state,
+    text_metrics: {
+      first_baseline: 16,
+      first_line: { x: 4, y: 6, width: 32, height: 12 },
+      line_count: 1,
+      overflowed,
+      ellipsis_allowed: ellipsis,
+    },
+  });
+  const snap = el => menuSnapshot([el]);
+  // (case, js element, native element, passed, native overflows, statuses)
+  const cases = [
+    [
+      'fits',
+      element(false, false, { expanded: false }),
+      element(false, false, { expanded: false }),
+      true,
+      0,
+      ['PASS', 'PASS'],
+    ],
+    [
+      'native cut',
+      element(false, false, { expanded: false }),
+      element(true, false, { expanded: false }),
+      false,
+      1,
+      ['PASS', 'FAIL'],
+    ],
+    [
+      'both cut',
+      element(true, false, { expanded: false }),
+      element(true, false, { expanded: false }),
+      false,
+      1,
+      ['PASS', 'PASS'],
+    ],
+    [
+      'ellipsis intended',
+      element(false, false, { expanded: false }),
+      element(true, true, { expanded: false }),
+      false,
+      0,
+      ['PASS', 'FAIL'],
+    ],
+    [
+      'state missing',
+      element(false, false, { expanded: true }),
+      element(false, false, {}),
+      false,
+      0,
+      ['UNMEASURED', 'PASS'],
+    ],
+  ];
+  for (const [name, js, native, passed, overflows, statuses] of cases) {
+    const report = compareParity({
+      scenario,
+      jsSnapshot: snap(js),
+      nativeSnapshot: snap(native),
+      reportAll: true,
+    });
+    assert.equal(report.passed, passed, name);
+    assert.equal(report.summary.text_overflows, overflows, name);
+    assert.deepEqual(
+      report.results.map(r => r.status),
+      statuses,
+      name
+    );
+    if (overflows > 0) {
+      assert.match(
+        formatParitySummary(report),
+        /\[TEXT_OVERFLOW\] chrome\.edgeless/
+      );
+    }
+  }
+  assert.throws(
+    () =>
+      makeScenario({
+        checks: [{ id: 'bad', target, metrics: ['state.Expanded'] }],
+      }),
+    /unsupported metric/
+  );
+});
+
+void test('js_bindings fill JS 0.27.5 selectors from the live page and refuse unknown or ambiguous ones', async () => {
+  assert.throws(
+    () =>
+      makeScenario({
+        checks: [
+          {
+            id: 'cell',
+            target: 'page.block.db.cell.r.c',
+            js_selector: "dv-table-view-cell-container[data-row-id='{{row}}']",
+            metrics: ['exists'],
+          },
+        ],
+      }),
+    /undeclared js_bindings entry "row"/
+  );
+  assert.throws(
+    () => makeScenario({ js_bindings: { row: { row_id: 'x' } } }),
+    /not a supported binding/
+  );
+  assert.equal(
+    fillJsSelector("[data-row-id='{{row}}'][data-column-id='{{col}}']", {
+      row: 'r1',
+      col: 'c1',
+    }),
+    "[data-row-id='r1'][data-column-id='c1']"
+  );
+
+  const node = (text, dataset, child) => ({
+    innerText: text,
+    dataset,
+    querySelector: () => child,
+  });
+  const dom = {
+    'dv-table-view-cell-container[data-row-id]': [
+      node('Native Database Views', { rowId: 'row-a' }),
+      node('Native Database Views', { rowId: 'row-a' }),
+      node('Offline Sync Engine', { rowId: 'row-b' }),
+    ],
+    '[data-column-id]:not(dv-table-view-cell-container)': [
+      node('Tags', { columnId: 'col-x' }),
+      node('Tags', { columnId: 'col-y' }),
+    ],
+    'affine-multi-tag-select [data-wc-dnd-draggable-id]': [
+      node('', { wcDndDraggableId: 'opt-1' }, { innerText: 'Mobile' }),
+      node('', { wcDndDraggableId: 'opt-2' }, { innerText: 'Core' }),
+    ],
+  };
+  const prevDoc = globalThis.document;
+  globalThis.document = { querySelectorAll: selector => dom[selector] ?? [] };
+  try {
+    const lookup = buildJsBindingLookup();
+    const page = { evaluate: async (fn, arg) => fn(arg) };
+    const bindings = createJsBindings(
+      page,
+      {
+        row: { row_title: 'Native Database Views' },
+        col: { column_name: 'Tags' },
+        tag: { tag_option: 'Core' },
+        missing: { row_title: 'Nope' },
+      },
+      { col: 'col-forced' }
+    );
+    assert.deepEqual(
+      lookup({ kind: 'row_title', value: 'Offline Sync Engine' }),
+      ['row-b']
+    );
+    assert.equal(
+      await bindings.fill(
+        "[data-row-id='{{row}}'][data-column-id='{{col}}'] [x='{{tag}}']"
+      ),
+      "[data-row-id='row-a'][data-column-id='col-forced'] [x='opt-2']"
+    );
+    await assert.rejects(
+      () => bindings.fill("[data-row-id='{{missing}}']"),
+      /matched 0 elements/
+    );
+    assert.match(
+      (await bindings.tryFill("[data-row-id='{{missing}}']")).unresolved,
+      /matched 0 elements/
+    );
+    assert.deepEqual(await bindings.tryFill("[x='{{tag}}']"), {
+      selector: "[x='opt-2']",
+    });
+    const broken = createJsBindings(
+      {
+        evaluate: async () => {
+          throw new TypeError('page closed');
+        },
+      },
+      { row: { row_title: 'Native Database Views' } }
+    );
+    await assert.rejects(() => broken.tryFill('{{row}}'), /page closed/);
+    const ambiguous = createJsBindings(page, { col: { column_name: 'Tags' } });
+    await assert.rejects(() => ambiguous.fill('{{col}}'), /matched 2 elements/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  const shipped = loadScenario(join(HERE, 'scenarios/db-481-multiselect.json'));
+  assert.equal(shipped.js_bindings.row.row_title, 'Native Database Views');
+  const selectors = [
+    ...shipped.steps.map(step => step.js_selector),
+    ...shipped.checks.flatMap(check => [
+      check.js_selector,
+      check.js_anchor_selector,
+      check.js_item_selector,
+      ...Object.values(check.js_targets ?? {}),
+    ]),
+  ].filter(Boolean);
+  for (const selector of selectors) {
+    assert.doesNotMatch(
+      selector,
+      /showcase-|col-tags|data-col-id|database-select-popover/,
+      selector
+    );
+  }
+});
+
+void test('evaluator reads field values, Lit and React menu rows, and keys list items under their prefix', () => {
+  const prevDoc = globalThis.document;
+  const prevGcs = globalThis.getComputedStyle;
+  const node = ({
+    tag = 'DIV',
+    attrs = {},
+    classes = [],
+    text = '',
+    value,
+    dataset = {},
+    selected = false,
+    clip,
+  }) => ({
+    tagName: tag,
+    tabIndex: 0,
+    innerText: text,
+    value,
+    dataset,
+    childNodes: text ? [{ nodeType: 3, textContent: text }] : [],
+    scrollWidth: clip ? 120 : 40,
+    clientWidth: 40,
+    style: { overflowX: clip ?? 'visible' },
+    classList: { contains: name => classes.includes(name) },
+    getAttribute: name => attrs[name] ?? null,
+    querySelector: () => (selected ? {} : null),
+    getBoundingClientRect: () => ({ x: 0, y: 0, width: 40, height: 20 }),
+    contains: () => false,
+  });
+  const dom = {
+    input: [node({ tag: 'INPUT', value: '' })],
+    typed: [node({ tag: 'INPUT', value: '5a' })],
+    lit: [
+      node({ tag: 'AFFINE-MENU-BUTTON', text: 'Hide', selected: true }),
+      node({ tag: 'AFFINE-MENU-SUB-MENU', text: 'Type' }),
+    ],
+    react: [
+      node({
+        attrs: { role: 'menuitem', 'aria-haspopup': 'false' },
+        text: 'Copy',
+      }),
+      node({
+        attrs: { role: 'menuitemcheckbox', 'aria-haspopup': 'menu' },
+        classes: ['checked', 'disabled'],
+        text: 'Wrap',
+      }),
+    ],
+    mixed: [
+      node({ text: 'a', dataset: { testid: 'menu.item.a' } }),
+      node({ text: 'b', dataset: { testid: 'option-more' } }),
+    ],
+    scroller: [node({ text: 'long text', clip: 'auto' })],
+    cut: [node({ text: 'long text', clip: 'hidden' })],
+  };
+  globalThis.document = {
+    activeElement: null,
+    querySelectorAll: selector => dom[selector] ?? [],
+    createRange: () => ({
+      selectNodeContents() {},
+      getClientRects: () => [
+        { left: 0, top: 0, right: 30, width: 30, height: 16 },
+      ],
+    }),
+  };
+  globalThis.getComputedStyle = el => ({
+    opacity: '1',
+    cursor: 'default',
+    textOverflow: 'clip',
+    overflowX: el.style?.overflowX ?? 'visible',
+    fontWeight: '400',
+  });
+  try {
+    const snap = buildDomSnapshotEvaluator()({
+      viewport: { width: 400, height: 300 },
+      scaleFactor: 1,
+      targetSpecs: [
+        { id: 'empty', selector: 'input', isList: false },
+        { id: 'typing', selector: 'typed', isList: false },
+        { prefix: 'lit.', selector: 'lit', isList: true },
+        { prefix: 'react.', selector: 'react', isList: true },
+        { prefix: 'menu.item.', selector: 'mixed', isList: true },
+        { id: 'scroller', selector: 'scroller', isList: false },
+        { id: 'cut', selector: 'cut', isList: false },
+      ],
+    });
+    const el = id => snap.elements[id];
+    // (element, text, state)
+    const cases = [
+      ['empty', '', {}],
+      ['typing', '5a', {}],
+      ['lit.0', 'Hide', { submenu: false, disabled: false, selected: true }],
+      ['lit.1', 'Type', { submenu: true, disabled: false, selected: false }],
+      ['react.0', 'Copy', { submenu: false, disabled: false, selected: false }],
+      [
+        'react.1',
+        'Wrap',
+        { submenu: true, disabled: true, selected: false, checked: true },
+      ],
+    ];
+    for (const [id, text, state] of cases) {
+      assert.equal(el(id).text, text, id);
+      assert.deepEqual(el(id).state, state, id);
+    }
+    assert.deepEqual(
+      Object.keys(snap.elements).filter(key => key.startsWith('menu.')),
+      ['menu.item.a', 'menu.item.1']
+    );
+    assert.equal(el('menu.item.1').source_id, 'option-more');
+    assert.equal(el('scroller').text_metrics.overflowed, false);
+    assert.equal(el('cut').text_metrics.overflowed, true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.getComputedStyle = prevGcs;
+  }
+});
+
+void test('unresolved JS targets stay UNMEASURED for every metric, opt-outs included', () => {
+  const scenario = makeScenario({
+    checks: [
+      { id: 'gone', target: 'a', expect_absent: true, metrics: ['exists'] },
+      { id: 'list', prefix: 'b.', expect_empty: true, metrics: ['count'] },
+      { id: 'menu', prefix: 'c.', direct: true, metrics: ['menu.items'] },
+    ],
+  });
+  const empty = menuSnapshot([]);
+  const unresolved = {
+    ...empty,
+    unresolved_targets: {
+      a: 'js binding "row" matched 0 elements',
+      'b.': 'js binding "tags" matched 2 elements',
+      'c.': 'js binding "menu" is not declared',
+    },
+  };
+  // (JS snapshot, statuses of the three checks)
+  const cases = [
+    [unresolved, ['UNMEASURED', 'UNMEASURED', 'UNMEASURED']],
+    [empty, ['PASS', 'PASS', 'UNMEASURED']],
+  ];
+  for (const [jsSnapshot, statuses] of cases) {
+    const report = compareParity({
+      scenario,
+      jsSnapshot,
+      nativeSnapshot: empty,
+      reportAll: true,
+    });
+    assert.deepEqual(
+      report.results.map(r => r.status),
+      statuses
+    );
+  }
+  const report = compareParity({
+    scenario,
+    jsSnapshot: unresolved,
+    nativeSnapshot: empty,
+    reportAll: true,
+  });
+  assert.match(report.results[0].js_reason, /matched 0 elements/);
+});
+
+void test('menu items skip cards and inputs marked menu_item false and keep repeated siblings at one level', () => {
+  const prefix = 'overlay.database_popover.sort.';
+  const control = (id, y, text) =>
+    menuItem(`${prefix}${id}`, y, text, {
+      disabled: false,
+      submenu: false,
+      selected: false,
+    });
+  const native = menuSnapshot([
+    control('column.a', 40, 'Name'),
+    control('column.a_2', 68, 'Name'),
+    menuItem(`${prefix}input`, 12, '', { menu_item: false }),
+    menuItem(`${prefix}type_menu`, 40, null, { menu_item: false }),
+  ]);
+  const js = menuSnapshot([control('0', 40, 'Name'), control('1', 68, 'Name')]);
+  const scenario = makeScenario({
+    checks: [
+      {
+        id: 'sort',
+        prefix,
+        metrics: ['menu.items', 'menu.text', 'menu.selected'],
+      },
+    ],
+  });
+  const report = compareParity({
+    scenario,
+    jsSnapshot: js,
+    nativeSnapshot: native,
+    reportAll: true,
+  });
+  assert.equal(report.passed, true, formatParitySummary(report));
+  assert.deepEqual(report.results[1].native_value, ['Name', 'Name']);
+});
+
+void test('compare-parity CLI reads --deviations and writes the report', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'riir-cli-'));
+  try {
+    const scenarioPath = join(dir, 'scenario.json');
+    const snapPath = join(dir, 'snap.json');
+    const devPath = join(dir, 'deviations.json');
+    const outPath = join(dir, 'report.json');
+    writeFileSync(
+      scenarioPath,
+      JSON.stringify({
+        id: 'cli-smoke',
+        host: 'bs',
+        viewport: { width: 400, height: 300 },
+        steps: [{ op: 'wait_frames' }],
+        checks: [{ id: 'a', target: 'a', metrics: ['text'] }],
+      })
+    );
+    writeFileSync(
+      snapPath,
+      JSON.stringify(menuSnapshot([menuItem('a', 0, 'A', {})]))
+    );
+    writeFileSync(devPath, JSON.stringify({ deviations: [] }));
+    const stdout = execFileSync(
+      process.execPath,
+      [
+        join(HERE, 'compare-parity.mjs'),
+        '--scenario',
+        scenarioPath,
+        '--js',
+        snapPath,
+        '--native',
+        snapPath,
+        '--deviations',
+        devPath,
+        '--out',
+        outPath,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.match(stdout, /cli-smoke \(bs\) -> PASS/);
+    assert.equal(JSON.parse(readFileSync(outPath, 'utf8')).passed, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test('menu metrics read real bs-harness column menus: closed, number format open, and type open', () => {
+  const read = name =>
+    JSON.parse(
+      readFileSync(
+        join(HERE, `scenarios/fixtures/db-column-menu.${name}.native.json`),
+        'utf8'
+      )
+    );
+  const menu = 'overlay.database_popover.column_menu.';
+  const parent = [
+    'Type Number',
+    'Number Format',
+    'Hide In View',
+    'Filter',
+    'Sort Ascending',
+    'Sort Descending',
+    'Insert Left Column',
+    'Insert Right Column',
+    'Move Left',
+    'Duplicate',
+    'Delete',
+  ];
+  // (frame, prefix, texts in visual order, [text, selected] rows or null, submenu rows)
+  const cases = [
+    [
+      'closed',
+      menu,
+      parent,
+      null,
+      [
+        ['Type Number', true],
+        ['Number Format', true],
+      ],
+    ],
+    ['formats', menu, parent, null, null],
+    [
+      'formats',
+      `${menu}number_format_menu.`,
+      ['# Number', '# With Commas', '% Percent', '$ Currency'],
+      [
+        ['# Number', false],
+        ['# With Commas', false],
+        ['% Percent', false],
+        ['$ Currency', true],
+      ],
+      null,
+    ],
+    ['types', menu, parent, null, null],
+  ];
+  for (const [name, prefix, texts, selected, submenus] of cases) {
+    const snapshot = read(name);
+    const metrics = [
+      'menu.items',
+      'menu.text',
+      'menu.disabled',
+      'menu.submenu',
+    ];
+    if (selected) metrics.push('menu.selected');
+    const scenario = makeScenario({
+      checks: [{ id: 'menu', prefix, direct: true, metrics }],
+    });
+    // The JS side shows the same rows in the same order.
+    const report = compareParity({
+      scenario,
+      jsSnapshot: snapshot,
+      nativeSnapshot: snapshot,
+      reportAll: true,
+    });
+    assert.equal(
+      report.passed,
+      true,
+      `${name}: ${formatParitySummary(report)}`
+    );
+    const value = metric =>
+      report.results.find(r => r.metric === metric).native_value;
+    assert.deepEqual(value('menu.text'), texts, name);
+    assert.ok(
+      value('menu.disabled').every(([, flag]) => flag === false),
+      name
+    );
+    if (selected) assert.deepEqual(value('menu.selected'), selected, name);
+    if (submenus) {
+      assert.deepEqual(
+        value('menu.submenu').filter(([, opens]) => opens),
+        submenus,
+        name
+      );
+    }
+  }
+  // The trigger of the open menu reports it, and the other trigger keeps its target.
+  const state = (name, id) => read(name).elements[`${menu}${id}`].state;
+  assert.equal(state('formats', 'number_format').expanded, true);
+  assert.equal(state('formats', 'type').expanded, false);
+  assert.equal(state('types', 'type').expanded, true);
+  assert.equal(
+    state('closed', 'type').submenu,
+    'overlay.database_popover.column_menu.type_menu'
+  );
+  assert.equal(state('types', 'type_menu.number').selected, true);
+});
+
+void test('menu rows without a disabled state stay items, so a missing row fails', () => {
+  const menu = 'overlay.database_popover.column_menu.';
+  const closed = JSON.parse(
+    readFileSync(
+      join(HERE, 'scenarios/fixtures/db-column-menu.closed.native.json'),
+      'utf8'
+    )
+  );
+  const without = (snapshot, edit) => {
+    const copy = structuredClone(snapshot);
+    edit(copy.elements);
+    return copy;
+  };
+  const metrics = ['menu.items', 'menu.text', 'menu.disabled'];
+  const scenario = makeScenario({
+    checks: [{ id: 'menu', prefix: menu, direct: true, metrics }],
+  });
+  const statuses = (jsSnapshot, nativeSnapshot) =>
+    compareParity({
+      scenario,
+      jsSnapshot,
+      nativeSnapshot,
+      reportAll: true,
+    }).results.map(r => [r.metric, r.status]);
+  // (case, JS frame, Native frame, statuses)
+  const cases = [
+    [
+      'JS lost a row, Native lost its disabled state',
+      without(closed, els => delete els[`${menu}delete`]),
+      without(closed, els => delete els[`${menu}delete`].state.disabled),
+      [
+        ['menu.items', 'FAIL'],
+        ['menu.text', 'FAIL'],
+        ['menu.disabled', 'UNMEASURED'],
+      ],
+    ],
+    [
+      'a JS row without aria-disabled',
+      without(closed, els => delete els[`${menu}hide`].state.disabled),
+      closed,
+      [
+        ['menu.items', 'PASS'],
+        ['menu.text', 'PASS'],
+        ['menu.disabled', 'UNMEASURED'],
+      ],
+    ],
+  ];
+  for (const [name, js, native, expected] of cases) {
+    assert.deepEqual(statuses(js, native), expected, name);
   }
 });

@@ -8,6 +8,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { createJsBindings } from './js-bindings.mjs';
 import {
   canonicalizeJson,
   computeScenarioHash,
@@ -298,12 +299,27 @@ export function buildDomSnapshotEvaluator() {
         }
       }
       const first = lines[0];
+      // The node or a descendant that cuts off text of its own (a truncated label inside a
+      // button). A scroll container is no truncation, and an element without text of its own
+      // only holds labels that report themselves.
+      const ownsText = el =>
+        [...(el.childNodes ?? [])].some(
+          child => child.nodeType === 3 && child.textContent.trim().length > 0
+        );
+      const clipped = [node, ...(node.querySelectorAll?.('*') ?? [])].filter(
+        el =>
+          ownsText(el) &&
+          ['hidden', 'clip'].includes(getComputedStyle(el).overflowX) &&
+          el.scrollWidth > el.clientWidth + 1
+      );
       return {
         first_baseline: null,
         first_line: first,
         line_count: lines.length,
-        overflowed: node.scrollWidth > node.clientWidth + 1,
-        ellipsis_allowed: getComputedStyle(node).textOverflow === 'ellipsis',
+        overflowed: clipped.length > 0,
+        ellipsis_allowed:
+          clipped.length > 0 &&
+          clipped.every(el => getComputedStyle(el).textOverflow === 'ellipsis'),
       };
     };
 
@@ -320,7 +336,49 @@ export function buildDomSnapshotEvaluator() {
       const role = node.getAttribute('role') ?? 'generic';
       const checkedAttr = node.getAttribute('aria-checked');
       const selectedAttr = node.getAttribute('aria-selected');
-      const text = (node.innerText ?? node.textContent ?? '').trim();
+      const ariaFlag = name => {
+        const raw = node.getAttribute(`aria-${name}`);
+        return raw === null ? undefined : raw === 'true';
+      };
+      const state = {};
+      for (const name of ['checked', 'selected', 'expanded']) {
+        const flag = ariaFlag(name);
+        if (flag !== undefined) state[name] = flag;
+      }
+      const disabled =
+        ariaFlag('disabled') ?? (node.disabled === true || undefined);
+      if (disabled !== undefined) state.disabled = disabled;
+      const tag = (node.tagName ?? '').toLowerCase();
+      const classes = node.classList;
+      const hasClass = name => classes?.contains?.(name) === true;
+      const haspopup = node.getAttribute('aria-haspopup');
+      const popup = haspopup !== null && haspopup !== 'false';
+      if (tag === 'affine-menu-sub-menu' || tag === 'affine-menu-button') {
+        // Lit menu rows of `@blocksuite/affine-components/context-menu`.
+        state.submenu = tag === 'affine-menu-sub-menu';
+        state.disabled ??= false;
+        state.selected ??= Boolean(
+          node.querySelector?.('.affine-menu-button.selected-item')
+        );
+      } else if (
+        ['menuitem', 'menuitemcheckbox', 'menuitemradio'].includes(role)
+      ) {
+        // React menu rows of `@affine/component`.
+        state.submenu = popup;
+        state.disabled ??=
+          hasClass('disabled') || node.dataset?.disabled !== undefined;
+        state.selected ??= hasClass('selected');
+        if (role !== 'menuitem' || hasClass('checked')) {
+          state.checked ??= hasClass('checked');
+        }
+      } else if (popup) {
+        state.submenu = true;
+      }
+      // A field shows its value, also when it is empty.
+      const field = ['INPUT', 'TEXTAREA'].includes(node.tagName);
+      const text = field
+        ? String(node.value ?? '')
+        : (node.innerText ?? node.textContent ?? '').trim();
       const padding = [
         pxNum(style.paddingTop),
         pxNum(style.paddingRight),
@@ -362,10 +420,11 @@ export function buildDomSnapshotEvaluator() {
         focused:
           document.activeElement === node ||
           node.contains(document.activeElement),
-        text: text.length > 0 ? text : null,
+        text: field || text.length > 0 ? text : null,
         role,
         checked: checkedAttr === null ? undefined : checkedAttr === 'true',
         selected: selectedAttr === null ? undefined : selectedAttr === 'true',
+        state,
         cursor: style.cursor || null,
         text_metrics: measureText(node),
         paint: {
@@ -395,14 +454,18 @@ export function buildDomSnapshotEvaluator() {
       if (nodes.length === 0) continue;
       if (spec.isList) {
         nodes.forEach((node, idx) => {
-          const itemId =
-            node.dataset?.parityId ??
-            node.dataset?.testid ??
-            `${spec.prefix}${idx}`;
+          // An item keeps its own ID only under the prefix of the check.
+          const own = node.dataset?.parityId ?? node.dataset?.testid;
+          const itemId = own?.startsWith(spec.prefix)
+            ? own
+            : `${spec.prefix}${idx}`;
           if (Object.hasOwn(elements, itemId)) {
             repeatedIds[itemId] = (repeatedIds[itemId] ?? 1) + 1;
           }
           elements[itemId] = snapshotNode(itemId, node);
+          if (own !== undefined && own !== itemId) {
+            elements[itemId].source_id = own;
+          }
         });
         continue;
       }
@@ -465,7 +528,11 @@ export function collectJsTargetSpecs(scenario) {
  */
 export function createVirtualClockDriver(
   page,
-  { epochMs = DEFAULT_VIRTUAL_EPOCH_MS, platform = process.platform } = {}
+  {
+    epochMs = DEFAULT_VIRTUAL_EPOCH_MS,
+    platform = process.platform,
+    bindingOverrides = {},
+  } = {}
 ) {
   return {
     async run(scenario, { url, imageOut }) {
@@ -486,6 +553,11 @@ export function createVirtualClockDriver(
       if (url) {
         await page.goto(url, { waitUntil: 'domcontentloaded' });
       }
+      const bindings = createJsBindings(
+        page,
+        normalized.js_bindings,
+        bindingOverrides
+      );
       const flushFrames = async count => {
         const n = Math.max(1, count);
         for (let i = 0; i < n; i++) {
@@ -511,7 +583,9 @@ export function createVirtualClockDriver(
             await flushFrames(1);
             break;
           case 'click_id': {
-            const selector = step.js_selector ?? `[data-testid="${step.id}"]`;
+            const selector = await bindings.fill(
+              step.js_selector ?? `[data-testid="${step.id}"]`
+            );
             const modifiers = resolvePlaywrightModifiers(
               step.modifiers,
               platform
@@ -522,22 +596,28 @@ export function createVirtualClockDriver(
             break;
           }
           case 'hover_id': {
-            const selector = step.js_selector ?? `[data-testid="${step.id}"]`;
+            const selector = await bindings.fill(
+              step.js_selector ?? `[data-testid="${step.id}"]`
+            );
             await page.locator(selector).first().hover();
             break;
           }
           case 'scroll': {
-            const selector = step.js_selector ?? `[data-testid="${step.id}"]`;
+            const selector = await bindings.fill(
+              step.js_selector ?? `[data-testid="${step.id}"]`
+            );
             await page.locator(selector).first().hover();
             await page.mouse.wheel(-step.dx, -step.dy);
             await flushFrames(1);
             break;
           }
           case 'drag_id': {
-            const fromSelector =
-              step.js_from_selector ?? `[data-testid="${step.from_id}"]`;
-            const toSelector =
-              step.js_to_selector ?? `[data-testid="${step.to_id}"]`;
+            const fromSelector = await bindings.fill(
+              step.js_from_selector ?? `[data-testid="${step.from_id}"]`
+            );
+            const toSelector = await bindings.fill(
+              step.js_to_selector ?? `[data-testid="${step.to_id}"]`
+            );
             const from = await elementCenter(fromSelector);
             const to = await elementCenter(toSelector);
             const modifiers = resolvePlaywrightModifiers(
@@ -593,12 +673,25 @@ export function createVirtualClockDriver(
         mkdirSync(dirname(imageOut), { recursive: true });
         await page.screenshot({ path: imageOut });
       }
-      const targetSpecs = collectJsTargetSpecs(normalized);
-      return page.evaluate(buildDomSnapshotEvaluator(), {
+      const targetSpecs = [];
+      const unresolved = {};
+      for (const spec of collectJsTargetSpecs(normalized)) {
+        const filled = await bindings.tryFill(spec.selector);
+        if (filled.unresolved) {
+          unresolved[spec.isList ? spec.prefix : spec.id] = filled.unresolved;
+        } else {
+          targetSpecs.push({ ...spec, selector: filled.selector });
+        }
+      }
+      const snapshot = await page.evaluate(buildDomSnapshotEvaluator(), {
         viewport: normalized.viewport,
         scaleFactor: normalized.scale_factor,
         targetSpecs,
       });
+      if (Object.keys(unresolved).length > 0) {
+        snapshot.unresolved_targets = unresolved;
+      }
+      return snapshot;
     },
   };
 }

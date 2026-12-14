@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "oracle_kind": "native-fixture",
-  "cache_key": "71101b4533f0023f837dd87e706f6c6c43a3abd294358fa65d093341d7f5758e",
+  "cache_key": "c45d958cbb2c98be10d689c676579be8828999d320582d462bc88c8e53a47cf8",
   "v0275_sha": "native-fixture",
-  "scenario_hash": "cf1521184081d5e62dbfd06102cf930755b38d252f08cfe9ea8d7f93125fd5c4",
+  "scenario_hash": "b1eb8daa0afd6731c36781d63e83b2b3c932b590d0c482803153745098213904",
   "env_hash": "722744622b008930f74506777b51e6fa469dac2dda4eb9fd2772f1cf2dab0b17",
   "snapshot": {
     "viewport": {

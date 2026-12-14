@@ -43,11 +43,23 @@ Optional `frames_dir` on `pointer_move` saves one full-window PNG per movement s
 }
 ```
 
+### Text metrics and semantic states
+
+`ShotHost::annotate_snapshot` adds evidence that the renderer does not record to each frame that `dump_ids` and `shot` read. The three app hosts call `ui_kit::apply_snapshot_meta`.
+
+A view adds `ui_kit::snapshot_meta(&owner, || meta)` as a child of an element in the same snapshot surfaces as `owner`. The child is a zero-size marker with the local ID `meta~<owner local ID>`, and `apply_snapshot_meta` moves its evidence to the owner with the same surfaces, then removes every marker. So equal local IDs in two panes keep their own values, a frame that draws no marker has none, and a second call changes nothing. A marker whose owner is not in the frame changes nothing, and the values stay unmeasured.
+
+- `SnapshotMeta::fit` gives a one-line label `text_metrics`: the label box centered in its control, `line_count` 1, and `overflowed` when the label shaped in full is wider than the control leaves it. `ellipsis_allowed` marks an intended ellipsis. The `text-truncation` audit rule and `scripts/riir` (`TEXT_OVERFLOW`) report a label that is cut off without one. The text buttons of `chrome.edgeless_element_toolbar` give their fit in their own font.
+- `SnapshotMeta::states` gives `state`, a map of semantic states: `checked`, `selected`, `expanded`, `disabled`, `select_mode`, `menu_item` (flags), and `submenu` and `day` (texts, or `false` for a control that opens no submenu). A state that a view does not give is absent, never `false`.
+
+`frame-audit` changes only the evidence of an element (`FrameElements::evidence_mut`), never its key, surfaces, or box.
+
 ### Read a frame with `dump_ids`
 
 `{"op":"dump_ids","prefix":"page.block.","out":"blocks.json"}` writes a JSON array
 in ID order. Omit `out` to write to stdout. Each row starts with `id`, `bounds`,
-`text`, `role`, `interactive`, and `focused`. Bounds use logical window pixels.
+`text`, `role`, `interactive`, and `focused`, and adds `text_metrics` and `state`
+when the element has them. Bounds use logical window pixels.
 The optional `prefix` matches the start of the full key or of the local ID.
 
 The BlockSuite hosts append these fields when the corresponding element is in the frame.
@@ -113,6 +125,35 @@ Hover `desktop.list.doc.<doc-id>` to show the controls. The favorite button uses
 
 After the menu opens, click a menu item by its `desktop.explorer.menu.<action>` ID,
 such as `desktop.explorer.menu.favorite`.
+
+A group header of a grouped list (`desktop.explorer.group_header.<key>`) has the state
+`expanded`. Its `Select all` button (`desktop.explorer.group_select.<key>`) has `expanded`,
+`select_mode` (the list selects documents), and `checked` (every document of the group is
+selected). The header carries the markers of both, because the hidden button paints no
+children.
+
+### Database popovers
+
+Each database popover that draws its rows as paint primitives has the node
+`overlay.database_popover.<scope>` and one node for each control,
+`overlay.database_popover.<scope>.<item>`, with the text that it paints inside the control.
+The scopes are `column_menu`, `row_menu`, `view_menu`, `lane_menu`, `calc_menu`,
+`date_picker`, `more_views`, `search`, `add_group`, and the toolbar panels `filter`, `sort`,
+`group_by`, `properties`, `view_settings`, `new_view`, `new_property`, `calendar_start`, and
+`calendar_end`. `<item>` names the action, for example `sort.rule.0.direction`,
+`sort.column.<column-id>`, or `row_menu.delete`, and a field is `<scope>.input`. A repeated
+item adds `_<n>` from 2, so it stays at the same level. An open submenu has its card
+(`column_menu.type_menu`, `column_menu.number_format_menu`, or `row_menu.move_to_menu`) and
+its rows under it, such as `column_menu.number_format_menu.percent`. Each control has the
+states `disabled` (`false`) and `submenu`: the ID of the submenu that it opens, open or not,
+else `false`. A submenu trigger also has `expanded`, and a control that shows a value (a view,
+a layout, a column type, a number format, the group-by column, a calculation, a calendar date
+column) has `selected`. The cards and the inputs have the state `menu_item` (`false`), so menu checks skip them. The tag picker keeps its own
+`overlay.database_popover.select` IDs.
+
+The calendar empty month hint is `calendar.empty_hint` (with `.new_record` and `.dismiss`),
+and the hover `+ New row` of a day, `overlay.calendar_day_new_row`, has the state `day`
+(`YYYY-MM-DD`).
 
 ## Profiling
 

@@ -61,10 +61,14 @@ pub trait ShotHost {
         run()
     }
 
-    /// Read host fields for the frame being dumped. The six built-in fields are reserved.
+    /// Read host fields for the frame being dumped. The built-in fields are reserved.
     fn dump_fields(&self, _snapshot: &FrameSnapshot) -> Result<DumpFields> {
         Ok(DumpFields::new())
     }
+
+    /// Add evidence that the renderer did not record (text metrics, semantic states) to a frame
+    /// that `dump_ids` or `shot` reads.
+    fn annotate_snapshot(&self, _snapshot: &mut FrameSnapshot) {}
 }
 
 impl ShotTarget<'_> {
@@ -206,6 +210,10 @@ struct DumpedElement<'a> {
     role: serde_json::Value,
     interactive: bool,
     focused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_metrics: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<serde_json::Value>,
     #[serde(flatten)]
     fields: Option<&'a serde_json::Map<String, serde_json::Value>>,
 }
@@ -228,6 +236,10 @@ fn dump_ids(snapshot: &FrameSnapshot, fields: &DumpFields, prefix: Option<&str>)
                 role: serde_json::to_value(el.role)?,
                 interactive: el.interactive,
                 focused: el.focused,
+                text_metrics: el.text_metrics.map(serde_json::to_value).transpose()?,
+                state: (!el.state.is_empty())
+                    .then(|| serde_json::to_value(&el.state))
+                    .transpose()?,
                 fields: fields.get(&el.id),
             })
         })
@@ -268,6 +280,15 @@ struct Pointer {
 impl Runner<'_, '_> {
     fn path(&self, path: &Path) -> PathBuf {
         self.base_dir.join(path)
+    }
+
+    /// The last drawn frame with the evidence that the host adds.
+    fn snapshot(&self) -> Result<FrameSnapshot> {
+        let mut snapshot = self.t.snapshot()?;
+        if let Some(host) = self.host {
+            host.annotate_snapshot(&mut snapshot);
+        }
+        Ok(snapshot)
     }
 
     fn point_of(&self, id: &str, offset: [f32; 2]) -> Result<Point<ui::Pixels>> {
@@ -418,7 +439,7 @@ impl Runner<'_, '_> {
                 self.dirty = *ms == 0;
             }
             ShotStep::DumpIds { prefix, out } => {
-                let snapshot = self.t.snapshot()?;
+                let snapshot = self.snapshot()?;
                 let fields = self
                     .host
                     .map(|host| host.dump_fields(&snapshot))
@@ -556,7 +577,7 @@ impl Runner<'_, '_> {
                 let out = self.path(out);
                 capture_png(self.t, &out, crop_id.as_deref().map(|id| (id, *pad)))?;
                 self.written.push(out.clone());
-                let snapshot = self.t.snapshot()?;
+                let snapshot = self.snapshot()?;
                 if let Some(snapshot_out) = snapshot_out {
                     let snapshot_out = self.path(snapshot_out);
                     write_file(&snapshot_out, &serde_json::to_string_pretty(&snapshot)?)?;
@@ -745,6 +766,29 @@ mod tests {
         Application, Bounds, Context, FocusHandle, IntoElement, KeyDownEvent, Render, Window,
         WindowBounds, WindowOptions, div, prelude::*, size,
     };
+
+    #[test]
+    fn dump_ids_lists_text_metrics_and_states_only_when_measured() {
+        let mut snapshot = FrameSnapshot::new(40.0, 30.0, 1.0);
+        for id in ["plain", "measured"] {
+            snapshot.record(ui::DebugElementSnapshot::new(
+                id,
+                snapshot.viewport,
+                snapshot.viewport,
+            ));
+        }
+        let el = snapshot.elements.evidence_mut(&[], "measured").unwrap();
+        let metrics = el.text_metrics.get_or_insert_with(Default::default);
+        metrics.line_count = 1;
+        metrics.overflowed = true;
+        el.state.insert("expanded".into(), false.into());
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(&dump_ids(&snapshot, &DumpFields::new(), None).unwrap()).unwrap();
+        assert_eq!(rows[0]["id"], "measured");
+        assert_eq!(rows[0]["text_metrics"]["overflowed"], true);
+        assert_eq!(rows[0]["state"], serde_json::json!({ "expanded": false }));
+        assert!(rows[1].get("text_metrics").is_none() && rows[1].get("state").is_none());
+    }
 
     #[test]
     fn dump_fields_append_after_existing_keys_and_respect_the_prefix() {

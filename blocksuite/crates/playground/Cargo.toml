@@ -45,6 +45,7 @@ y-octo.workspace = true
 [dev-dependencies]
 tempfile = "3"
 ui = { path = "../../../packages/ui/ui", features = ["harness"] }
+ui-kit = { path = "../../../packages/ui/kit", features = ["harness"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

@@ -76,6 +76,8 @@ fn append_frame_or_group_actions<V: EdgelessElementToolbarHost>(
     row.push(
         insert_w,
         text_action_btn(
+            window,
+            None,
             insert_id,
             ui::snap_id!("chrome.edgeless_element_toolbar.insert_page"),
             insert_label,
@@ -309,6 +311,8 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
             ElementSubMenu::LineWidth,
             width,
             text_action_btn(
+                window,
+                None,
                 "el-tb-stroke-width",
                 ui::snap_id!("chrome.edgeless_element_toolbar.stroke_width"),
                 label,
@@ -425,6 +429,8 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
             ElementSubMenu::FontFamily,
             40.0,
             text_action_btn(
+                window,
+                Some(style.family),
                 "el-tb-font-family",
                 ui::snap_id!("chrome.edgeless_element_toolbar.font_family"),
                 "Aa",
@@ -435,8 +441,7 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
                 palette,
                 EdgelessElementAction::ToggleSubMenu(ElementSubMenu::FontFamily),
                 cx,
-            )
-            .font_family(style.family),
+            ),
         );
     }
     if summary.has_text_color || summary.stroke_is_text {
@@ -472,6 +477,8 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
             ElementSubMenu::FontWeight,
             width,
             text_action_btn(
+                window,
+                None,
                 "el-tb-font-style",
                 ui::snap_id!("chrome.edgeless_element_toolbar.font_weight"),
                 label,
@@ -494,6 +501,8 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
             ElementSubMenu::FontSize,
             width,
             text_action_btn(
+                window,
+                None,
                 "el-tb-font-size",
                 ui::snap_id!("chrome.edgeless_element_toolbar.font_size"),
                 label,
@@ -551,6 +560,8 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
             ElementSubMenu::NoteScale,
             width,
             text_action_btn(
+                window,
+                None,
                 "el-tb-note-scale",
                 ui::snap_id!("chrome.edgeless_element_toolbar.note_scale"),
                 label,
@@ -581,6 +592,8 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
         row.push(
             width,
             text_action_btn(
+                window,
+                None,
                 "el-tb-note-display",
                 ui::snap_id!("chrome.edgeless_element_toolbar.note_display"),
                 label,

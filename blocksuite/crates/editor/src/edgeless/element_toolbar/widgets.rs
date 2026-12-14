@@ -410,9 +410,6 @@ pub(super) fn swatch_btn<V: EdgelessElementToolbarHost>(
     btn.when(show_tooltips, |btn| attach_tooltip(btn, label, palette))
 }
 
-/// Compact 24 px high label/dropdown button firing on release; active state uses primary color
-/// only (no blue background), with optional trailing chevron.
-#[allow(clippy::too_many_arguments)]
 const TEXT_BTN_PAD_X: f32 = 4.0;
 const TEXT_BTN_GAP: f32 = 2.0;
 const TEXT_BTN_CHEVRON: f32 = 10.0;
@@ -430,35 +427,31 @@ fn text_btn_has_icon(action: &EdgelessElementAction) -> bool {
     )
 }
 
-/// Width of a [`text_action_btn`] that shows `label` in full, at least `min_width`. The label is
-/// shaped in the button font, as BlockSuite `editor-icon-button` sizes its `.label` to its text.
-pub(super) fn fit_text_btn_width(
+/// How `label` sits in a [`text_action_btn`]: the label shaped in the button font, as BlockSuite
+/// `editor-icon-button` sizes its `.label` to its text, and the padding, icon, and chevron around
+/// it.
+fn text_btn_fit(
     window: &Window,
+    family: &'static str,
     label: &str,
     action: &EdgelessElementAction,
     has_chevron: bool,
-    min_width: f32,
-) -> f32 {
-    let mut font = ui::font(FONT_SANS);
+) -> ui_kit::TextFit {
+    let mut font = ui::font(family);
     font.weight = FontWeight::MEDIUM;
     font.fallbacks = Some(crate::default_font_fallbacks());
-    let label_w = f32::from(
-        window
-            .text_system()
-            .shape_line(
-                SharedString::from(label.to_owned()),
-                px(TYPOGRAPHY.font_xs_px),
-                &[TextRun {
-                    len: label.len(),
-                    font,
-                    color: ui::transparent_black(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }],
-                None,
-            )
-            .width(),
+    let line = window.text_system().shape_line(
+        SharedString::from(label.to_owned()),
+        px(TYPOGRAPHY.font_xs_px),
+        &[TextRun {
+            len: label.len(),
+            font,
+            color: ui::transparent_black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }],
+        None,
     );
     let icon = if text_btn_has_icon(action) {
         ICON_SIZE + TEXT_BTN_GAP
@@ -470,12 +463,38 @@ pub(super) fn fit_text_btn_width(
     } else {
         0.0
     };
-    (2.0 * TEXT_BTN_PAD_X + icon + label_w + chevron)
+    ui_kit::TextFit {
+        natural_width: f32::from(line.width()),
+        leading: TEXT_BTN_PAD_X + icon,
+        trailing: chevron + TEXT_BTN_PAD_X,
+        ascent: f32::from(line.ascent),
+        descent: f32::from(line.descent),
+        ellipsis_allowed: false,
+    }
+}
+
+/// Width of a [`text_action_btn`] that shows `label` in full, at least `min_width`.
+pub(super) fn fit_text_btn_width(
+    window: &Window,
+    label: &str,
+    action: &EdgelessElementAction,
+    has_chevron: bool,
+    min_width: f32,
+) -> f32 {
+    let fit = text_btn_fit(window, FONT_SANS, label, action, has_chevron);
+    (fit.leading + fit.natural_width + fit.trailing)
         .ceil()
         .max(min_width)
 }
 
+/// Compact 24 px high label/dropdown button firing on release; active state uses primary color
+/// only (no blue background), with optional trailing chevron, in `family` (else the inherited
+/// font). Its snapshot carries `text_metrics`, so the audit and the parity checks report a
+/// label that `width` cuts off.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn text_action_btn<V: EdgelessElementToolbarHost>(
+    window: &Window,
+    family: Option<&'static str>,
     id: &'static str,
     snap_id: ui::SnapshotId,
     label: impl Into<SharedString>,
@@ -488,6 +507,16 @@ pub(super) fn text_action_btn<V: EdgelessElementToolbarHost>(
     cx: &mut Context<V>,
 ) -> ui::Stateful<ui::Div> {
     let label = label.into();
+    let fit = ui_kit::snapshot_meta(&snap_id, || ui_kit::SnapshotMeta {
+        fit: Some(text_btn_fit(
+            window,
+            family.unwrap_or(FONT_SANS),
+            &label,
+            &action,
+            has_chevron,
+        )),
+        states: Vec::new(),
+    });
     let hover_bg = palette.hover;
     let text_col = if active {
         palette.brand
@@ -546,7 +575,9 @@ pub(super) fn text_action_btn<V: EdgelessElementToolbarHost>(
                 .h(px(ICON_SIZE)),
             )
         })
-        .child(div().min_w(px(0.0)).truncate().child(label));
+        .when_some(family, |btn, family| btn.font_family(family))
+        .child(div().min_w(px(0.0)).truncate().child(label))
+        .children(fit);
     if has_chevron {
         btn = btn.child(chevron_down_glyph(chevron_col));
     }

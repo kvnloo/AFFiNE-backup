@@ -511,6 +511,27 @@ pub(super) fn render_group_header(
             .count()
     };
     let all_selected = !group.doc_ids.is_empty() && selected_count == group.doc_ids.len();
+    // Evidence for the harness. The `Select all` button paints no children while it is hidden,
+    // so the header, in the same snapshot surfaces, carries the markers of both.
+    let meta = |states: Vec<(&'static str, bool)>| ui_kit::SnapshotMeta {
+        fit: None,
+        states: states
+            .into_iter()
+            .map(|(name, flag)| (name, ui_kit::SnapshotState::Flag(flag)))
+            .collect(),
+    };
+    let markers = [
+        ui_kit::snapshot_meta(&ui::snap_id!("desktop.explorer.group_header.{key}"), || {
+            meta(vec![("expanded", !collapsed)])
+        }),
+        ui_kit::snapshot_meta(&ui::snap_id!("desktop.explorer.group_select.{key}"), || {
+            meta(vec![
+                ("expanded", !collapsed),
+                ("select_mode", selecting),
+                ("checked", all_selected),
+            ])
+        }),
+    ];
     let chevron = if collapsed {
         icons::ARROW_RIGHT_SMALL.svg.as_bytes()
     } else {
@@ -646,6 +667,7 @@ pub(super) fn render_group_header(
         )
         .child(div().flex_1())
         .when(writable, |row| row.child(select_btn))
+        .children(markers.into_iter().flatten())
         .into_any_element()
 }
 

@@ -18,6 +18,7 @@ pub mod progress_ring;
 pub mod rotated;
 pub mod safe_area;
 pub mod sheet;
+pub mod snapshot_meta;
 pub mod virtual_list;
 
 pub use breadcrumb::{
@@ -48,6 +49,9 @@ pub use sheet::{
     SWIPE_DIALOG_CLOSE_MS, SWIPE_DIALOG_OPEN_MS, Sheet, SwipeDialog, SwipeDialogSnapshot,
     SwipeDialogState,
 };
+#[cfg(any(test, feature = "harness"))]
+pub use snapshot_meta::apply_snapshot_meta;
+pub use snapshot_meta::{META_MARKER, SnapshotMeta, SnapshotState, TextFit, snapshot_meta};
 pub use virtual_list::{ScrollAnchor, VirtualList, VirtualListMetrics, VirtualWindow};
 
 pub mod polychrome_svg;

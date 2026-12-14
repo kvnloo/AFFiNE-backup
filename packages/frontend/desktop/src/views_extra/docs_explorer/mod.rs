@@ -10,6 +10,8 @@ mod display_menu;
 mod display_sections;
 mod filters;
 pub(super) mod floating_toolbar;
+#[cfg(test)]
+mod group_state_tests;
 mod grouping;
 mod header;
 mod menu;

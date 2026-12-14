@@ -105,7 +105,7 @@ pub const STAT_CALC_TYPES: &[(&str, Key, Option<Key>, bool)] = &[
     ),
 ];
 
-fn canonical_stat_calc(calc: &str) -> &str {
+pub(super) fn canonical_stat_calc(calc: &str) -> &str {
     match calc {
         "avg" => "average",
         _ => calc,

@@ -674,3 +674,34 @@ fn paint_bounds_follow_the_transform_and_missing_values_stay_none() {
   assert_eq!(back.paint, Some(paint));
   assert_eq!(back.paint.unwrap().font_size, None);
 }
+
+#[test]
+fn evidence_writes_states_by_exact_key_removes_markers_and_round_trips() {
+  let mut frame = frame(
+    vec![
+      el("menu.sort", 0.0, 0.0, 100.0, 30.0),
+      el("meta~menu.sort", 0.0, 0.0, 0.0, 0.0),
+      el("meta~menu.sort", 0.0, 0.0, 0.0, 0.0).with_surface(vec!["pane.1".into()]),
+    ],
+    &[],
+  );
+  let plain = serde_json::to_value(&frame).unwrap();
+  assert!(plain["elements"]["menu.sort"].get("state").is_none());
+  assert!(frame.elements.evidence_mut(&["pane.1".into()], "menu.sort").is_none());
+  let ev = frame.elements.evidence_mut(&[], "menu.sort").unwrap();
+  assert_eq!(ev.bounds, SnapshotRect::new(0.0, 0.0, 100.0, 30.0));
+  ev.state.insert("expanded".into(), true.into());
+  ev.state
+    .insert("submenu".into(), String::from("menu.sort.panel").into());
+  let taken = frame.elements.take_local_prefix("meta~");
+  let keys: Vec<_> = taken.iter().map(|el| el.id.as_str()).collect();
+  assert_eq!(keys, ["meta~menu.sort", "pane.1/meta~menu.sort"]);
+  assert!(!frame.elements.contains_key("meta~menu.sort"));
+  let json = serde_json::to_value(&frame).unwrap();
+  assert_eq!(
+    json["elements"]["menu.sort"]["state"],
+    serde_json::json!({ "expanded": true, "submenu": "menu.sort.panel" })
+  );
+  let back: FrameSnapshot = serde_json::from_value(json).unwrap();
+  assert_eq!(back, frame);
+}

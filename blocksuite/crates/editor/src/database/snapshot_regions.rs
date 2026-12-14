@@ -189,12 +189,16 @@ impl DatabaseSnapshotLayout {
                     Key::EditorCommonNext.t(locale).into(),
                 ),
                 DatabaseHitKind::CalendarSelectDay { day_index } => (
-                    format!("calendar.day.{}", date_id(*day_index)),
+                    format!("calendar.day.{}", calendar_date_id(*day_index)),
                     civil_from_days(*day_index).2.to_string(),
                 ),
                 DatabaseHitKind::CalendarNewRow { day_index, .. } => (
-                    format!("calendar.day.{}.new_record", date_id(*day_index)),
+                    format!("calendar.day.{}.new_record", calendar_date_id(*day_index)),
                     DatabaseAccessibility::new_record_name(&hit.kind, locale).into(),
+                ),
+                DatabaseHitKind::CalendarEmptyHint => (
+                    "calendar.empty_hint".into(),
+                    Key::EditorDatabaseCalendarEmptyTitle.t(locale).into(),
                 ),
                 DatabaseHitKind::CalendarEmptyHintNewRow { .. } => (
                     "calendar.empty_hint.new_record".into(),
@@ -262,7 +266,7 @@ impl DatabaseSnapshotLayout {
                         Key::EditorDatabaseCalendarSelectOrCreateDateProperty,
                     ),
                     Hit::CalendarAddRowOnDay { day_index } => (
-                        format!("calendar.day.{}.new_record", date_id(*day_index)),
+                        format!("calendar.day.{}.new_record", calendar_date_id(*day_index)),
                         Key::EditorDatabaseCalendarNewRow,
                     ),
                     _ => continue,
@@ -404,7 +408,7 @@ impl DatabaseSnapshotLayout {
                 self.regions.push(DatabaseSnapshotRegion {
                     suffix: format!(
                         "calendar.{area}.{}.event.{}",
-                        date_id(day),
+                        calendar_date_id(day),
                         snapshot_id_component(id)
                     ),
                     text: row_title(ctx, row),
@@ -416,7 +420,8 @@ impl DatabaseSnapshotLayout {
     }
 }
 
-fn date_id(day: i64) -> String {
+/// The `YYYY-MM-DD` segment of the snapshot IDs of a calendar day.
+pub fn calendar_date_id(day: i64) -> String {
     let (year, month, date) = civil_from_days(day);
     format!("{year:04}-{month:02}-{date:02}")
 }

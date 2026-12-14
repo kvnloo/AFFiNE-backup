@@ -32,8 +32,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 mod audit;
+mod evidence;
+mod state;
 
 pub use audit::{audit_frame_snapshot, rules};
+pub use evidence::ElementEvidence;
+pub use state::StateValue;
 
 /// Separates the surface segments and the local ID in a frame key.
 pub const SURFACE_SEPARATOR: char = '/';
@@ -279,6 +283,10 @@ pub struct DebugElementSnapshot {
   /// What the element looks like on screen, when the renderer measured it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub paint: Option<PaintSnapshot>,
+  /// Semantic states that the host reported, by name. A state that is not
+  /// here is unmeasured, never `false`.
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub state: BTreeMap<String, StateValue>,
 }
 
 impl DebugElementSnapshot {
@@ -319,6 +327,7 @@ impl DebugElementSnapshot {
       footer: None,
       reachable_mask: None,
       paint: None,
+      state: BTreeMap::new(),
     }
   }
 

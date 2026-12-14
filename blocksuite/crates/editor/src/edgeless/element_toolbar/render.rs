@@ -387,6 +387,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
             Some(EDGELESS_VIEWPORT_ID),
         )
         .child(text_action_btn(
+            window,
+            None,
             "el-tb-unlock",
             ui::snap_id!("chrome.edgeless_element_toolbar.unlock"),
             unlock_label,
@@ -466,6 +468,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         row.push(
             width,
             text_action_btn(
+                window,
+                None,
                 "el-tb-wrap-frame",
                 ui::snap_id!("chrome.edgeless_element_toolbar.frame"),
                 label,
@@ -485,6 +489,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
         row.push(
             width,
             text_action_btn(
+                window,
+                None,
                 "el-tb-group",
                 ui::snap_id!("chrome.edgeless_element_toolbar.group"),
                 label,

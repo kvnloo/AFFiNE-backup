@@ -364,10 +364,10 @@ impl PlaygroundView {
                 }
             }
             DatabaseHoverTargetKind::CalendarDay {
+                day_index,
                 day_rect,
                 is_today,
                 new_row_hovered,
-                ..
             } => {
                 if let Some(sr) =
                     self.database_local_rect_to_screen(block_id, *day_rect, false, window)
@@ -389,6 +389,19 @@ impl PlaygroundView {
                     )
                     && visible(sr)
                 {
+                    let day = ui_kit::snapshot_meta(
+                        &ui::snap_id!("overlay.calendar_day_new_row"),
+                        || ui_kit::SnapshotMeta {
+                            fit: None,
+                            states: vec![(
+                                "day",
+                                ui_kit::SnapshotState::Text(
+                                    blocksuite_editor::database::calendar_date_id(*day_index)
+                                        .into(),
+                                ),
+                            )],
+                        },
+                    );
                     let (bg, ink) = if *is_today {
                         (palette.brand, palette.on_accent)
                     } else if *new_row_hovered {
@@ -414,6 +427,7 @@ impl PlaygroundView {
                             .text_color(ink)
                             .snapshot("overlay.calendar_day_new_row", None)
                             .child(Key::EditorDatabaseCalendarNewRow.t(self.locale))
+                            .children(day)
                             .into_any_element(),
                     );
                 }
