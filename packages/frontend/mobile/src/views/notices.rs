@@ -3,25 +3,204 @@
 //! The shell advances both states at the start of `render`, keeps one wakeup timer for their
 //! next deadline, and mounts their layers above the sheets with read-only state access.
 
-use std::time::Duration;
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
+use affine_client::Scope;
+use playground::{HostNotice, NOTICE_ACTION_VIEW_IN_TOC, PlaygroundView, UndoNotice};
 use ui::{
-    Context, Direction, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    Window, div,
+    App, Context, Direction, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, Task, WeakEntity, Window, div,
 };
 use ui_kit::{
     MotionPolicy,
     notification::{
-        LineToastLayer, LineToastPalette, MobileNotificationEvent, MobileNotificationLayer,
-        MobileNotificationPalette, Notification, NotificationId, NotificationPalette,
+        ClosedNotice, LineToastLayer, LineToastPalette, MobileNotificationEvent,
+        MobileNotificationLayer, MobileNotificationPalette, Notification, NotificationAction,
+        NotificationId, NotificationPalette,
     },
 };
 use ui_tokens::{Rgba, ThemeMode};
+
+use crate::state::MobileRoute;
 
 use super::{
     MobileShellView,
     palette::{theme_color, theme_shadow},
 };
+
+const EDITOR_UNDO_ACTION: &str = "undo";
+
+/// Shell-owned notification runtime: wakeup timer, modal detail focus, callbacks, and active
+/// editor undo notice binding.
+pub(super) struct MobileNoticeHost {
+    wakeup: Option<(f64, Task<()>)>,
+    focus: FocusHandle,
+    focus_origin: Option<Option<FocusHandle>>,
+    callbacks: HashMap<NotificationId, MobileNoticeCallbacks>,
+    editor_undo: Option<ActiveEditorUndo>,
+}
+
+impl MobileNoticeHost {
+    pub(super) fn new(cx: &mut Context<MobileShellView>) -> Self {
+        Self {
+            wakeup: None,
+            focus: cx.focus_handle(),
+            focus_origin: None,
+            callbacks: HashMap::new(),
+            editor_undo: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct MobileNoticeCallbacks {
+    pub on_close:
+        Option<Box<dyn FnOnce(ClosedNotice, &mut MobileShellView, &mut Context<MobileShellView>)>>,
+    pub on_action: Option<
+        Box<dyn Fn(&'static str, &mut MobileShellView, &mut Window, &mut Context<MobileShellView>)>,
+    >,
+}
+
+struct ActiveEditorUndo {
+    id: NotificationId,
+    workspace: Scope,
+    editor: WeakEntity<PlaygroundView>,
+    undo: UndoNotice,
+}
+
+pub(super) fn bind_editor_notices(
+    view: &mut PlaygroundView,
+    workspace: Scope,
+    shell: WeakEntity<MobileShellView>,
+    cx: &mut Context<PlaygroundView>,
+) {
+    let editor = cx.weak_entity();
+    let active = Rc::new(Cell::new(None));
+    view.set_on_host_notice(
+        Box::new(move |event, app| {
+            let (shell, editor, workspace, active) = (
+                shell.clone(),
+                editor.clone(),
+                workspace.clone(),
+                active.clone(),
+            );
+            app.defer(move |app| {
+                let _ = shell.update(app, |shell, cx| {
+                    deliver_editor_notice(event, &workspace, &editor, &active, shell, cx);
+                });
+            });
+        }),
+        cx,
+    );
+}
+
+fn deliver_editor_notice(
+    event: HostNotice,
+    workspace: &Scope,
+    editor: &WeakEntity<PlaygroundView>,
+    active: &Rc<Cell<Option<(UndoNotice, NotificationId)>>>,
+    shell: &mut MobileShellView,
+    cx: &mut Context<MobileShellView>,
+) {
+    match event {
+        HostNotice::DismissUndo(undo) => {
+            if let Some((_, id)) = active.get().filter(|(token, _)| *token == undo) {
+                active.set(None);
+                shell.dismiss_notification(id, cx);
+            }
+        }
+        HostNotice::Show {
+            mut notification,
+            undo: None,
+        } => {
+            notification
+                .actions
+                .retain(|action| action.key != NOTICE_ACTION_VIEW_IN_TOC);
+            shell.notify(notification, cx);
+        }
+        HostNotice::Show {
+            mut notification,
+            undo: Some(undo),
+        } => {
+            if !editor.upgrade().is_some_and(|view| {
+                writable_notice_editor(shell, workspace, &view, cx)
+                    && view.read(cx).can_undo_host_notice(undo)
+            }) {
+                return;
+            }
+            notification
+                .actions
+                .retain(|action| action.key != NOTICE_ACTION_VIEW_IN_TOC);
+            let label = affine_i18n::Key::SettingsGeneralShortcutUndo.t(shell.state.locale());
+            notification
+                .actions
+                .insert(0, NotificationAction::new(EDITOR_UNDO_ACTION, label));
+            let id = shell.notify(notification, cx);
+            active.set(Some((undo, id)));
+            shell.notices.editor_undo = Some(ActiveEditorUndo {
+                id,
+                workspace: workspace.clone(),
+                editor: editor.clone(),
+                undo,
+            });
+            let (editor, workspace, active) = (editor.clone(), workspace.clone(), active.clone());
+            shell.set_notice_callbacks(
+                id,
+                MobileNoticeCallbacks {
+                    on_close: Some(Box::new(move |closed, shell, _| {
+                        if active.get() == Some((undo, closed.id)) {
+                            active.set(None);
+                        }
+                        if shell
+                            .notices
+                            .editor_undo
+                            .as_ref()
+                            .is_some_and(|current| current.id == closed.id)
+                        {
+                            shell.notices.editor_undo = None;
+                        }
+                    })),
+                    on_action: Some(Box::new(move |key, shell, window, cx| {
+                        if key != EDITOR_UNDO_ACTION {
+                            return;
+                        }
+                        let Some(view) = editor.upgrade() else {
+                            return;
+                        };
+                        if writable_notice_editor(shell, &workspace, &view, cx) {
+                            let _ =
+                                view.update(cx, |view, cx| view.undo_host_notice(undo, window, cx));
+                        }
+                    })),
+                },
+            );
+        }
+    }
+}
+
+fn writable_notice_editor(
+    shell: &MobileShellView,
+    workspace: &Scope,
+    editor: &Entity<PlaygroundView>,
+    cx: &App,
+) -> bool {
+    if shell.public_view.is_some() || shell.state.active_workspace().scope != *workspace {
+        return false;
+    }
+    let MobileRoute::Page(doc_id) = &shell.state.route else {
+        return false;
+    };
+    let pv = editor.read(cx);
+    if shell.page_editor.entity() != Some(editor)
+        || pv.active_page_id() != Some(doc_id.as_str())
+        || shell.state.page_readonly(doc_id)
+    {
+        return false;
+    }
+    let edgeless = shell.state.page_view_mode(doc_id) == crate::state::DocMode::Edgeless
+        || pv.mode() == playground::PlaygroundMode::Edgeless;
+    !edgeless || shell.state.settings.enable_mobile_edgeless_editing
+}
 
 impl MobileShellView {
     /// Read the motion policy, advance the notifications and line toasts, keep the focus on
@@ -42,10 +221,42 @@ impl MobileShellView {
             now_ms,
             self.state.motion_policy,
         );
-        // Each closed notification comes back once; the shell keeps no close hook of its own.
-        let _closed = self.state.advance_notices(now_ms);
+        if let Some(active) = &self.notices.editor_undo {
+            let valid = active.editor.upgrade().is_some_and(|view| {
+                writable_notice_editor(self, &active.workspace, &view, cx)
+                    && view.read(cx).can_undo_host_notice(active.undo)
+            });
+            if !valid {
+                self.dismiss_active_editor_undo(now_ms, cx);
+            }
+        }
+        self.drain_closed_notices(now_ms, cx);
         self.sync_notice_focus(now_ms, window, cx);
         self.schedule_notice_wakeup(now_ms, cx);
+    }
+
+    fn drain_closed_notices(&mut self, now_ms: f64, cx: &mut Context<Self>) {
+        for notice in self.state.advance_notices(now_ms) {
+            if let Some(mut hooks) = self.notices.callbacks.remove(&notice.id)
+                && let Some(on_close) = hooks.on_close.take()
+            {
+                on_close(notice, self, cx);
+            }
+        }
+    }
+
+    pub(super) fn dismiss_active_editor_undo(&mut self, now_ms: f64, cx: &mut Context<Self>) {
+        let Some(active) = self.notices.editor_undo.take() else {
+            return;
+        };
+        let dismissed = self.state.dismiss_notification(active.id, now_ms);
+        self.drain_closed_notices(now_ms, cx);
+        if let Some(editor) = active.editor.upgrade() {
+            editor.update(cx, |pv, cx| pv.dismiss_host_undo_notice(cx));
+        }
+        if dismissed {
+            self.schedule_notice_wakeup(now_ms, cx);
+        }
     }
 
     /// Whether the detail dialog of a notification is mounted, also while it closes.
@@ -57,20 +268,32 @@ impl MobileShellView {
     /// field under it. Once it unmounts, the focus goes back where it was.
     fn sync_notice_focus(&mut self, now_ms: f64, window: &mut Window, cx: &mut Context<Self>) {
         if self.notice_detail_mounted(now_ms) {
-            if self.notice_focus_origin.is_none() {
-                self.notice_focus_origin = Some(window.focused(cx));
+            if self.notices.focus_origin.is_none() {
+                self.notices.focus_origin = Some(window.focused(cx));
             }
-            if !self.notice_focus.is_focused(window) {
-                window.focus(&self.notice_focus, cx);
+            if !self.notices.focus.is_focused(window) {
+                window.focus(&self.notices.focus, cx);
             }
-        } else if let Some(origin) = self.notice_focus_origin.take()
-            && self.notice_focus.is_focused(window)
+        } else if let Some(origin) = self.notices.focus_origin.take()
+            && self.notices.focus.is_focused(window)
         {
             match origin {
                 Some(origin) => window.focus(&origin, cx),
                 None => window.blur(cx),
             }
         }
+    }
+
+    fn dismiss_notification(&mut self, id: NotificationId, cx: &mut Context<Self>) {
+        let now_ms = self.now_ms(cx);
+        if self.state.dismiss_notification(id, now_ms) {
+            self.schedule_notice_wakeup(now_ms, cx);
+            cx.notify();
+        }
+    }
+
+    fn set_notice_callbacks(&mut self, id: NotificationId, callbacks: MobileNoticeCallbacks) {
+        self.notices.callbacks.insert(id, callbacks);
     }
 
     /// Show a notification as the top pill at the current scheduler time.
@@ -92,12 +315,13 @@ impl MobileShellView {
 
     fn schedule_notice_wakeup(&mut self, now_ms: f64, cx: &mut Context<Self>) {
         let Some(wait_ms) = self.state.notices_next_wakeup_ms(now_ms) else {
-            self.notice_wakeup = None;
+            self.notices.wakeup = None;
             return;
         };
         let deadline = now_ms + wait_ms;
         if self
-            .notice_wakeup
+            .notices
+            .wakeup
             .as_ref()
             .is_some_and(|(at, _)| (at - deadline).abs() < 0.5)
         {
@@ -105,17 +329,17 @@ impl MobileShellView {
         }
         // A duration that does not fit wakes nothing: the state wakes the shell at a later input.
         let Ok(wait) = Duration::try_from_secs_f64((wait_ms / 1000.0).max(0.0)) else {
-            self.notice_wakeup = None;
+            self.notices.wakeup = None;
             return;
         };
         let task = cx.spawn(async move |view, cx| {
             cx.background_executor().timer(wait).await;
             let _ = view.update(cx, |shell, cx| {
-                shell.notice_wakeup = None;
+                shell.notices.wakeup = None;
                 cx.notify();
             });
         });
-        self.notice_wakeup = Some((deadline, task));
+        self.notices.wakeup = Some((deadline, task));
     }
 
     /// The pill, its detail dialog, and the line toasts, above every sheet.
@@ -138,11 +362,16 @@ impl MobileShellView {
         .direction(direction)
         .safe_area(safe_area.0, safe_area.1)
         .snapshot_prefix("mobile.notify.", Some("mobile.shell.root"))
-        .on_event(move |event, _window, app| {
+        .on_event(move |event, window, app| {
             // The layer also reports presses while it paints, so the shell takes them after.
             let weak = weak.clone();
+            let window_handle = window.window_handle();
             app.defer(move |app| {
-                let _ = weak.update(app, |shell, cx| shell.handle_notice_event(event, cx));
+                let _ = window_handle.update(app, |_, window, app| {
+                    let _ = weak.update(app, |shell, cx| {
+                        shell.handle_notice_event(event, window, cx);
+                    });
+                });
             });
         });
         let toasts = LineToastLayer::new(
@@ -157,28 +386,45 @@ impl MobileShellView {
         .snapshot("mobile.line_toast", Some("mobile.shell.root"));
         let mut layers = div().absolute().inset_0();
         if self.notice_detail_mounted(now_ms) {
-            layers = layers.track_focus(&self.notice_focus);
+            layers = layers.track_focus(&self.notices.focus);
         }
         layers.child(toasts).child(notifications)
     }
 
-    fn handle_notice_event(&mut self, event: MobileNotificationEvent, cx: &mut Context<Self>) {
+    fn handle_notice_event(
+        &mut self,
+        event: MobileNotificationEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let now_ms = self.now_ms(cx);
         let policy = self.state.motion_policy;
-        let notifications = &mut self.state.notifications;
         let changed = match event {
             MobileNotificationEvent::PressStart(source) => {
-                notifications.press(source, now_ms, policy)
+                self.state.notifications.press(source, now_ms, policy)
             }
-            MobileNotificationEvent::PressEnd(source) => {
-                notifications.release_source(source, now_ms, policy)
-            }
+            MobileNotificationEvent::PressEnd(source) => self
+                .state
+                .notifications
+                .release_source(source, now_ms, policy),
             MobileNotificationEvent::OpenDetail(id) => {
-                notifications.open_detail(id, now_ms, policy)
+                self.state.notifications.open_detail(id, now_ms, policy)
             }
-            MobileNotificationEvent::CloseDetail => notifications.close_detail(now_ms, policy),
+            MobileNotificationEvent::CloseDetail => {
+                self.state.notifications.close_detail(now_ms, policy)
+            }
             MobileNotificationEvent::Action(id, key) => {
-                notifications.trigger_action(id, key, now_ms, policy)
+                let triggered = self
+                    .state
+                    .notifications
+                    .trigger_action(id, key, now_ms, policy);
+                if triggered && let Some(hooks) = self.notices.callbacks.remove(&id) {
+                    if let Some(on_action) = &hooks.on_action {
+                        on_action(key, self, window, cx);
+                    }
+                    self.notices.callbacks.insert(id, hooks);
+                }
+                triggered
             }
         };
         if changed {
@@ -439,25 +685,35 @@ mod tests {
             shell.tap("mobile.notify.pill");
             shell.advance(4_000);
             let log = closed.clone();
-            shell.update(|view, cx| {
-                let now = view.now_ms(cx);
-                let id = view
-                    .state
-                    .notifications
-                    .detail_id()
-                    .expect("the dialog shows");
-                if external {
-                    assert!(view.state.dismiss_notification_keyed("undo", now));
-                } else {
-                    view.handle_notice_event(MobileNotificationEvent::Action(id, "undo"), cx);
-                }
-                assert_eq!(view.state.notifications.detail_id(), None);
-                log.borrow_mut()
-                    .extend(view.state.advance_notices(now).into_iter().map(|n| n.cause));
-                // The same close never reports again.
-                view.handle_notice_event(MobileNotificationEvent::CloseDetail, cx);
-                log.borrow_mut()
-                    .extend(view.state.advance_notices(now).into_iter().map(|n| n.cause));
+            shell.app.update(|cx| {
+                shell
+                    .view
+                    .update(cx, |view, window, cx| {
+                        let now = view.now_ms(cx);
+                        let id = view
+                            .state
+                            .notifications
+                            .detail_id()
+                            .expect("the dialog shows");
+                        if external {
+                            assert!(view.state.dismiss_notification_keyed("undo", now));
+                        } else {
+                            view.handle_notice_event(
+                                MobileNotificationEvent::Action(id, "undo"),
+                                window,
+                                cx,
+                            );
+                        }
+                        assert_eq!(view.state.notifications.detail_id(), None);
+                        log.borrow_mut()
+                            .extend(view.state.advance_notices(now).into_iter().map(|n| n.cause));
+                        // The same close never reports again.
+                        view.handle_notice_event(MobileNotificationEvent::CloseDetail, window, cx);
+                        log.borrow_mut()
+                            .extend(view.state.advance_notices(now).into_iter().map(|n| n.cause));
+                        cx.notify();
+                    })
+                    .unwrap();
             });
             let expected = if external {
                 CloseCause::Programmatic
@@ -716,5 +972,208 @@ mod tests {
         });
         shell.advance(400);
         assert!(shell.bounds("mobile.notify.pill").is_some());
+    }
+
+    fn note_display_mode(
+        editor: &playground::PlaygroundView,
+    ) -> blocksuite_playground_doc::read::NoteDisplayMode {
+        match &editor
+            .page_snapshot()
+            .expect("page snapshot")
+            .block("note-root")
+            .expect("note-root")
+            .content
+        {
+            blocksuite_playground_doc::read::BlockContent::Note { display_mode, .. } => {
+                *display_mode
+            }
+            other => panic!("expected Note block, got {other:?}"),
+        }
+    }
+
+    fn setup_edgeless_doc_and_toggle_note(
+        shell: &Shell,
+    ) -> (
+        ui::Entity<playground::PlaygroundView>,
+        blocksuite_playground_doc::read::NoteDisplayMode,
+    ) {
+        shell.update(|view, _| {
+            view.state.settings.enable_mobile_edgeless_editing = true;
+            view.state
+                .set_page_view_mode("doc-arch", DocMode::Edgeless, 0.0);
+            view.state
+                .open_doc("doc-arch", Origin::Direct(DirectKind::Home));
+        });
+        shell.advance(400);
+        let editor = shell
+            .app
+            .update(|cx| {
+                shell
+                    .view
+                    .update(cx, |view, _, _| view.page_editor().cloned())
+            })
+            .unwrap()
+            .expect("the page editor");
+        let before = shell.app.update(|cx| {
+            editor.update(cx, |pv, cx| {
+                let before = note_display_mode(pv);
+                pv.edgeless_set_selection(["note-root".to_owned()], cx);
+                pv.apply_edgeless_element_action(
+                    playground::edgeless::EdgelessElementAction::ToggleNoteDisplayMode,
+                    cx,
+                );
+                assert_ne!(note_display_mode(pv), before);
+                before
+            })
+        });
+        shell.advance(400);
+        (editor, before)
+    }
+
+    #[test]
+    fn editor_undo_notice_undoes_active_document_and_dismisses() {
+        let shell = Shell::new();
+        let (editor, before) = setup_edgeless_doc_and_toggle_note(&shell);
+
+        assert!(shell.bounds("mobile.notify.pill").is_some());
+        shell.update(|view, _| assert_eq!(view.state.notifications.active_count(), 1));
+
+        shell.tap("mobile.notify.pill");
+        shell.advance(400);
+        assert!(shell.bounds("mobile.notify.detail").is_some());
+        assert!(shell.bounds("mobile.notify.detail.action.undo").is_some());
+        assert!(
+            shell
+                .bounds("mobile.notify.detail.action.view-in-toc")
+                .is_none()
+        );
+
+        shell.tap("mobile.notify.detail.action.undo");
+        shell.advance(400);
+
+        shell.update(|view, cx| {
+            assert_eq!(view.state.notifications.active_count(), 0);
+            assert_eq!(note_display_mode(editor.read(cx)), before);
+        });
+        assert!(shell.bounds("mobile.notify.detail").is_none());
+        assert!(shell.bounds("mobile.notify.pill").is_none());
+    }
+
+    #[test]
+    fn leaving_page_or_switching_doc_dismisses_editor_undo_notice() {
+        for case in ["switch doc", "leave page"] {
+            let shell = Shell::new();
+            let (editor, before) = setup_edgeless_doc_and_toggle_note(&shell);
+            let toggled = shell
+                .app
+                .update(|cx| editor.read_with(cx, |pv, _| note_display_mode(pv)));
+            assert_ne!(toggled, before, "{case}");
+            assert!(shell.bounds("mobile.notify.pill").is_some(), "{case}");
+
+            shell.update(|view, _| match case {
+                "switch doc" => {
+                    view.state
+                        .open_doc("doc-sync", Origin::Direct(DirectKind::Home));
+                }
+                "leave page" => {
+                    view.state.navigate_target(
+                        affine_client::NavTarget::Home,
+                        Origin::Direct(DirectKind::Home),
+                    );
+                }
+                _ => unreachable!(),
+            });
+            shell.advance(400);
+
+            shell.update(|view, _| {
+                assert_eq!(view.state.notifications.active_count(), 0, "{case}");
+            });
+            assert!(shell.bounds("mobile.notify.pill").is_none(), "{case}");
+            if case == "leave page" {
+                shell.app.update(|cx| {
+                    assert_eq!(
+                        note_display_mode(editor.read(cx)),
+                        toggled,
+                        "{case}: leaving page must not undo the document"
+                    );
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn public_reader_dismisses_open_editor_undo_detail_without_reviving() {
+        let shell = Shell::new();
+        let (editor, before) = setup_edgeless_doc_and_toggle_note(&shell);
+
+        shell.tap("mobile.notify.pill");
+        shell.advance(400);
+        assert!(shell.bounds("mobile.notify.detail").is_some());
+
+        shell.update(|view, cx| {
+            view.open_public_doc(
+                affine_client::remote::PublicDocAddress {
+                    origin: affine_store::CanonicalOrigin::parse("https://app.affine.pro").unwrap(),
+                    workspace_id: "ws-public".into(),
+                    doc_id: "doc-public".into(),
+                },
+                cx,
+            );
+        });
+        shell.frame();
+        shell.update(|view, _| view.close_public_doc());
+        shell.advance(400);
+
+        shell.update(|view, cx| {
+            assert_eq!(view.state.notifications.active_count(), 0);
+            assert!(view.notices.callbacks.is_empty());
+            assert!(view.notices.editor_undo.is_none());
+            assert_ne!(note_display_mode(editor.read(cx)), before);
+        });
+        assert!(shell.bounds("mobile.notify.detail").is_none());
+        assert!(shell.bounds("mobile.notify.pill").is_none());
+    }
+
+    #[test]
+    fn edgeless_write_gate_and_cloud_fence_block_stale_editor_undo_without_frame() {
+        for case in ["edgeless disabled", "cloud write fence"] {
+            let shell = Shell::new();
+            let (editor, before) = setup_edgeless_doc_and_toggle_note(&shell);
+
+            shell.app.update(|cx| {
+                shell
+                    .view
+                    .update(cx, |view, window, cx| {
+                        let id = view
+                            .notices
+                            .editor_undo
+                            .as_ref()
+                            .expect("active editor undo")
+                            .id;
+                        match case {
+                            "edgeless disabled" => {
+                                view.state.settings.enable_mobile_edgeless_editing = false;
+                            }
+                            "cloud write fence" => {
+                                view.state.cloud.local_write_fenced_ws_id =
+                                    Some(view.state.active_workspace_id().to_owned());
+                            }
+                            _ => unreachable!(),
+                        }
+                        // Dispatch directly before any frame refreshes editor gates.
+                        view.handle_notice_event(
+                            MobileNotificationEvent::Action(id, "undo"),
+                            window,
+                            cx,
+                        );
+                        assert_ne!(
+                            note_display_mode(editor.read(cx)),
+                            before,
+                            "{case}: stale undo must not mutate the document"
+                        );
+                    })
+                    .unwrap();
+            });
+        }
     }
 }

@@ -29,6 +29,11 @@ impl MobileAppState {
             .notify_keyed(key, notification, now_ms, self.motion_policy)
     }
 
+    /// Close the active notification `id`, and its detail dialog when it shows.
+    pub fn dismiss_notification(&mut self, id: NotificationId, now_ms: f64) -> bool {
+        self.notifications.dismiss(id, now_ms, self.motion_policy)
+    }
+
     /// Close the active notification with `key`, and its detail dialog when it shows.
     pub fn dismiss_notification_keyed(&mut self, key: &str, now_ms: f64) -> bool {
         self.notifications

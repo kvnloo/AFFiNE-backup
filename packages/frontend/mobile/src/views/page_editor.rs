@@ -154,16 +154,6 @@ pub(super) struct EditorGates {
     pub edgeless: bool,
 }
 
-impl EditorGates {
-    fn for_doc(state: &MobileAppState, doc_id: &str) -> Self {
-        let page = state.page_readonly(doc_id);
-        Self {
-            page,
-            edgeless: page || !state.settings.enable_mobile_edgeless_editing,
-        }
-    }
-}
-
 /// Selection UI that a native host draws over the embedded editor. Web and tests keep the
 /// default, where the GPU editor draws all of it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -177,22 +167,19 @@ pub struct NativeSelectionUi {
 /// Create the embedded `Entity<PlaygroundView>` configured for the mobile shell.
 pub(super) fn create_mobile_playground(
     (theme, locale): (ThemeMode, ui_i18n::Locale),
-    viewport_w: f32,
+    form_factor: FormFactor,
     mode: PlaygroundMode,
     gates: EditorGates,
     selection_ui: NativeSelectionUi,
+    scope: Scope,
     shared: Rc<RefCell<MobileDirShared>>,
     cx: &mut Context<super::MobileShellView>,
 ) -> Entity<PlaygroundView> {
-    let form_factor = if viewport_w >= 720.0 {
-        FormFactor::Tablet
-    } else {
-        FormFactor::Phone
-    };
     let mut options = PlaygroundOptions::for_form_factor(form_factor);
-    options.theme = match theme {
-        ThemeMode::Light => PlaygroundTheme::Light,
-        ThemeMode::Dark => PlaygroundTheme::Dark,
+    options.theme = if theme == ThemeMode::Dark {
+        PlaygroundTheme::Dark
+    } else {
+        PlaygroundTheme::Light
     };
     options.mode = mode;
     options.locale = locale;
@@ -204,10 +191,11 @@ pub(super) fn create_mobile_playground(
     options.native_suppresses_gpu_caret_and_selection =
         selection_ui.native_suppresses_gpu_caret_and_selection;
 
-    let open_shared = shared.clone();
+    let (shell, open_shared) = (cx.weak_entity(), shared.clone());
     cx.new(|cx| {
         let mut pv = PlaygroundView::with_options(options, cx);
         pv.set_doc_directory(Box::new(MobileShellDocDirectory::new(shared)));
+        super::notices::bind_editor_notices(&mut pv, scope, shell, cx);
         pv.set_on_active_doc_changed(Box::new(move |doc_id| {
             open_shared
                 .borrow_mut()
@@ -443,13 +431,18 @@ impl EmbeddedPageEditor {
     ) -> Option<Entity<PlaygroundView>> {
         let resolved_theme = state.resolved_theme();
         state.doc_by_id(doc_id)?;
-        let gates = EditorGates::for_doc(state, doc_id);
+        let page = state.page_readonly(doc_id);
+        let gates = EditorGates {
+            page,
+            edgeless: page || !state.settings.enable_mobile_edgeless_editing,
+        };
         let mode = match state.page_view_mode(doc_id) {
             DocMode::Page => PlaygroundMode::Page,
             DocMode::Edgeless => PlaygroundMode::Edgeless,
         };
         let reveal = state.take_page_reveal(doc_id);
         let ws = state.active_workspace();
+        let scope = ws.scope.clone();
         let (ws_id, docs_rev, bulk_rev, locale) = (
             ws.scope.workspace_id.as_str(),
             ws.docs_revision(),
@@ -499,10 +492,11 @@ impl EmbeddedPageEditor {
         } else {
             let created = create_mobile_playground(
                 (resolved_theme, locale),
-                content_w,
+                form_factor,
                 mode,
                 gates,
                 self.selection_ui,
+                scope,
                 self.dir.clone(),
                 cx,
             );
@@ -792,8 +786,10 @@ impl EmbeddedPageEditor {
 }
 
 fn state_vector(pv: &PlaygroundView, doc_id: &str) -> Vec<u8> {
-    let page = pv.document().workspace.page(doc_id);
-    page.and_then(|page| page.encode_state_vector_v1().ok())
+    pv.document()
+        .workspace
+        .page(doc_id)
+        .and_then(|p| p.encode_state_vector_v1().ok())
         .unwrap_or_default()
 }
 

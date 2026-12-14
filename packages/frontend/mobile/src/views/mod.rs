@@ -186,11 +186,7 @@ pub struct MobileShellView {
     pub(crate) contrib_focus_origin: Option<Option<(ui::EntityId, u64)>>,
     a11y_bounds: A11yBoundsMap,
     search_filter_cache: search::SearchFilterCache,
-    /// Timer that wakes the shell at the next deadline of a notification or a line toast.
-    notice_wakeup: Option<(f64, ui::Task<()>)>,
-    /// Focus of the detail dialog of a notification, and the focus that it took over.
-    notice_focus: FocusHandle,
-    notice_focus_origin: Option<Option<FocusHandle>>,
+    notices: notices::MobileNoticeHost,
 }
 
 #[derive(PartialEq, Eq)]
@@ -254,9 +250,7 @@ impl MobileShellView {
             contrib_focus_origin: None,
             a11y_bounds: shell_a11y::new_a11y_bounds(),
             search_filter_cache: search::SearchFilterCache::default(),
-            notice_wakeup: None,
-            notice_focus: cx.focus_handle(),
-            notice_focus_origin: None,
+            notices: notices::MobileNoticeHost::new(cx),
         }
     }
 
@@ -442,6 +436,7 @@ impl Render for MobileShellView {
         }
         self.reconcile_native_auth();
         if self.public_view.is_some() {
+            self.dismiss_active_editor_undo(now_ms, cx);
             return self.render_public_doc_screen(window, cx);
         }
         self.resume_invite_preview(cx);
@@ -493,7 +488,10 @@ impl Render for MobileShellView {
                 self.bind_native_media(cx);
                 editor
             }
-            _ => None,
+            _ => {
+                self.dismiss_active_editor_undo(now_ms, cx);
+                None
+            }
         };
         self.sync_contributions_for_frame(cx);
         self.sync_contributed_focus(editor_entity.as_ref(), now_ms, window, cx);
