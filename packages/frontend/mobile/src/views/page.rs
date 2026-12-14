@@ -49,15 +49,14 @@ pub(super) fn render_page(
 ) -> impl IntoElement {
     let compact_h = viewport_h < 420.0;
     let font_scale = state.font_scale.max(0.5);
-    let doc_opt = state.doc_by_id(doc_id).cloned();
-    let ws_id = state.active_workspace_id().to_string();
-    let writable = state.can_write_doc(&ws_id, doc_id);
-    let in_trash = doc_opt.as_ref().is_some_and(|doc| doc.trashed);
+    let doc = state.doc_by_id(doc_id);
+    let ws_id = state.active_workspace_id();
+    let writable = state.can_write_doc(ws_id, doc_id);
+    let in_trash = doc.is_some_and(|doc| doc.trashed);
     let scroll_y = editor_entity
         .as_ref()
         .map_or(0.0, |editor| editor.read(cx).scroll_offset());
-    let title = doc_opt
-        .as_ref()
+    let title = doc
         .filter(|_| state.page_header_shows_title(doc_id, scroll_y))
         .map(|doc| doc.display_title(state.locale()));
 
@@ -246,7 +245,7 @@ pub(super) fn render_page(
                         ),
                 );
             }
-            if !writable && doc_opt.is_some() && !in_trash {
+            if !writable && doc.is_some() && !in_trash {
                 trailing = trailing.child(
                     div()
                         .id("mobile.page.readonly_status")
@@ -396,7 +395,7 @@ pub(super) fn render_page(
         .flex_col()
         .gap(px(if compact_h { 6.0 } else { 8.0 }));
 
-    if doc_opt.is_none() {
+    if doc.is_none() {
         let not_found_body = div()
             .id("mobile.page.not_found")
             .snapshot("mobile.page.not_found", Some("mobile.shell.root"))
@@ -450,11 +449,11 @@ pub(super) fn render_page(
     }
 
     if in_trash {
-        let scoped = crate::encode_scoped_doc_target(&ws_id, doc_id);
-        let restore_ws = ws_id.clone();
+        let scoped = crate::encode_scoped_doc_target(ws_id, doc_id);
+        let restore_ws = ws_id.to_string();
         let restore_doc_id = doc_id.to_string();
         let restore_id = format!("mobile.page.trash_restore_btn.{scoped}");
-        let delete_ws = ws_id.clone();
+        let delete_ws = ws_id.to_string();
         let delete_doc_id = doc_id.to_string();
         let delete_id = format!("mobile.page.trash_delete_btn.{scoped}");
         let delete_trigger = delete_id.clone();
@@ -1198,5 +1197,87 @@ mod tests {
                 "scale={scale}: zero editor notifies"
             );
         }
+    }
+
+    #[test]
+    fn long_doc_page_keeps_trash_banner_and_not_found_states() {
+        use crate::{MobileDocBlock, state::PAGE_TITLE_SCROLL_Y};
+
+        let page = PageHost::open("doc-arch", Origin::Direct(DirectKind::AllDocs), 1.0, None);
+        let (_, normal_y, _, normal_h, _) = page.editor_geometry();
+        page.update_shell(|shell, _, cx| {
+            let doc = shell
+                .state
+                .active_workspace_mut()
+                .doc_mut("doc-arch")
+                .expect("doc-arch");
+            doc.blocks = (0..120)
+                .map(|i| MobileDocBlock::Paragraph {
+                    id: format!("p{i}"),
+                    text: format!("Line {i}"),
+                })
+                .collect();
+            cx.notify();
+        });
+        page.frame();
+
+        // (trashed, editor y shifted by the trash banner)
+        for (trashed, banner) in [(false, false), (true, true), (false, false)] {
+            page.update_shell(|shell, _, cx| {
+                shell
+                    .state
+                    .active_workspace_mut()
+                    .doc_mut("doc-arch")
+                    .expect("doc-arch")
+                    .trashed = trashed;
+                cx.notify();
+            });
+            page.frame();
+            let (_, y, _, h, err) = page.editor_geometry();
+            if banner {
+                assert!(y > normal_y + 40.0, "trashed={trashed}: banner y={y}");
+                assert!(((normal_h - h) - (y - normal_y)).abs() <= 1.0);
+            } else {
+                assert_eq!((y, h), (normal_y, normal_h), "trashed={trashed}");
+            }
+            assert!(err.abs() <= 0.01, "trashed={trashed}: a11y title err={err}");
+            page.update_shell(|shell, _, _| {
+                assert_eq!(
+                    shell
+                        .state
+                        .doc_by_id("doc-arch")
+                        .expect("doc-arch")
+                        .blocks
+                        .len(),
+                    120
+                );
+                for (scroll, shows) in [(0.0, false), (PAGE_TITLE_SCROLL_Y, true)] {
+                    assert_eq!(
+                        shell.state.page_header_shows_title("doc-arch", scroll),
+                        shows,
+                        "trashed={trashed} scroll={scroll}"
+                    );
+                }
+            });
+        }
+
+        page.update_shell(|shell, _, cx| {
+            shell
+                .state
+                .active_workspace_mut()
+                .docs_mut()
+                .retain(|doc| doc.id != "doc-arch");
+            cx.notify();
+        });
+        page.frame();
+        page.update_shell(|shell, _, _| {
+            assert!(
+                shell
+                    .published_a11y_tree()
+                    .nodes
+                    .contains_key("mobile.page.not_found_back_btn"),
+                "a removed doc renders the not-found page"
+            );
+        });
     }
 }
