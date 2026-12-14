@@ -13,6 +13,7 @@ mod cloud_fixtures;
 mod collab_gallery;
 mod discussion_gallery;
 mod export_gallery;
+mod notify_gallery;
 mod page_chrome_gallery;
 mod scale;
 mod shell_gallery;
@@ -473,7 +474,7 @@ fn run_command() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let Some(cmd) = args.next() else {
         bail!(
-            "usage: mobile-harness <audit-matrix [--jobs <n>] [--only <pattern>] [--snapshots <dir>] | fps-replay | gallery [--out <dir>] [--fast-png] | shell-gallery [--out <dir>] [--jobs <n>] [--only <pattern>] [--fast-png] | collab-gallery [--out <dir>] [--only <pattern>] [--fast-png] | page-chrome-gallery [--out <dir>] [--only <pattern>] [--fast-png] | export-gallery [--out <dir>] | scale-probe [--json <path>] [--png <dir>] | shot --script <batch.json> [--out-dir <dir>] | compare <left.png> <right.png> --out <out.png> [...]>"
+            "usage: mobile-harness <audit-matrix [--jobs <n>] [--only <pattern>] [--snapshots <dir>] | fps-replay | gallery [--out <dir>] [--fast-png] | shell-gallery [--out <dir>] [--jobs <n>] [--only <pattern>] [--fast-png] | collab-gallery [--out <dir>] [--only <pattern>] [--fast-png] | page-chrome-gallery [--out <dir>] [--only <pattern>] [--fast-png] | export-gallery [--out <dir>] | notify-gallery [--out <dir>] [--fast-png] | scale-probe [--json <path>] [--png <dir>] | shot --script <batch.json> [--out-dir <dir>] | compare <left.png> <right.png> --out <out.png> [...]>"
         );
     };
     match cmd.as_str() {
@@ -514,6 +515,11 @@ fn run_command() -> Result<()> {
         "page-chrome-gallery" => page_chrome_gallery::run_page_chrome_gallery(
             shell_gallery::parse_gallery_args(&mut args, "evidence/mobile-page-chrome", true)?,
         ),
+        "notify-gallery" => notify_gallery::run_notify_gallery(shell_gallery::parse_gallery_args(
+            &mut args,
+            "evidence/mobile-notify",
+            false,
+        )?),
         "collab-gallery" => collab_gallery::run_collab_gallery(shell_gallery::parse_gallery_args(
             &mut args,
             "evidence/mobile-collab",

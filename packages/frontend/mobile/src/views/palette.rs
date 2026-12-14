@@ -110,6 +110,43 @@ pub(crate) fn palette_for(mode: ThemeMode) -> MobilePalette {
     }
 }
 
+/// Color of a theme token, or `fallback` when the theme has none.
+pub(crate) fn theme_color(mode: ThemeMode, css_var: &str, fallback: Rgba) -> Hsla {
+    let tokens = match mode {
+        ThemeMode::Light => &LIGHT_THEME,
+        ThemeMode::Dark => &DARK_THEME,
+    };
+    rgba_to_hsla(tokens.color(css_var).unwrap_or(fallback))
+}
+
+/// Box shadows of a theme shadow token (none when the theme has none).
+pub(crate) fn theme_shadow(mode: ThemeMode, css_var: &str) -> Vec<ui::BoxShadow> {
+    let tokens = match mode {
+        ThemeMode::Light => &LIGHT_THEME,
+        ThemeMode::Dark => &DARK_THEME,
+    };
+    tokens
+        .shadow(css_var)
+        .into_iter()
+        .flatten()
+        .map(|layer| {
+            ui::BoxShadow::new(
+                ui::px(layer.offset_x),
+                ui::px(layer.offset_y),
+                ui::Rgba {
+                    r: layer.r,
+                    g: layer.g,
+                    b: layer.b,
+                    a: layer.a,
+                }
+                .into(),
+            )
+            .blur_radius(ui::px(layer.blur_radius))
+            .spread_radius(ui::px(layer.spread_radius))
+        })
+        .collect()
+}
+
 impl MobilePalette {
     /// Resolve a workspace tag color string (`#RRGGBB`, `#RGB`, or `var(--...)`) into the
     /// vivid palette-line color used by the mobile tag dot indicator.

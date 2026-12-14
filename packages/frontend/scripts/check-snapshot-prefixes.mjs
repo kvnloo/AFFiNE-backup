@@ -336,6 +336,7 @@ export const ZERO_IN_PRODUCTION = Object.freeze([
   'desktop.notify.card.',
   'overlay.linked_doc_date_picker',
   'page.database_search_caret',
+  'desktop.line_toast',
 ]);
 
 const WASM_MAGIC = new Uint8Array([0x00, 0x61, 0x73, 0x6d]);
@@ -889,7 +890,10 @@ export function verifyRuntimeIdPrefixes(options = {}) {
       /\blet\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:move\s+)?\|([^|]*)\|\s*\{/g
     )) {
       const params = splitTopLevelCommas(match[2]).map(param =>
-        param.split(':')[0].replace(/^mut\s+/, '').trim()
+        param
+          .split(':')[0]
+          .replace(/^mut\s+/, '')
+          .trim()
       );
       const openBrace = match.index + match[0].length - 1;
       const closeBrace = findMatchingDelimiter(src, openBrace, '{', '}');
@@ -910,7 +914,12 @@ export function verifyRuntimeIdPrefixes(options = {}) {
       if (closeParen === -1) continue;
       const params = splitTopLevelCommas(
         src.slice(openParen + 1, closeParen)
-      ).map(param => param.split(':')[0].replace(/^mut\s+/, '').trim());
+      ).map(param =>
+        param
+          .split(':')[0]
+          .replace(/^mut\s+/, '')
+          .trim()
+      );
       const openBrace = masked.indexOf('{', closeParen);
       const semi = masked.indexOf(';', closeParen);
       if (openBrace === -1 || (semi !== -1 && semi < openBrace)) continue;

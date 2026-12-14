@@ -1,8 +1,9 @@
 //! Desktop shell integration for [`ui_kit::notification`].
 //!
 //! `DesktopShellView` owns [`DesktopNotificationHost`] directly, advances deadlines and close
-//! hooks at the start of `render`, schedules a single wakeup timer from `next_wakeup_ms`, and
-//! mounts [`DesktopNotificationLayer`] with read-only state access.
+//! hooks at the start of `render`, schedules a single wakeup timer from the `next_wakeup_ms` of
+//! the card stack and the line toasts, and mounts [`DesktopNotificationLayer`] and
+//! [`LineToastLayer`] with read-only state access.
 //!
 //! Note: desktop does not currently expose a browser `visibilitychange` signal, so
 //! `set_window_hidden` is intentionally not wired to `Window::is_window_active()`.
@@ -17,7 +18,8 @@ use ui::{
 };
 use ui_kit::notification::{
     ClosedNotice, DesktopNotificationEvent, DesktopNotificationLayer, DesktopNotificationState,
-    Notification, NotificationAction, NotificationCheck, NotificationId, NotificationPalette,
+    LineToastLayer, LineToastPalette, LineToastState, Notification, NotificationAction,
+    NotificationCheck, NotificationId, NotificationPalette,
 };
 use ui_tokens::{Rgba, ThemeMode};
 
@@ -142,6 +144,7 @@ fn deliver_editor_notice(
 #[derive(Default)]
 pub(crate) struct DesktopNotificationHost {
     pub(crate) state: DesktopNotificationState,
+    pub(crate) line_toasts: LineToastState,
     wakeup: Option<Task<()>>,
     wakeup_deadline_ms: Option<f64>,
     callbacks: HashMap<NotificationId, NotificationCallbacks>,
@@ -397,6 +400,15 @@ impl DesktopShellView {
         Some(id)
     }
 
+    /// Show a line toast, the desktop form of the `0.27.5` `toast(message)`.
+    pub fn show_line_toast(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let now = motion::now_ms(cx);
+        let policy = motion::policy(cx);
+        self.notifications.line_toasts.show(message, now, policy);
+        self.schedule_notification_wakeup(now, policy, cx);
+        cx.notify();
+    }
+
     /// Read-only access to the desktop notification stack state (for motion telemetry / harness).
     pub fn notification_state(&self) -> &DesktopNotificationState {
         &self.notifications.state
@@ -417,6 +429,7 @@ impl DesktopShellView {
     /// `DesktopNotificationLayer::render`.
     pub(super) fn step_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.notifications.state.is_empty()
+            && self.notifications.line_toasts.is_empty()
             && !self.notifications.state.has_pending_closed()
             && self.notifications.wakeup.is_none()
         {
@@ -432,7 +445,12 @@ impl DesktopShellView {
                 on_close(notice, self, cx);
             }
         }
-        motion::drive_frame_if_active(self.notifications.state.is_animating(now, policy), window);
+        self.notifications.line_toasts.advance(now);
+        motion::drive_frame_if_active(
+            self.notifications.state.is_animating(now, policy)
+                || self.notifications.line_toasts.is_animating(now),
+            window,
+        );
         self.schedule_notification_wakeup(now, policy, cx);
     }
 
@@ -467,6 +485,17 @@ impl DesktopShellView {
                     shell.handle_notification_event(event, window, cx);
                 });
             })
+    }
+
+    pub(super) fn render_line_toast_layer(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = theme_tokens_for(self.state.theme);
+        let palette = LineToastPalette {
+            background: theme_color(t, "--affine-tooltip", t.text_primary),
+            foreground: theme_color(t, "--affine-white", Rgba::new(255, 255, 255, 255)),
+            shadow: theme_shadow(self.state.theme, "--affine-float-button-shadow"),
+        };
+        LineToastLayer::new(&self.notifications.line_toasts, palette, motion::now_ms(cx))
+            .snapshot("desktop.line_toast", Some("desktop.shell.root"))
     }
 
     pub(super) fn handle_notification_key(
@@ -577,7 +606,14 @@ impl DesktopShellView {
         policy: motion::MotionPolicy,
         cx: &mut Context<Self>,
     ) {
-        let Some(wait_ms) = self.notifications.state.next_wakeup_ms(now, policy) else {
+        let wait_ms = [
+            self.notifications.state.next_wakeup_ms(now, policy),
+            self.notifications.line_toasts.next_wakeup_ms(now),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by(f64::total_cmp);
+        let Some(wait_ms) = wait_ms else {
             self.notifications.wakeup = None;
             self.notifications.wakeup_deadline_ms = None;
             return;

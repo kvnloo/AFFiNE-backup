@@ -87,7 +87,7 @@ test('isEnglishProseLiteral accepts multi-word UI prose and rejects tokens', () 
   }
 });
 
-test('scans all 8 explicit UI sinks by exact arg index and catches raw strings', () => {
+test('scans every explicit UI sink by exact arg index and catches raw strings', () => {
   const source = `
     fn non_ui_helpers() {
       let _ = anyhow!("The disk is full");
@@ -114,16 +114,17 @@ test('scans all 8 explicit UI sinks by exact arg index and catches raw strings',
       const PLACEHOLDER: &str = "Search or create tag…";
       const RAW_PLACEHOLDER: &str = r#"Raw placeholder text"#;
       let _ = TextField::new(focus, shell, ("a", "b"), "Filter items", String::new(), cb);
-      show_shell_toast("Copied link to clipboard", cx);
+      shell.show_line_toast("Edgeless mode", cx);
       show_error("Import failed", err, window, cx);
       let _ = button(id, "Add tag", palette, true);
       let _ = action_button("invite-sign-in", "Sign in to accept", palette, true, false);
       shell.notify_success("Copied link to clipboard", cx);
-      let _ = Notification::info("Split view tips");
+      let _ = Notification::info("Split view tips").message("Folders stay in one pane");
       let _ = Notification::success("Workspace synced");
       let _ = Notification::warning("Unsaved changes remain");
       let _ = ui_kit::notification::Notification::error("Could not open workspace");
       let _ = NotificationCheck::new("Do not show this again", false);
+      let _ = NotificationAction::new("undo", "Undo the move");
     }
   `;
 
@@ -144,16 +145,18 @@ test('scans all 8 explicit UI sinks by exact arg index and catches raw strings',
       'Search or create tag…',
       'Raw placeholder text',
       'Filter items',
-      'Copied link to clipboard',
+      'Edgeless mode',
       'Import failed',
       'Add tag',
       'Sign in to accept',
       'Copied link to clipboard',
       'Split view tips',
+      'Folders stay in one pane',
       'Workspace synced',
       'Unsaved changes remain',
       'Could not open workspace',
       'Do not show this again',
+      'Undo the move',
     ]
   );
 });

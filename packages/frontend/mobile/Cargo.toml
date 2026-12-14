@@ -43,6 +43,7 @@ ui-harness = { workspace = true, optional = true }
 
 [dev-dependencies]
 ui = { path = "../../ui/ui", features = ["harness"] }
+ui-kit = { path = "../../ui/kit", features = ["harness"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 tokio.workspace = true

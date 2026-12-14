@@ -1,8 +1,7 @@
 use ui::{
     ClickEvent, ClipboardItem, Context, CursorStyle, DispatchPhase, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, StatefulInteractiveElement, Styled, ViewElement, Window, canvas,
-    div, px,
+    MouseUpEvent, ParentElement, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 
 use crate::{
@@ -12,7 +11,7 @@ use crate::{
     views_extra::{capture_trash_confirm_key, has_active_explorer_modal, has_active_trash_confirm},
 };
 
-use super::{DesktopShellView, search_input::ShellToastOverlay};
+use super::DesktopShellView;
 
 enum AppTabCommand {
     New,
@@ -772,7 +771,6 @@ pub(super) fn pointer_capture(
             )
             .absolute(),
         )
-        .child(ViewElement::new(ShellToastOverlay(cx.entity())))
 }
 
 #[cfg(target_arch = "wasm32")]

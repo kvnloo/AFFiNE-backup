@@ -33,6 +33,26 @@ pub const NOTIFICATION_SLIDE: MotionPreset = MotionPreset {
     duration_ms: 400.0,
     curve: EASE,
 };
+/// A phone notification pill widens from 44 px to the viewport over 800 ms.
+pub const PILL_EXPAND: MotionPreset = MotionPreset {
+    duration_ms: 800.0,
+    curve: MotionCurve::CubicBezier {
+        x1: 0.27,
+        y1: 0.28,
+        x2: 0.13,
+        y2: 0.99,
+    },
+};
+/// A line toast fades and slides in over 300 ms with the CSS default `ease` curve.
+pub const LINE_TOAST_FADE: MotionPreset = MotionPreset {
+    duration_ms: 300.0,
+    curve: EASE,
+};
+/// A phone bottom dialog slides up or down over 230 ms with the CSS default `ease` curve.
+pub const DIALOG_SLIDE_BOTTOM: MotionPreset = MotionPreset {
+    duration_ms: 230.0,
+    curve: EASE,
+};
 pub const SEGMENT_SLIDE: MotionPreset = MotionPreset {
     duration_ms: 250.0,
     curve: MotionCurve::CubicBezier {
@@ -212,6 +232,11 @@ impl ScalarTransition {
     pub fn is_active(&self, now_ms: f64) -> bool {
         !self.motion.is_finished(now_ms)
     }
+
+    /// Scheduler time at which the current transition ends.
+    pub fn ends_at_ms(&self) -> f64 {
+        self.motion.start_ms + self.motion.duration_ms.max(0.0)
+    }
 }
 
 /// Keeps a closed item mounted for the duration of its exit transition.
@@ -273,6 +298,11 @@ impl<T> PresenceTransition<T> {
 
     pub fn progress(&self, now_ms: f64) -> f32 {
         self.progress.sample(now_ms).clamp(0.0, 1.0)
+    }
+
+    /// Scheduler time at which a closing item unmounts, while one closes.
+    pub fn closing_ends_at_ms(&self) -> Option<f64> {
+        self.closing.as_ref().map(|_| self.progress.ends_at_ms())
     }
 
     pub fn is_active(&self, now_ms: f64) -> bool {
@@ -421,6 +451,9 @@ mod tests {
             (QUICK_PANEL_FADE_SCALE, 120.0, [0.42, 0.0, 0.58, 1.0]),
             (POPOVER_SLIDE_FADE, 150.0, [0.42, 0.0, 0.58, 1.0]),
             (MASK_FADE, 150.0, [0.25, 0.1, 0.25, 1.0]),
+            (PILL_EXPAND, 800.0, [0.27, 0.28, 0.13, 0.99]),
+            (LINE_TOAST_FADE, 300.0, [0.25, 0.1, 0.25, 1.0]),
+            (DIALOG_SLIDE_BOTTOM, 230.0, [0.25, 0.1, 0.25, 1.0]),
         ] {
             assert_eq!(preset.duration_ms, duration_ms);
             assert_eq!(preset.curve, MotionCurve::CubicBezier { x1, y1, x2, y2 });

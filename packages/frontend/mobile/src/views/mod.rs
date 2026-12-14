@@ -29,6 +29,7 @@ mod members_sheet;
 mod native_export;
 #[cfg(not(target_family = "wasm"))]
 mod native_media;
+mod notices;
 mod notifications_sheet;
 mod page;
 mod page_contrib_bar;
@@ -183,6 +184,11 @@ pub struct MobileShellView {
     pub(crate) contrib_focus_origin: Option<Option<(ui::EntityId, u64)>>,
     a11y_bounds: A11yBoundsMap,
     search_filter_cache: search::SearchFilterCache,
+    /// Timer that wakes the shell at the next deadline of a notification or a line toast.
+    notice_wakeup: Option<(f64, ui::Task<()>)>,
+    /// Focus of the detail dialog of a notification, and the focus that it took over.
+    notice_focus: FocusHandle,
+    notice_focus_origin: Option<Option<FocusHandle>>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -245,6 +251,9 @@ impl MobileShellView {
             contrib_focus_origin: None,
             a11y_bounds: shell_a11y::new_a11y_bounds(),
             search_filter_cache: search::SearchFilterCache::default(),
+            notice_wakeup: None,
+            notice_focus: cx.focus_handle(),
+            notice_focus_origin: None,
         }
     }
 
@@ -433,9 +442,14 @@ impl Render for MobileShellView {
             return self.render_public_doc_screen(window, cx);
         }
         self.resume_invite_preview(cx);
-        self.update_explorer_swipe(window, now_ms);
-        self.update_journal_swipe(window);
-        self.sheet_gesture.update(&mut self.state, window, now_ms);
+        if self.notice_detail_mounted(now_ms) {
+            // The detail dialog of a notification is modal: no gesture reaches what it covers.
+            window.take_touch_gestures();
+        } else {
+            self.update_explorer_swipe(window, now_ms);
+            self.update_journal_swipe(window);
+            self.sheet_gesture.update(&mut self.state, window, now_ms);
+        }
         // A closed `Doc Info` writes the value that its field holds, as a blurred field does.
         if self.state.active_sheet != MobileSheet::DocInfo {
             self.commit_doc_property_field(now_ms);
@@ -443,6 +457,7 @@ impl Render for MobileShellView {
         #[cfg(not(target_family = "wasm"))]
         self.scan_store_database_rows(cx);
         self.state.settle_animations(now_ms);
+        self.step_notices(now_ms, window, cx);
         self.page_editor.drain_events(&mut self.state, now_ms);
         self.sync_discussion(cx);
         let _rendering_contributions = self.rendering_contributions();
@@ -484,6 +499,7 @@ impl Render for MobileShellView {
         if self.state.active_sheet != MobileSheet::None
             && self.state.active_sheet != MobileSheet::Contributed
             && (editor_entity.is_some() || self.state.active_sheet.takes_text())
+            && !self.notice_detail_mounted(now_ms)
             && !self.search_focus.is_focused(window)
         {
             window.focus(&self.search_focus, cx);
@@ -754,6 +770,12 @@ impl Render for MobileShellView {
             }
         }
 
+        root = root.child(self.render_notice_layers(
+            (safe_metrics.top, safe_metrics.bottom),
+            dir,
+            now_ms,
+            cx,
+        ));
         self.sync_a11y_tree(viewport_w, viewport_h, safe_metrics);
         root.child(self.a11y_publish_canvas(a11y_bounds, settings_a11y_rows, cx))
             .into_any_element()

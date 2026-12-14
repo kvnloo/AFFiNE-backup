@@ -1,13 +1,21 @@
-//! Desktop notification stack state, card view, and overlay layer.
+//! Notification states, views, and overlay layers.
 //!
-//! The host owns [`DesktopNotificationState`] directly (never as a global), steps it at the start
-//! of each render pass via [`DesktopNotificationState::advance`], schedules a single wakeup timer
-//! from [`DesktopNotificationState::next_wakeup_ms`], and mounts [`DesktopNotificationLayer`] with
-//! read-only state access.
+//! - [`DesktopNotificationState`] and [`DesktopNotificationLayer`]: the desktop card stack.
+//! - [`MobileNotificationState`] and [`MobileNotificationLayer`]: the phone pill and its detail
+//!   dialog.
+//! - [`LineToastState`] and [`LineToastLayer`]: short text-only line toasts on both.
+//!
+//! The host owns each state directly (never as a global), steps it at the start of each render
+//! pass (`advance`), schedules a single wakeup timer from `next_wakeup_ms`, and mounts the layer
+//! with read-only state access.
 
 mod card;
 mod entry;
 mod layer;
+mod line_toast;
+mod pill;
+mod pill_layer;
+mod slot;
 mod stack;
 
 use std::borrow::Cow;
@@ -15,6 +23,16 @@ use std::borrow::Cow;
 use ui::{BoxShadow, Hsla, SharedString};
 
 pub use layer::{DesktopNotificationEvent, DesktopNotificationLayer};
+pub use line_toast::{
+    LINE_TOAST_BOTTOM_PX, LINE_TOAST_DURATION_MS, LINE_TOAST_EDGE_PX, LINE_TOAST_ENTER_DELAY_MS,
+    LINE_TOAST_MAX_WIDTH_PX, LineToastLayer, LineToastPalette, LineToastState, LineToastView,
+    line_toast_max_width, line_toast_surface,
+};
+pub use pill::{
+    MobileNotificationDetailView, MobileNotificationState, MobilePillView, PILL_COLLAPSED_WIDTH_PX,
+    PILL_TOP_OFFSET_PX, PressSource,
+};
+pub use pill_layer::{MobileNotificationEvent, MobileNotificationLayer, MobileNotificationPalette};
 pub use stack::{
     DEFAULT_DURATION_MS, DESKTOP_CARD_WIDTH_PX, DESKTOP_EDGE_OFFSET_PX, DESKTOP_STACK_GAP_PX,
     DESKTOP_VISIBLE_COUNT, DesktopNotificationCardLayout, DesktopNotificationEntryView,

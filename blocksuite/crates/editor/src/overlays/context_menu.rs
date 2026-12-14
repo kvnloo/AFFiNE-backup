@@ -9,6 +9,7 @@ use ui::{
     AnyElement, Bounds, Context, FocusHandle, Hsla, MouseButton, SharedString, div, point,
     prelude::*, px, size,
 };
+use ui_kit::notification::{LineToastPalette, line_toast_max_width, line_toast_surface};
 
 use crate::{
     block_flow::FlowRect,
@@ -394,34 +395,28 @@ pub(crate) fn context_toast_colors(palette: &Palette) -> (Hsla, Hsla) {
     (bg, fg)
 }
 
-/// Render the transient clipboard shortcut hint toast centered near the bottom of the viewport,
-/// avoiding soft-keyboard and mobile toolbar insets, aligned with JS `0.27.5` `toast.ts:78-84`.
+/// Render the transient toast centered near the bottom of the viewport, avoiding soft-keyboard
+/// and mobile toolbar insets. The text wraps inside `min(480, viewport width - 32)` px on the
+/// shared line toast surface of `ui_kit`, aligned with JS `0.27.5` `toast.ts:78-84`.
 pub(super) fn render_context_toast(
     toast: &ContextToast,
     viewport: FlowRect,
     bottom_clearance: f32,
     palette: &Palette,
 ) -> AnyElement {
-    let max_w = 480.0_f32.min((viewport.w - 2.0 * POPOVER_EDGE_MARGIN).max(120.0));
+    let (background, foreground) = context_toast_colors(palette);
+    let surface_palette = LineToastPalette {
+        background,
+        foreground,
+        shadow: palette.theme.shadows("--affine-float-button-shadow"),
+    };
+    let message = SharedString::from(toast.message.clone());
+    let max_w = line_toast_max_width(viewport.w);
     let max_h = (viewport.h - 2.0 * POPOVER_EDGE_MARGIN).max(40.0);
-    let (bg, fg) = context_toast_colors(palette);
-    let mut pill = div()
+    let pill = line_toast_surface(message.clone(), &surface_palette, max_w)
         .id("editor-context-toast")
-        .px(px(16.0))
-        .py(px(10.0))
-        .rounded(px(8.0))
-        .bg(bg)
-        .shadow(palette.theme.shadows("--affine-float-button-shadow").into())
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_align(ui::TextAlign::Center)
-        .text_size(px(TYPOGRAPHY.font_sm_px))
-        .text_color(fg)
         .snapshot("overlay.context_menu.toast", Some("root.canvas"))
-        .snapshot_text(SharedString::from(toast.message.clone()))
-        .child(toast.message.clone());
-    pill.style().max_size.width = Some(px(max_w).into());
+        .snapshot_text(message);
     measured_popover(pill, move |measured| {
         let w = f32::from(measured.width);
         let h = f32::from(measured.height);
@@ -659,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn context_toast_uses_inverted_borderless_capsule_in_light_and_dark_themes() {
+    fn context_toast_is_an_inverted_capsule_that_wraps_in_narrow_windows() {
         use crate::theme::{PlaygroundTheme, register_bundled_fonts};
         use ui::{
             AppContext, Application, Bounds, HeadlessPlatform, Render, WindowBounds, WindowOptions,
@@ -684,15 +679,15 @@ mod tests {
             (hi + 0.05) / (lo + 0.05)
         }
 
-        struct ToastHost(PlaygroundTheme);
+        struct ToastHost(PlaygroundTheme, &'static str, f32);
         impl Render for ToastHost {
             fn render(&mut self, _: &mut ui::Window, _: &mut Context<Self>) -> impl IntoElement {
                 let palette = self.0.palette();
                 let toast = ContextToast {
-                    message: "Use Ctrl/Cmd+V to paste".into(),
+                    message: self.1.into(),
                     generation: 1,
                 };
-                let vp = FlowRect::new(0.0, 52.0, 1280.0, 748.0);
+                let vp = FlowRect::new(0.0, 52.0, self.2, 748.0);
                 div()
                     .relative()
                     .size_full()
@@ -700,6 +695,19 @@ mod tests {
             }
         }
 
+        const LONG: &str =
+            "The presentation requires at least 1 frame. You can firstly create a frame.";
+        // (window width, message, width range, height range): the long message on a phone
+        // wraps inside 16 px side gaps instead of overflowing the window.
+        let cases = [
+            (
+                1280.0,
+                "Use Ctrl/Cmd+V to paste",
+                (120.0, 480.0),
+                (34.0, 56.0),
+            ),
+            (390.0, LONG, (300.0, 358.0), (57.0, 120.0)),
+        ];
         for theme in [PlaygroundTheme::Light, PlaygroundTheme::Dark] {
             let palette = theme.palette();
             let (bg, fg) = context_toast_colors(&palette);
@@ -711,49 +719,51 @@ mod tests {
                 "{theme:?}: inverted toast pill contrast must be >= 15:1, got {ratio:.2}"
             );
 
-            let platform = HeadlessPlatform::new(1280, 800, 1.0);
-            let app = Application::with_platform(platform.clone()).run_embedded(|cx| {
-                register_bundled_fonts(cx).expect("register fonts");
-            });
-            let win = app
-                .update(|cx| {
-                    cx.open_window(
-                        WindowOptions {
-                            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                                point(px(0.0), px(0.0)),
-                                size(px(1280.0), px(800.0)),
-                            ))),
-                            ..Default::default()
-                        },
-                        |_, cx| cx.new(|_| ToastHost(theme)),
-                    )
-                })
-                .expect("open window");
-            let hw = platform.windows().into_iter().next().expect("window");
-            platform.run_until_parked();
-            hw.request_frame();
-            platform.run_until_parked();
-            let bounds = app.update(|cx| {
-                win.update(cx, |_, w, _| {
-                    w.frame_snapshot().elements["overlay.context_menu.toast"].bounds
-                })
-                .expect("snapshot")
-            });
-            assert!(
-                bounds.width > 120.0 && bounds.width <= 480.0,
-                "{theme:?}: toast pill width should size to text within 480px, got {}",
-                bounds.width
-            );
-            assert!(
-                bounds.height >= 34.0 && bounds.height <= 56.0,
-                "{theme:?}: toast pill height should fit padding+font-sm, got {}",
-                bounds.height
-            );
-            let center_x = bounds.x + bounds.width * 0.5;
-            assert!(
-                (center_x - 640.0).abs() <= 2.0,
-                "{theme:?}: toast pill should stay centered horizontally, got center_x={center_x}"
-            );
+            for (vw, message, (min_w, max_w), (min_h, max_h)) in cases {
+                let platform = HeadlessPlatform::new(vw as u32, 800, 1.0);
+                let app = Application::with_platform(platform.clone()).run_embedded(|cx| {
+                    register_bundled_fonts(cx).expect("register fonts");
+                });
+                let win = app
+                    .update(|cx| {
+                        cx.open_window(
+                            WindowOptions {
+                                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                                    point(px(0.0), px(0.0)),
+                                    size(px(vw), px(800.0)),
+                                ))),
+                                ..Default::default()
+                            },
+                            |_, cx| cx.new(|_| ToastHost(theme, message, vw)),
+                        )
+                    })
+                    .expect("open window");
+                let hw = platform.windows().into_iter().next().expect("window");
+                platform.run_until_parked();
+                hw.request_frame();
+                platform.run_until_parked();
+                let bounds = app.update(|cx| {
+                    win.update(cx, |_, w, _| {
+                        w.frame_snapshot().elements["overlay.context_menu.toast"].bounds
+                    })
+                    .expect("snapshot")
+                });
+                assert!(
+                    bounds.width > min_w && bounds.width <= max_w,
+                    "{theme:?} {vw}: toast width should size to text within {max_w}px, got {}",
+                    bounds.width
+                );
+                assert!(
+                    bounds.height >= min_h && bounds.height <= max_h,
+                    "{theme:?} {vw}: toast height should be in {min_h}..={max_h}, got {}",
+                    bounds.height
+                );
+                let center_x = bounds.x + bounds.width * 0.5;
+                assert!(
+                    (center_x - vw * 0.5).abs() <= 2.0,
+                    "{theme:?} {vw}: toast should stay centered, got center_x={center_x}"
+                );
+            }
         }
     }
 }

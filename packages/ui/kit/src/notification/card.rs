@@ -28,6 +28,14 @@ pub(super) struct CardRenderParams<'a> {
     pub on_event: Option<EventHandler>,
 }
 
+/// Icon of a notification tone: a check for success, an information mark for the others.
+pub(super) fn tone_icon(tone: Tone) -> &'static [u8] {
+    match tone {
+        Tone::Success => SINGLE_SELECT_CHECK_SOLID.svg.as_bytes(),
+        Tone::Info | Tone::Warning | Tone::Error => INFORMATION_FILL_DUOTONE.svg.as_bytes(),
+    }
+}
+
 pub(super) fn render_desktop_card(params: CardRenderParams<'_>) -> impl IntoElement + use<> {
     let CardRenderParams {
         id,
@@ -40,10 +48,7 @@ pub(super) fn render_desktop_card(params: CardRenderParams<'_>) -> impl IntoElem
         on_event,
     } = params;
 
-    let icon_svg = match notification.tone {
-        Tone::Success => SINGLE_SELECT_CHECK_SOLID.svg.as_bytes(),
-        Tone::Info | Tone::Warning | Tone::Error => INFORMATION_FILL_DUOTONE.svg.as_bytes(),
-    };
+    let icon_svg = tone_icon(notification.tone);
     let icon_color = notification
         .icon_color
         .unwrap_or_else(|| palette.icon_color(notification.tone));

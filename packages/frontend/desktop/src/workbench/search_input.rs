@@ -1,16 +1,12 @@
-use std::{collections::HashMap, time::Duration};
-
 use blocksuite_editor::inline_input::{Utf16ImeBuffer, sanitize_input};
 use ui::{
-    App, Bounds, Context, Entity, EntityId, FocusHandle, FontWeight, Global, InteractiveElement,
-    IntoElement, KeyDownEvent, Modifiers, MouseDownEvent, ParentElement, Pixels, RenderOnce,
-    Styled, Task, Window, div, px,
+    Bounds, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Modifiers, MouseDownEvent,
+    Pixels, Styled, Window, px,
 };
 
 use crate::{
-    DesktopPalette, DesktopRoute, palette_for,
+    DesktopPalette, DesktopRoute,
     quick_search::{QUICK_SEARCH_HEIGHT, QuickSearchItem},
-    theme_shadow,
     views_extra::Destination,
     widgets::{
         ClickPreedit, input_canvas, single_line_ime,
@@ -21,11 +17,6 @@ use crate::{
 use super::{DesktopShellView, SPLIT_BREAKPOINT, interaction::modal_size};
 
 impl DesktopShellView {
-    /// Show a centered single-line toast for Quick Search commands until the shared line toast lands.
-    pub(crate) fn show_toast(&self, message: &'static str, cx: &mut Context<Self>) {
-        show_shell_toast(message, cx);
-    }
-
     /// Open Quick Search with the keyboard focus in its search field.
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let account_settings_available = self.cloud.active_scope.as_ref().is_some_and(|scope| {
@@ -371,95 +362,6 @@ impl SingleLineHost for DesktopShellView {
     }
 }
 single_line_ime!(DesktopShellView);
-
-// Temporary single-line toast state for Quick Search commands; remove once the shared line toast lands.
-struct ShellToast {
-    generation: u64,
-    message: &'static str,
-    _timer: Task<()>,
-}
-
-#[derive(Default)]
-struct ShellToasts(HashMap<EntityId, ShellToast>);
-
-impl Global for ShellToasts {}
-
-pub(super) fn show_shell_toast(message: &'static str, cx: &mut Context<DesktopShellView>) {
-    let entity = cx.entity_id();
-    let generation = cx
-        .has_global::<ShellToasts>()
-        .then(|| cx.global::<ShellToasts>().0.get(&entity))
-        .flatten()
-        .map_or(1, |t| t.generation + 1);
-    let _timer = cx.spawn(async move |this, cx| {
-        cx.background_executor()
-            .timer(Duration::from_millis(2_200))
-            .await;
-        let _ = this.update(cx, |_, cx| {
-            let toasts = &mut cx.default_global::<ShellToasts>().0;
-            if toasts
-                .get(&entity)
-                .is_some_and(|t| t.generation == generation)
-            {
-                toasts.remove(&entity);
-                cx.notify();
-            }
-        });
-    });
-    cx.default_global::<ShellToasts>().0.insert(
-        entity,
-        ShellToast {
-            generation,
-            message,
-            _timer,
-        },
-    );
-    cx.notify();
-}
-
-pub(super) struct ShellToastOverlay(pub(super) Entity<DesktopShellView>);
-
-impl RenderOnce for ShellToastOverlay {
-    fn render(self, _: &mut Window, app: &mut App) -> impl IntoElement {
-        let Some(message) = app
-            .has_global::<ShellToasts>()
-            .then(|| app.global::<ShellToasts>())
-            .and_then(|t| t.0.get(&self.0.entity_id()))
-            .map(|t| t.message)
-        else {
-            return div().into_any_element();
-        };
-        let theme = self.0.read(app).state.theme;
-        let palette = palette_for(theme);
-        let toast = div()
-            .id("workbench-toast")
-            .snapshot("desktop.workbench.toast", Some("desktop.shell.root"))
-            .snapshot_text(message)
-            .h(px(34.0))
-            .px(px(12.0))
-            .rounded(px(8.0))
-            .bg(palette.bg_elevated)
-            .border_1()
-            .border_color(palette.border)
-            .shadow(theme_shadow(theme, "--affine-toolbar-shadow"))
-            .flex()
-            .items_center()
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(palette.text_primary)
-            .occlude()
-            .child(message);
-        div()
-            .absolute()
-            .bottom(px(16.0))
-            .left_0()
-            .w_full()
-            .flex()
-            .justify_center()
-            .child(toast)
-            .into_any_element()
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1464,11 +1366,13 @@ mod tests {
             app.frame();
         };
         let toast = |app: &TestShell| {
-            app.shell(|_, _, cx| {
-                cx.has_global::<ShellToasts>()
-                    .then(|| cx.global::<ShellToasts>().0.get(&cx.entity_id()))
-                    .flatten()
-                    .map(|toast| toast.message)
+            app.shell(|shell, _, cx| {
+                let now = crate::motion::now_ms(cx);
+                shell
+                    .notifications
+                    .line_toasts
+                    .message(now)
+                    .map(str::to_owned)
             })
         };
 
@@ -1511,7 +1415,7 @@ mod tests {
             DocViewMode::Edgeless,
         ));
         assert_eq!(mode(&app), DocViewMode::Page);
-        assert_eq!(toast(&app), Some("Page Mode"));
+        assert_eq!(toast(&app).as_deref(), Some("Page Mode"));
 
         let favorite = |app: &TestShell| {
             app.shell(|shell, _, _| {
@@ -1532,7 +1436,7 @@ mod tests {
         } else {
             "Add to favourites"
         };
-        assert_eq!(toast(&app), Some(expected));
+        assert_eq!(toast(&app).as_deref(), Some(expected));
 
         run(QuickCommandId::SetPageWidth(PageWidth::Full));
         app.shell(|shell, _, _| assert!(shell.state.effective_page_full_width(doc)));

@@ -62,13 +62,15 @@ const SINK_ARG_INDEX = Object.freeze({
   title: 0,
   tooltip: 0,
   notify_success: 0,
-  show_shell_toast: 0,
+  show_line_toast: 0,
+  message: 0,
   show_error: 0,
   'Notification::info': 0,
   'Notification::success': 0,
   'Notification::warning': 0,
   'Notification::error': 0,
   'NotificationCheck::new': 0,
+  'NotificationAction::new': 1,
   button: 1,
   action_button: 1,
   'TextField::new': 3,
@@ -801,7 +803,7 @@ function lineSnippetAt(source, offset) {
 }
 
 const SINK_PRECHECK_RE =
-  /\.(?:child|snapshot_text|placeholder|label|title|tooltip|notify_success)\s*\(|\b(?:TextField::new|Self::new|show_shell_toast|show_error|Notification::(?:info|success|warning|error)|NotificationCheck::new|(?:action_)?button)\s*\(|\bconst\s+[A-Z0-9_]*PLACEHOLDER\s*:/;
+  /\.(?:child|snapshot_text|placeholder|label|title|tooltip|notify_success|show_line_toast|message)\s*\(|\b(?:TextField::new|Self::new|show_error|Notification::(?:info|success|warning|error)|NotificationCheck::new|NotificationAction::new|(?:action_)?button)\s*\(|\bconst\s+[A-Z0-9_]*PLACEHOLDER\s*:/;
 const PROSE_START_PRECHECK_RE = /(?:r#*"\s*|"(?:\\[\s\S]|\s)*)[A-Z]/;
 
 /**
@@ -821,7 +823,7 @@ export function scanRustSourceForI18nLiterals(source, relPath) {
   // Consume arbitrary string and raw string literals in alt 1 so sink starters
   // inside strings cannot match.
   const tokenRe =
-    /(?:\br(#*)"[\s\S]*?"\1|"[^"\\]*(?:\\.[^"\\]*)*")|\.(child|snapshot_text|placeholder|label|title|tooltip|notify_success)\s*\(|(?<!\.)\b(TextField::new|Self::new|show_shell_toast|show_error|Notification::(?:info|success|warning|error)|NotificationCheck::new|(?:action_)?button)\s*\(|\bconst\s+[A-Z0-9_]*PLACEHOLDER\s*:\s*&str\s*=\s*/g;
+    /(?:\br(#*)"[\s\S]*?"\1|"[^"\\]*(?:\\.[^"\\]*)*")|\.(child|snapshot_text|placeholder|label|title|tooltip|notify_success|show_line_toast|message)\s*\(|(?<!\.)\b(TextField::new|Self::new|show_error|Notification::(?:info|success|warning|error)|NotificationCheck::new|NotificationAction::new|(?:action_)?button)\s*\(|\bconst\s+[A-Z0-9_]*PLACEHOLDER\s*:\s*&str\s*=\s*/g;
 
   /** @type {Array<{ line: number, text: string, snippet: string }>} */
   const hits = [];

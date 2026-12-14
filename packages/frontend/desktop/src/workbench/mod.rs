@@ -740,6 +740,7 @@ impl Render for DesktopShellView {
         root = root.children(crate::dnd::render_split_indicator(&self.dnd, palette));
         root = root.child(pointer_capture(self.resize.is_some(), top, cx));
         root = root.child(self.render_notification_layer(cx));
+        root = root.child(self.render_line_toast_layer(cx));
         if cloud_open
             || quick_search_open
             || settings_open

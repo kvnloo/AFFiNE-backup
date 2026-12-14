@@ -7,6 +7,7 @@ use affine_client::{DirectKind, NavTarget, Origin};
 use affine_i18n::Key;
 use affine_store::workspace_db::{FavoriteKind, FavoriteRecord, FavoriteRef, FolderRow};
 use blocksuite_playground_doc::fractional_index::generate_key_between;
+use ui_kit::notification::Notification;
 
 use crate::locale_format;
 use crate::{
@@ -445,6 +446,7 @@ impl MobileAppState {
         if self.route == crate::state::MobileRoute::Page(doc_id.to_string()) {
             self.switch_tab(crate::state::MobileTab::Home, now_ms);
         }
+        self.show_line_toast(Key::MobileShellMovedToTrashToast.t(self.locale()), now_ms);
         true
     }
 
@@ -500,6 +502,11 @@ impl MobileAppState {
             return false;
         }
         let ws = self.active_workspace_mut();
+        let name = ws
+            .folder_rows
+            .iter()
+            .find(|r| r.id == folder_id && r.folder_type == "folder")
+            .map(|r| r.data.clone());
         let before = ws.folder_rows.len();
         let mut folders = std::collections::BTreeSet::new();
         folders.insert(folder_id.to_string());
@@ -527,12 +534,19 @@ impl MobileAppState {
                     .as_deref()
                     .is_some_and(|pid| folders.contains(pid))
         });
-        if ws.folder_rows.len() != before {
-            ws.folder_revision += 1;
-            true
-        } else {
-            false
+        if ws.folder_rows.len() == before {
+            return false;
         }
+        ws.folder_revision += 1;
+        let locale = self.locale();
+        let title =
+            affine_i18n::mobile_shell_folder_deleted_title(locale, &name.unwrap_or_default());
+        let message = Key::MobileShellFolderDeletedMessage.t(locale);
+        self.notify(
+            Notification::success(title).message(message),
+            self.last_now_ms,
+        );
+        true
     }
 
     /// Activate a Settings row: cycle its preference in place, or open its sheet with the row

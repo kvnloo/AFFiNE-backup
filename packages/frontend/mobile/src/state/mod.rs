@@ -15,6 +15,7 @@ mod doc_info_cells;
 mod doc_previews;
 mod home;
 mod navigation;
+mod notices;
 mod page_chrome;
 mod page_session;
 mod settings;
@@ -251,6 +252,8 @@ impl SheetScrollExtent {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BackOutcome {
     ClosedSheet(MobileSheet),
+    /// The detail dialog of a notification closed, and the notification with it.
+    ClosedNotificationDetail,
     ClearedPageOverlay,
     /// A sheet dropped the confirmation that it showed and stays open.
     CancelledConfirmation,
@@ -259,15 +262,22 @@ pub enum BackOutcome {
 }
 
 /// Priority back-gesture coordinator:
-/// 1. Cancel the confirmation of an open sheet, else dismiss the sheet.
-/// 2. Dismiss in-page overlay or text selection.
-/// 3. Step backward through `NavHistory::back()`.
-/// 4. Yield to host platform to exit/background the app.
+/// 1. Close the detail dialog of a notification, which sits above every sheet.
+/// 2. Cancel the confirmation of an open sheet, else dismiss the sheet.
+/// 3. Dismiss in-page overlay or text selection.
+/// 4. Step backward through `NavHistory::back()`.
+/// 5. Yield to host platform to exit/background the app.
 pub struct MobileBackCoordinator;
 
 impl MobileBackCoordinator {
     pub fn handle_back(state: &mut MobileAppState, now_ms: f64) -> BackOutcome {
         state.last_now_ms = now_ms;
+        if state
+            .notifications
+            .close_detail(now_ms, state.motion_policy)
+        {
+            return BackOutcome::ClosedNotificationDetail;
+        }
         if state.cancel_discussion_confirm() {
             return BackOutcome::CancelledConfirmation;
         }
@@ -343,6 +353,12 @@ pub struct MobileAppState {
     /// The last scheduler time that the shell saw. Motion that a store or sync write starts,
     /// such as a sheet that closes, starts here, never at the time the write stores.
     pub(crate) last_now_ms: f64,
+    /// Motion policy of the shell, read from the platform at each frame.
+    pub(crate) motion_policy: ui_kit::MotionPolicy,
+    /// The notification pill and its detail dialog (`notify` in `0.27.5`).
+    pub notifications: ui_kit::notification::MobileNotificationState,
+    /// The line toasts (`toast` in `0.27.5`).
+    pub line_toasts: ui_kit::notification::LineToastState,
     pub page_overlay_active: bool,
     pub explorer_scroll_y: f32,
     pub explorer_scroll_by_seq: std::collections::HashMap<u64, f32>,
@@ -426,7 +442,7 @@ impl MobileAppState {
 
     /// True while a sheet transition is in progress at `now_ms`.
     pub fn has_active_animation(&self, now_ms: f64) -> bool {
-        self.sheet_motion.is_animating(now_ms)
+        self.sheet_motion.is_animating(now_ms) || self.notices_animating(now_ms)
     }
 
     pub fn switch_tab(&mut self, tab: MobileTab, now_ms: f64) {

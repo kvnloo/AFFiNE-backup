@@ -134,6 +134,18 @@ pub(super) fn run_notify_gallery(out_dir: PathBuf) -> Result<()> {
             })
             .context("enqueue local workspace read error")?;
         session.render_png(&out_dir.join(format!("notify-local-workspace-error-{tag}.png")))?;
+
+        // 6. Line toast of a Quick Search command, beside a notification card
+        let session = start_session(1280, 800, 1.0, DesktopAppState::seed_showcase(mode, TODAY))?;
+        session
+            .app
+            .update(|cx| {
+                session.window_handle.update(cx, |view, _, cx| {
+                    view.show_line_toast("Edgeless mode", cx);
+                })
+            })
+            .context("show line toast")?;
+        session.render_png(&out_dir.join(format!("line-toast-{tag}.png")))?;
     }
 
     run_motion_keyframes(&out_dir)?;

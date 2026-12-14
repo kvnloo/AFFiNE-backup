@@ -120,7 +120,7 @@ impl DesktopShellView {
                 let mode = self.state.split.active().active_mode().toggle();
                 self.state.split.active_mut().set_mode(mode);
                 if command == DocCommand::Convert {
-                    self.show_toast(
+                    self.show_line_toast(
                         match mode {
                             DocViewMode::Edgeless => Key::DesktopQsToastEdgelessMode,
                             DocViewMode::Page => Key::DesktopQsToastPageMode,
@@ -134,7 +134,7 @@ impl DesktopShellView {
             DocCommand::MoveToTrash => self.show_sidebar_doc_dialog(&doc_id, true, window, cx),
             DocCommand::Favorite(_) if self.can_edit_doc(&doc_id) => {
                 let favorite = self.state.store.toggle_favorite(&doc_id);
-                self.show_toast(
+                self.show_line_toast(
                     if favorite {
                         Key::DesktopSidebarAddToFavourites
                     } else {

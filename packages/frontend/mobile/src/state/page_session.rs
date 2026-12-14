@@ -7,6 +7,7 @@ use affine_i18n::Key;
 use affine_store::directory::DocMode;
 use playground::PlaygroundView;
 use ui_i18n::Locale;
+use ui_kit::notification::Notification;
 use ui_tokens::IconDef;
 
 use super::{
@@ -344,6 +345,16 @@ impl MobileAppState {
             doc.clock += 1;
         }
         self.page_session.view_mode = Some((doc_id.to_string(), mode));
+        let locale = self.locale();
+        let message = match mode {
+            DocMode::Edgeless => Key::MobileShellDefaultModeEdgelessMessage,
+            DocMode::Page => Key::MobileShellDefaultModePageMessage,
+        };
+        self.notify(
+            Notification::success(Key::MobileShellDefaultModeChangedTitle.t(locale))
+                .message(message.t(locale)),
+            self.last_now_ms,
+        );
         true
     }
 

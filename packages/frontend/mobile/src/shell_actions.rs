@@ -337,6 +337,8 @@ impl MobileShellView {
 
     /// Single authoritative UI entry point for recursively deleting a folder subtree.
     pub fn delete_folder_action(&mut self, folder_id: &str, now_ms: f64) -> bool {
+        // The state shows its notice at the time of the action, also when no frame came since.
+        self.state.last_now_ms = self.state.last_now_ms.max(now_ms);
         if self.state.active_workspace_read_only() {
             return false;
         }
@@ -368,6 +370,8 @@ impl MobileShellView {
 
     /// Single authoritative UI entry point for soft-deleting a document into Trash.
     pub fn move_doc_to_trash_action(&mut self, ws_id: &str, doc_id: &str, now_ms: f64) -> bool {
+        // The state shows its notice at the time of the action, also when no frame came since.
+        self.state.last_now_ms = self.state.last_now_ms.max(now_ms);
         if !self.state.can_write_doc(ws_id, doc_id) {
             return false;
         }
@@ -420,6 +424,8 @@ impl MobileShellView {
         mode: crate::state::DocMode,
         now_ms: f64,
     ) -> bool {
+        // The state shows its notice at the time of the action, also when no frame came since.
+        self.state.last_now_ms = self.state.last_now_ms.max(now_ms);
         if !self.state.can_write_doc(ws_id, doc_id) {
             return false;
         }

@@ -4169,9 +4169,10 @@ fn bridged_trash_and_delete_confirmations_store_the_write_and_close_their_sheet(
                             page.trashed
                                 && page.trash_date_ms.is_some_and(|ms| ms > 1_700_000_000_000)
                         });
+                    // The line toast of a move to the trash still fades in; the sheet is done.
                     (
                         view.state.active_sheet,
-                        view.state.has_active_animation(now),
+                        view.state.sheet_motion.is_animating(now),
                         window
                             .frame_snapshot()
                             .elements
