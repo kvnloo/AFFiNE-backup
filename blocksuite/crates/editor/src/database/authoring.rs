@@ -114,6 +114,8 @@ pub enum DatePickerMode {
 pub struct DatabaseAuthoringState {
     pub number_format_open: bool,
     pub title_editing: bool,
+    /// Active database block title `⋯` menu popover state.
+    pub database_menu: Option<super::DatabaseMenuState>,
     pub view_menu: Option<super::ViewMenuState>,
     pub column_menu: Option<ColumnMenuState>,
     pub row_menu: Option<super::RowMenuState>,
@@ -139,8 +141,8 @@ pub struct DatabaseAuthoringState {
     /// Month `(year, month 1..=12)` the open `Date` picker shows; `None` follows the cell value.
     pub date_picker_month: Option<(i32, u32)>,
     pub(super) date_picker_mode: DatePickerMode,
-    /// `(column_id, group_key)` of the footer `Calculate` cell whose menu is open.
-    pub calc_menu: Option<(String, String)>,
+    /// Active footer `Calculate` menu state (`column_id`, `group_key`, open submenu group).
+    pub calc_menu: Option<super::CalcMenuState>,
     /// Name typed into the `+ Add Group` field.
     pub group_name_draft: String,
 }
@@ -155,6 +157,7 @@ impl DatabaseAuthoringState {
     pub fn dismiss_popovers(&mut self) {
         self.number_format_open = false;
         self.title_editing = false;
+        self.database_menu = None;
         self.view_menu = None;
         self.column_menu = None;
         self.row_menu = None;

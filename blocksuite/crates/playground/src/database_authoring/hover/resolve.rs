@@ -106,6 +106,7 @@ impl PlaygroundView {
                     if !overlay.row_move_to_inline {
                         self.update_card_move_submenu(&pop_block, &hit.kind, cx);
                     }
+                    self.update_calc_submenu(&pop_block, &hit.kind, cx);
                     if let Some(nav_idx) = overlay.select_nav_index_for_hit(index)
                         && self
                             .flow

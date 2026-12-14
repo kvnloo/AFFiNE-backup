@@ -182,6 +182,7 @@ impl PlaygroundView {
             matches!(
                 d.target,
                 DatabaseInlineTarget::DatabaseTitle { .. }
+                    | DatabaseInlineTarget::DatabaseMenuTitle { .. }
                     | DatabaseInlineTarget::LiveRichCell { .. }
                     | DatabaseInlineTarget::RecordTitle { .. }
                     | DatabaseInlineTarget::ViewRename { .. }
@@ -258,6 +259,7 @@ impl PlaygroundView {
             matches!(
                 d.target,
                 DatabaseInlineTarget::DatabaseTitle { .. }
+                    | DatabaseInlineTarget::DatabaseMenuTitle { .. }
                     | DatabaseInlineTarget::LiveRichCell { .. }
                     | DatabaseInlineTarget::RecordTitle { .. }
                     | DatabaseInlineTarget::ViewRename { .. }
@@ -395,6 +397,7 @@ impl PlaygroundView {
         self.flow.database_state.has_table_focus(block_id)
             && !st.more_views_open
             && !a.title_editing
+            && a.database_menu.is_none()
             && a.view_menu.is_none()
             && a.column_menu.is_none()
             && a.row_menu.is_none()

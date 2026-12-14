@@ -411,11 +411,7 @@ impl PlaygroundView {
         }
     }
 
-    pub(in crate::overlays) fn copy_page_block_link(
-        &mut self,
-        ids: &[String],
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn copy_page_block_link(&mut self, ids: &[String], cx: &mut Context<Self>) {
         if self.mode != crate::PlaygroundMode::Page || ids.is_empty() {
             return;
         }

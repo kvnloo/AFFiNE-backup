@@ -7,6 +7,9 @@ pub(crate) enum DatabaseInlineTarget {
     DatabaseTitle {
         block_id: String,
     },
+    DatabaseMenuTitle {
+        block_id: String,
+    },
     ViewRename {
         block_id: String,
         view_id: String,
@@ -65,6 +68,7 @@ impl DatabaseInlineTarget {
     pub(crate) fn block_id(&self) -> &str {
         match self {
             Self::DatabaseTitle { block_id }
+            | Self::DatabaseMenuTitle { block_id }
             | Self::ViewRename { block_id, .. }
             | Self::LiveRichCell { block_id, .. }
             | Self::ScalarCell { block_id, .. }
@@ -92,12 +96,17 @@ impl DatabaseInlineTarget {
     }
 
     pub(super) fn tracks_text(&self) -> bool {
-        matches!(self, Self::DatabaseTitle { .. }) || self.live_text().is_some()
+        matches!(
+            self,
+            Self::DatabaseTitle { .. } | Self::DatabaseMenuTitle { .. }
+        ) || self.live_text().is_some()
     }
 
     fn paragraph_text(&self, page: &PageDocSession) -> Option<TypeTarget> {
         let (block_id, prop) = match self {
-            Self::DatabaseTitle { block_id } => (block_id, "prop:title"),
+            Self::DatabaseTitle { block_id } | Self::DatabaseMenuTitle { block_id } => {
+                (block_id, "prop:title")
+            }
             _ => return None,
         };
         let block = TypeTarget::Path(TypePath::root("blocks").key(block_id));
@@ -144,7 +153,8 @@ impl DatabaseInlineTarget {
     pub(crate) fn is_popover_field(&self) -> bool {
         matches!(
             self,
-            Self::ViewRename { .. }
+            Self::DatabaseMenuTitle { .. }
+                | Self::ViewRename { .. }
                 | Self::ColumnRename { .. }
                 | Self::SelectFilter { .. }
                 | Self::FilterValue { .. }
@@ -233,6 +243,7 @@ impl DatabaseInlineTarget {
                 },
             ) => b1 == b2 && v1 == v2,
             (Self::DatabaseTitle { .. }, Self::DatabaseTitle { .. })
+            | (Self::DatabaseMenuTitle { .. }, Self::DatabaseMenuTitle { .. })
             | (Self::ViewField { .. }, Self::ViewField { .. }) => self == other,
             _ => false,
         }

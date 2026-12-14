@@ -67,6 +67,49 @@ pub(super) fn paint_op_button(
         .into_any_element()
 }
 
+/// Hover-revealed `Calculate ⌄` footer label (`0.27.5` `column-stats-column.ts:230`).
+pub(crate) fn paint_calc_footer_hover_label(
+    rect: FlowRect,
+    id: ui::SharedString,
+    label: &'static str,
+    hovered: bool,
+    scale: f32,
+    palette: &Palette,
+) -> AnyElement {
+    let icon = IconPaint::from_def(&icons::ARROW_DOWN_SMALL);
+    let color = palette.text_secondary;
+    let icon_sz = px(14.0 * scale);
+    div()
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.w))
+        .h(px(rect.h))
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(3.0 * scale))
+        .overflow_hidden()
+        .px(px(8.0 * scale))
+        .font_family(blocksuite_editor::theme::FONT_SANS)
+        .text_size(px(TYPOGRAPHY.font_xs_px * scale))
+        .text_color(color)
+        .opacity(if hovered { 1.0 } else { 0.0 })
+        .hover(|style| style.opacity(1.0))
+        .child(div().flex_1())
+        .child(div().min_w(px(0.0)).truncate().child(label))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, cx| icon.paint(bounds, color, window, cx),
+            )
+            .flex_shrink(0.0)
+            .w(icon_sz)
+            .h(icon_sz),
+        )
+        .into_any_element()
+}
+
 /// A 14 px row or select-all checkbox centered in its gutter target `rect` (screen space).
 fn paint_row_checkbox(
     rect: FlowRect,

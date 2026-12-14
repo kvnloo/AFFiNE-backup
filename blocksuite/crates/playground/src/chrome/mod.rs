@@ -14,7 +14,7 @@ use ui::{AnyElement, FontWeight, MouseButton, Window, canvas, div, point, prelud
 use crate::{
     block_flow::{FlowKind, PAGE_SURFACE_ID, PageViewport, RemotePresence, page_elements},
     database::{DatabaseAuthoringHitKind, DatabaseViewAction},
-    theme::{FONT_SANS, Palette, TYPOGRAPHY},
+    theme::{FONT_SANS, Palette},
 };
 
 use super::*;
@@ -315,30 +315,23 @@ impl PlaygroundView {
                 if !active_note::intersects_viewport(&rect, size.width.into(), size.height.into()) {
                     continue;
                 }
-                labels.push(
-                    active_note::place_rect(rect)
-                        .id(ui::SharedString::from(format!(
-                            "calc-footer:{}:{column_id}:{group_key}",
-                            block.block_id
-                        )))
-                        .flex()
-                        .items_center()
-                        .overflow_hidden()
-                        .px(px(8.0 * scale))
-                        .font_family(FONT_SANS)
-                        .text_size(px(TYPOGRAPHY.font_xs_px * scale))
-                        .text_color(palette.placeholder)
-                        .opacity(0.0)
-                        .hover(|style| style.opacity(1.0))
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .child(Key::EditorDatabaseCalculate.t(self.locale)),
-                        )
-                        .into_any_element(),
-                );
+                let hovered = self.database_hover.block_id.as_deref()
+                    == Some(block.block_id.as_str())
+                    && self
+                        .database_hover
+                        .last_pointer
+                        .is_some_and(|(px, py)| rect.contains(px - ox, py - oy));
+                labels.push(crate::database_authoring::paint_calc_footer_hover_label(
+                    rect,
+                    ui::SharedString::from(format!(
+                        "calc-footer:{}:{column_id}:{group_key}",
+                        block.block_id
+                    )),
+                    Key::EditorDatabaseCalculate.t(self.locale),
+                    hovered,
+                    scale,
+                    palette,
+                ));
             }
         }
         labels

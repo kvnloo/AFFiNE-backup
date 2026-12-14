@@ -261,6 +261,9 @@ impl DatabaseSnapshotLayout {
             } else {
                 match &hit.kind {
                     Hit::AddView => ("views.add".into(), Key::EditorDatabaseNewView),
+                    Hit::View(DatabaseViewAction::OpenDatabaseMenu) => {
+                        ("ops".into(), Key::EditorCommonMore)
+                    }
                     Hit::View(DatabaseViewAction::OpenCalendarSetup) => (
                         "calendar.setup".into(),
                         Key::EditorDatabaseCalendarSelectOrCreateDateProperty,

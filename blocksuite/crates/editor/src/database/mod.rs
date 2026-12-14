@@ -51,7 +51,7 @@ mod sort_key;
 mod table_selection;
 mod title;
 pub use accessibility::{DatabaseAccessibility, DatabaseTableCell, DatabaseViewTab};
-pub use title::DATABASE_TITLE_FONT;
+pub use title::{DATABASE_TITLE_FONT, DatabaseMenuState};
 mod table_clipboard;
 pub use table_clipboard::{
     TableClipboardCell, TableClipboardColumn, clear_table_cells, copy_table_cells,
@@ -82,7 +82,7 @@ pub use authoring::{
 };
 pub use authoring_dispatch::handle_authoring_hit;
 pub use authoring_hits::{DatabaseAuthoringHit, DatabaseAuthoringHitKind};
-pub use calculate::{STAT_CALC_TYPES, compute_stat, stat_calc_label};
+pub use calculate::{CalcMenuGroup, CalcMenuState, STAT_CALC_TYPES, compute_stat, stat_calc_label};
 pub use calendar::{
     CalendarDayLayout, CalendarEntry, CalendarMonthLayout, CalendarRangeSegment,
     CalendarVisibleRange, create_calendar_month_layout, days_from_civil,
@@ -550,7 +550,11 @@ pub fn database_popover_open(
             Some((_, "date")) => return true,
             _ => {}
         }
-        if auth.view_menu.is_some() || auth.calc_menu.is_some() || auth.toolbar_panel.is_some() {
+        if auth.database_menu.is_some()
+            || auth.view_menu.is_some()
+            || auth.calc_menu.is_some()
+            || auth.toolbar_panel.is_some()
+        {
             return true;
         }
     }
@@ -1126,8 +1130,17 @@ mod tests {
             s.authoring.active_cell = Some(cell("c-missing", "select"));
             s.authoring.option_menu = Some("opt-a".into());
         });
+        add("database menu", &|s| {
+            s.authoring.database_menu = Some(DatabaseMenuState {
+                title_draft: "DB".into(),
+            })
+        });
         add("calc menu", &|s| {
-            s.authoring.calc_menu = Some(("title".into(), String::new()))
+            s.authoring.calc_menu = Some(CalcMenuState {
+                column_id: "title".into(),
+                group_key: String::new(),
+                open_group: None,
+            })
         });
         for panel in [
             ActiveToolbarPanel::Filter,
@@ -1185,6 +1198,7 @@ mod tests {
                                                 ),
                                                 avoid_keyboard: false,
                                                 fit_option_menu_to_viewport: false,
+                                                show_copy_link: true,
                                             },
                                             overflow,
                                             crate::theme::PlaygroundTheme::Light,

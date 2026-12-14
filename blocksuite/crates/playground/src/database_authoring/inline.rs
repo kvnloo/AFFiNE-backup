@@ -109,6 +109,7 @@ impl PlaygroundView {
         for (block_id, st) in self.flow.database_state.states() {
             let a = &st.authoring;
             if a.title_editing
+                || a.database_menu.is_some()
                 || a.view_menu.is_some()
                 || a.column_menu.is_some()
                 || a.row_menu.is_some()
@@ -158,6 +159,16 @@ impl PlaygroundView {
                 let title = self.database_data(block_id)?.title.plain.clone();
                 return Some((
                     DatabaseInlineTarget::DatabaseTitle {
+                        block_id: block_id.clone(),
+                    },
+                    title,
+                    false,
+                ));
+            }
+            if a.database_menu.is_some() {
+                let title = self.database_data(block_id)?.title.plain.clone();
+                return Some((
+                    DatabaseInlineTarget::DatabaseMenuTitle {
                         block_id: block_id.clone(),
                     },
                     title,
@@ -468,6 +479,17 @@ impl PlaygroundView {
                     menu.name_draft = display;
                 }
             }
+            DatabaseInlineTarget::DatabaseMenuTitle { block_id } => {
+                if let Some(menu) = self
+                    .flow
+                    .database_state
+                    .authoring_mut(block_id)
+                    .database_menu
+                    .as_mut()
+                {
+                    menu.title_draft = display;
+                }
+            }
             DatabaseInlineTarget::DatabaseTitle { .. }
             | DatabaseInlineTarget::RecordTitle { .. } => {}
         }
@@ -618,6 +640,7 @@ impl PlaygroundView {
             let offset_at = self.utc_offset_resolver();
             match &session.target {
                 DatabaseInlineTarget::DatabaseTitle { .. }
+                | DatabaseInlineTarget::DatabaseMenuTitle { .. }
                 | DatabaseInlineTarget::LiveRichCell { .. }
                 | DatabaseInlineTarget::RecordTitle { .. } => {
                     if let Some((start, del, insert)) = unmark_splice {

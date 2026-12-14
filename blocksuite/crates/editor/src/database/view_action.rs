@@ -68,10 +68,17 @@ pub enum DatabaseViewAction {
         column_id: String,
         group_key: String,
     },
+    OpenCalcGroup {
+        group: super::CalcMenuGroup,
+    },
     SetCalc {
         column_id: String,
         calc: String,
     },
+    OpenDatabaseMenu,
+    CopyDatabaseLink,
+    CopyDatabase,
+    DeleteDatabase,
     OpenAddGroup,
     CreateGroup,
 }
@@ -344,15 +351,42 @@ pub(super) fn handle_view_action(
             group_key,
         } => {
             let auth = flow_state.authoring_mut(block_id);
-            let target = (column_id.clone(), group_key.clone());
-            let open = auth.calc_menu.as_ref() != Some(&target);
+            let open = auth
+                .calc_menu
+                .as_ref()
+                .is_none_or(|m| m.column_id != *column_id || m.group_key != *group_key);
             auth.dismiss_popovers();
-            auth.calc_menu = open.then_some(target);
+            auth.calc_menu = open.then(|| super::CalcMenuState {
+                column_id: column_id.clone(),
+                group_key: group_key.clone(),
+                open_group: None,
+            });
+            Ok(done(false))
+        }
+        DatabaseViewAction::OpenCalcGroup { group } => {
+            if let Some(menu) = flow_state.authoring_mut(block_id).calc_menu.as_mut() {
+                menu.open_group = Some(*group);
+            }
             Ok(done(false))
         }
         DatabaseViewAction::SetCalc { column_id, calc } => {
             flow_state.authoring_mut(block_id).dismiss_popovers();
             set_database_view_stat_calc(page, block_id, view, column_id, calc, now_ms).map(done)
+        }
+        DatabaseViewAction::OpenDatabaseMenu => {
+            let auth = flow_state.authoring_mut(block_id);
+            let open = auth.database_menu.is_none();
+            auth.dismiss_popovers();
+            auth.database_menu = open.then(|| super::DatabaseMenuState {
+                title_draft: data.title.plain.clone(),
+            });
+            Ok(done(false))
+        }
+        DatabaseViewAction::CopyDatabaseLink
+        | DatabaseViewAction::CopyDatabase
+        | DatabaseViewAction::DeleteDatabase => {
+            flow_state.authoring_mut(block_id).dismiss_popovers();
+            Ok(done(false))
         }
         DatabaseViewAction::OpenAddGroup => {
             toggle_panel(flow_state, block_id, ActiveToolbarPanel::AddGroup);
@@ -404,6 +438,15 @@ pub fn handle_view_popover_key(
             return Ok(Some(done(false)));
         }
         _ if auth.calc_menu.is_some() && *key == DatabaseAuthoringKey::Escape => {
+            flow_state.authoring_mut(block_id).dismiss_popovers();
+            return Ok(Some(done(false)));
+        }
+        _ if auth.database_menu.is_some()
+            && matches!(
+                key,
+                DatabaseAuthoringKey::Enter | DatabaseAuthoringKey::Escape
+            ) =>
+        {
             flow_state.authoring_mut(block_id).dismiss_popovers();
             return Ok(Some(done(false)));
         }

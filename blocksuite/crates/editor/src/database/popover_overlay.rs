@@ -115,6 +115,7 @@ pub struct DatabasePopoverGeometry {
     pub viewport: FlowRect,
     pub avoid_keyboard: bool,
     pub fit_option_menu_to_viewport: bool,
+    pub show_copy_link: bool,
 }
 
 impl DatabasePopoverGeometry {
@@ -158,7 +159,8 @@ pub fn layout_database_popover_overlay(
         .as_ref()
         .is_some_and(|e| matches!(e.col_type.as_str(), "select" | "multi-select" | "date"));
     let has_writable_popover = !mobile_readonly
-        && (auth.view_menu.is_some()
+        && (auth.database_menu.is_some()
+            || auth.view_menu.is_some()
             || auth.column_menu.is_some()
             || auth.row_menu.is_some()
             || auth.lane_menu.is_some()
@@ -234,8 +236,19 @@ pub fn layout_database_popover_overlay(
     let mut select_hit_nav_indices = Vec::new();
     let touch = form_factor.is_touch_form_factor();
     let (bounds, submenu_bounds, text_input_rect, scope) = if !mobile_readonly
-        && let Some(menu) = &auth.view_menu
+        && let Some(menu) = &auth.database_menu
     {
+        let bounds = place(super::title::measure_database_menu(geometry.show_copy_link));
+        let input = super::title::render_database_menu_at(
+            &ctx,
+            menu,
+            geometry.show_copy_link,
+            bounds,
+            &mut prims,
+            &mut hits,
+        );
+        (bounds, None, Some(input), Some("database_menu"))
+    } else if !mobile_readonly && let Some(menu) = &auth.view_menu {
         let bounds = place(super::view_tabs::measure_view_menu(data, menu, touch));
         let input = super::view_tabs::render_view_menu(&ctx, menu, bounds, &mut prims, &mut hits);
         (bounds, None, Some(input), Some("view_menu"))
@@ -342,10 +355,11 @@ pub fn layout_database_popover_overlay(
         let placed = place(date_picker::measure_date_picker());
         date_picker::render_date_picker_at(&ctx, ed, placed, &mut prims, &mut hits);
         (placed, None, None, Some("date_picker"))
-    } else if !mobile_readonly && let Some((column_id, _)) = &auth.calc_menu {
-        let placed = place(calculate::measure_calc_menu(&ctx, column_id));
-        calculate::render_calc_menu_at(&ctx, column_id, placed, &mut prims, &mut hits);
-        (placed, None, None, Some("calc_menu"))
+    } else if !mobile_readonly && let Some(menu) = &auth.calc_menu {
+        let placed = place(calculate::measure_calc_menu(&ctx, &menu.column_id));
+        let submenu =
+            calculate::render_calc_menu_at(&ctx, menu, placed, viewport, &mut prims, &mut hits);
+        (placed, submenu, None, Some("calc_menu"))
     } else if !mobile_readonly && auth.toolbar_panel == Some(ActiveToolbarPanel::Search) {
         let placed = place(search::measure_search_panel());
         let field = search::render_search_panel_at(&ctx, placed, &mut prims, &mut hits);
@@ -412,6 +426,7 @@ pub fn layout_database_popover_overlay(
             bounds,
             submenu: submenu_bounds,
             number_format_open: auth.number_format_open,
+            calc_group: auth.calc_menu.as_ref().and_then(|menu| menu.open_group),
             menu_column: auth
                 .column_menu
                 .as_ref()

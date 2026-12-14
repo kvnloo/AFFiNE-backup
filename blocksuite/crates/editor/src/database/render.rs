@@ -94,18 +94,21 @@ pub(crate) fn layout_database_block_cached(
 
     let title_rect = FlowRect::new(0.0, 8.0, width, 28.0);
     let title_text = super::title::display_text(&data.title.plain, locale);
-    let title_align = super::title::text_align(direction);
     let title_editing = ui_state.authoring.title_editing && !mobile_readonly;
-    if !title_editing {
-        super::title::paint_title(
-            title_text,
-            title_rect,
-            title_align,
-            &palette,
-            window,
-            &mut prims,
-        );
-    }
+    let mut authoring_hits = Vec::new();
+    let (title_hit_rect, database_ops_rect) = super::title::layout_title_row(
+        title_text,
+        title_rect,
+        axis,
+        direction,
+        title_editing,
+        !write_readonly && !mobile_readonly,
+        ui_state.authoring.database_menu.is_some(),
+        &palette,
+        window,
+        &mut prims,
+        &mut authoring_hits,
+    );
     let views_to_show: Vec<&DatabaseView> = if data.views.is_empty() {
         vec![active_view]
     } else {
@@ -151,10 +154,9 @@ pub(crate) fn layout_database_block_cached(
     };
     let measured_tabs =
         render_chrome::measure_view_tabs(&base_ctx, active_view, &views_to_show, tab_h, max_tab_w);
-    let mut authoring_hits = Vec::new();
     if !mobile_readonly {
         authoring_hits.push(DatabaseAuthoringHit {
-            rect: title_rect,
+            rect: title_hit_rect,
             kind: DatabaseAuthoringHitKind::EditDatabaseTitle,
             scrolls_x: false,
         });
@@ -320,7 +322,7 @@ pub(crate) fn layout_database_block_cached(
             (banner_rect.w - 16.0).max(1.0),
             16.0,
             InlineBaseline::Of(&notice_style),
-            title_align,
+            super::title::text_align(direction),
             window,
         ));
         let notice_h = (notice_layout.height() + 12.0).max(banner_h);
@@ -507,7 +509,12 @@ pub(crate) fn layout_database_block_cached(
         !mobile_readonly && !data.views.is_empty(),
         &mut authoring_hits,
     );
-    let popover_anchor = if ui_state
+    let popover_anchor = if ui_state.authoring.database_menu.is_some() {
+        database_ops_rect.map(|rect| DatabasePopoverAnchor {
+            rect,
+            scrolls_x: false,
+        })
+    } else if ui_state
         .authoring
         .view_menu
         .as_ref()
@@ -709,7 +716,7 @@ pub(crate) fn layout_database_block_cached(
         popover_anchor,
         active_cell: if title_editing {
             Some(super::DatabaseActiveCellLayout {
-                rect: title_rect,
+                rect: title_hit_rect,
                 scrolls_x: false,
                 rich_hit: None,
             })

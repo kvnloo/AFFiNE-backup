@@ -514,6 +514,7 @@ fn database_keyboard_keeps_fixed_option_menu_actions_visible_and_clickable() {
                         viewport: FlowRect::new(0.0, 0.0, WIDTH as f32, viewport_height),
                         avoid_keyboard: true,
                         fit_option_menu_to_viewport: true,
+                        show_copy_link: true,
                     };
                     if viewport_height == 280.0 {
                         assert_eq!(geometry.select_height_limit(), 264.0);

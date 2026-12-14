@@ -57,6 +57,93 @@ impl PlaygroundView {
         }
     }
 
+    pub(super) fn update_calc_submenu(
+        &mut self,
+        block: &str,
+        hit: &DatabaseAuthoringHitKind,
+        cx: &mut Context<Self>,
+    ) {
+        let next = match hit {
+            DatabaseAuthoringHitKind::View(database::DatabaseViewAction::OpenCalcGroup {
+                group,
+            }) => Some(*group),
+            DatabaseAuthoringHitKind::View(database::DatabaseViewAction::SetCalc {
+                calc, ..
+            }) if calc == "none" => None,
+            _ => return,
+        };
+        if self
+            .flow
+            .database_state
+            .state_for(block)
+            .authoring
+            .calc_menu
+            .is_some_and(|menu| menu.open_group != next)
+            && let Some(menu) = &mut self.flow.database_state.authoring_mut(block).calc_menu
+        {
+            menu.open_group = next;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn try_dispatch_database_menu_action(
+        &mut self,
+        block_id: &str,
+        kind: &DatabaseAuthoringHitKind,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match kind {
+            DatabaseAuthoringHitKind::View(database::DatabaseViewAction::CopyDatabaseLink) => {
+                self.flow
+                    .database_state
+                    .authoring_mut(block_id)
+                    .dismiss_popovers();
+                self.sync_database_authoring_input(window, cx);
+                self.copy_page_block_link(&[block_id.to_string()], cx);
+                self.clear_database_hover(cx);
+                cx.notify();
+                true
+            }
+            DatabaseAuthoringHitKind::View(database::DatabaseViewAction::CopyDatabase) => {
+                self.flow
+                    .database_state
+                    .authoring_mut(block_id)
+                    .dismiss_popovers();
+                self.sync_database_authoring_input(window, cx);
+                let ids = [block_id.to_string()];
+                if let Some(slice) = self.slice_for_block_ids(&ids)
+                    && self.write_clipboard_slice(&slice, cx) == 0
+                {
+                    self.show_timed_context_toast(
+                        blocksuite_editor::i18n::Key::EditorCommonCopiedToClipboard.t(self.locale),
+                        cx,
+                    );
+                }
+                self.clear_database_hover(cx);
+                cx.notify();
+                true
+            }
+            DatabaseAuthoringHitKind::View(database::DatabaseViewAction::DeleteDatabase) => {
+                if self.is_database_write_readonly() {
+                    return true;
+                }
+                self.flow
+                    .database_state
+                    .authoring_mut(block_id)
+                    .dismiss_popovers();
+                self.sync_database_authoring_input(None, cx);
+                self.clear_database_hover(cx);
+                if let Some(w) = window {
+                    let _ = self.delete_blocks_by_ids(&[block_id.to_string()], w, cx);
+                }
+                cx.notify();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Screen-space center of the paint-only Calendar `+ New row` strip for `day_index`.
     #[cfg(test)]
     pub(super) fn calendar_day_new_row_screen_center(

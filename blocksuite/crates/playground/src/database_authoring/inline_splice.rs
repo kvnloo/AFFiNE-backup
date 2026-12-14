@@ -17,7 +17,9 @@ impl PlaygroundView {
         (start, del, insert): (usize, usize, &str),
         now_ms: u64,
     ) -> bool {
-        if let DatabaseInlineTarget::DatabaseTitle { block_id } = target {
+        if let DatabaseInlineTarget::DatabaseTitle { block_id }
+        | DatabaseInlineTarget::DatabaseMenuTitle { block_id } = target
+        {
             return self.page_mut().is_ok_and(|page| {
                 splice_title(page, block_id, start as u64, del as u64, insert, now_ms)
             });

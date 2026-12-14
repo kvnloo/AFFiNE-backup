@@ -18,8 +18,8 @@ use ui::{AnyElement, harness::SnapshotStorage};
 use ui_kit::SnapshotState;
 
 use super::{
-    ActiveToolbarPanel, ColumnAction, DatabaseAuthoringHit, DatabaseAuthoringHitKind,
-    DatabaseViewAction, ViewMenuAction, calculate::canonical_stat_calc,
+    ActiveToolbarPanel, CalcMenuGroup, ColumnAction, DatabaseAuthoringHit,
+    DatabaseAuthoringHitKind, DatabaseViewAction, ViewMenuAction, calculate::canonical_stat_calc,
     popover_overlay::DatabasePopoverSnapshotNode, render::DatabasePrim, snapshot_id_component,
 };
 use crate::block_flow::FlowRect;
@@ -191,7 +191,12 @@ fn view_action_item(action: &DatabaseViewAction) -> Cow<'static, str> {
         A::CreateCalendarDateColumn { .. } => "create".into(),
         A::ClearSearch => "clear".into(),
         A::OpenCalcMenu { column_id, .. } => format!("calc.{}", key(column_id)).into(),
+        A::OpenCalcGroup { group } => format!("group.{}", group.snapshot_key()).into(),
         A::SetCalc { calc, .. } => format!("calc.{}", key(calc)).into(),
+        A::OpenDatabaseMenu => "database_menu".into(),
+        A::CopyDatabaseLink => "copy_link".into(),
+        A::CopyDatabase => "copy".into(),
+        A::DeleteDatabase => "delete".into(),
         A::OpenAddGroup => "add_group".into(),
         A::CreateGroup => "create".into(),
         A::ToggleRowSelected { row_id } => format!("row.{}", key(row_id)).into(),
@@ -280,6 +285,7 @@ pub(super) struct PopoverScope<'a> {
     /// The submenu card and the first hit index of its rows.
     pub submenu: Option<(FlowRect, usize)>,
     pub number_format_open: bool,
+    pub calc_group: Option<CalcMenuGroup>,
     /// The column of an open column menu.
     pub menu_column: Option<&'a str>,
     pub input: Option<FlowRect>,
@@ -295,6 +301,9 @@ fn opens(kind: &DatabaseAuthoringHitKind) -> Option<(&'static str, &'static str)
             Some(("column_menu", "number_format_menu"))
         }
         DatabaseAuthoringHitKind::RowMenuOpenMoveTo => Some(("row_menu", "move_to_menu")),
+        DatabaseAuthoringHitKind::View(DatabaseViewAction::OpenCalcGroup { group }) => {
+            Some(("calc_menu", group.submenu_segment()))
+        }
         _ => None,
     }
 }
@@ -320,6 +329,9 @@ pub(super) fn push_popover_snapshots(
             let segment = match raw_scope {
                 "column_menu" if popover.number_format_open => "number_format_menu",
                 "column_menu" => "type_menu",
+                "calc_menu" => popover
+                    .calc_group
+                    .map_or("count_menu", CalcMenuGroup::submenu_segment),
                 _ => "move_to_menu",
             };
             (raw_scope, Some((segment, rect, start)))

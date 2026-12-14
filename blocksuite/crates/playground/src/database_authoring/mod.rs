@@ -89,6 +89,7 @@ pub(crate) use dnd::DatabaseDropSettle;
 pub(crate) use dnd_grouped::DatabaseDragState;
 pub(crate) use hover::DatabaseHoverState;
 pub(crate) use inline::DatabaseInlineSession;
+pub(crate) use paint_hover_controls::paint_calc_footer_hover_label;
 
 use blocksuite_editor::{
     block_flow::FlowRect,
@@ -149,6 +150,7 @@ impl PlaygroundView {
             let a = &st.authoring;
             if st.more_views_open
                 || a.title_editing
+                || a.database_menu.is_some()
                 || a.view_menu.is_some()
                 || a.column_menu.is_some()
                 || a.row_menu.is_some()
@@ -372,6 +374,7 @@ impl PlaygroundView {
                 .as_ref()
                 .is_some_and(|ed| ed.calendar_day_index.is_some());
             if st.authoring.title_editing
+                || st.authoring.database_menu.is_some()
                 || st.authoring.view_menu.is_some()
                 || st.authoring.column_menu.is_some()
                 || st.authoring.row_menu.is_some()
@@ -625,9 +628,12 @@ impl PlaygroundView {
         block_id: &str,
         hit: &database::DatabaseAuthoringHit,
         click_x: f32,
-        window: Option<&mut Window>,
+        mut window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.try_dispatch_database_menu_action(block_id, &hit.kind, window.as_deref_mut(), cx) {
+            return true;
+        }
         if let DatabaseAuthoringHitKind::CalendarAddRowOnDay { day_index } = &hit.kind {
             return self.add_database_calendar_row(block_id, None, *day_index, window, cx);
         }

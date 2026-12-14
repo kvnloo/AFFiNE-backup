@@ -367,7 +367,15 @@ impl PlaygroundView {
             self.editor_focus.focus(window, cx);
             return true;
         }
-        if matches!(hit.kind, DatabaseAuthoringHitKind::OpenRowPeek { .. }) {
+        if matches!(
+            hit.kind,
+            DatabaseAuthoringHitKind::OpenRowPeek { .. }
+                | DatabaseAuthoringHitKind::View(
+                    database::DatabaseViewAction::CopyDatabaseLink
+                        | database::DatabaseViewAction::CopyDatabase
+                        | database::DatabaseViewAction::DeleteDatabase
+                )
+        ) {
             return self.dispatch_database_authoring_hit(
                 &block_id,
                 hit,

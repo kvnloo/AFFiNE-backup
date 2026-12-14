@@ -103,6 +103,7 @@ impl PlaygroundView {
                 avoid_keyboard,
                 fit_option_menu_to_viewport: avoid_keyboard
                     && self.mode == crate::PlaygroundMode::Page,
+                show_copy_link: self.mode == crate::PlaygroundMode::Page,
             },
         ))
     }

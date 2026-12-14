@@ -137,13 +137,14 @@ children.
 Each database popover that draws its rows as paint primitives has the node
 `overlay.database_popover.<scope>` and one node for each control,
 `overlay.database_popover.<scope>.<item>`, with the text that it paints inside the control.
-The scopes are `column_menu`, `row_menu`, `view_menu`, `lane_menu`, `calc_menu`,
+The scopes are `column_menu`, `row_menu`, `view_menu`, `lane_menu`, `calc_menu`, `database_menu`,
 `date_picker`, `more_views`, `search`, `add_group`, and the toolbar panels `filter`, `sort`,
 `group_by`, `properties`, `view_settings`, `new_view`, `new_property`, `calendar_start`, and
 `calendar_end`. `<item>` names the action, for example `sort.rule.0.direction`,
 `sort.column.<column-id>`, or `row_menu.delete`, and a field is `<scope>.input`. A repeated
 item adds `_<n>` from 2, so it stays at the same level. An open submenu has its card
-(`column_menu.type_menu`, `column_menu.number_format_menu`, or `row_menu.move_to_menu`) and
+(`column_menu.type_menu`, `column_menu.number_format_menu`, `row_menu.move_to_menu`,
+`calc_menu.count_menu`, `calc_menu.percent_menu`, or `calc_menu.more_menu`) and
 its rows under it, such as `column_menu.number_format_menu.percent`. Each control has the
 states `disabled` (`false`) and `submenu`: the ID of the submenu that it opens, open or not,
 else `false`. A submenu trigger also has `expanded`, and a control that shows a value (a view,

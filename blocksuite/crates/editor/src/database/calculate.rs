@@ -18,6 +18,48 @@ use super::{
     render::{DatabasePrim, DbRenderCtx},
 };
 
+/// Top-level group in the `Calculate` footer popover (`0.27.5` `core/statistics/`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CalcMenuGroup {
+    Count,
+    Percent,
+    MoreOptions,
+}
+
+impl CalcMenuGroup {
+    const fn label(self) -> Key {
+        match self {
+            Self::Count => Key::EditorDatabaseCalcGroupCount,
+            Self::Percent => Key::EditorDatabaseCalcGroupPercent,
+            Self::MoreOptions => Key::EditorDatabaseCalcGroupMore,
+        }
+    }
+
+    pub(super) const fn snapshot_key(self) -> &'static str {
+        match self {
+            Self::Count => "count",
+            Self::Percent => "percent",
+            Self::MoreOptions => "more",
+        }
+    }
+
+    pub(super) const fn submenu_segment(self) -> &'static str {
+        match self {
+            Self::Count => "count_menu",
+            Self::Percent => "percent_menu",
+            Self::MoreOptions => "more_menu",
+        }
+    }
+}
+
+/// Active footer `Calculate` popover state.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CalcMenuState {
+    pub column_id: String,
+    pub group_key: String,
+    pub open_group: Option<CalcMenuGroup>,
+}
+
 /// Height of one footer statistic row.
 pub(super) const CALC_ROW_HEIGHT: f32 = 32.0;
 const MENU_ITEM_H: f32 = 30.0;
@@ -350,7 +392,7 @@ pub(super) fn render_calc_footer(
         let rect = FlowRect::new(x, y, col.width, CALC_ROW_HEIGHT);
         x += col.width;
         let calc = stat_calc_of(ctx, &col.id);
-        let is_open = open.is_some_and(|(c, g)| *c == col.id && g == group_key);
+        let is_open = open.is_some_and(|m| m.column_id == col.id && m.group_key == group_key);
         if is_open {
             prims.push(DatabasePrim::Quad {
                 rect,
@@ -410,20 +452,35 @@ pub(super) fn render_calc_footer(
                     ));
                 }
             }
-            None if is_open => prims.push(ctx.single_line_clipped(
-                Key::EditorDatabaseCalculate.t(ctx.locale),
-                InlineStyle::new(
-                    FONT_SANS,
-                    TYPOGRAPHY.font_xs_px,
-                    400.0,
-                    ctx.palette.placeholder,
-                ),
-                rect.x + 8.0,
-                y,
-                inner_w,
-                CALC_ROW_HEIGHT,
-                InlineAlign::Right,
-            )),
+            None if is_open => {
+                let icon_sz = 14.0;
+                let gap = 3.0;
+                let text_w = (inner_w - icon_sz - gap).max(1.0);
+                prims.push(ctx.single_line_clipped(
+                    Key::EditorDatabaseCalculate.t(ctx.locale),
+                    InlineStyle::new(
+                        FONT_SANS,
+                        TYPOGRAPHY.font_xs_px,
+                        400.0,
+                        ctx.palette.text_secondary,
+                    ),
+                    rect.x + 8.0,
+                    y,
+                    text_w,
+                    CALC_ROW_HEIGHT,
+                    InlineAlign::Right,
+                ));
+                prims.push(DatabasePrim::Icon {
+                    rect: FlowRect::new(
+                        rect.right() - 8.0 - icon_sz,
+                        y + (CALC_ROW_HEIGHT - icon_sz) * 0.5,
+                        icon_sz,
+                        icon_sz,
+                    ),
+                    icon: IconPaint::from_def(&ui_tokens::icons::ARROW_DOWN_SMALL),
+                    color: ctx.palette.text_secondary,
+                });
+            }
             None => {}
         }
         if !ctx.mobile_readonly {
@@ -441,38 +498,129 @@ pub(super) fn render_calc_footer(
     CALC_ROW_HEIGHT
 }
 
-/// Statistics offered for the column of an open `Calculate` menu.
-fn menu_items(ctx: &DbRenderCtx<'_>, column_id: &str) -> Vec<(&'static str, &'static str)> {
-    let col_type = ctx
-        .data
+fn column_type_of<'a>(ctx: &'a DbRenderCtx<'_>, column_id: &str) -> &'a str {
+    ctx.data
         .columns
         .iter()
         .find(|c| c.id == column_id)
-        .map_or("title", |c| c.column_type.as_str());
-    STAT_CALC_TYPES
-        .iter()
-        .filter(|(.., numeric)| !numeric || is_numeric_type(col_type))
-        .filter_map(|(id, ..)| {
-            stat_labels(id, col_type).map(|(label, _)| (*id, label.t(ctx.locale)))
-        })
+        .map_or("title", |c| c.column_type.as_str())
+}
+
+/// Top-level statistic groups offered for `col_type` (`0.27.5` `core/statistics/`).
+pub(super) fn calc_groups(col_type: &str) -> &'static [CalcMenuGroup] {
+    if is_numeric_type(col_type) {
+        &[
+            CalcMenuGroup::Count,
+            CalcMenuGroup::Percent,
+            CalcMenuGroup::MoreOptions,
+        ]
+    } else {
+        &[CalcMenuGroup::Count, CalcMenuGroup::Percent]
+    }
+}
+
+/// Submenu entries of `group` for `col_type` (`checkbox.ts` omits `count-values` and
+/// `count-unique-values`, matching `groups$` in `column-stats-column.ts`).
+pub(super) fn calc_group_items(
+    col_type: &str,
+    group: CalcMenuGroup,
+    locale: Locale,
+) -> Vec<(&'static str, &'static str)> {
+    let ids: &[&str] = match group {
+        CalcMenuGroup::Count if col_type == "checkbox" => {
+            &["count-all", "count-empty", "count-not-empty"]
+        }
+        CalcMenuGroup::Count => &[
+            "count-all",
+            "count-values",
+            "count-unique-values",
+            "count-empty",
+            "count-not-empty",
+        ],
+        CalcMenuGroup::Percent => &["percent-empty", "percent-not-empty"],
+        CalcMenuGroup::MoreOptions if is_numeric_type(col_type) => {
+            &["sum", "average", "median", "min", "max", "range"]
+        }
+        CalcMenuGroup::MoreOptions => &[],
+    };
+    ids.iter()
+        .filter_map(|&id| stat_labels(id, col_type).map(|(label, _)| (id, label.t(locale))))
         .collect()
 }
 
 pub(super) fn measure_calc_menu(ctx: &DbRenderCtx<'_>, column_id: &str) -> (f32, f32) {
-    (
-        200.0,
-        menu_items(ctx, column_id).len() as f32 * MENU_ITEM_H + 8.0,
-    )
+    let col_type = column_type_of(ctx, column_id);
+    let rows = 1 + calc_groups(col_type).len();
+    (180.0, rows as f32 * MENU_ITEM_H + 8.0)
 }
 
-/// Paint the open `Calculate` menu of `column_id` at `rect` (screen space).
-pub(super) fn render_calc_menu_at(
+#[allow(clippy::too_many_arguments)]
+fn push_calc_action_row(
     ctx: &DbRenderCtx<'_>,
     column_id: &str,
-    rect: FlowRect,
+    id: &str,
+    label: &str,
+    item: FlowRect,
+    selected: bool,
     prims: &mut Vec<DatabasePrim>,
     hits: &mut Vec<DatabaseAuthoringHit>,
 ) {
+    if selected {
+        prims.push(DatabasePrim::Quad {
+            rect: item,
+            fill: Some(ctx.palette.hover),
+            border: None,
+            radius: 4.0,
+            dashed: false,
+        });
+    }
+    let ink = if selected {
+        ctx.palette.brand
+    } else {
+        ctx.palette.text_primary
+    };
+    let style = InlineStyle::new(FONT_SANS, TYPOGRAPHY.font_xs_px + 1.0, 400.0, ink);
+    prims.push(ctx.single_line_clipped(
+        label,
+        style,
+        item.x + 8.0,
+        item.y,
+        (item.w - 36.0).max(1.0),
+        MENU_ITEM_H,
+        InlineAlign::Left,
+    ));
+    if selected {
+        prims.push(DatabasePrim::Icon {
+            rect: FlowRect::new(
+                item.right() - 24.0,
+                item.y + (MENU_ITEM_H - 14.0) * 0.5,
+                14.0,
+                14.0,
+            ),
+            icon: IconPaint::from_def(&ui_tokens::icons::DONE),
+            color: ctx.palette.icon,
+        });
+    }
+    hits.push(DatabaseAuthoringHit {
+        rect: item,
+        kind: DatabaseAuthoringHitKind::View(DatabaseViewAction::SetCalc {
+            column_id: column_id.to_string(),
+            calc: id.to_string(),
+        }),
+        scrolls_x: false,
+    });
+}
+
+/// Paint the open grouped `Calculate` menu (and any open group submenu) in screen space.
+/// Returns `(submenu_rect, submenu_hit_start)` when a submenu is visible.
+pub(super) fn render_calc_menu_at(
+    ctx: &DbRenderCtx<'_>,
+    menu: &CalcMenuState,
+    rect: FlowRect,
+    viewport: FlowRect,
+    prims: &mut Vec<DatabasePrim>,
+    hits: &mut Vec<DatabaseAuthoringHit>,
+) -> Option<(FlowRect, usize)> {
     prims.push(DatabasePrim::Quad {
         rect,
         fill: Some(ctx.palette.panel),
@@ -480,16 +628,31 @@ pub(super) fn render_calc_menu_at(
         radius: 8.0,
         dashed: false,
     });
-    let current = stat_calc_of(ctx, column_id);
-    for (idx, (id, label)) in menu_items(ctx, column_id).into_iter().enumerate() {
+    let current = stat_calc_of(ctx, &menu.column_id);
+    let col_type = column_type_of(ctx, &menu.column_id);
+    let none_rect = FlowRect::new(rect.x + 4.0, rect.y + 4.0, rect.w - 8.0, MENU_ITEM_H);
+    push_calc_action_row(
+        ctx,
+        &menu.column_id,
+        "none",
+        Key::EditorDatabaseCalcNone.t(ctx.locale),
+        none_rect,
+        current == "none",
+        prims,
+        hits,
+    );
+
+    let mut open_row_y = None;
+    for (idx, &group) in calc_groups(col_type).iter().enumerate() {
         let item = FlowRect::new(
             rect.x + 4.0,
-            rect.y + 4.0 + idx as f32 * MENU_ITEM_H,
+            rect.y + 4.0 + (idx + 1) as f32 * MENU_ITEM_H,
             rect.w - 8.0,
             MENU_ITEM_H,
         );
-        let selected = id == current;
-        if selected {
+        let is_open = menu.open_group == Some(group);
+        if is_open {
+            open_row_y = Some(item.y);
             prims.push(DatabasePrim::Quad {
                 rect: item,
                 fill: Some(ctx.palette.hover),
@@ -498,42 +661,102 @@ pub(super) fn render_calc_menu_at(
                 dashed: false,
             });
         }
-        let ink = if selected {
-            ctx.palette.brand
-        } else {
-            ctx.palette.text_primary
-        };
-        let style = InlineStyle::new(FONT_SANS, TYPOGRAPHY.font_xs_px + 1.0, 400.0, ink);
+        let label = group.label().t(ctx.locale);
+        let style = InlineStyle::new(
+            FONT_SANS,
+            TYPOGRAPHY.font_xs_px + 1.0,
+            400.0,
+            ctx.palette.text_primary,
+        );
         prims.push(ctx.single_line_clipped(
             label,
-            style.clone(),
+            style,
             item.x + 8.0,
             item.y,
-            item.w - 36.0,
+            (item.w - 30.0).max(1.0),
             MENU_ITEM_H,
             InlineAlign::Left,
         ));
-        if selected {
-            prims.push(DatabasePrim::Icon {
-                rect: FlowRect::new(
-                    item.right() - 24.0,
-                    item.y + (MENU_ITEM_H - 14.0) * 0.5,
-                    14.0,
-                    14.0,
-                ),
-                icon: IconPaint::from_def(&ui_tokens::icons::DONE),
-                color: ctx.palette.icon,
-            });
-        }
+        prims.push(DatabasePrim::Icon {
+            rect: FlowRect::new(
+                item.right() - 20.0,
+                item.y + (MENU_ITEM_H - 14.0) * 0.5,
+                14.0,
+                14.0,
+            ),
+            icon: IconPaint::from_def(&ui_tokens::icons::ARROW_RIGHT_SMALL),
+            color: ctx.palette.text_secondary,
+        });
         hits.push(DatabaseAuthoringHit {
             rect: item,
-            kind: DatabaseAuthoringHitKind::View(DatabaseViewAction::SetCalc {
-                column_id: column_id.to_string(),
-                calc: id.to_string(),
-            }),
+            kind: DatabaseAuthoringHitKind::View(DatabaseViewAction::OpenCalcGroup { group }),
             scrolls_x: false,
         });
     }
+
+    let group = menu.open_group?;
+    let row_y = open_row_y?;
+    let items = calc_group_items(col_type, group, ctx.locale);
+    if items.is_empty() {
+        return None;
+    }
+    let sub_w = 200.0_f32;
+    let sub_h = items.len() as f32 * MENU_ITEM_H + 8.0;
+    let margin = 8.0_f32;
+    let gap = 4.0_f32;
+    let min_x = viewport.x + margin;
+    let max_x = (viewport.right() - margin - sub_w).max(min_x);
+    let right_x = rect.right() + gap;
+    let left_x = rect.x - sub_w - gap;
+    let fits_right = right_x + sub_w <= viewport.right() - margin;
+    let fits_left = left_x >= min_x;
+    let sub_x = if ctx.direction.is_rtl() {
+        if fits_left {
+            left_x
+        } else if fits_right {
+            right_x
+        } else {
+            left_x.clamp(min_x, max_x)
+        }
+    } else if fits_right {
+        right_x
+    } else if fits_left {
+        left_x
+    } else {
+        right_x.clamp(min_x, max_x)
+    };
+    let min_y = viewport.y + margin;
+    let max_y = (viewport.bottom() - margin - sub_h).max(min_y);
+    let sub_y = (row_y - 4.0).clamp(min_y, max_y);
+    let sub_rect = FlowRect::new(sub_x.round(), sub_y.round(), sub_w, sub_h);
+    let submenu_hit_start = hits.len();
+
+    prims.push(DatabasePrim::Quad {
+        rect: sub_rect,
+        fill: Some(ctx.palette.panel),
+        border: Some(ctx.palette.border),
+        radius: 8.0,
+        dashed: false,
+    });
+    for (idx, (id, label)) in items.into_iter().enumerate() {
+        let item = FlowRect::new(
+            sub_rect.x + 4.0,
+            sub_rect.y + 4.0 + idx as f32 * MENU_ITEM_H,
+            sub_rect.w - 8.0,
+            MENU_ITEM_H,
+        );
+        push_calc_action_row(
+            ctx,
+            &menu.column_id,
+            id,
+            label,
+            item,
+            id == current,
+            prims,
+            hits,
+        );
+    }
+    Some((sub_rect, submenu_hit_start))
 }
 
 #[cfg(test)]
@@ -740,5 +963,56 @@ mod tests {
             let labels = stat_labels(id, "checkbox").map(|(m, f)| (en(m), f.map(en)));
             assert_eq!(labels, Some((menu, Some(footer))));
         }
+    }
+
+    #[test]
+    fn grouped_calc_menu_matches_v0275_statistics_per_column_type() {
+        assert_eq!(
+            calc_groups("title"),
+            &[CalcMenuGroup::Count, CalcMenuGroup::Percent]
+        );
+        assert_eq!(
+            calc_groups("checkbox"),
+            &[CalcMenuGroup::Count, CalcMenuGroup::Percent]
+        );
+        for num in ["number", "progress"] {
+            assert_eq!(
+                calc_groups(num),
+                &[
+                    CalcMenuGroup::Count,
+                    CalcMenuGroup::Percent,
+                    CalcMenuGroup::MoreOptions
+                ]
+            );
+        }
+        let ids = |col: &str, group: CalcMenuGroup| -> Vec<&str> {
+            calc_group_items(col, group, Locale::En)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        };
+        assert_eq!(
+            ids("rich-text", CalcMenuGroup::Count),
+            vec![
+                "count-all",
+                "count-values",
+                "count-unique-values",
+                "count-empty",
+                "count-not-empty"
+            ]
+        );
+        assert_eq!(
+            ids("checkbox", CalcMenuGroup::Count),
+            vec!["count-all", "count-empty", "count-not-empty"]
+        );
+        assert_eq!(
+            ids("checkbox", CalcMenuGroup::Percent),
+            vec!["percent-empty", "percent-not-empty"]
+        );
+        assert_eq!(
+            ids("number", CalcMenuGroup::MoreOptions),
+            vec!["sum", "average", "median", "min", "max", "range"]
+        );
+        assert!(ids("rich-text", CalcMenuGroup::MoreOptions).is_empty());
     }
 }
