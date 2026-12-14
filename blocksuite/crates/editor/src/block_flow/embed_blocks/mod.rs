@@ -16,7 +16,7 @@ use std::{borrow::Cow, collections::BTreeSet, rc::Rc};
 use blocksuite_playground_doc::read::{BlockContent, BlockNode, PageSnapshot};
 
 use crate::{
-    directory::{DocLinkIcon, EditorDocId},
+    directory::{DocLinkIcon, EditorDocId, EditorDocMode},
     i18n::{self, Key, Locale},
     theme::{FONT_SANS, IconPaint, TYPOGRAPHY},
 };
@@ -136,11 +136,15 @@ impl FlowPass<'_> {
         let links_to_node = param("mode")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|mode| !mode.is_empty())
-            && ["blockIds", "elementIds"].into_iter().any(|key| {
+            && (["blockIds", "elementIds"].into_iter().any(|key| {
                 param(key)
                     .and_then(serde_json::Value::as_array)
                     .is_some_and(|ids| !ids.is_empty())
-            });
+            }) || ["databaseId", "databaseRowId"].into_iter().any(|key| {
+                param(key)
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|id| !id.is_empty())
+            }));
         let display = self
             .input
             .doc_directory
@@ -286,6 +290,21 @@ impl FlowPass<'_> {
         ];
 
         if let Some(card) = &vertical_card {
+            // Match JS `0.27.5` `embed-linked-doc-block.ts` + `referenceToNode`:
+            // only node/database references read `params.mode`; whole-doc links always follow the
+            // target document's primary `display.mode`.
+            let target_edgeless = if links_to_node {
+                param("mode")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|mode| mode == "edgeless")
+            } else {
+                display.unwrap_or_default().mode == EditorDocMode::Edgeless
+            };
+            if let Some(banner) =
+                self.vertical_banner_prim(card, target_edgeless, card_w, pad, inner_w)
+            {
+                prims.push(banner);
+            }
             // The note area grows between the title row and the date row, 4px from each
             // (`styles.ts:27-36`, `gap: 4px`).
             let y = title_y + 26.0;

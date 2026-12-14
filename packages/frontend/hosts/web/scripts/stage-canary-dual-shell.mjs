@@ -47,6 +47,57 @@ const PREVIEW_WORKER_REQUIRED_EXPORTS = [
 ];
 const PLAYGROUND_REQUIRED_EXPORTS = ['merge_updates_v1', 'extract_subdoc_ids'];
 
+const ILLUSTRATIONS_ROOT = join(FRONTEND_ROOT, '../ui/tokens/illustrations');
+const ILLUSTRATIONS_LOCK_PATH = join(
+  FRONTEND_ROOT,
+  '../ui/tokens/illustrations.lock'
+);
+
+/**
+ * Loads the tracked empty-state illustration PNG specs from `ui/tokens/illustrations.lock`.
+ *
+ * @returns {Array<{ key: string, hashedFileName: string, src: string, bytes: Buffer, sha256: string }>}
+ */
+function loadIllustrationBins() {
+  if (!existsSync(ILLUSTRATIONS_LOCK_PATH)) {
+    throw new Error(
+      `Missing tracked illustrations lock: ${ILLUSTRATIONS_LOCK_PATH}`
+    );
+  }
+  const lock = JSON.parse(readFileSync(ILLUSTRATIONS_LOCK_PATH, 'utf8'));
+  const files = Array.isArray(lock.bundled_files) ? lock.bundled_files : [];
+  if (files.length === 0) {
+    throw new Error('illustrations.lock bundled_files must not be empty');
+  }
+  return files.map(entry => {
+    const fileName = entry.path.replace(/^illustrations\//, '');
+    const key = fileName.replace(/\.png$/, '');
+    const src = join(ILLUSTRATIONS_ROOT, fileName);
+    if (!existsSync(src)) {
+      throw new Error(`Missing tracked illustration source: ${src}`);
+    }
+    const bytes = readFileSync(src);
+    const sha256 = sha256Hex(bytes);
+    if (typeof entry.bytes === 'number' && bytes.byteLength !== entry.bytes) {
+      throw new Error(
+        `Illustration byte length mismatch for ${fileName}: lock=${entry.bytes}, actual=${bytes.byteLength}`
+      );
+    }
+    if (typeof entry.sha256 === 'string' && sha256 !== entry.sha256) {
+      throw new Error(
+        `Illustration sha256 mismatch for ${fileName}: lock=${entry.sha256}, actual=${sha256}`
+      );
+    }
+    return {
+      key,
+      hashedFileName: `${key}.${sha256.slice(0, 12)}.png`,
+      src,
+      bytes,
+      sha256,
+    };
+  });
+}
+
 const FONT_SPECS = [
   {
     key: 'latin',
@@ -1322,6 +1373,7 @@ export function stageCanaryDualShell(options) {
   const mobileWasmDir = join(mobileDir, 'wasm');
   const mobilePkgDir = join(mobileDir, 'pkg');
   const mobileFontsDir = join(mobileDir, 'assets/fonts');
+  const mobileIllustrationsDir = join(mobileDir, 'assets/illustrations');
   const mobileLegacyDir = join(outDir, 'mobile-legacy');
 
   // Collect source files & binary inputs for deterministic shell_build_id hashing.
@@ -1398,6 +1450,14 @@ export function stageCanaryDualShell(options) {
     hashInputs.push({ name: `fonts/${spec.prefix}.ttf`, bytes });
   }
 
+  const illustrationBins = loadIllustrationBins();
+  for (const item of illustrationBins) {
+    hashInputs.push({
+      name: `illustrations/${item.key}.png`,
+      bytes: item.bytes,
+    });
+  }
+
   const shellBuildId =
     (options.buildId && options.buildId.trim()) ||
     computeShellBuildId(hashInputs);
@@ -1409,6 +1469,7 @@ export function stageCanaryDualShell(options) {
   mkdirSync(mobileWasmDir, { recursive: true });
   mkdirSync(mobilePkgDir, { recursive: true });
   mkdirSync(mobileFontsDir, { recursive: true });
+  mkdirSync(mobileIllustrationsDir, { recursive: true });
 
   // 1. Copy desktop shell or create a minimal desktop placeholder.
   if (desktopSrcDir && existsSync(desktopSrcDir)) {
@@ -1481,6 +1542,50 @@ export function stageCanaryDualShell(options) {
     };
   }
 
+  // 5b. Stage content-hash-locked empty-state illustrations under both mobile and desktop roots.
+  /** @type {Record<string, string>} */
+  const htmlIllustrations = {};
+  /** @type {Record<string, { url: string, sha256: string, bytes: number }>} */
+  const manifestIllustrations = {};
+  const desktopIllustrationsDir = join(outDir, 'assets/illustrations');
+  mkdirSync(desktopIllustrationsDir, { recursive: true });
+  for (const item of illustrationBins) {
+    copyFileSync(item.src, join(mobileIllustrationsDir, item.hashedFileName));
+    copyFileSync(item.src, join(desktopIllustrationsDir, item.hashedFileName));
+    htmlIllustrations[item.key] =
+      `/assets/illustrations/${item.hashedFileName}`;
+    manifestIllustrations[item.key] = {
+      url: `/mobile/assets/illustrations/${item.hashedFileName}`,
+      sha256: item.sha256,
+      bytes: item.bytes.byteLength,
+    };
+  }
+  const stagedDesktopHtmlPath = join(outDir, 'desktop/index.html');
+  if (existsSync(stagedDesktopHtmlPath)) {
+    const desktopHtml = readFileSync(stagedDesktopHtmlPath, 'utf8');
+    const manifestRe =
+      /<script id="affine-desktop-manifest" type="application\/json">([\s\S]*?)<\/script>/;
+    const match = desktopHtml.match(manifestRe);
+    if (match) {
+      const existing = JSON.parse(match[1].trim() || '{}');
+      const nextManifest = {
+        ...existing,
+        illustrations: htmlIllustrations,
+      };
+      writeFileSync(
+        stagedDesktopHtmlPath,
+        desktopHtml.replace(
+          manifestRe,
+          `<script id="affine-desktop-manifest" type="application/json">\n${JSON.stringify(
+            nextManifest,
+            null,
+            2
+          )}\n    </script>`
+        )
+      );
+    }
+  }
+
   // 6. Rewrite mobile/index.html with locked shell_build_id and cookie-immune /mobile/ assetBaseUrl.
   const mobileHtml = readFileSync(join(WEB_ROOT, 'index.html'), 'utf8');
   const rawIndexHtml = captchaOrigin
@@ -1496,6 +1601,7 @@ export function stageCanaryDualShell(options) {
     mainWasmJs: '/pkg/playground.js',
     workers: htmlWorkers,
     fonts: htmlFonts,
+    illustrations: htmlIllustrations,
   };
   const stagedIndexHtml = rawIndexHtml
     .replace(
@@ -1560,6 +1666,7 @@ export function stageCanaryDualShell(options) {
     },
     workers: manifestWorkers,
     fonts: manifestFonts,
+    illustrations: manifestIllustrations,
   };
   writeFileSync(
     join(mobileDir, 'release-manifest.json'),
@@ -1635,6 +1742,7 @@ if (
         shell_build_id: result.shellBuildId,
         workers: Object.keys(result.releaseManifest.workers),
         fonts: Object.keys(result.releaseManifest.fonts),
+        illustrations: Object.keys(result.releaseManifest.illustrations),
       },
       null,
       2

@@ -1111,7 +1111,8 @@ function quantizePathData(data) {
     // Each arc flag is one digit. The flags and the next coordinate can touch.
     if (arcArgument === 3 || arcArgument === 4) {
       const flag = data[offset];
-      if (flag !== '0' && flag !== '1') throw new Error(`Invalid SVG arc flag in ${data}`);
+      if (flag !== '0' && flag !== '1')
+        throw new Error(`Invalid SVG arc flag in ${data}`);
       result += flag;
       arcArgument += 1;
       previousNumber = '';
@@ -1123,19 +1124,26 @@ function quantizePathData(data) {
     const token = number.exec(data)?.[0];
     if (!token) throw new Error(`Invalid SVG path number in ${data}`);
     const [mantissa, exponent = '0'] = token.split(/e/i);
-    const decimalPlaces = (mantissa.split('.')[1]?.length ?? 0) - Number(exponent);
+    const decimalPlaces =
+      (mantissa.split('.')[1]?.length ?? 0) - Number(exponent);
     let rounded = token;
     if (Object.is(Number(token), -0)) {
       rounded = '0';
     } else if (decimalPlaces > 2) {
-      const cents = Math.round(Math.abs(Number(`${mantissa}e${Number(exponent) + 2}`)));
+      const cents = Math.round(
+        Math.abs(Number(`${mantissa}e${Number(exponent) + 2}`))
+      );
       const sign = cents > 0 && /^[+-]/.test(token) ? token[0] : '';
       rounded = sign + String(cents / 100).replace(/^0\./, '.');
     }
 
     // Keep adjacent coordinates separate if rounding removes a sign or decimal point.
-    if (previousNumber && (previousChanged || rounded !== token) &&
-        (/^\d/.test(rounded) || (rounded.startsWith('.') && !/[.e]/i.test(previousNumber)))) {
+    if (
+      previousNumber &&
+      (previousChanged || rounded !== token) &&
+      (/^\d/.test(rounded) ||
+        (rounded.startsWith('.') && !/[.e]/i.test(previousNumber)))
+    ) {
       result += ' ';
     }
     result += rounded;
@@ -1151,9 +1159,17 @@ function quantizePathData(data) {
 // be a translation: the only other transforms in the sources skew by under 0.001.
 function shapePathData(tag, attrs) {
   const n = name => Number(attrs[name] ?? 0);
-  const [a, b, c, d, e, f] = (attrs.transform?.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
+  const [a, b, c, d, e, f] = (
+    attrs.transform?.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []
+  ).map(Number);
   const matrix = attrs.transform?.startsWith('matrix(');
-  if (attrs.transform && !(matrix ? Math.max(Math.abs(a - 1), Math.abs(b), Math.abs(c), Math.abs(d - 1)) < 1e-3 : /^translate\(/.test(attrs.transform))) {
+  if (
+    attrs.transform &&
+    !(matrix
+      ? Math.max(Math.abs(a - 1), Math.abs(b), Math.abs(c), Math.abs(d - 1)) <
+        1e-3
+      : /^translate\(/.test(attrs.transform))
+  ) {
     throw new Error(`Unsupported shape transform: ${attrs.transform}`);
   }
   const [dx, dy] = matrix ? [e, f] : [a ?? 0, b ?? 0];
@@ -1166,8 +1182,10 @@ function shapePathData(tag, attrs) {
   const r = Math.min(n('rx') || n('ry'), w / 2, h / 2);
   if (!r) return `M${num(x)} ${num(y)}H${num(x + w)}V${num(y + h)}H${num(x)}Z`;
   const arc = (ex, ey) => `A${num(r)} ${num(r)} 0 0 1 ${num(ex)} ${num(ey)}`;
-  return `M${num(x + r)} ${num(y)}H${num(x + w - r)}${arc(x + w, y + r)}V${num(y + h - r)}` +
-    `${arc(x + w - r, y + h)}H${num(x + r)}${arc(x, y + h - r)}V${num(y + r)}${arc(x + r, y)}Z`;
+  return (
+    `M${num(x + r)} ${num(y)}H${num(x + w - r)}${arc(x + w, y + r)}V${num(y + h - r)}` +
+    `${arc(x + w - r, y + h)}H${num(x + r)}${arc(x, y + h - r)}V${num(y + r)}${arc(x + r, y)}Z`
+  );
 }
 
 // Turns each `<rect>` and `<circle>` into a `<path>` and moves `<defs>` before its first use.
@@ -1176,13 +1194,33 @@ function flattenSvgShapes(svg) {
   return svg
     .replace(defs, '')
     .replace(/(<svg\b[^>]*>)/, `$1${defs}`)
-    .replace(/<(rect|circle)\b((?:[^"'>]|"[^"]*")*?)\s*\/>/g, (_, tag, body) => {
-      const attrs = Object.fromEntries([...body.matchAll(/([\w:-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
-      const rest = Object.entries(attrs)
-        .filter(([name]) => !['x', 'y', 'width', 'height', 'rx', 'ry', 'cx', 'cy', 'r', 'transform'].includes(name))
-        .map(([name, value]) => ` ${name}="${value}"`).join('');
-      return `<path d="${shapePathData(tag, attrs)}"${rest}/>`;
-    });
+    .replace(
+      /<(rect|circle)\b((?:[^"'>]|"[^"]*")*?)\s*\/>/g,
+      (_, tag, body) => {
+        const attrs = Object.fromEntries(
+          [...body.matchAll(/([\w:-]+)="([^"]*)"/g)].map(m => [m[1], m[2]])
+        );
+        const rest = Object.entries(attrs)
+          .filter(
+            ([name]) =>
+              ![
+                'x',
+                'y',
+                'width',
+                'height',
+                'rx',
+                'ry',
+                'cx',
+                'cy',
+                'r',
+                'transform',
+              ].includes(name)
+          )
+          .map(([name, value]) => ` ${name}="${value}"`)
+          .join('');
+        return `<path d="${shapePathData(tag, attrs)}"${rest}/>`;
+      }
+    );
 }
 
 function buildMonochromeIconSvg(viewBox, paths, compact) {
@@ -1215,33 +1253,270 @@ function buildMonochromeIconSvg(viewBox, paths, compact) {
 }
 
 function compactSvg(svg) {
-  return flattenSvgShapes(svg
-    .replace(/<(?:!--[\s\S]*?--|!\[CDATA\[[\s\S]*?\]\]|(?:[^"'<>]|"[^"]*"|'[^']*')+)>/g, tag =>
-      /^<path\s/.test(tag)
-        ? tag.replace(/([\w:.-]+)(\s*=\s*)(["'])(.*?)\3/gs, (attribute, name, equals, quote, value) =>
-            name === 'd' ? `${name}${equals}${quote}${quantizePathData(value)}${quote}` : attribute
-          )
-        : tag
-    )
-    .replace(/\s+/g, ' ')
-    .replace(/> </g, '><')
-    .replace(/ (\/?>)/g, '$1'));
+  return flattenSvgShapes(
+    svg
+      .replace(
+        /<(?:!--[\s\S]*?--|!\[CDATA\[[\s\S]*?\]\]|(?:[^"'<>]|"[^"]*"|'[^']*')+)>/g,
+        tag =>
+          /^<path\s/.test(tag)
+            ? tag.replace(
+                /([\w:.-]+)(\s*=\s*)(["'])(.*?)\3/gs,
+                (attribute, name, equals, quote, value) =>
+                  name === 'd'
+                    ? `${name}${equals}${quote}${quantizePathData(value)}${quote}`
+                    : attribute
+              )
+            : tag
+      )
+      .replace(/\s+/g, ' ')
+      .replace(/> </g, '><')
+      .replace(/ (\/?>)/g, '$1')
+  );
+}
+
+function roundedRectPath(x, y, w, h, r) {
+  return shapePathData('rect', {
+    x: String(x),
+    y: String(y),
+    width: String(w),
+    height: String(h),
+    ...(r > 0 ? { rx: String(r) } : {}),
+  });
+}
+
+function topRoundedRectPath(x, y, w, h, r) {
+  const num = value => String(Math.round(value * 100) / 100);
+  const arc = (ex, ey) => `A${num(r)} ${num(r)} 0 0 1 ${num(ex)} ${num(ey)}`;
+  return `M${num(x)} ${num(y + r)}${arc(x + r, y)}H${num(x + w - r)}${arc(x + w, y + r)}V${num(y + h)}H${num(x)}Z`;
+}
+
+function twoShadowRings(kind, geom, stroke, rings) {
+  return rings
+    .map(([inset, width, opacity, dy = 0]) => {
+      if (kind === 'drop-rect') {
+        const x = geom.x + inset;
+        const y = geom.y + dy;
+        const w = geom.w - inset * 2;
+        const h = geom.h;
+        const r = Math.max(0, (geom.r ?? 0) - inset);
+        const d = roundedRectPath(x, y, w, h, r);
+        return `<path d="${d}" fill="${stroke}" fill-opacity="${opacity}"/>`;
+      }
+      const expand = inset + width / 2;
+      const x = geom.x - expand;
+      const y = geom.y - expand + dy;
+      const w = geom.w + expand * 2;
+      const h = geom.h + expand * 2;
+      const r = geom.r ? geom.r + expand : 0;
+      const d =
+        kind === 'top-rounded'
+          ? topRoundedRectPath(x, y, w, h, r)
+          : roundedRectPath(x, y, w, h, r);
+      return `<path d="${d}" stroke="${stroke}" stroke-opacity="${opacity}" stroke-width="${width}"/>`;
+    })
+    .join('');
+}
+
+const LINKED_DOC_LARGE_BANNERS = [
+  {
+    rustConst: 'LINKED_DOC_LIGHT_PAGE_EMPTY_LARGE_BANNER',
+    exportName: 'LightLinkedPageEmptyLargeBanner',
+    shadows: [
+      {
+        kind: 'rect',
+        geom: { x: 36, y: 26, w: 268, h: 300, r: 0 },
+        stroke: '#424149',
+        rings: [
+          [0, 3, '0.035'],
+          [3, 5, '0.018'],
+        ],
+      },
+    ],
+  },
+  {
+    rustConst: 'LINKED_DOC_DARK_PAGE_EMPTY_LARGE_BANNER',
+    exportName: 'DarkLinkedPageEmptyLargeBanner',
+    shadows: [
+      {
+        kind: 'rect',
+        geom: { x: 36, y: 26, w: 268, h: 300, r: 0 },
+        stroke: '#000',
+        rings: [
+          [0, 4, '0.16'],
+          [4, 6, '0.08'],
+        ],
+      },
+    ],
+  },
+  {
+    rustConst: 'LINKED_DOC_LIGHT_PAGE_DELETED_LARGE_BANNER',
+    exportName: 'LightLinkedPageDeletedLargeBanner',
+    shadows: [
+      {
+        kind: 'rect',
+        geom: { x: 41, y: 61, w: 124, h: 154, r: 0 },
+        stroke: '#424149',
+        rings: [
+          [0, 3, '0.05'],
+          [3, 4, '0.02'],
+        ],
+      },
+    ],
+  },
+  {
+    rustConst: 'LINKED_DOC_DARK_PAGE_DELETED_LARGE_BANNER',
+    exportName: 'DarkLinkedPageDeletedLargeBanner',
+    shadows: [
+      {
+        kind: 'rect',
+        geom: { x: 41, y: 61, w: 124, h: 154, r: 0 },
+        stroke: '#424149',
+        rings: [
+          [0, 3, '0.05'],
+          [3, 5, '0.025'],
+        ],
+      },
+    ],
+  },
+  {
+    rustConst: 'LINKED_DOC_LIGHT_EDGELESS_EMPTY_LARGE_BANNER',
+    exportName: 'LightLinkedEdgelessEmptyLargeBanner',
+    shadows: [
+      {
+        kind: 'drop-rect',
+        geom: { x: 32, y: 19.38, w: 119, h: 78, r: 8 },
+        stroke: '#424149',
+        rings: [
+          [2, 0, '0.075', 4],
+          [0.5, 0, '0.055', 9],
+        ],
+      },
+      {
+        kind: 'drop-rect',
+        geom: { x: 189, y: 102.38, w: 119, h: 54, r: 8 },
+        stroke: '#424149',
+        rings: [
+          [2, 0, '0.075', 4],
+          [0.5, 0, '0.055', 9],
+        ],
+      },
+    ],
+  },
+  {
+    rustConst: 'LINKED_DOC_DARK_EDGELESS_EMPTY_LARGE_BANNER',
+    exportName: 'DarkLinkedEdgelessEmptyLargeBanner',
+    shadows: [],
+  },
+  {
+    rustConst: 'LINKED_DOC_LIGHT_EDGELESS_DELETED_LARGE_BANNER',
+    exportName: 'LightLinkedEdgelessDeletedLargeBanner',
+    shadows: [
+      {
+        kind: 'top-rounded',
+        geom: { x: 30, y: 67, w: 149, h: 103, r: 4 },
+        stroke: '#424149',
+        rings: [
+          [0, 1.5, '0.06'],
+          [1.5, 2, '0.025'],
+        ],
+      },
+    ],
+  },
+  {
+    rustConst: 'LINKED_DOC_DARK_EDGELESS_DELETED_LARGE_BANNER',
+    exportName: 'DarkLinkedEdgelessDeletedLargeBanner',
+    shadows: [
+      {
+        kind: 'top-rounded',
+        geom: { x: 30, y: 67, w: 149, h: 103, r: 4 },
+        stroke: '#000',
+        rings: [
+          [0, 1.5, '0.11'],
+          [1.5, 2, '0.045'],
+        ],
+      },
+    ],
+  },
+];
+
+function stripFiltersAndInjectShadowRings(svg, shadows) {
+  let out = svg
+    .replace(/<filter\b[\s\S]*?<\/filter>/g, '')
+    .replace(/\s+shape-rendering="crispEdges"/g, '')
+    .replace(/<defs>\s*<\/defs>/g, '');
+  let shadowIdx = 0;
+  out = out.replace(
+    /<g\s+filter="url\(#[^"]+\)"[^>]*>([\s\S]*?)<\/g>/g,
+    (_, inner) => {
+      const spec = shadows[shadowIdx++];
+      const rings = spec
+        ? twoShadowRings(spec.kind, spec.geom, spec.stroke, spec.rings)
+        : '';
+      return `${rings}${inner}`;
+    }
+  );
+  if (shadowIdx !== shadows.length) {
+    throw new Error(
+      `Expected ${shadows.length} filtered groups, replaced ${shadowIdx}`
+    );
+  }
+  return compactSvg(out);
+}
+
+function generateLinkedDocLargeBanners() {
+  const source = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      '../../../blocksuite/affine/blocks/embed-doc/src/embed-linked-doc-block/styles.ts'
+    ),
+    'utf8'
+  );
+  const consts = LINKED_DOC_LARGE_BANNERS.map(
+    ({ rustConst, exportName, shadows }) => {
+      const template = source.split(`export const ${exportName} = html`)[1];
+      const svg = template?.match(/<svg\b[\s\S]*?<\/svg>/)?.[0];
+      if (!svg)
+        throw new Error(`Missing linked doc large banner ${exportName}`);
+      const pure = stripFiltersAndInjectShadowRings(svg, shadows);
+      return `#[rustfmt::skip]\npub const ${rustConst}: &str = ${rustStr(pure)};`;
+    }
+  ).join('\n');
+  return `${consts}
+
+/// Returns the pure-path vertical linked-doc banner SVG for the given theme, mode, and state.
+pub const fn linked_doc_large_banner(dark: bool, edgeless: bool, deleted: bool) -> &'static str {
+    match (dark, edgeless, deleted) {
+        (false, false, false) => LINKED_DOC_LIGHT_PAGE_EMPTY_LARGE_BANNER,
+        (true, false, false) => LINKED_DOC_DARK_PAGE_EMPTY_LARGE_BANNER,
+        (false, false, true) => LINKED_DOC_LIGHT_PAGE_DELETED_LARGE_BANNER,
+        (true, false, true) => LINKED_DOC_DARK_PAGE_DELETED_LARGE_BANNER,
+        (false, true, false) => LINKED_DOC_LIGHT_EDGELESS_EMPTY_LARGE_BANNER,
+        (true, true, false) => LINKED_DOC_DARK_EDGELESS_EMPTY_LARGE_BANNER,
+        (false, true, true) => LINKED_DOC_LIGHT_EDGELESS_DELETED_LARGE_BANNER,
+        (true, true, true) => LINKED_DOC_DARK_EDGELESS_DELETED_LARGE_BANNER,
+    }
+}`;
 }
 
 function generateCardStyleThumbnails() {
   const source = fs.readFileSync(
-    path.resolve(__dirname, '../../../blocksuite/affine/components/src/icons/text.ts'),
+    path.resolve(
+      __dirname,
+      '../../../blocksuite/affine/components/src/icons/text.ts'
+    ),
     'utf8'
   );
-  return ['Light', 'Dark'].flatMap(theme =>
-    ['Horizontal', 'List', 'Vertical', 'Cube'].map(style => {
-      const name = `EmbedCard${theme}${style}Icon`;
-      const template = source.split(`export const ${name} = html`)[1];
-      const svg = template?.match(/<svg\b[\s\S]*?<\/svg>/)?.[0];
-      if (!svg) throw new Error(`Missing card style thumbnail ${name}`);
-      return `pub const EMBED_CARD_${theme.toUpperCase()}_${style.toUpperCase()}: &str = ${rustStr(compactSvg(svg))};`;
-    })
-  ).join('\n');
+  return ['Light', 'Dark']
+    .flatMap(theme =>
+      ['Horizontal', 'List', 'Vertical', 'Cube'].map(style => {
+        const name = `EmbedCard${theme}${style}Icon`;
+        const template = source.split(`export const ${name} = html`)[1];
+        const svg = template?.match(/<svg\b[\s\S]*?<\/svg>/)?.[0];
+        if (!svg) throw new Error(`Missing card style thumbnail ${name}`);
+        return `pub const EMBED_CARD_${theme.toUpperCase()}_${style.toUpperCase()}: &str = ${rustStr(compactSvg(svg))};`;
+      })
+    )
+    .join('\n');
 }
 
 function readIconPackage(nodeModulesDir) {
@@ -1294,21 +1569,41 @@ function staticIconSvg(templates, name) {
 
 function generateBrandIconsRs({ version, templates }) {
   const source = fs.readFileSync(
-    path.resolve(__dirname, '../../frontend/core/src/desktop/dialogs/setting/general-setting/about/icons.tsx'),
+    path.resolve(
+      __dirname,
+      '../../frontend/core/src/desktop/dialogs/setting/general-setting/about/icons.tsx'
+    ),
     'utf8'
   );
   const definitions = [
     ['X', 'TwitterIcon', templates.get('TwitterIcon')],
     ['DISCORD', 'DiscordIcon', source.split('export const DiscordIcon =')[1]],
-    ['YOUTUBE', 'YouTubeIcon', source.split('export const YouTubeIcon =')[1], true],
-    ['REDDIT', 'RedditIcon', source.split('export const RedditIcon =')[1], true],
+    [
+      'YOUTUBE',
+      'YouTubeIcon',
+      source.split('export const YouTubeIcon =')[1],
+      true,
+    ],
+    [
+      'REDDIT',
+      'RedditIcon',
+      source.split('export const RedditIcon =')[1],
+      true,
+    ],
   ].map(([constant, name, template, hasCutout]) => {
     const svg = template?.match(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/);
     const viewBox = svg && parseSvgAttributes(svg[1]).viewBox;
-    const paths = svg && [...svg[2].matchAll(/<path\b([^>]*)>/g)]
-      .map(match => parseSvgAttributes(match[1]));
-    if (!viewBox || paths.length !== (hasCutout ? 2 : 1) ||
-        paths.some(path => !path.d) || (hasCutout && paths[1].fill !== 'white')) {
+    const paths =
+      svg &&
+      [...svg[2].matchAll(/<path\b([^>]*)>/g)].map(match =>
+        parseSvgAttributes(match[1])
+      );
+    if (
+      !viewBox ||
+      paths.length !== (hasCutout ? 2 : 1) ||
+      paths.some(path => !path.d) ||
+      (hasCutout && paths[1].fill !== 'white')
+    ) {
       throw new Error(`Unexpected brand SVG structure: ${name}`);
     }
     // The white foreground paths become cutouts in the alpha mask.
@@ -1335,39 +1630,60 @@ ${definitions.join('\n\n')}
 
 function generateFileIconsRs({ version, templates }) {
   const source = fs.readFileSync(
-    path.resolve(__dirname, '../../../blocksuite/affine/components/src/icons/file-icons.ts'),
+    path.resolve(
+      __dirname,
+      '../../../blocksuite/affine/components/src/icons/file-icons.ts'
+    ),
     'utf8'
   );
-  const iconMap = source.match(/const iconMap = new Map\(\[([\s\S]*?)\]\);/)?.[1];
+  const iconMap = source.match(
+    /const iconMap = new Map\(\[([\s\S]*?)\]\);/
+  )?.[1];
   if (!iconMap) throw new Error('Missing attachment file icon map');
 
-  const icons = iconMap.trim().split('\n').map(line => {
-    const mapping = line.trim().match(/^\['([a-z0-9]+)', (FileIcon\w+Icon)\],$/);
-    if (!mapping) throw new Error(`Invalid attachment file icon entry: ${line}`);
-    const [, ext, exportName] = mapping;
-    return {
-      ext,
-      name: `FILE_ICON_${ext.toUpperCase()}`,
-      svg: staticIconSvg(templates, exportName),
-    };
-  }).sort((a, b) => cmpCodeUnit(a.ext, b.ext));
+  const icons = iconMap
+    .trim()
+    .split('\n')
+    .map(line => {
+      const mapping = line
+        .trim()
+        .match(/^\['([a-z0-9]+)', (FileIcon\w+Icon)\],$/);
+      if (!mapping)
+        throw new Error(`Invalid attachment file icon entry: ${line}`);
+      const [, ext, exportName] = mapping;
+      return {
+        ext,
+        name: `FILE_ICON_${ext.toUpperCase()}`,
+        svg: staticIconSvg(templates, exportName),
+      };
+    })
+    .sort((a, b) => cmpCodeUnit(a.ext, b.ext));
 
   // Most icons share the paper background and folded corner.
-  const paperPrefix = icons[0].svg.match(/^<svg [^>]*>(?:<path [^>]*\/>){2}/)?.[0];
-  const paperMacro = paperPrefix ? `
+  const paperPrefix = icons[0].svg.match(
+    /^<svg [^>]*>(?:<path [^>]*\/>){2}/
+  )?.[0];
+  const paperMacro = paperPrefix
+    ? `
 macro_rules! file_icon_with_paper {
     ($body:literal) => {
         concat!(${rustStr(paperPrefix)}, $body)
     };
 }
-` : '';
-  const constDefs = icons.map(({ name, svg }) => {
-    const value = paperPrefix && svg.startsWith(paperPrefix)
-      ? `file_icon_with_paper!(${rustStr(svg.slice(paperPrefix.length))})`
-      : rustStr(svg);
-    return `#[rustfmt::skip]\npub const ${name}: &str = ${value};`;
-  }).join('\n');
-  const entries = icons.map(({ ext, name }) => `    (${rustStr(ext)}, ${name}),`).join('\n');
+`
+    : '';
+  const constDefs = icons
+    .map(({ name, svg }) => {
+      const value =
+        paperPrefix && svg.startsWith(paperPrefix)
+          ? `file_icon_with_paper!(${rustStr(svg.slice(paperPrefix.length))})`
+          : rustStr(svg);
+      return `#[rustfmt::skip]\npub const ${name}: &str = ${value};`;
+    })
+    .join('\n');
+  const entries = icons
+    .map(({ ext, name }) => `    (${rustStr(ext)}, ${name}),`)
+    .join('\n');
 
   return `// @generated by packages/ui/tokens/extract-tokens.mjs
 // Source: @blocksuite/icons@${version} and the upstream attachment file icon map.
@@ -1439,19 +1755,31 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
     ...panel.map(({ name }) => [null, `${name}Icon`]),
   ];
   const keyboardSource = fs.readFileSync(
-    path.resolve(__dirname, '../../../blocksuite/affine/widgets/keyboard-toolbar/src/icons.ts'),
+    path.resolve(
+      __dirname,
+      '../../../blocksuite/affine/widgets/keyboard-toolbar/src/icons.ts'
+    ),
     'utf8'
   );
   const settingsSource = fs.readFileSync(
-    path.resolve(__dirname, '../../frontend/core/src/desktop/dialogs/setting/general-setting/icons.tsx'),
+    path.resolve(
+      __dirname,
+      '../../frontend/core/src/desktop/dialogs/setting/general-setting/icons.tsx'
+    ),
     'utf8'
   );
   const noteSource = fs.readFileSync(
-    path.resolve(__dirname, '../../../blocksuite/affine/blocks/note/src/components/icons.ts'),
+    path.resolve(
+      __dirname,
+      '../../../blocksuite/affine/blocks/note/src/components/icons.ts'
+    ),
     'utf8'
   );
   const shapeSource = fs.readFileSync(
-    path.resolve(__dirname, '../../../blocksuite/affine/gfx/shape/src/toolbar/icons.ts'),
+    path.resolve(
+      __dirname,
+      '../../../blocksuite/affine/gfx/shape/src/toolbar/icons.ts'
+    ),
     'utf8'
   );
   const localSources = new Map([
@@ -1469,7 +1797,9 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
   for (const [rustConstName, exportName] of definitions) {
     const source = localSources.get(exportName);
     const svgTemplate = source
-      ? source.split(`export const ${exportName} =`)[1]?.match(/<svg\b[\s\S]*?<\/svg>/)?.[0]
+      ? source
+          .split(`export const ${exportName} =`)[1]
+          ?.match(/<svg\b[\s\S]*?<\/svg>/)?.[0]
       : templates.get(exportName);
     if (!svgTemplate) {
       throw new Error(`Icon template not found for ${exportName}`);
@@ -1481,13 +1811,16 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
     const inheritedFill = svgAttrs.fill ?? 'currentColor';
 
     const paths = [];
-    for (const pm of svgTemplate.matchAll(source ? /<(path|rect)\b([^>]*)>/g : /<(path)\b([^>]*)>/g)) {
+    for (const pm of svgTemplate.matchAll(
+      source ? /<(path|rect)\b([^>]*)>/g : /<(path)\b([^>]*)>/g
+    )) {
       const attrs = parseSvgAttributes(pm[2]);
-      const rect = pm[1] === 'rect'
-        ? ['x', 'y', 'width', 'height', 'rx', 'ry']
-            .filter(name => attrs[name] !== undefined)
-            .map(name => [name, attrs[name]])
-        : null;
+      const rect =
+        pm[1] === 'rect'
+          ? ['x', 'y', 'width', 'height', 'rx', 'ry']
+              .filter(name => attrs[name] !== undefined)
+              .map(name => [name, attrs[name]])
+          : null;
       if (!attrs.d && !rect) continue;
       const strokeWidthNum =
         attrs['stroke-width'] !== undefined ? Number(attrs['stroke-width']) : 0;
@@ -1496,9 +1829,10 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
         rect,
         fill_rule: attrs['fill-rule'] ?? attrs.fillRule ?? 'nonzero',
         clip_rule: attrs['clip-rule'] ?? attrs.clipRule ?? 'nonzero',
-        fill: source && (rect || attrs.fill?.startsWith('${'))
-          ? 'currentColor'
-          : attrs.fill ?? inheritedFill,
+        fill:
+          source && (rect || attrs.fill?.startsWith('${'))
+            ? 'currentColor'
+            : (attrs.fill ?? inheritedFill),
         opacity: attrs.opacity ?? '',
         fill_opacity: attrs['fill-opacity'] ?? '',
         stroke: attrs.stroke ?? '',
@@ -1540,7 +1874,9 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
 
   const tableEntries = [];
   for (let index = 0; index < sortedByExport.length; index += 2) {
-    const names = sortedByExport.slice(index, index + 2).map(item => item.rustConstName);
+    const names = sortedByExport
+      .slice(index, index + 2)
+      .map(item => item.rustConstName);
     tableEntries.push(`    ${names.join(', ')},`);
   }
 
@@ -1550,18 +1886,36 @@ function generateIconsRs(nodeModulesDir, { version, templates }) {
   });
 
   const layeredIcons = core.filter(({ exportName }) =>
-    ['FigmaDuotoneIcon', 'HighLightDuotoneIcon', 'LoomLogoIcon', 'LoomLogoDuotoneIcon', 'TextBackgroundDuotoneIcon', 'TextColorIcon', 'YoutubeDuotoneIcon'].includes(exportName)
+    [
+      'FigmaDuotoneIcon',
+      'HighLightDuotoneIcon',
+      'LoomLogoIcon',
+      'LoomLogoDuotoneIcon',
+      'TextBackgroundDuotoneIcon',
+      'TextColorIcon',
+      'YoutubeDuotoneIcon',
+    ].includes(exportName)
   );
   const layerEntries = layeredIcons.map(({ exportName, viewBox, paths }) => {
     const layers = paths.map((p, index) => {
-      const fill = exportName === 'LoomLogoIcon'
-        ? '#625df5'
-        : p.fill === 'red' ? '#ff0000' : p.fill === 'black' ? '#000000' : p.fill;
+      const fill =
+        exportName === 'LoomLogoIcon'
+          ? '#625df5'
+          : p.fill === 'red'
+            ? '#ff0000'
+            : p.fill === 'black'
+              ? '#000000'
+              : p.fill;
       const hex = fill.match(/^#([a-fA-F0-9]{3}|[a-fA-F0-9]{6})$/)?.[1];
       const rgb = hex?.length === 3 ? [...hex].map(c => c + c).join('') : hex;
       const usesThemeInk = exportName === 'HighLightDuotoneIcon' && index === 1;
-      const paint = rgb && !usesThemeInk ? `Some(0x${rgb.toLowerCase()}u32)` : 'None';
-      const svg = buildMonochromeIconSvg(viewBox, [{ ...p, fill: p.fill === 'none' ? 'none' : '#000' }], true);
+      const paint =
+        rgb && !usesThemeInk ? `Some(0x${rgb.toLowerCase()}u32)` : 'None';
+      const svg = buildMonochromeIconSvg(
+        viewBox,
+        [{ ...p, fill: p.fill === 'none' ? 'none' : '#000' }],
+        true
+      );
       return `        (${rustStr(`${exportName}.layer.${index}`)}, ${rustStr(svg)}, ${paint}),`;
     });
     return `    (${rustStr(exportName)}, &[\n${layers.join('\n')}\n    ]),`;
@@ -1585,6 +1939,9 @@ pub const TEMPLATE_COLORED: &str = ${rustStr(staticIconSvg(templates, 'TemplateC
 
 // Card style thumbnails from AFFiNE components/src/icons/text.ts.
 ${generateCardStyleThumbnails()}
+
+// Vertical linked-doc empty and deleted banners from embed-linked-doc-block/styles.ts.
+${generateLinkedDocLargeBanners()}
 
 #[rustfmt::skip]
 pub const ALL_ICONS: &[IconDef] = &[
@@ -1939,6 +2296,249 @@ function generateFontsLock(nodeModulesDir) {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
+function readPngDimensions(bytes, filePath) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (bytes.length < 24 || !bytes.subarray(0, 8).equals(sig)) {
+    throw new Error(`Invalid PNG signature: ${filePath}`);
+  }
+  return {
+    width: bytes.readUInt32BE(16),
+    height: bytes.readUInt32BE(20),
+  };
+}
+
+const ILLUSTRATION_SPECS = [
+  ['CollectionDetail', 'COLLECTION_DETAIL', 'collection-detail'],
+  ['CollectionList', 'COLLECTION_LIST', 'collection-list'],
+  ['Denied', 'DENIED', 'denied'],
+  ['Docs', 'DOCS', 'docs'],
+  ['TagList', 'TAG_LIST', 'tag-list'],
+];
+
+function collectEmptyIllustrations() {
+  const srcDir = path.resolve(
+    __dirname,
+    '../../frontend/core/src/components/affine/empty/assets'
+  );
+  if (!fs.existsSync(srcDir)) {
+    throw new Error(`Empty state illustrations directory not found: ${srcDir}`);
+  }
+  const files = walkFilesSorted(srcDir).filter(f => f.endsWith('.png'));
+  if (files.length !== 10) {
+    throw new Error(
+      `Expected 10 empty-state PNGs in ${srcDir}, found ${files.length}`
+    );
+  }
+  return files.map(fullPath => {
+    const fileName = path.basename(fullPath);
+    const bytes = fs.readFileSync(fullPath);
+    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    const { width, height } = readPngDimensions(bytes, fullPath);
+    return {
+      fileName,
+      relPath: `illustrations/${fileName}`,
+      bytes,
+      sha256,
+      sha256Prefix12: sha256.slice(0, 12),
+      width,
+      height,
+    };
+  });
+}
+
+function generateIllustrationsLock(entries) {
+  const manifest = {
+    schema_version: 1,
+    source_package: 'packages/frontend/core/src/components/affine/empty/assets',
+    bundled_files: entries.map(e => ({
+      path: e.relPath,
+      bytes: e.bytes.length,
+      sha256: e.sha256,
+      width: e.width,
+      height: e.height,
+    })),
+  };
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+function generateIllustrationsRs(entries) {
+  const byFile = new Map(entries.map(e => [e.fileName, e]));
+  const assetItems = [];
+  const nativeArms = [];
+  const lookupArms = [];
+
+  for (const [variant, _constName, stem] of ILLUSTRATION_SPECS) {
+    for (const [themeVariant, themeSuffix] of [
+      ['Light', 'light'],
+      ['Dark', 'dark'],
+    ]) {
+      const fileName = `${stem}.${themeSuffix}.png`;
+      const entry = byFile.get(fileName);
+      if (!entry) {
+        throw new Error(`Missing illustration asset: ${fileName}`);
+      }
+      const key = `${stem}.${themeSuffix}`;
+      const logicalHeight = (300 * entry.height) / entry.width;
+      const idx = assetItems.length;
+      assetItems.push(`    IllustrationAsset {
+        id: IllustrationId::${variant},
+        theme: ThemeMode::${themeVariant},
+        key: ${rustStr(key)},
+        file_name: ${rustStr(fileName)},
+        logical_width: 300.0_f32,
+        logical_height: ${formatF32(logicalHeight, fileName)},
+        pixel_width: ${entry.width},
+        pixel_height: ${entry.height},
+        sha256_prefix_12: ${rustStr(entry.sha256Prefix12)},
+    },`);
+      lookupArms.push(
+        `        (IllustrationId::${variant}, ThemeMode::${themeVariant}) => &ALL_ILLUSTRATIONS[${idx}],`
+      );
+      const inc = `include_bytes!("illustrations/${fileName}")`;
+      const arm = `        (IllustrationId::${variant}, ThemeMode::${themeVariant}) => ${inc},`;
+      nativeArms.push(
+        arm.length > 100
+          ? `        (IllustrationId::${variant}, ThemeMode::${themeVariant}) => {\n            ${inc}\n        }`
+          : arm
+      );
+    }
+  }
+
+  return `// @generated by packages/ui/tokens/extract-tokens.mjs
+// Source: packages/frontend/core/src/components/affine/empty/assets
+// Do not edit manually. Run extract-tokens.mjs to regenerate this file.
+
+//! Empty-state raster illustration metadata and native bundled PNG payloads.
+
+use crate::ThemeMode;
+
+/// Identifier of an empty-state illustration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IllustrationId {
+    CollectionDetail,
+    CollectionList,
+    Denied,
+    Docs,
+    TagList,
+}
+
+/// Cross-platform metadata for one themed empty-state illustration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IllustrationAsset {
+    pub id: IllustrationId,
+    pub theme: ThemeMode,
+    pub key: &'static str,
+    pub file_name: &'static str,
+    pub logical_width: f32,
+    pub logical_height: f32,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub sha256_prefix_12: &'static str,
+}
+
+impl IllustrationAsset {
+    /// Returns the content-hashed file name used by Web staging (\`<name>.<theme>.<sha256_12>.png\`).
+    pub fn hashed_file_name(&self) -> String {
+        format!("{}.{}.png", self.key, self.sha256_prefix_12)
+    }
+}
+
+/// All ten themed empty-state illustrations in deterministic order.
+pub const ALL_ILLUSTRATIONS: &[IllustrationAsset; 10] = &[
+${assetItems.join('\n')}
+];
+
+/// Returns the metadata for an empty-state illustration in the requested theme.
+pub const fn illustration_asset(
+    id: IllustrationId,
+    theme: ThemeMode,
+) -> &'static IllustrationAsset {
+    match (id, theme) {
+${lookupArms.join('\n')}
+    }
+}
+
+/// Returns the bundled PNG bytes for native targets.
+///
+/// Web targets omit embedded PNG bytes and fetch them on demand through the host asset manifest.
+#[cfg(not(target_family = "wasm"))]
+pub const fn bundled_illustration_bytes(id: IllustrationId, theme: ThemeMode) -> &'static [u8] {
+    match (id, theme) {
+${nativeArms.join('\n')}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_locks_logical_aspect_ratio_for_all_ten_illustrations() {
+        assert_eq!(ALL_ILLUSTRATIONS.len(), 10);
+        for asset in ALL_ILLUSTRATIONS {
+            assert_eq!(illustration_asset(asset.id, asset.theme), asset);
+            assert_eq!(asset.logical_width, 300.0);
+            let expected_h = 300.0 * asset.pixel_height as f32 / asset.pixel_width as f32;
+            assert!((asset.logical_height - expected_h).abs() < 1e-4);
+            assert_eq!(asset.sha256_prefix_12.len(), 12);
+            assert!(
+                asset
+                    .sha256_prefix_12
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit())
+            );
+            assert_eq!(
+                asset.hashed_file_name(),
+                format!("{}.{}.png", asset.key, asset.sha256_prefix_12)
+            );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn bundled_illustrations_are_valid_pngs_matching_lock_lengths() {
+        let lock = include_str!("illustrations.lock");
+        for asset in ALL_ILLUSTRATIONS {
+            let bytes = bundled_illustration_bytes(asset.id, asset.theme);
+            assert!(bytes.starts_with(b"\\x89PNG\\r\\n\\x1a\\n"));
+            let needle = format!("\\"path\\": \\"illustrations/{}\\"", asset.file_name);
+            let pos = lock
+                .find(&needle)
+                .unwrap_or_else(|| panic!("{} missing from illustrations.lock", asset.file_name));
+            let after = &lock[pos + needle.len()..];
+            let bytes_key = "\\"bytes\\": ";
+            let bytes_pos = after.find(bytes_key).unwrap();
+            let digits: String = after[bytes_pos + bytes_key.len()..]
+                .chars()
+                .take_while(|ch| ch.is_ascii_digit())
+                .collect();
+            let lock_len: usize = digits.parse().unwrap();
+            assert_eq!(bytes.len(), lock_len, "{}", asset.file_name);
+            let sha_key = "\\"sha256\\": \\"";
+            let sha_pos = after.find(sha_key).unwrap();
+            let lock_sha = &after[sha_pos + sha_key.len()..sha_pos + sha_key.len() + 12];
+            assert_eq!(asset.sha256_prefix_12, lock_sha, "{}", asset.file_name);
+        }
+    }
+}
+`;
+}
+
+function writeOrCheckBytes(filePath, bytes, checkMode) {
+  if (checkMode) {
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Missing generated binary file: ${filePath}`);
+    }
+    const existing = fs.readFileSync(filePath);
+    if (!existing.equals(bytes)) {
+      throw new Error(`Generated binary file is out of date: ${filePath}`);
+    }
+    return;
+  }
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, bytes);
+}
+
 function writeOrCheck(filePath, content, checkMode) {
   if (checkMode) {
     if (!fs.existsSync(filePath)) {
@@ -1959,21 +2559,35 @@ function main() {
   const nodeModulesDir = findNodeModulesDir(opts.nodeModules);
 
   const iconPackage = readIconPackage(nodeModulesDir);
+  const illustrations = collectEmptyIllustrations();
   const outputs = [
     ['tokens.rs', generateTokensRs(nodeModulesDir)],
     ['icons.rs', generateIconsRs(nodeModulesDir, iconPackage)],
     ['file_icons.rs', generateFileIconsRs(iconPackage)],
     ['brand_icons.rs', generateBrandIconsRs(iconPackage)],
+    ['illustrations.rs', generateIllustrationsRs(illustrations)],
     ['fonts.lock', generateFontsLock(nodeModulesDir)],
+    ['illustrations.lock', generateIllustrationsLock(illustrations)],
   ];
   for (const [name, content] of outputs) {
     writeOrCheck(path.join(opts.outDir, name), content, opts.check);
   }
+  for (const entry of illustrations) {
+    writeOrCheckBytes(
+      path.join(opts.outDir, entry.relPath),
+      entry.bytes,
+      opts.check
+    );
+  }
 
   if (opts.check) {
-    console.log(`OK: ${outputs.map(([name]) => name).join(', ')} match their sources byte-for-byte.`);
+    console.log(
+      `OK: ${outputs.map(([name]) => name).join(', ')} match their sources byte-for-byte.`
+    );
   } else {
-    console.log(`Generated ${outputs.map(([name]) => name).join(', ')} in ${opts.outDir}.`);
+    console.log(
+      `Generated ${outputs.map(([name]) => name).join(', ')} in ${opts.outDir}.`
+    );
   }
 }
 

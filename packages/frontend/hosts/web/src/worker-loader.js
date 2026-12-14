@@ -21,6 +21,7 @@
  * @property {string | null} [mainWasmJs]
  * @property {Record<PreviewWorkerKind, WorkerAssetSpec>} workers
  * @property {Record<string, string>} fonts
+ * @property {Record<string, string>} [illustrations]
  */
 
 /**
@@ -61,6 +62,7 @@ export function freezeBuildManifest(raw) {
   }
   const workers = Object.freeze(frozenWorkers);
   const fonts = Object.freeze({ ...raw.fonts });
+  const illustrations = Object.freeze({ ...raw.illustrations });
   const assetBaseUrl =
     typeof raw.assetBaseUrl === 'string' && raw.assetBaseUrl.trim()
       ? raw.assetBaseUrl.trim()
@@ -81,6 +83,7 @@ export function freezeBuildManifest(raw) {
       workers
     ),
     fonts,
+    illustrations,
   });
 }
 
@@ -97,6 +100,49 @@ export function readEmbeddedManifest(doc, elementId = 'affine-build-manifest') {
     throw new Error(`Missing build manifest element #${elementId}`);
   }
   return freezeBuildManifest(JSON.parse(node.textContent));
+}
+
+/**
+ * Resolves an empty-state illustration URL from a manifest map (string or `{ url }` entry),
+ * falling back to `/assets/illustrations/<key>.png` in local dev.
+ *
+ * @param {string} key
+ * @param {Record<string, string | { url?: string }> | null | undefined} illustrations
+ * @param {{ baseUrl?: string | null, buildId?: string | null, assetBaseUrl?: string | null }} [options]
+ * @returns {string}
+ */
+export function resolveIllustrationAssetUrl(
+  key,
+  illustrations = null,
+  options = {}
+) {
+  const raw = illustrations?.[key];
+  const rawUrl =
+    typeof raw === 'string' && raw.length > 0
+      ? raw
+      : raw &&
+          typeof raw === 'object' &&
+          typeof raw.url === 'string' &&
+          raw.url.length > 0
+        ? raw.url
+        : `/assets/illustrations/${key}.png`;
+  if (options.baseUrl && options.buildId) {
+    return pinUrl(
+      rawUrl,
+      options.baseUrl,
+      options.buildId,
+      options.assetBaseUrl ?? null
+    );
+  }
+  if (options.assetBaseUrl && rawUrl.startsWith('/')) {
+    const normalizedRoot = options.assetBaseUrl.endsWith('/')
+      ? options.assetBaseUrl
+      : `${options.assetBaseUrl}/`;
+    if (!rawUrl.startsWith(normalizedRoot)) {
+      return `${normalizedRoot}${rawUrl.replace(/^\/+/, '')}`;
+    }
+  }
+  return rawUrl;
 }
 
 /**
@@ -240,6 +286,21 @@ export function createWorkerLoader(rawManifest, options = {}) {
   }
 
   /**
+   * Resolves a pinned on-demand empty-state illustration URL from the frozen manifest.
+   * Falls back to the unhashed local-dev path when the manifest has no entry.
+   *
+   * @param {string} key
+   * @returns {string}
+   */
+  function resolveIllustrationUrl(key) {
+    return resolveIllustrationAssetUrl(key, manifest.illustrations, {
+      baseUrl,
+      buildId: lockedBuildId,
+      assetBaseUrl: lockedAssetBaseUrl,
+    });
+  }
+
+  /**
    * Resolves the pinned app entry JS URL (`default-app-entry.js`) when declared in the manifest.
    *
    * @returns {string | null}
@@ -359,6 +420,7 @@ export function createWorkerLoader(rawManifest, options = {}) {
     assetBaseUrl: lockedAssetBaseUrl,
     resolveWorkerAssets,
     resolveFontUrl,
+    resolveIllustrationUrl,
     resolveAppEntryUrl,
     resolveMainWasmJsUrl,
     loadWorker,

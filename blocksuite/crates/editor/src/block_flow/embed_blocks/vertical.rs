@@ -7,13 +7,15 @@ use std::{rc::Rc, sync::Arc};
 
 use blocksuite_playground_doc::read::{BlockContent, BlockNode, PageSnapshot};
 
-use ui::Hsla;
+use ui::{Direction, Hsla};
+use ui_kit::polychrome_svg::{schedule_dropped_polychrome_svgs, svg_render_image_cropped_start};
+use ui_tokens::icons::linked_doc_large_banner;
 
 use crate::{
     block_flow::{BlockFlow, FlowInput, FlowKind},
     directory::{EditorDocId, EditorDocPreview},
     i18n::Key,
-    theme::{FONT_SANS, TYPOGRAPHY},
+    theme::{FONT_SANS, PlaygroundTheme, TYPOGRAPHY},
 };
 
 use super::{FlowPass, FlowRect, InlineAlign, InlineStyle, Prim, translate_prim_in_place};
@@ -25,6 +27,9 @@ const VERTICAL_PREVIEW_MAX_BLOCKS: usize = 19;
 /// Top of the card content under the 340 × 170 banner of an empty or deleted document
 /// (`styles.ts:279-297`, `margin-top: 12px` and `height: 170px`).
 pub(super) const VERTICAL_BANNER_SPACE: f32 = 12.0 + 170.0;
+
+const VERTICAL_BANNER_WIDTH: f32 = 340.0;
+const VERTICAL_BANNER_HEIGHT: f32 = 170.0;
 
 /// Side padding of each previewed text block (`embed-note-content-styles.ts:16`).
 const PREVIEW_TEXT_INSET: f32 = 2.0;
@@ -127,6 +132,42 @@ impl FlowPass<'_> {
             empty,
             note,
         }
+    }
+
+    /// Renders the 340 × 170 empty or deleted banner at the top of a `vertical` card.
+    pub(super) fn vertical_banner_prim(
+        &self,
+        card: &VerticalCard,
+        edgeless: bool,
+        card_w: f32,
+        pad: f32,
+        inner_w: f32,
+    ) -> Option<Prim> {
+        if !card.has_banner() {
+            return None;
+        }
+        let banner_w = inner_w.min(VERTICAL_BANNER_WIDTH);
+        if banner_w < 1.0 {
+            return None;
+        }
+        let dark = matches!(self.input.theme, PlaygroundTheme::Dark);
+        let svg = linked_doc_large_banner(dark, edgeless, card.deleted);
+        let image = svg_render_image_cropped_start(
+            svg,
+            self.window.scale_factor(),
+            VERTICAL_BANNER_WIDTH,
+            banner_w,
+        )?;
+        schedule_dropped_polychrome_svgs(self.window);
+        let x = match self.direction {
+            Direction::Ltr => pad,
+            Direction::Rtl => card_w - pad - banner_w,
+        };
+        Some(Prim::Image {
+            rect: FlowRect::new(x, pad, banner_w, VERTICAL_BANNER_HEIGHT),
+            image,
+            clip: None,
+        })
     }
 
     /// Paint primitives of the note area `area`, in card coordinates.
@@ -296,12 +337,12 @@ mod tests {
         read::{NoteDisplayMode, RichText},
         schema::{ListType, ParagraphType},
     };
-    use ui::{AppContext as _, Application, HeadlessPlatform, WindowOptions};
+    use ui::{AppContext as _, Application, HeadlessPlatform, Window, WindowOptions};
     use y_octo::{TextDeltaOp, TextInsert};
 
     use crate::{
         block_flow::{FlowLayout, FormFactor, ImageSlot},
-        directory::InMemoryDocDirectory,
+        directory::{EditorDocDisplay, EditorDocMode, InMemoryDocDirectory},
         theme::{PlaygroundTheme, register_bundled_fonts},
     };
 
@@ -818,5 +859,451 @@ mod tests {
                 assert_eq!(clip.bottom(), 354.0, "{case}");
             }
         });
+    }
+
+    #[test]
+    fn vertical_empty_and_deleted_cards_emit_top_banner_image() {
+        let empty = page("target", vec![note("n", NoteDisplayMode::Both, Vec::new())]);
+        let listed = BTreeMap::from([("other".to_owned(), "Other".to_owned())]);
+        let images = HashMap::new();
+        with_window(|window| {
+            for (label, has_preview, snapshot) in
+                [("empty", true, Some(&empty)), ("deleted", false, None)]
+            {
+                let mut dir = InMemoryDocDirectory::new();
+                if has_preview {
+                    dir.upsert_preview(EditorDocId::from("target"), preview(""));
+                }
+                if let Some(snap) = snapshot {
+                    dir.upsert_snapshot(EditorDocId::from("target"), Arc::new(snap.clone()));
+                }
+                let laid_out = layout(
+                    &mut BlockFlow::new(),
+                    &host_with(vertical_card(None)),
+                    &dir,
+                    &listed,
+                    &images,
+                    600.0,
+                    window,
+                );
+                let card = &laid_out.block("card").unwrap().body;
+                let banners: Vec<_> = card
+                    .prims
+                    .iter()
+                    .filter_map(|prim| match prim {
+                        Prim::Image { rect, .. } => Some(*rect),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    banners,
+                    vec![FlowRect::new(12.0, 12.0, 340.0, 170.0)],
+                    "{label}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn vertical_banner_follows_primary_mode_for_plain_links_and_params_mode_for_node_links() {
+        let empty = page("target", vec![note("n", NoteDisplayMode::Both, Vec::new())]);
+        let listed = BTreeMap::from([("other".to_owned(), "Other".to_owned())]);
+        let images = HashMap::new();
+
+        let make_card = |params: Option<serde_json::Value>| {
+            let mut card = vertical_card(None);
+            if let Some(p) = params {
+                card.props.insert("prop:params".into(), p);
+            }
+            card
+        };
+        let banner_bytes = |card_block: BlockNode, mode: EditorDocMode, window: &mut Window| {
+            let mut dir = InMemoryDocDirectory::new();
+            dir.upsert_preview(EditorDocId::from("target"), preview(""));
+            dir.upsert_snapshot(EditorDocId::from("target"), Arc::new(empty.clone()));
+            dir.set_doc_display(
+                EditorDocId::from("target"),
+                EditorDocDisplay {
+                    mode,
+                    ..Default::default()
+                },
+            );
+            let laid_out = layout(
+                &mut BlockFlow::new(),
+                &host_with(card_block),
+                &dir,
+                &listed,
+                &images,
+                600.0,
+                window,
+            );
+            let card = &laid_out.block("card").unwrap().body;
+            card.prims
+                .iter()
+                .find_map(|prim| match prim {
+                    Prim::Image { image, .. } => image.as_bytes(0).map(|b| b.to_vec()),
+                    _ => None,
+                })
+                .expect("vertical empty card must emit banner image")
+        };
+
+        with_window(|window| {
+            let page_ref = banner_bytes(make_card(None), EditorDocMode::Page, window);
+            let edgeless_ref = banner_bytes(make_card(None), EditorDocMode::Edgeless, window);
+            assert_ne!(
+                page_ref, edgeless_ref,
+                "page and edgeless banners must differ"
+            );
+
+            // Plain whole-doc link ignores conflicting params.mode and uses target primary display.mode.
+            assert_eq!(
+                banner_bytes(
+                    make_card(Some(serde_json::json!({ "mode": "edgeless" }))),
+                    EditorDocMode::Page,
+                    window,
+                ),
+                page_ref,
+                "plain link to Page doc must ignore params.mode=edgeless"
+            );
+            assert_eq!(
+                banner_bytes(
+                    make_card(Some(serde_json::json!({ "mode": "page" }))),
+                    EditorDocMode::Edgeless,
+                    window,
+                ),
+                edgeless_ref,
+                "plain link to Edgeless doc must ignore params.mode=page"
+            );
+
+            // Node / database links (`referenceToNode`) follow `params.mode`.
+            assert_eq!(
+                banner_bytes(
+                    make_card(Some(serde_json::json!({
+                        "mode": "edgeless",
+                        "blockIds": ["b1"]
+                    }))),
+                    EditorDocMode::Page,
+                    window,
+                ),
+                edgeless_ref,
+                "blockIds node link must follow params.mode=edgeless"
+            );
+            assert_eq!(
+                banner_bytes(
+                    make_card(Some(serde_json::json!({
+                        "mode": "page",
+                        "databaseId": "db-1"
+                    }))),
+                    EditorDocMode::Edgeless,
+                    window,
+                ),
+                page_ref,
+                "databaseId node link must follow params.mode=page"
+            );
+            assert_eq!(
+                banner_bytes(
+                    make_card(Some(serde_json::json!({
+                        "mode": "edgeless",
+                        "databaseRowId": "row-1"
+                    }))),
+                    EditorDocMode::Page,
+                    window,
+                ),
+                edgeless_ref,
+                "databaseRowId node link must follow params.mode=edgeless"
+            );
+        });
+    }
+
+    #[test]
+    fn vertical_linked_doc_large_banners_match_js_svgs_within_shadow_tolerance() {
+        use std::path::Path;
+        use ui::{DevicePixels, SvgRenderer, SvgSize};
+
+        let styles_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../affine/blocks/embed-doc/src/embed-linked-doc-block/styles.ts");
+        let styles =
+            std::fs::read_to_string(&styles_path).expect("read embed-linked-doc styles.ts");
+
+        let extract_js_svg = |export_name: &str| -> String {
+            let needle = format!("export const {export_name} = html`");
+            let start = styles
+                .find(&needle)
+                .unwrap_or_else(|| panic!("missing {export_name}"))
+                + needle.len();
+            let rest = &styles[start..];
+            let end = rest.find("`;").expect("unterminated svg template");
+            rest[..end].trim().to_owned()
+        };
+
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let size = SvgSize::ExactSize(ui::size(DevicePixels::from(340), DevicePixels::from(170)));
+        let render_composited = |svg: &str, bg: [u8; 3]| -> Vec<[u8; 4]> {
+            let parsed = renderer.parse_svg(svg.as_bytes()).expect("parse svg");
+            let img = renderer
+                .render_parsed(&parsed, size)
+                .expect("render 340x170 svg");
+            let raw = img.as_bytes(0).expect("frame 0");
+            raw.chunks_exact(4)
+                .map(|px| {
+                    // RenderImage stores straight (unpremultiplied) BGRA.
+                    let a = f32::from(px[3]) / 255.0;
+                    let inv = 1.0 - a;
+                    let r = (f32::from(px[2]) * a + f32::from(bg[0]) * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    let g = (f32::from(px[1]) * a + f32::from(bg[1]) * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    let b = (f32::from(px[0]) * a + f32::from(bg[2]) * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    [r, g, b, 255]
+                })
+                .collect()
+        };
+
+        struct BannerSpec {
+            export_name: &'static str,
+            dark: bool,
+            edgeless: bool,
+            deleted: bool,
+            max_std_dev: f32,
+            // Shadowed card boxes (x0, y0, x1, y1) and whether the SVG has a shadow filter.
+            cards: &'static [(f32, f32, f32, f32)],
+            // Clean background RGB inside the banner behind the shadow halo.
+            banner_bg: [u8; 3],
+        }
+
+        let specs = [
+            BannerSpec {
+                export_name: "LightLinkedPageEmptyLargeBanner",
+                dark: false,
+                edgeless: false,
+                deleted: false,
+                max_std_dev: 12.0,
+                cards: &[(36.0, 26.0, 304.0, 170.0)],
+                banner_bg: [244, 244, 245],
+            },
+            BannerSpec {
+                export_name: "DarkLinkedPageEmptyLargeBanner",
+                dark: true,
+                edgeless: false,
+                deleted: false,
+                max_std_dev: 14.0,
+                cards: &[(36.0, 26.0, 304.0, 170.0)],
+                banner_bg: [44, 44, 44],
+            },
+            BannerSpec {
+                export_name: "LightLinkedPageDeletedLargeBanner",
+                dark: false,
+                edgeless: false,
+                deleted: true,
+                max_std_dev: 7.0,
+                cards: &[(41.0, 61.0, 165.0, 170.0)],
+                banner_bg: [255, 255, 255],
+            },
+            BannerSpec {
+                export_name: "DarkLinkedPageDeletedLargeBanner",
+                dark: true,
+                edgeless: false,
+                deleted: true,
+                max_std_dev: 12.0,
+                cards: &[(41.0, 61.0, 165.0, 170.0)],
+                banner_bg: [20, 20, 20],
+            },
+            BannerSpec {
+                export_name: "LightLinkedEdgelessEmptyLargeBanner",
+                dark: false,
+                edgeless: true,
+                deleted: false,
+                max_std_dev: 6.0,
+                cards: &[(32.0, 19.38, 151.0, 97.38), (189.0, 102.38, 308.0, 156.38)],
+                banner_bg: [255, 255, 255],
+            },
+            BannerSpec {
+                export_name: "DarkLinkedEdgelessEmptyLargeBanner",
+                dark: true,
+                edgeless: true,
+                deleted: false,
+                max_std_dev: 0.0,
+                cards: &[],
+                banner_bg: [20, 20, 20],
+            },
+            BannerSpec {
+                export_name: "LightLinkedEdgelessDeletedLargeBanner",
+                dark: false,
+                edgeless: true,
+                deleted: true,
+                max_std_dev: 2.0,
+                cards: &[(30.0, 67.0, 179.0, 170.0)],
+                banner_bg: [255, 255, 255],
+            },
+            BannerSpec {
+                export_name: "DarkLinkedEdgelessDeletedLargeBanner",
+                dark: true,
+                edgeless: true,
+                deleted: true,
+                max_std_dev: 2.0,
+                cards: &[(30.0, 67.0, 179.0, 170.0)],
+                banner_bg: [20, 20, 20],
+            },
+        ];
+
+        for spec in specs {
+            let tokens = if spec.dark {
+                &ui_tokens::DARK_THEME
+            } else {
+                &ui_tokens::LIGHT_THEME
+            };
+            let bg_rgba = if spec.deleted {
+                tokens.background_secondary
+            } else {
+                tokens.background_primary
+            };
+            let card_bg = [bg_rgba.r, bg_rgba.g, bg_rgba.b];
+            let js_svg = extract_js_svg(spec.export_name);
+            let pure_svg = linked_doc_large_banner(spec.dark, spec.edgeless, spec.deleted);
+            let js_px = render_composited(&js_svg, card_bg);
+            let pure_px = render_composited(pure_svg, card_bg);
+            assert_eq!(js_px.len(), 340 * 170);
+            assert_eq!(pure_px.len(), 340 * 170);
+
+            let halo_r = (2.5 * spec.max_std_dev).ceil();
+            let mut non_shadow_total = 0usize;
+            let mut non_shadow_over_2 = 0usize;
+            let mut non_shadow_interior_max = 0u8;
+            let mut halo_count = 0usize;
+            let mut halo_max = 0u8;
+            let mut halo_sq_sum = 0.0_f64;
+            let mut edge_1_3_bg_max = 0u8;
+            let mut edge_1_3_nonzero = 0usize;
+            let mut edge_1_3_count = 0usize;
+            let mut edge_1_3_sum = 0.0_f64;
+
+            let is_js_interior = |x: usize, y: usize| -> bool {
+                if x == 0 || y == 0 || x + 1 >= 340 || y + 1 >= 170 {
+                    return false;
+                }
+                let c = js_px[y * 340 + x];
+                js_px[y * 340 + (x - 1)] == c
+                    && js_px[y * 340 + (x + 1)] == c
+                    && js_px[(y - 1) * 340 + x] == c
+                    && js_px[(y + 1) * 340 + x] == c
+            };
+
+            for y in 0..170usize {
+                for x in 0..340usize {
+                    let xf = x as f32 + 0.5;
+                    let yf = y as f32 + 0.5;
+                    let idx = y * 340 + x;
+                    let a = js_px[idx];
+                    let b = pure_px[idx];
+                    let delta = (0..4).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+
+                    let mut in_card = false;
+                    let mut dist_to_card = f32::INFINITY;
+                    for &(x0, y0, x1, y1) in spec.cards {
+                        let dx = (x0 - xf).max(0.0).max(xf - x1);
+                        let dy = (y0 - yf).max(0.0).max(yf - y1);
+                        let d = (dx * dx + dy * dy).sqrt();
+                        if d == 0.0 {
+                            in_card = true;
+                        }
+                        dist_to_card = dist_to_card.min(d);
+                    }
+                    let in_halo =
+                        !spec.cards.is_empty() && !in_card && dist_to_card <= halo_r + 13.0;
+                    if in_halo {
+                        halo_count += 1;
+                        let rgb_delta = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+                        halo_max = halo_max.max(rgb_delta);
+                        for c in 0..3 {
+                            let d = f64::from(a[c]) - f64::from(b[c]);
+                            halo_sq_sum += d * d;
+                        }
+                        if (1.0..=3.0).contains(&dist_to_card) {
+                            let bg_delta = (0..3)
+                                .map(|c| b[c].abs_diff(spec.banner_bg[c]))
+                                .max()
+                                .unwrap_or(0);
+                            edge_1_3_bg_max = edge_1_3_bg_max.max(bg_delta);
+                            edge_1_3_count += 1;
+                            edge_1_3_sum += f64::from(bg_delta);
+                            if bg_delta >= 2 {
+                                edge_1_3_nonzero += 1;
+                            }
+                        }
+                    } else {
+                        non_shadow_total += 1;
+                        if delta > 2 {
+                            non_shadow_over_2 += 1;
+                        }
+                        if is_js_interior(x, y) {
+                            non_shadow_interior_max = non_shadow_interior_max.max(delta);
+                        }
+                    }
+                }
+            }
+
+            let aa_pct = 100.0 * non_shadow_over_2 as f64 / non_shadow_total.max(1) as f64;
+            let halo_rmse = if halo_count > 0 {
+                (halo_sq_sum / (halo_count as f64 * 3.0)).sqrt()
+            } else {
+                0.0
+            };
+            let edge_1_3_mean = if edge_1_3_count > 0 {
+                edge_1_3_sum / edge_1_3_count as f64
+            } else {
+                0.0
+            };
+            eprintln!(
+                "BANNER_TOLERANCE {} | interior_max={}/255 | non_shadow_over2={:.3}% | halo_max={}/255 | halo_rmse={:.2}/255 | edge_1_3_vs_bg={}/255 (mean={:.2}, cov={}/{})",
+                spec.export_name,
+                non_shadow_interior_max,
+                aa_pct,
+                halo_max,
+                halo_rmse,
+                edge_1_3_bg_max,
+                edge_1_3_mean,
+                edge_1_3_nonzero,
+                edge_1_3_count
+            );
+            assert!(
+                non_shadow_interior_max <= 2,
+                "{}: non-shadow interior max delta {}/255 exceeds 2/255",
+                spec.export_name,
+                non_shadow_interior_max
+            );
+            assert!(
+                aa_pct <= 1.0,
+                "{}: non-shadow >2/255 ratio {:.3}% exceeds 1.0%",
+                spec.export_name,
+                aa_pct
+            );
+            if !spec.cards.is_empty() {
+                assert!(
+                    halo_max <= 18,
+                    "{}: halo max delta {}/255 exceeds 18/255",
+                    spec.export_name,
+                    halo_max
+                );
+                assert!(
+                    halo_rmse <= 4.0,
+                    "{}: halo RMSE {:.2}/255 exceeds 4.0/255",
+                    spec.export_name,
+                    halo_rmse
+                );
+                assert!(
+                    edge_1_3_bg_max >= 2 && edge_1_3_nonzero >= 20,
+                    "{}: outer 1-3px ring vs bg delta {}/255 (nonzero {}/{}, mean {:.2}) lacks halo coverage",
+                    spec.export_name,
+                    edge_1_3_bg_max,
+                    edge_1_3_nonzero,
+                    edge_1_3_count,
+                    edge_1_3_mean
+                );
+            }
+        }
     }
 }

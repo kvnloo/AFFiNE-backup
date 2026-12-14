@@ -198,6 +198,33 @@ pub(super) fn render(
     let body = div().flex().flex_col().flex_1().min_h_0().relative();
     let popup = render_delete(controls, (palette, theme, writable), window, app);
     if rows.is_empty() {
+        let illustration_id = if collections {
+            ui_tokens::illustrations::IllustrationId::CollectionList
+        } else {
+            ui_tokens::illustrations::IllustrationId::TagList
+        };
+        let (illustrations, now_ms) = {
+            let shell_ref = controls.shell.read(app);
+            (
+                shell_ref.illustrations.clone(),
+                super::shell_clock_ms(shell_ref),
+            )
+        };
+        let image = illustrations.borrow_mut().resolve(
+            illustration_id,
+            theme,
+            now_ms,
+            &controls.shell,
+            window,
+            app,
+        );
+        let illustration = super::render_empty_illustration(
+            illustration_id,
+            theme,
+            image,
+            "desktop.explorer.overview.empty_illustration",
+            ROOT,
+        );
         return body
             .child(head)
             .children(create_form)
@@ -208,10 +235,9 @@ pub(super) fn render(
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .gap(px(12.))
-                    .when(collections, |body| {
-                        body.child(glyph(icons::VIEW_LAYERS, 32., palette.text_secondary))
-                    })
+                    .gap(px(16.))
+                    .pb(px(35.))
+                    .child(illustration)
                     .child(div().text_color(palette.text_secondary).child(empty))
                     .when(collections, |body| {
                         body.child(action("desktop.explorer.overview.empty_create"))

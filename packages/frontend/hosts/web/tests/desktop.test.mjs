@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { randomFillSync } from 'node:crypto';
+import { createHash, randomFillSync } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +24,7 @@ import {
   startDesktop,
   watchSessionChecks,
 } from '../desktop/start.js';
+import { stageCanaryDualShell } from '../scripts/stage-canary-dual-shell.mjs';
 import { verifyZeroThirdPartyJs } from '../scripts/verify-zero-third-party-js.mjs';
 import {
   createIdbWorkspaceStorage,
@@ -3504,4 +3506,301 @@ void test('replica frames wake the desktop once a microtask, and a replaced conn
   await Promise.resolve();
   assert.equal(wakes, 2);
   replica.close();
+});
+
+void test('staged desktop HTML manifest resolves hashed light/dark illustrations on disk and handles missing fetch, sync throw, and timeout', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'affine-desktop-illustrations-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // Build minimal valid Wasm modules for stageCanaryDualShell.
+  const makeWasm = exportsList => {
+    const typeSec = [0x01, 0x04, 0x01, 0x60, 0x00, 0x00];
+    const funcBody = [0x02, 0x00, 0x0b];
+    const funcs = exportsList.filter(e => e !== 'memory');
+    const funcSec = [
+      0x03,
+      funcs.length + 1,
+      funcs.length,
+      ...funcs.map(() => 0x00),
+    ];
+    const memSec = [0x05, 0x03, 0x01, 0x00, 0x01];
+    const expEntries = [];
+    let fIdx = 0;
+    for (const name of exportsList) {
+      const nameBytes = [...Buffer.from(name, 'utf8')];
+      if (name === 'memory') {
+        expEntries.push(nameBytes.length, ...nameBytes, 0x02, 0x00);
+      } else {
+        expEntries.push(nameBytes.length, ...nameBytes, 0x00, fIdx++);
+      }
+    }
+    const expSec = [
+      0x07,
+      ...encodeUleb(expEntries.length + 1),
+      exportsList.length,
+      ...expEntries,
+    ];
+    const codeEntries = funcs.flatMap(() => funcBody);
+    const codeSec = [
+      0x0a,
+      ...encodeUleb(codeEntries.length + 1),
+      funcs.length,
+      ...codeEntries,
+    ];
+    const padSize = 10500;
+    const customPayload = [0x03, 0x70, 0x61, 0x64, ...Buffer.alloc(padSize)];
+    const customSec = [
+      0x00,
+      ...encodeUleb(customPayload.length),
+      ...customPayload,
+    ];
+    return Buffer.from([
+      0x00,
+      0x61,
+      0x73,
+      0x6d,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      ...typeSec,
+      ...funcSec,
+      ...memSec,
+      ...expSec,
+      ...codeSec,
+      ...customSec,
+    ]);
+  };
+  const encodeUleb = n => {
+    const out = [];
+    let v = n;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v !== 0) b |= 0x80;
+      out.push(b);
+    } while (v !== 0);
+    return out;
+  };
+
+  const wasmDir = join(root, 'wasm');
+  const pkgDir = join(wasmDir, 'pkg');
+  const desktopSrcDir = join(root, 'desktop-src');
+  const legacyDir = join(root, 'legacy');
+  const outDir = join(root, 'out');
+  await mkdir(pkgDir, { recursive: true });
+  await mkdir(join(desktopSrcDir, 'desktop'), { recursive: true });
+  await mkdir(legacyDir, { recursive: true });
+  await writeFile(
+    join(legacyDir, 'index.html'),
+    '<!doctype html><html></html>'
+  );
+  await writeFile(join(legacyDir, 'app.js'), 'export {};\n');
+  await writeFile(
+    join(legacyDir, 'assets-manifest.json'),
+    '{"publicPath":"/mobile-legacy/","css":[],"js":["app.js"]}\n'
+  );
+
+  const workerWasm = makeWasm(['memory', 'prepare', 'invoke', 'output_ptr']);
+  for (const kind of ['mermaid', 'math', 'typst', 'pdf']) {
+    await writeFile(join(wasmDir, `${kind}.wasm`), workerWasm);
+  }
+  await writeFile(
+    join(pkgDir, 'playground_bg.wasm'),
+    makeWasm(['merge_updates_v1', 'extract_subdoc_ids'])
+  );
+  await writeFile(
+    join(pkgDir, 'playground.js'),
+    'export function merge_updates_v1() {}\nexport function extract_subdoc_ids() {}\n'
+  );
+  await writeFile(
+    join(desktopSrcDir, 'desktop/index.html'),
+    await readFile(desktopHtml, 'utf8')
+  );
+
+  stageCanaryDualShell({
+    outDir,
+    wasmDir,
+    legacyDir,
+    desktopDir: desktopSrcDir,
+  });
+
+  const stagedDesktopHtml = await readFile(
+    join(outDir, 'desktop/index.html'),
+    'utf8'
+  );
+  const manifestMatch = stagedDesktopHtml.match(
+    /<script id="affine-desktop-manifest" type="application\/json">([\s\S]*?)<\/script>/
+  );
+  assert.ok(
+    manifestMatch,
+    'staged desktop/index.html must contain #affine-desktop-manifest'
+  );
+  const stagedManifest = JSON.parse(manifestMatch[1]);
+  assert.equal(Object.keys(stagedManifest.illustrations || {}).length, 10);
+
+  const lock = JSON.parse(
+    await readFile(
+      new URL('../../../../ui/tokens/illustrations.lock', import.meta.url),
+      'utf8'
+    )
+  );
+  const lockShaByKey = new Map(
+    lock.bundled_files.map(entry => [
+      entry.path.replace(/^illustrations\//, '').replace(/\.png$/, ''),
+      entry.sha256,
+    ])
+  );
+
+  const completed = [];
+  const fetchedUrls = [];
+  const env = {
+    __AFFINE_ILLUSTRATION_ASSETS__: stagedManifest.illustrations,
+    location: {
+      href: 'https://app.affine.pro/desktop/',
+      origin: 'https://app.affine.pro',
+    },
+    fetch: async url => {
+      fetchedUrls.push(url);
+      const diskPath = join(outDir, String(url).replace(/^\/+/, ''));
+      assert.ok(
+        existsSync(diskPath),
+        `staged illustration missing on disk: ${diskPath}`
+      );
+      const bytes = await readFile(diskPath);
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () =>
+          bytes.buffer.slice(
+            bytes.byteOffset,
+            bytes.byteOffset + bytes.byteLength
+          ),
+      };
+    },
+  };
+  const wasm = {
+    default: async () => {},
+    register_web_desktop_font: () => {},
+    web_desktop_workspace_ids: () => [],
+    wasm_desktop_main: () => {},
+    complete_web_desktop_illustration: (key, reqId, status, bytes) => {
+      completed.push({ key, reqId, status, bytes: Buffer.from(bytes) });
+    },
+  };
+  await startDesktop(
+    wasm,
+    [],
+    '',
+    false,
+    { registerFont: () => {} },
+    async () => null,
+    undefined,
+    env
+  );
+
+  env.__affineFetchIllustration('collection-list.light', 11);
+  env.__affineFetchIllustration('collection-list.dark', 12);
+  await new Promise(resolve => setTimeout(resolve, 25));
+
+  assert.equal(fetchedUrls.length, 2);
+  assert.equal(completed.length, 2);
+  for (const item of completed) {
+    assert.equal(item.status, 200);
+    const actualSha = createHash('sha256').update(item.bytes).digest('hex');
+    assert.equal(
+      actualSha,
+      lockShaByKey.get(item.key),
+      `${item.key} sha256 mismatch`
+    );
+  }
+
+  // Missing fetch completes asynchronously (never synchronously inside render).
+  const noFetchEnv = {
+    __AFFINE_ILLUSTRATION_ASSETS__: stagedManifest.illustrations,
+  };
+  const noFetchEvents = [];
+  await startDesktop(
+    {
+      ...wasm,
+      complete_web_desktop_illustration: (k, id, status) =>
+        noFetchEvents.push({ k, id, status }),
+    },
+    [],
+    '',
+    false,
+    { registerFont: () => {} },
+    async () => null,
+    undefined,
+    noFetchEnv
+  );
+  noFetchEnv.__affineFetchIllustration('docs.light', 21);
+  assert.equal(
+    noFetchEvents.length,
+    0,
+    'missing fetch must not complete synchronously'
+  );
+  await Promise.resolve();
+  assert.deepEqual(noFetchEvents, [{ k: 'docs.light', id: 21, status: 0 }]);
+
+  // Synchronous throw from fetch completes asynchronously with status 0.
+  const throwEnv = {
+    __AFFINE_ILLUSTRATION_ASSETS__: stagedManifest.illustrations,
+    fetch: () => {
+      throw new Error('sync boom');
+    },
+  };
+  const throwEvents = [];
+  await startDesktop(
+    {
+      ...wasm,
+      complete_web_desktop_illustration: (k, id, status) =>
+        throwEvents.push({ k, id, status }),
+    },
+    [],
+    '',
+    false,
+    { registerFont: () => {} },
+    async () => null,
+    undefined,
+    throwEnv
+  );
+  throwEnv.__affineFetchIllustration('docs.dark', 22);
+  assert.equal(
+    throwEvents.length,
+    0,
+    'sync fetch throw must not complete synchronously'
+  );
+  await Promise.resolve();
+  assert.deepEqual(throwEvents, [{ k: 'docs.dark', id: 22, status: 0 }]);
+
+  // Hanging fetch aborts on timeout and settles once with status 0.
+  const timeoutEnv = {
+    __AFFINE_ILLUSTRATION_ASSETS__: stagedManifest.illustrations,
+    __AFFINE_ILLUSTRATION_TIMEOUT_MS__: 15,
+    fetch: (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new Error('aborted'))
+        );
+      }),
+  };
+  const timeoutEvents = [];
+  await startDesktop(
+    {
+      ...wasm,
+      complete_web_desktop_illustration: (k, id, status) =>
+        timeoutEvents.push({ k, id, status }),
+    },
+    [],
+    '',
+    false,
+    { registerFont: () => {} },
+    async () => null,
+    undefined,
+    timeoutEnv
+  );
+  timeoutEnv.__affineFetchIllustration('tag-list.light', 23);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.deepEqual(timeoutEvents, [{ k: 'tag-list.light', id: 23, status: 0 }]);
 });

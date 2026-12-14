@@ -49,6 +49,18 @@ const FONT_FILES = new Map(
       .map(rel => [path.basename(rel), path.join(dir, rel)])
   )
 );
+const ILLUSTRATIONS_DIR = path.join(
+  REPO_ROOT,
+  'packages/ui/tokens/illustrations'
+);
+const ILLUSTRATION_FILES = new Map(
+  fs.existsSync(ILLUSTRATIONS_DIR)
+    ? fs
+        .readdirSync(ILLUSTRATIONS_DIR)
+        .filter(rel => rel.endsWith('.png'))
+        .map(rel => [rel, path.join(ILLUSTRATIONS_DIR, rel)])
+    : []
+);
 
 function parseArgs(argv) {
   const args = {
@@ -82,6 +94,7 @@ function mimeType(filePath) {
     return 'application/javascript; charset=utf-8';
   if (filePath.endsWith('.wasm')) return 'application/wasm';
   if (filePath.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (filePath.endsWith('.png')) return 'image/png';
   return 'application/octet-stream';
 }
 
@@ -92,9 +105,15 @@ function createStaticServer(dir) {
     const fontFile = rel.startsWith('assets/fonts/')
       ? FONT_FILES.get(decodeURIComponent(rel.slice('assets/fonts/'.length)))
       : undefined;
-    const abs = fontFile ?? path.resolve(dir, rel);
+    const illustrationFile = rel.startsWith('assets/illustrations/')
+      ? ILLUSTRATION_FILES.get(
+          decodeURIComponent(rel.slice('assets/illustrations/'.length))
+        )
+      : undefined;
+    const mappedFile = fontFile ?? illustrationFile;
+    const abs = mappedFile ?? path.resolve(dir, rel);
     if (
-      (!fontFile && !abs.startsWith(dir)) ||
+      (!mappedFile && !abs.startsWith(dir)) ||
       !fs.existsSync(abs) ||
       fs.statSync(abs).isDirectory()
     ) {
@@ -399,9 +418,10 @@ async function checkLinkField(cdp) {
   // A few words on the first line of the second showcase block.
   const from = [331, 254],
     to = [400, 254];
-  const settleLayout = () => evaluate(
-    'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))'
-  );
+  const settleLayout = () =>
+    evaluate(
+      'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))'
+    );
   await settleLayout();
   await mouse('mousePressed', from, 1);
   await mouse('mouseMoved', to, 1);
@@ -510,7 +530,9 @@ async function checkLinkField(cdp) {
     await click(from.point);
     await waitValue(from.value);
     await cdp.send('Input.imeSetComposition', {
-      text: 'ni', selectionStart: 2, selectionEnd: 2,
+      text: 'ni',
+      selectionStart: 2,
+      selectionEnd: 2,
     });
     await waitValue(from.value + 'ni');
     await click(to.point);
@@ -541,7 +563,10 @@ async function checkLinkField(cdp) {
 
   async function openWithPreedit() {
     const selected = await mirror();
-    if (selected.offset !== paragraph.offset || selected.end !== paragraph.end) {
+    if (
+      selected.offset !== paragraph.offset ||
+      selected.end !== paragraph.end
+    ) {
       await mouse('mousePressed', from, 1, 1);
       await mouse('mouseMoved', to, 1, 1);
       await mouse('mouseReleased', to, 0, 1);
@@ -553,7 +578,9 @@ async function checkLinkField(cdp) {
     await key('Tab', 'Tab', 9);
     await waitValue(selectedSlice);
     await cdp.send('Input.imeSetComposition', {
-      text: 'ni', selectionStart: 2, selectionEnd: 2,
+      text: 'ni',
+      selectionStart: 2,
+      selectionEnd: 2,
     });
     await waitValue(selectedSlice + 'ni');
   }
@@ -572,7 +599,10 @@ async function checkLinkField(cdp) {
   await waitValue(
     paragraph.value.slice(0, caret) + 'K' + paragraph.value.slice(caret)
   );
-  assert.deepEqual(await evaluate('window.__linkBodyInput'), ['insertText', false]);
+  assert.deepEqual(await evaluate('window.__linkBodyInput'), [
+    'insertText',
+    false,
+  ]);
   await key('z', 'KeyZ', 90, 2);
   await waitValue(paragraph.value);
 
@@ -582,15 +612,15 @@ async function checkLinkField(cdp) {
   await settleLayout();
   await click([midX + 197.5 - (64 + 4), urlFieldPt[1]]);
   await waitValue(
-    paragraph.value.slice(0, paragraph.end) + 'ni' + paragraph.value.slice(paragraph.end)
+    paragraph.value.slice(0, paragraph.end) +
+      'ni' +
+      paragraph.value.slice(paragraph.end)
   );
   await key('z', 'KeyZ', 90, 2);
   await waitValue(paragraph.value);
   await key('z', 'KeyZ', 90, 2);
   await waitValue(paragraph.value);
-  console.log(
-    'Link field composition, paste, apply, and dismissal passed'
-  );
+  console.log('Link field composition, paste, apply, and dismissal passed');
 }
 
 async function main() {

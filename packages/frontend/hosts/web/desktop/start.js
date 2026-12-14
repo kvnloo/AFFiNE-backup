@@ -4,6 +4,7 @@ import {
   createIdbWorkspaceStorage,
   formatIdbName,
 } from '../src/idb-storage.js';
+import { resolveIllustrationAssetUrl } from '../src/worker-loader.js';
 import { createDesktopCloud } from './cloud.js';
 import { installDesktopExternalDrop } from './external-drop.js';
 import {
@@ -997,6 +998,60 @@ export async function startDesktop(
     void loadLanguagePools(code).then(() =>
       wasm.refresh_web_desktop_language?.()
     );
+  };
+  env.__affineIllustrationUrl = key =>
+    resolveIllustrationAssetUrl(key, env.__AFFINE_ILLUSTRATION_ASSETS__, {
+      assetBaseUrl: env.__AFFINE_ASSET_BASE_URL__ ?? null,
+    });
+  env.__affineFetchIllustration = (key, requestId) => {
+    const url = env.__affineIllustrationUrl(key);
+    let settled = false;
+    const finish = (status, bytes) => {
+      if (settled) return;
+      settled = true;
+      wasm.complete_web_desktop_illustration?.(key, requestId, status, bytes);
+    };
+    if (typeof env.fetch !== 'function') {
+      queueMicrotask(() => finish(0, new Uint8Array()));
+      return;
+    }
+    const timeoutMs =
+      typeof env.__AFFINE_ILLUSTRATION_TIMEOUT_MS__ === 'number' &&
+      env.__AFFINE_ILLUSTRATION_TIMEOUT_MS__ > 0
+        ? env.__AFFINE_ILLUSTRATION_TIMEOUT_MS__
+        : 15_000;
+    const controller =
+      typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      controller?.abort();
+      finish(0, new Uint8Array());
+    }, timeoutMs);
+    let request;
+    try {
+      request = env.fetch(url, {
+        credentials: 'same-origin',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch {
+      clearTimeout(timer);
+      queueMicrotask(() => finish(0, new Uint8Array()));
+      return;
+    }
+    void Promise.resolve(request)
+      .then(async response => {
+        if (!response?.ok) {
+          finish(response?.status ?? 0, new Uint8Array());
+          return;
+        }
+        const buffer = await response.arrayBuffer();
+        finish(response.status, new Uint8Array(buffer));
+      })
+      .catch(() => {
+        finish(0, new Uint8Array());
+      })
+      .finally(() => {
+        clearTimeout(timer);
+      });
   };
   const [, fonts] = await Promise.all([
     Promise.resolve(wasm.default()).then(() =>

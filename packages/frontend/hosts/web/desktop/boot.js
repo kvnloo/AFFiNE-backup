@@ -65,6 +65,16 @@ async function bootDesktop() {
     window.__AFFINE_I18N_POOLS__ = manifest.i18n.pools;
   }
 
+  if (manifest?.illustrations && typeof manifest.illustrations === 'object') {
+    window.__AFFINE_ILLUSTRATION_ASSETS__ = {
+      ...window.__AFFINE_ILLUSTRATION_ASSETS__,
+      ...manifest.illustrations,
+    };
+  }
+  if (typeof manifest?.assetBaseUrl === 'string' && manifest.assetBaseUrl) {
+    window.__AFFINE_ASSET_BASE_URL__ = manifest.assetBaseUrl;
+  }
+
   const fontAssets = desktopFontUrls(
     manifest?.fonts,
     window.__AFFINE_FONT_ASSETS__

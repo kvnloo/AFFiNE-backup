@@ -21,6 +21,9 @@ pub mod file_icons;
 #[path = "../brand_icons.rs"]
 pub mod brand_icons;
 
+#[path = "../illustrations.rs"]
+pub mod illustrations;
+
 pub use icons::{IconDef, IconLayer, icon_by_name, icon_layers};
 pub use tokens::{DARK_THEME, LIGHT_THEME, Rgba, ShadowLayer, TYPOGRAPHY, ThemeMode, ThemeTokens};
 

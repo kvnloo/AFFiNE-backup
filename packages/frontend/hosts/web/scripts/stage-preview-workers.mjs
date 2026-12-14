@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 // @ts-check
 
-import { copyFileSync, cpSync, existsSync, mkdirSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,6 +15,8 @@ const WEB_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const FRONTEND_ROOT = resolve(WEB_ROOT, '../..');
 const ASSETS_DIR = join(WEB_ROOT, 'assets');
 const FONTS_OUT_DIR = join(ASSETS_DIR, 'fonts');
+const ILLUSTRATIONS_SRC_DIR = join(FRONTEND_ROOT, '../ui/tokens/illustrations');
+const ILLUSTRATIONS_OUT_DIR = join(ASSETS_DIR, 'illustrations');
 const SOURCE_DIR = process.argv[2]
   ? resolve(process.argv[2])
   : '/tmp/preview-wasm';
@@ -34,6 +42,7 @@ const FONT_SPECS = [
 
 mkdirSync(ASSETS_DIR, { recursive: true });
 mkdirSync(FONTS_OUT_DIR, { recursive: true });
+mkdirSync(ILLUSTRATIONS_OUT_DIR, { recursive: true });
 
 for (const kind of KINDS) {
   const src = join(SOURCE_DIR, `${kind}.wasm`);
@@ -74,6 +83,18 @@ for (const font of FONT_SPECS) {
   copyFileSync(font.src, join(FONTS_OUT_DIR, font.outName));
 }
 
+let illustrationCount = 0;
+if (existsSync(ILLUSTRATIONS_SRC_DIR)) {
+  for (const name of readdirSync(ILLUSTRATIONS_SRC_DIR).sort()) {
+    if (!name.endsWith('.png')) continue;
+    copyFileSync(
+      join(ILLUSTRATIONS_SRC_DIR, name),
+      join(ILLUSTRATIONS_OUT_DIR, name)
+    );
+    illustrationCount += 1;
+  }
+}
+
 console.log(
-  `Staged 4 preview Wasm workers, main playground Wasm bundle, and ${FONT_SPECS.length} static fonts into ${ASSETS_DIR}`
+  `Staged 4 preview Wasm workers, main playground Wasm bundle, ${FONT_SPECS.length} static fonts, and ${illustrationCount} illustrations into ${ASSETS_DIR}`
 );

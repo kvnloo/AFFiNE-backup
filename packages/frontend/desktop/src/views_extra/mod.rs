@@ -3,6 +3,7 @@
 mod doc_order;
 mod docs_explorer;
 mod history_modal;
+pub(crate) mod illustrations;
 mod invite_modal;
 mod journals;
 pub(crate) mod masonry;

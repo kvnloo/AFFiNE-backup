@@ -126,12 +126,13 @@ pub struct DesktopShellView {
     pub(crate) contributions: crate::contributions::Contributions,
     pub(crate) admin: crate::admin_modal::AdminState,
     pub(crate) notifications: notifications::DesktopNotificationHost,
+    pub(crate) illustrations: crate::views_extra::illustrations::SharedIllustrations,
     pub(crate) hide_split_folder_warning: bool,
 }
 
 impl DesktopShellView {
     pub fn new(state: DesktopAppState, cx: &mut Context<Self>) -> Self {
-        cx.on_release(|shell, cx| shell.cloud.release_avatar_images(cx))
+        cx.on_release(crate::views_extra::illustrations::release_shell_images)
             .detach();
         let mut state = state;
         #[cfg(target_arch = "wasm32")]
@@ -205,6 +206,7 @@ impl DesktopShellView {
             contributions,
             admin: Default::default(),
             notifications: Default::default(),
+            illustrations: std::rc::Rc::default(),
             hide_split_folder_warning: false,
         }
     }

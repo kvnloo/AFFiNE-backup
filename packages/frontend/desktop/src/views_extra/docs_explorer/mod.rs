@@ -26,6 +26,8 @@ mod save_filters;
 mod tests;
 pub(super) mod text_field;
 
+use super::illustrations::{render_empty_illustration, shell_clock_ms};
+
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,

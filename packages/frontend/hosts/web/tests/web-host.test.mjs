@@ -3250,6 +3250,27 @@ void test('stage-canary-dual-shell assembles hash-locked dual shells and passes 
       doublePrefixLoader.resolveAppEntryUrl(),
       `https://app.affine.pro/mobile/src/default-app-entry.js?v=${first.shellBuildId}`
     );
+    assert.equal(Object.keys(manifest.illustrations || {}).length, 10);
+    const docsLightUrl = manifest.illustrations['docs.light'];
+    assert.match(
+      docsLightUrl,
+      /^\/assets\/illustrations\/docs\.light\.[0-9a-f]{12}\.png$/
+    );
+    assert.ok(
+      existsSync(join(first.mobileDir, docsLightUrl.replace(/^\//, '')))
+    );
+    assert.equal(
+      loader.resolveIllustrationUrl('docs.light'),
+      `https://app.affine.pro/mobile${docsLightUrl}?v=${first.shellBuildId}`
+    );
+    const devFallbackLoader = createWorkerLoader(
+      { ...manifest, illustrations: {} },
+      { baseUrl: 'https://app.affine.pro/' }
+    );
+    assert.equal(
+      devFallbackLoader.resolveIllustrationUrl('docs.light'),
+      `https://app.affine.pro/mobile/assets/illustrations/docs.light.png?v=${first.shellBuildId}`
+    );
     for (const kind of ['mermaid', 'math', 'typst', 'pdf']) {
       assert.ok(
         existsSync(
