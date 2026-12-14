@@ -4,14 +4,50 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use server_db::{DbConfig, ServerDb};
 use server_domain::events::{EventBusPublisher as _, RedisEventPublisher};
+use server_spi::QuotaGate;
 use server_sync::{SyncConfig, SyncServer};
+use server_types::{AccessGrant, DomainError};
+use sqlx::{Postgres, Transaction};
 use test_db_harness::{pg::PgCluster, redis::TestRedis};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
+
+fn active_test_grant() -> AccessGrant {
+  let mut grant = server_types::license::default_selfhost_access_grant();
+  grant.limits.seat_limit = 10;
+  grant.expires_at = None;
+  grant
+}
+
+struct DefaultQuotaGate;
+
+#[async_trait::async_trait]
+impl QuotaGate for DefaultQuotaGate {
+  async fn resolve_workspace_grant(
+    &self,
+    _tx: &mut Transaction<'_, Postgres>,
+    _workspace_id: &str,
+    _now: DateTime<Utc>,
+  ) -> Result<AccessGrant, DomainError> {
+    Ok(active_test_grant())
+  }
+
+  async fn check_seat_admission(
+    &self,
+    _tx: &mut Transaction<'_, Postgres>,
+    _workspace_id: &str,
+    _current_active_seats: i32,
+    _adding_seats: i32,
+    _now: DateTime<Utc>,
+  ) -> Result<AccessGrant, DomainError> {
+    Ok(active_test_grant())
+  }
+}
 
 async fn http_request(addr: SocketAddr, method: &str, path: &str, cookie: &str, body: Option<&str>) -> String {
   let mut stream = TcpStream::connect(addr).await.expect("connect sync server");
@@ -57,6 +93,53 @@ fn decode_chunked(mut raw: &str) -> String {
     raw = rest.get(size + 2..).unwrap_or("");
   }
   out
+}
+
+async fn publish_and_wait_causal_barrier(
+  publisher: &RedisEventPublisher,
+  addr: SocketAddr,
+  owner_poll_path: &str,
+  owner_cookie: &str,
+  workspace_id: &str,
+  reason: &str,
+) {
+  // Publish a follow-up event on the same Redis bus to an owner-only topic.
+  // When owner receives it, server-sync has finished fanout for all earlier events.
+  publisher
+    .publish_event(
+      "realtime.topic.changed",
+      json!({
+        "topic": "workspace.access.changed",
+        "room": format!("workspace:{workspace_id}:access"),
+        "input": { "workspaceId": workspace_id },
+        "event": { "changed": true, "reason": reason },
+      }),
+      None,
+    )
+    .await
+    .expect("publish causal barrier event");
+
+  let mut saw_barrier = false;
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+  while !saw_barrier && tokio::time::Instant::now() < deadline {
+    let batch = http_request(addr, "GET", owner_poll_path, owner_cookie, None).await;
+    if batch.contains("workspace.access.changed") && batch.contains(reason) {
+      saw_barrier = true;
+    }
+  }
+  assert!(saw_barrier, "owner must receive causal barrier event: {reason}");
+}
+
+async fn flush_polling_socket_with_ping(addr: SocketAddr, poll_path: &str, cookie: &str) -> String {
+  // Send an Engine.IO ping so the server appends a pong to the FIFO outbound queue.
+  // The next polling GET drains all prior packets plus the pong without waiting 20s.
+  http_request(addr, "POST", poll_path, cookie, Some("2")).await;
+  let batch = http_request(addr, "GET", poll_path, cookie, None).await;
+  assert!(
+    batch.split('\x1e').any(|packet| packet == "3"),
+    "expected Engine.IO pong fence in polling batch: {batch}"
+  );
+  batch
 }
 
 #[test]
@@ -371,14 +454,13 @@ fn eventbus_delivers_notification_comment_and_workspace_access_to_socketio_rooms
       "active member must subscribe to workspace.members.changed: {mem_ack}"
     );
 
-    use server_spi::ServerExtension as _;
     let pub_arc = std::sync::Arc::new(publisher);
     let ws_svc = server_domain::workspaces::WorkspaceService::new(
       db.clone(),
-      server_spi::CommunityExtension::new().quota_gate(),
+      std::sync::Arc::new(DefaultQuotaGate),
       pub_arc.clone(),
     )
-    .with_event_bus(pub_arc);
+    .with_event_bus(pub_arc.clone());
     let _ = ws_svc
       .invite_members_with_source(
         &user_id,
@@ -409,8 +491,8 @@ fn eventbus_delivers_notification_comment_and_workspace_access_to_socketio_rooms
     }
     assert!(owner_got_first, "owner must receive first invite broadcast");
 
-    // Revoke member -> wait for owner to receive the revoke broadcast (proving server-sync processed
-    // the Redis invalidation & room revalidation), then drain the revoked member's socket.
+    // Revoke the member and wait for owner to receive the broadcast and a causal barrier.
+    // Then flush the revoked member's FIFO queue with an Engine.IO ping.
     ws_svc
       .revoke_member(&user_id, &workspace_id, &outsider_id)
       .await
@@ -424,9 +506,22 @@ fn eventbus_delivers_notification_comment_and_workspace_access_to_socketio_rooms
       }
     }
     assert!(owner_got_revoke, "owner must receive revoke_member broadcast");
-    let _ = http_request(addr, "GET", &out_post, &out_cookie, None).await;
+    publish_and_wait_causal_barrier(
+      &pub_arc,
+      addr,
+      &post_path,
+      &cookie,
+      &workspace_id,
+      "barrier-after-revoke",
+    )
+    .await;
+    let revoke_drain = flush_polling_socket_with_ping(addr, &out_post, &out_cookie).await;
+    assert!(
+      !revoke_drain.contains("workspace.members.changed"),
+      "revoked member must not receive revoke_member workspace.members.changed: {revoke_drain}"
+    );
 
-    // Subsequent invite_members -> wait for owner to receive fanout, then verify revoked member got nothing.
+    // Send a second invite, wait for owner and a causal barrier, then verify no delivery to the revoked member.
     let _ = ws_svc
       .invite_members_with_source(
         &user_id,
@@ -446,7 +541,16 @@ fn eventbus_delivers_notification_comment_and_workspace_access_to_socketio_rooms
       }
     }
     assert!(owner_got_second, "owner must receive post-revoke invite broadcast");
-    let after_revoke = http_request(addr, "GET", &out_post, &out_cookie, None).await;
+    publish_and_wait_causal_barrier(
+      &pub_arc,
+      addr,
+      &post_path,
+      &cookie,
+      &workspace_id,
+      "barrier-after-post-revoke-invite",
+    )
+    .await;
+    let after_revoke = flush_polling_socket_with_ping(addr, &out_post, &out_cookie).await;
     assert!(
       !after_revoke.contains("workspace.members.changed"),
       "revoked member must not receive subsequent workspace.members.changed: {after_revoke}"
