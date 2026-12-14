@@ -245,6 +245,8 @@ fn embedded_pdf_preserves_exact_aspect_ratio_for_portrait_and_landscape() {
                         .unwrap()
                         .body
                         .pdf_controls
+                        .as_deref()
+                        .copied()
                         .unwrap()
                 })
                 .unwrap()

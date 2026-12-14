@@ -223,26 +223,24 @@ pub struct TableCellHit {
 }
 
 /// Cell hit boxes of an `affine:table` block in row order, with how far the paint of a
-/// row can reach past the top and bottom of its row box.
+/// row can reach past the top and bottom of its row box. A table without cells keeps
+/// no allocation, because almost every block body holds one.
+#[derive(Clone, Default)]
+pub struct TableCells(Option<Box<TableCellsInner>>);
+
 #[derive(Clone)]
-pub struct TableCells {
+struct TableCellsInner {
     cells: Vec<TableCellHit>,
     /// `None` when the rows cannot be bisected: then every row paints.
     ink_reach: Option<f32>,
     /// Smallest left and top and largest right and bottom of the cell boxes.
     extent: (f32, f32, f32, f32),
     /// The last cell with the largest right edge, and the last one with the largest bottom.
-    last_column: Option<usize>,
-    last_row: Option<usize>,
+    last_column: usize,
+    last_row: usize,
     /// Starts of the runs of cells that share a row ID, sorted by that ID and then by
     /// position. The first lookup by ID builds it.
     row_runs: OnceCell<Box<[usize]>>,
-}
-
-impl Default for TableCells {
-    fn default() -> Self {
-        Self::new(Vec::new(), f32::NAN)
-    }
 }
 
 impl TableCells {
@@ -250,6 +248,9 @@ impl TableCells {
     /// can draw into a content mask. The cells must come row by row with finite boxes
     /// whose tops and bottoms never decrease; otherwise every row paints.
     pub(super) fn new(cells: Vec<TableCellHit>, ink_reach: f32) -> Self {
+        if cells.is_empty() {
+            return Self(None);
+        }
         let ordered = cells.windows(2).all(|pair| {
             pair[0].rect.y <= pair[1].rect.y && pair[0].rect.bottom() <= pair[1].rect.bottom()
         }) && cells
@@ -272,36 +273,86 @@ impl TableCells {
             },
         );
         let last_by = |edge: fn(&FlowRect) -> f32| {
-            (0..cells.len()).max_by(|&a, &b| edge(&cells[a].rect).total_cmp(&edge(&cells[b].rect)))
+            (0..cells.len())
+                .max_by(|&a, &b| edge(&cells[a].rect).total_cmp(&edge(&cells[b].rect)))
+                .unwrap_or_default()
         };
-        Self {
+        Self(Some(Box::new(TableCellsInner {
             ink_reach: (ordered && ink_reach.is_finite() && ink_reach >= 0.0).then_some(ink_reach),
             extent,
             last_column: last_by(FlowRect::right),
             last_row: last_by(FlowRect::bottom),
             row_runs: OnceCell::new(),
             cells,
-        }
+        })))
     }
 
     /// Smallest left and top and largest right and bottom of the cell boxes: infinite
     /// when there are no cells.
     pub fn extent(&self) -> (f32, f32, f32, f32) {
-        self.extent
+        self.0.as_ref().map_or(
+            (
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ),
+            |inner| inner.extent,
+        )
     }
 
     /// The last cell with the largest right edge.
     pub fn last_column_cell(&self) -> Option<&TableCellHit> {
-        self.last_column.map(|i| &self.cells[i])
+        self.0.as_ref().map(|inner| &inner.cells[inner.last_column])
     }
 
     /// The last cell with the largest bottom edge.
     pub fn last_row_cell(&self) -> Option<&TableCellHit> {
-        self.last_row.map(|i| &self.cells[i])
+        self.0.as_ref().map(|inner| &inner.cells[inner.last_row])
     }
 
     /// The cells of the row `row_id`, in table order.
     pub fn row<'a>(&'a self, row_id: &str) -> impl Iterator<Item = &'a TableCellHit> {
+        self.0
+            .as_deref()
+            .into_iter()
+            .flat_map(move |inner| inner.row(row_id))
+    }
+
+    /// The first cell of row `row_id` and column `column_id` in table order.
+    pub fn find(&self, row_id: &str, column_id: &str) -> Option<&TableCellHit> {
+        self.row(row_id).find(|cell| cell.column_id == column_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ink_reach(&self) -> Option<f32> {
+        self.0.as_ref().and_then(|inner| inner.ink_reach)
+    }
+
+    /// Cells whose rows can draw into the block-local band `top..bottom`: every cell
+    /// when the band is empty or not finite, or when the rows cannot be bisected.
+    pub fn in_band(&self, top: f32, bottom: f32) -> std::ops::Range<usize> {
+        let Some(inner) = self.0.as_deref() else {
+            return 0..0;
+        };
+        let Some(reach) = inner.ink_reach else {
+            return 0..inner.cells.len();
+        };
+        if !(top.is_finite() && bottom.is_finite() && top < bottom) {
+            return 0..inner.cells.len();
+        }
+        let start = inner
+            .cells
+            .partition_point(|cell| cell.rect.bottom() + reach <= top);
+        let end = inner
+            .cells
+            .partition_point(|cell| cell.rect.y - reach < bottom);
+        start..end.max(start)
+    }
+}
+
+impl TableCellsInner {
+    fn row<'a>(&'a self, row_id: &str) -> impl Iterator<Item = &'a TableCellHit> {
         let runs = self.row_runs.get_or_init(|| {
             let mut runs: Vec<usize> = (0..self.cells.len())
                 .filter(|&i| i == 0 || self.cells[i - 1].row_id != self.cells[i].row_id)
@@ -319,41 +370,13 @@ impl TableCells {
                 .take_while(move |cell| cell.row_id == row_id)
         })
     }
-
-    /// The first cell of row `row_id` and column `column_id` in table order.
-    pub fn find(&self, row_id: &str, column_id: &str) -> Option<&TableCellHit> {
-        self.row(row_id).find(|cell| cell.column_id == column_id)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn ink_reach(&self) -> Option<f32> {
-        self.ink_reach
-    }
-
-    /// Cells whose rows can draw into the block-local band `top..bottom`: every cell
-    /// when the band is empty or not finite, or when the rows cannot be bisected.
-    pub fn in_band(&self, top: f32, bottom: f32) -> std::ops::Range<usize> {
-        let Some(reach) = self.ink_reach else {
-            return 0..self.cells.len();
-        };
-        if !(top.is_finite() && bottom.is_finite() && top < bottom) {
-            return 0..self.cells.len();
-        }
-        let start = self
-            .cells
-            .partition_point(|cell| cell.rect.bottom() + reach <= top);
-        let end = self
-            .cells
-            .partition_point(|cell| cell.rect.y - reach < bottom);
-        start..end.max(start)
-    }
 }
 
 impl std::ops::Deref for TableCells {
     type Target = [TableCellHit];
 
     fn deref(&self) -> &[TableCellHit] {
-        &self.cells
+        self.0.as_deref().map_or(&[], |inner| &inner.cells)
     }
 }
 
@@ -414,11 +437,11 @@ pub struct BlockBody {
     /// Horizontal scroll range of an unwrapped code block whose lines overflow.
     pub code_scroll: Option<CodeScroll>,
     /// Pagination buttons of an embedded PDF attachment block, if active.
-    pub pdf_controls: Option<AttachmentPdfControls>,
+    pub pdf_controls: Option<Box<AttachmentPdfControls>>,
     /// Cell hit boxes of an `affine:table` block.
     pub table_cells: TableCells,
     /// Laid-out caption slot of a captioned block, when non-empty or actively edited.
-    pub caption_slot: Option<CaptionSlot>,
+    pub caption_slot: Option<Box<CaptionSlot>>,
     pub(super) prims: Vec<Prim>,
 }
 
@@ -491,6 +514,9 @@ pub struct BodyArgs {
 
 // One `FlowBlock` per block is built in every page pass.
 const _: () = assert!(std::mem::size_of::<FlowBlock>() <= 56);
+// Every block holds one `BlockBody`: the rare table, PDF and caption parts stay boxed.
+const _: () = assert!(std::mem::size_of::<TableCells>() <= 8);
+const _: () = assert!(std::mem::size_of::<BlockBody>() <= 176);
 
 /// A block placed in world space.
 #[derive(Clone)]
@@ -688,7 +714,7 @@ impl FlowLayout {
 mod tests {
     use blocksuite_playground_doc::schema::ParagraphType;
 
-    use super::{BlockAlign, BlockBody, BodyArgs, FlowKind};
+    use super::{BlockAlign, BlockBody, BodyArgs, FlowKind, TableCells};
 
     impl Default for BodyArgs {
         fn default() -> Self {
@@ -716,6 +742,33 @@ mod tests {
                 table_cells: Default::default(),
                 caption_slot: None,
                 prims: Vec::new(),
+            }
+        }
+    }
+
+    #[test]
+    fn table_cells_without_cells_answer_every_lookup_empty() {
+        let unbounded = (
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        );
+        for (label, cells) in [
+            ("default", TableCells::default()),
+            ("finite reach", TableCells::new(Vec::new(), 4.0)),
+            ("no reach", TableCells::new(Vec::new(), f32::NAN)),
+        ] {
+            assert!(cells.0.is_none(), "{label}: no allocation");
+            assert!(cells.is_empty(), "{label}");
+            assert_eq!(cells.extent(), unbounded, "{label}");
+            assert!(cells.last_column_cell().is_none(), "{label}");
+            assert!(cells.last_row_cell().is_none(), "{label}");
+            assert_eq!(cells.row("row").count(), 0, "{label}");
+            assert!(cells.find("row", "column").is_none(), "{label}");
+            assert_eq!(cells.ink_reach(), None, "{label}");
+            for (top, bottom) in [(0.0, 10.0), (10.0, 0.0), (f32::NAN, 10.0)] {
+                assert_eq!(cells.in_band(top, bottom), 0..0, "{label}: {top}..{bottom}");
             }
         }
     }

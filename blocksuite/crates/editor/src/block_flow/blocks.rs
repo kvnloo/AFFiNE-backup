@@ -275,12 +275,12 @@ impl FlowPass<'_> {
         let y = body.height + CAPTION_GAP;
         let slot_h = layout.height().max(22.0);
         body.height = y + slot_h;
-        body.caption_slot = Some(super::CaptionSlot {
+        body.caption_slot = Some(Box::new(super::CaptionSlot {
             rect: FlowRect::new(0.0, y, w, slot_h),
             text_origin: (0.0, y),
             layout: layout.clone(),
             is_placeholder,
-        });
+        }));
         body.prims.push(Prim::Text {
             x: 0.0,
             y,

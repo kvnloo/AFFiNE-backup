@@ -483,7 +483,7 @@ impl Overlays {
                         }
                         elements.push(card.into_any_element());
                     }
-                    if let Some(pdf) = block.body.pdf_controls {
+                    if let Some(pdf) = block.body.pdf_controls.as_deref() {
                         let expand_hit = |r: FlowRect| -> FlowRect {
                             if scene.is_touch || scene.form_factor.is_touch_form_factor() {
                                 let pad = ((44.0 - r.w).max(0.0) / 2.0).round();

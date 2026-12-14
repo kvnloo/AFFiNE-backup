@@ -286,7 +286,7 @@ impl FlowPass<'_> {
                     text: None,
                     prefix: None,
                     code_scroll: None,
-                    pdf_controls: Some(AttachmentPdfControls {
+                    pdf_controls: Some(Box::new(AttachmentPdfControls {
                         canvas: canvas_rect,
                         page_rect: img_rect,
                         prev: prev_rect,
@@ -294,7 +294,7 @@ impl FlowPass<'_> {
                         peek: peek_rect,
                         page_index: pdf.page_index,
                         page_count: pdf.page_count,
-                    }),
+                    })),
                     table_cells: Default::default(),
                     caption_slot: None,
                 };
