@@ -6,7 +6,7 @@ use ui::{
 
 use crate::{
     DesktopFlexExt, DesktopPalette, DocInspectorTab,
-    sidebar::{Popup, capture_collection_confirm_key, icon_picker::SidebarIconPicker},
+    sidebar::{Popup, capture_sidebar_modal_key, icon_picker::SidebarIconPicker},
     split_view::DocViewMode,
     views_extra::{capture_trash_confirm_key, has_active_explorer_modal, has_active_trash_confirm},
 };
@@ -67,6 +67,7 @@ impl DesktopShellView {
     pub(crate) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.quick_search.close();
         self.collection_prompt = None;
+        self.state.sidebar.dismiss_link_picker();
         self.state.close_modal();
         self.settings_tab_inputs = None;
         self.admin.close();
@@ -116,7 +117,7 @@ impl DesktopShellView {
             cx.stop_propagation();
             return;
         }
-        if capture_collection_confirm_key(self, event, window, cx)
+        if capture_sidebar_modal_key(self, event, window, cx)
             || capture_trash_confirm_key(self, event, window, cx)
             || self.capture_collection_prompt_key(event, window, cx)
         {
@@ -210,7 +211,7 @@ impl DesktopShellView {
     fn blocks_tab_commands(&self) -> bool {
         let state = &self.state;
         self.has_collection_overlay()
-            || state.sidebar.has_confirm_modal()
+            || state.sidebar.has_blocking_modal()
             || state.peek_view.is_open()
             || self.header_overlay.is_some()
             || self.cloud.dialog.is_some()
@@ -476,7 +477,7 @@ impl DesktopShellView {
             || self.state.quick_search.open
             || self.state.modal.is_some()
             || self.has_collection_overlay()
-            || self.state.sidebar.has_confirm_modal()
+            || self.state.sidebar.has_blocking_modal()
         {
             return;
         }

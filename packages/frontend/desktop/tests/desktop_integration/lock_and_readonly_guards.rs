@@ -1033,19 +1033,21 @@ fn readonly_workspace_guards_sidebar_and_dnd_writes_while_allowing_split() {
         Some(false)
     );
 
-    // LinkPicker in cloud readonly disables items and does not attach links.
+    // `Add docs` and `Add others` in cloud readonly stay disabled and do not attach links.
     let links_before = harness.folder_links(FOLDER);
-    harness.click("desktop.sidebar.tree_menu.add_collections");
-    if harness
-        .interactive("desktop.sidebar.link_picker.item.0")
-        .is_some()
-    {
-        assert_eq!(
-            harness.interactive("desktop.sidebar.link_picker.item.0"),
-            Some(false)
-        );
-        harness.click("desktop.sidebar.link_picker.item.0");
-    }
+    assert_eq!(
+        harness.interactive("desktop.sidebar.tree_menu.add_docs"),
+        Some(false)
+    );
+    assert_eq!(
+        harness.interactive("desktop.sidebar.tree_menu.add_others"),
+        Some(false)
+    );
+    harness.click("desktop.sidebar.tree_menu.add_others");
+    assert_eq!(
+        harness.interactive("desktop.sidebar.tree_menu.add_collections"),
+        None
+    );
     assert_eq!(harness.folder_links(FOLDER), links_before);
     harness.key("escape");
 
@@ -1095,24 +1097,31 @@ fn readonly_workspace_guards_sidebar_and_dnd_writes_while_allowing_split() {
     let toctou = Harness::open(state, 1280, 900);
     let links_before = toctou.folder_links(FOLDER);
 
-    // Open LinkPicker while writable -> switch workspace readonly before clicking item 0.
+    // Open LinkPicker while writable -> switch workspace readonly before commit.
     toctou.right_click(FOLDER_SNAP);
+    toctou.click("desktop.sidebar.tree_menu.add_others");
     toctou.click("desktop.sidebar.tree_menu.add_collections");
     assert_eq!(
         toctou.interactive("desktop.sidebar.link_picker.item.0"),
         Some(true)
     );
-    toctou.update(|shell, _, _| {
+    toctou.update(|shell, _, cx| {
         shell.state.store.sqlite_backing =
             Some(SqliteLazyBacking::new("readonly.affine", "preview", 0));
+        cx.notify();
     });
-    toctou.click("desktop.sidebar.link_picker.item.0");
+    toctou.frame();
+    toctou.frame();
+    assert_eq!(
+        toctou.interactive("desktop.sidebar.link_picker.item.0"),
+        None,
+        "readonly after picker open must dismiss the picker"
+    );
     assert_eq!(
         toctou.folder_links(FOLDER),
         links_before,
         "readonly after picker open must not link"
     );
-    toctou.key("escape");
 
     // Reset writable, open TreeMenu on fav doc -> switch readonly -> click Trash & Rename -> zero writes.
     toctou.update(|shell, _, cx| {

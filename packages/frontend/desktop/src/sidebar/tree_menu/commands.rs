@@ -135,6 +135,10 @@ pub(super) enum Command {
     RemovePlacement,
     Trash,
     ChildFolder,
+    /// Open the document selector to link existing documents in a folder (`Add docs` of `0.27.5`).
+    AddFolderDocs,
+    /// Open the `Add others` submenu (`Add tags` and `Add collections` of `0.27.5`).
+    AddOthers,
     /// Link tags or collections from a folder (`Add others` of `0.27.5`).
     AddTags,
     AddCollections,
@@ -147,7 +151,8 @@ impl Command {
     pub(super) fn id(self) -> &'static str {
         match self {
             Self::EditCollection => "desktop.sidebar.tree_menu.edit_collection",
-            Self::AddDocs => "desktop.sidebar.tree_menu.add_docs",
+            Self::AddDocs | Self::AddFolderDocs => "desktop.sidebar.tree_menu.add_docs",
+            Self::AddOthers => "desktop.sidebar.tree_menu.add_others",
             Self::ViewInfo => "desktop.sidebar.tree_menu.view_info",
             Self::OpenTab => "desktop.sidebar.tree_menu.open_tab",
             Self::OpenSplit => "desktop.sidebar.tree_menu.open_split",
@@ -216,6 +221,8 @@ impl Command {
             ),
             Self::Trash => (Key::DesktopSidebarMoveToTrash, TRASH_ICON_SVG),
             Self::ChildFolder => (Key::DesktopSidebarCreateSubfolder, FOLDER_ICON_SVG),
+            Self::AddFolderDocs => (Key::ShellWorkbenchAddDocs, icons::PAGE.svg.as_bytes()),
+            Self::AddOthers => (Key::DesktopSidebarAddOthers, icons::PLUS.svg.as_bytes()),
             Self::AddTags => (Key::ShellWorkbenchAddTags, icons::TAGS.svg.as_bytes()),
             Self::AddCollections => (Key::ShellWorkbenchAddCollections, COLLECTION_ICON_SVG),
             Self::DeleteFolder | Self::DeleteGroup => (Key::ShellWorkbenchDelete, TRASH_ICON_SVG),
@@ -350,15 +357,17 @@ impl Command {
             (Self::RemovePlacement, TreeTarget::FolderLink { link_id, .. }) => {
                 shell.state.store.remove_folder_link(link_id);
             }
-            (Self::AddTags | Self::AddCollections, TreeTarget::Folder(id)) => {
+            (
+                Self::AddFolderDocs | Self::AddTags | Self::AddCollections,
+                TreeTarget::Folder(id),
+            ) => {
                 let kind = match self {
+                    Self::AddFolderDocs => LinkKind::Doc,
                     Self::AddTags => LinkKind::Tag,
                     _ => LinkKind::Collection,
                 };
-                shell.state.sidebar.popup = Some(Popup::LinkPicker(LinkPicker::new(
-                    id.clone(),
-                    kind,
-                    position,
+                shell.state.sidebar.popup = Some(Popup::LinkPicker(LinkPicker::open(
+                    id, kind, shell, window, cx,
                 )));
             }
             (Self::ViewInfo | Self::Trash, TreeTarget::Doc { id, .. }) => {
@@ -454,6 +463,14 @@ mod tests {
                 icons::FAVORITE,
                 false,
             ),
+            (
+                Command::AddFolderDocs,
+                false,
+                "Add docs",
+                icons::PAGE,
+                false,
+            ),
+            (Command::AddOthers, false, "Add others", icons::PLUS, false),
             (Command::AddTags, false, "Add tags", icons::TAGS, false),
             (
                 Command::AddLinkedPage,

@@ -398,7 +398,7 @@ impl Render for DesktopShellView {
         let peek_open = !quick_search_open && !settings_open && self.state.peek_view.is_open();
         let peek_info_open = peek_open && self.state.peek_view.info_open;
 
-        let editor_open = self.reconcile_collection_prompt();
+        let editor_open = self.reconcile_collection_prompt(window, cx);
         let hide_header_overlays = quick_search_open || peek_open || settings_open || editor_open;
         if hide_header_overlays {
             self.header_overlay = None;
@@ -709,17 +709,13 @@ impl Render for DesktopShellView {
             }
         }
 
-        if let Some(header_overlay) = render_header_overlay(self, (vp_w, vp_h), palette, cx) {
-            root = root.child(header_overlay);
-        }
-        if let Some(ph_overlay) =
-            page_header::render_page_header_overlay(self, (vp_w, vp_h), palette, cx)
-        {
-            root = root.child(ph_overlay);
-        }
+        let header_overlay = render_header_overlay(self, (vp_w, vp_h), palette, cx);
+        let ph_overlay = page_header::render_page_header_overlay(self, (vp_w, vp_h), palette, cx);
+        root = root.children(header_overlay).children(ph_overlay);
         let editor_focus = self.collection_editor_focus.clone();
         root = root.children(self.render_collection_editor(&editor_focus, window, cx));
         root = root.children(self.render_collection_prompt(palette, window, cx));
+        root = root.children(crate::sidebar::render_link_picker(self, palette, cx));
         root = root.children(crate::views_extra::notifications::unavailable_popup(
             self,
             (vp_w, vp_h),
@@ -768,8 +764,11 @@ impl Render for DesktopShellView {
 
 impl DesktopShellView {
     pub(crate) fn tab_input_needs_protection(&self, app: &ui::App) -> bool {
-        if self.collection_prompt.is_some() || self.state.quick_search.open {
-            return self.collection_prompt.is_some() || self.search_input.composing();
+        if self.collection_prompt.is_some()
+            || self.state.sidebar.has_link_picker_modal()
+            || self.state.quick_search.open
+        {
+            return !self.state.quick_search.open || self.search_input.composing();
         }
         match self.state.modal {
             Some(DesktopModal::Admin | DesktopModal::CreateWorkspace) => true,

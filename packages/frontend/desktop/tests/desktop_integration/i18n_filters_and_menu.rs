@@ -113,8 +113,14 @@ fn non_english_locales_render_localized_tree_menu_filters_save_dialog_and_header
 
         let shell = Shell::open(code);
 
-        // 1. Sidebar folder tree menu (`Add tags` / `Add collections`).
+        // 1. Sidebar folder tree menu (`Add docs` and `Add others` -> `Add tags` / `Add collections`).
         shell.right_click("desktop.sidebar.folder.f-specs");
+        assert_eq!(
+            shell.text("desktop.sidebar.tree_menu.add_docs").as_deref(),
+            Some(Key::ShellWorkbenchAddDocs.t(locale)),
+            "{code}"
+        );
+        shell.click("desktop.sidebar.tree_menu.add_others");
         assert_eq!(
             shell.text("desktop.sidebar.tree_menu.add_tags").as_deref(),
             Some(Key::ShellWorkbenchAddTags.t(locale)),

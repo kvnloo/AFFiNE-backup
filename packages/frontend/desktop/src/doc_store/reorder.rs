@@ -142,16 +142,16 @@ impl DesktopDocStore {
         })
     }
 
-    /// Whether the collection or tag `target` exists.
+    /// Whether the document, collection, or tag `target` exists and can be linked.
     fn has_link_target(&self, kind: LinkKind, target: &str) -> bool {
         match kind {
             LinkKind::Collection => self.collections.iter().any(|c| c.id == target),
             LinkKind::Tag => self.views().tag(target).is_some(),
-            LinkKind::Doc => false,
+            LinkKind::Doc => self.docs.get(target).is_some_and(|doc| !doc.meta.trashed),
         }
     }
 
-    /// The collections or tags that `folder_id` links.
+    /// The documents, collections, or tags that `folder_id` links.
     pub(crate) fn folder_link_targets(&self, folder_id: &str, kind: LinkKind) -> BTreeSet<String> {
         self.folder_rows
             .iter()
@@ -162,34 +162,54 @@ impl DesktopDocStore {
             .collect()
     }
 
-    /// Link the collection or tag `target` from the end of `folder_id`, or remove every link
-    /// of the folder to it. Returns whether the folder rows changed.
-    pub(crate) fn toggle_folder_link(
+    /// Reconcile the `kind` links of `folder_id` with `selected`: remove links whose targets
+    /// are no longer selected and append links for newly selected targets (`indexAt('after')`),
+    /// leaving links in other folders untouched. Returns whether any folder row changed.
+    pub(crate) fn sync_folder_links(
         &mut self,
         folder_id: &str,
         kind: LinkKind,
-        target: &str,
+        selected: &BTreeSet<String>,
     ) -> bool {
-        if self.is_readonly_sqlite() || kind == LinkKind::Doc {
+        if self.is_readonly_sqlite()
+            || !self
+                .folder_rows
+                .iter()
+                .any(|row| row.folder_type == "folder" && row.id == folder_id)
+        {
             return false;
         }
-        let linked = |row: &FolderRow| {
-            row.parent_id.as_deref() == Some(folder_id)
-                && row.folder_type == kind.as_str()
-                && row.data == target
-        };
-        if self.folder_rows.iter().any(linked) {
-            return !self.change_folder_rows(linked, None).is_empty();
+        let existing = self.folder_link_targets(folder_id, kind);
+        let mut changed = false;
+        let to_remove: BTreeSet<&str> = existing
+            .iter()
+            .filter(|id| !selected.contains(*id))
+            .map(String::as_str)
+            .collect();
+        if !to_remove.is_empty() {
+            let removed = self.change_folder_rows(
+                |row| {
+                    row.parent_id.as_deref() == Some(folder_id)
+                        && row.folder_type == kind.as_str()
+                        && to_remove.contains(row.data.as_str())
+                },
+                None,
+            );
+            changed |= !removed.is_empty();
         }
-        if !self.has_link_target(kind, target) {
-            return false;
+        for target in selected {
+            if existing.contains(target) || !self.has_link_target(kind, target) {
+                continue;
+            }
+            let id = self.next_folder_row_id("link");
+            let Some(row) = plan_create_link(&self.folder_rows, folder_id, kind, target, &id)
+            else {
+                continue;
+            };
+            self.change_folder_rows(|_| false, Some(row));
+            changed |= self.folder_rows.iter().any(|row| row.id == id);
         }
-        let id = self.next_folder_row_id("link");
-        let Some(row) = plan_create_link(&self.folder_rows, folder_id, kind, target, &id) else {
-            return false;
-        };
-        self.change_folder_rows(|_| false, Some(row));
-        self.folder_rows.iter().any(|row| row.id == id)
+        changed
     }
 
     /// Remove the collection or tag link `link_id` from its folder (`Remove from folder`).
@@ -609,7 +629,11 @@ mod tests {
         let collection = store.collections[0].id.clone();
         let folder = store.create_folder("Folder", None);
         let child = store.create_folder("Child", Some(folder.clone()));
-        assert!(store.toggle_folder_link(&child, LinkKind::Collection, &collection));
+        assert!(store.sync_folder_links(
+            &child,
+            LinkKind::Collection,
+            &BTreeSet::from([collection.clone()]),
+        ));
         let unknown = FolderRow {
             id: "unknown".into(),
             parent_id: Some(folder.clone()),

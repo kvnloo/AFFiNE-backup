@@ -35,12 +35,22 @@ mod tree_menu;
 mod user_info;
 mod workspace_sync;
 use controls::{quick_actions, workspace_header};
-use link_picker::link_picker;
+use link_picker::capture_link_picker_key;
 use tree_menu::tree_popup;
 
-pub(crate) use collection_confirm::capture_collection_confirm_key;
 pub(crate) use controls::Popup;
+pub(crate) use link_picker::{reconcile_link_picker, render_link_picker};
 pub(crate) use tree_menu::{TreeMenu, TreeTarget, add_doc_or_folder};
+
+pub(crate) fn capture_sidebar_modal_key(
+    shell: &mut DesktopShellView,
+    event: &ui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<DesktopShellView>,
+) -> bool {
+    collection_confirm::capture_collection_confirm_key(shell, event, window, cx)
+        || capture_link_picker_key(shell, event, window, cx)
+}
 
 const HEADER_BASE_TOP: f32 = 86.0;
 const NAV_ROW_HEIGHT: f32 = 30.0;
@@ -152,6 +162,20 @@ impl SidebarState {
         self.confirm_modal().is_some()
     }
 
+    pub(crate) fn has_link_picker_modal(&self) -> bool {
+        matches!(self.popup, Some(Popup::LinkPicker(_)))
+    }
+
+    pub(crate) fn has_blocking_modal(&self) -> bool {
+        self.has_confirm_modal() || self.has_link_picker_modal()
+    }
+
+    pub(crate) fn dismiss_link_picker(&mut self) {
+        if self.has_link_picker_modal() {
+            self.popup = None;
+        }
+    }
+
     fn confirm_modal(&self) -> Option<&ui::Entity<collection_confirm::CollectionConfirm>> {
         match &self.popup {
             Some(Popup::Tree(tree)) => tree.confirm.as_ref(),
@@ -169,14 +193,10 @@ impl SidebarState {
     pub(crate) fn popup_takes_escape(&self, cx: &App) -> bool {
         match &self.popup {
             Some(Popup::Tree(tree)) => tree.confirm.is_none() && !tree.composing(cx),
-            Some(Popup::Icon(_)) => false,
-            Some(
-                Popup::NewDoc
-                | Popup::NewDocTemplate
-                | Popup::UserMenu
-                | Popup::LinkPicker(_)
-                | Popup::Template(_),
-            ) => true,
+            Some(Popup::Icon(_) | Popup::LinkPicker(_)) => false,
+            Some(Popup::NewDoc | Popup::NewDocTemplate | Popup::UserMenu | Popup::Template(_)) => {
+                true
+            }
             None => self.workspace_menu_open,
         }
     }
@@ -505,7 +525,6 @@ pub(crate) fn render_sidebar(
         .children(tree_popup(
             sidebar, readonly, store, language, locale, palette, cx,
         ))
-        .children(link_picker(sidebar, store, locale, palette, cx))
         .children(match &sidebar.popup {
             Some(Popup::Icon(picker)) if !readonly => {
                 picker.render(store, theme, language, palette, cx)

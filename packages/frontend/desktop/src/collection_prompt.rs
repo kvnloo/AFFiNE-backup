@@ -61,7 +61,11 @@ impl DesktopShellView {
         self.state.collection_editor.is_some() || self.collection_prompt.is_some()
     }
 
-    pub(crate) fn reconcile_collection_prompt(&mut self) -> bool {
+    pub(crate) fn reconcile_collection_prompt(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if let Some(prompt) = &self.collection_prompt {
             let missing_target = prompt
                 .collection_id
@@ -78,7 +82,8 @@ impl DesktopShellView {
                 self.collection_prompt = None;
             }
         }
-        self.has_collection_overlay()
+        crate::sidebar::reconcile_link_picker(self, window, cx);
+        self.has_collection_overlay() || self.state.sidebar.has_blocking_modal()
     }
 
     pub(crate) fn active_collection_modal_focus(

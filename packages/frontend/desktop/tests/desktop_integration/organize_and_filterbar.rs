@@ -186,9 +186,10 @@ fn organize_folder_links_add_open_move_remove_and_hide_deleted_targets() {
         ("desktop.sidebar.tree_menu.add_tags", "tag", 1),
     ] {
         shell.press("desktop.sidebar.folder.f-specs", MouseButton::Right, None);
+        shell.click("desktop.sidebar.tree_menu.add_others");
         shell.click(menu);
         shell.click(&format!("desktop.sidebar.link_picker.item.{item}"));
-        shell.key("escape");
+        shell.click("desktop.sidebar.link_picker.confirm");
         assert!(
             shell.ids("desktop.sidebar.link_picker").is_empty(),
             "{menu}"
@@ -428,6 +429,7 @@ fn escape_closes_the_editor_image_lightbox_before_the_shell() {
 fn organize_link_picker_rows_read_light_on_the_dark_theme() {
     let shell = Shell::new(ThemeMode::Dark);
     shell.press("desktop.sidebar.folder.f-specs", MouseButton::Right, None);
+    shell.click("desktop.sidebar.tree_menu.add_others");
     shell.click("desktop.sidebar.tree_menu.add_tags");
     let row = shell.update(|_, window, _| {
         window

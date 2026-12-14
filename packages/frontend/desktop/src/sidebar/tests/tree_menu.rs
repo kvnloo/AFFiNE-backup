@@ -6,15 +6,15 @@ fn sidebar_tree_menus_match_navigation_panel_order() {
 
     // Navigation panel sources: tree/node.tsx:342-390 and nodes/{folder/index.tsx:
     // 652-739, doc/operations.tsx:152-265, tag/operations.tsx:88-151,
-    // collection/operations.tsx:113-199}. The folder has the two rows of index 102 inline.
+    // collection/operations.tsx:113-199}.
     let cases: &[(_, &[&str])] = &[
         (
             TreeTarget::Folder("f-eng".into()),
             &[
                 "rename",
                 "create_subfolder",
-                "add_tags",
-                "add_collections",
+                "add_docs",
+                "add_others",
                 "favorite",
                 "delete_folder",
             ],
@@ -243,7 +243,11 @@ fn sidebar_folder_links_have_tag_and_collection_add_buttons() {
         let app = TestShell::new();
         let link_id = app.shell(|view, _, cx| {
             let store = &mut view.state.store;
-            assert!(store.toggle_folder_link("f-eng", kind, target));
+            assert!(store.sync_folder_links(
+                "f-eng",
+                kind,
+                &std::collections::BTreeSet::from([target.to_owned()]),
+            ));
             let link = store
                 .folder_rows
                 .iter()
@@ -313,5 +317,154 @@ fn sidebar_delete_folder_emits_notification_card() {
             entries[0].notification.message.as_deref(),
             Some("Delete the folder will not delete any docs, tags, or collections.")
         );
+    });
+}
+
+#[test]
+fn sidebar_folder_add_docs_and_add_others_pickers_reconcile_links() {
+    use affine_client::organize::LinkKind;
+
+    let app = TestShell::new();
+    app.frame();
+
+    // Open folder menu -> Add docs -> toggle draft without mutating store -> Cancel leaves store intact.
+    let before_docs =
+        app.shell(|view, _, _| view.state.store.folder_link_targets("f-eng", LinkKind::Doc));
+    app.hover("desktop.sidebar.folder.f-eng");
+    app.click("desktop.sidebar.node.more");
+    app.click("desktop.sidebar.tree_menu.add_docs");
+    app.shell(|view, window, cx| {
+        assert!(view.has_blocking_modal());
+        assert!(view.tab_input_needs_protection(cx));
+        let snap = window.frame_snapshot();
+        assert!(snap.elements.contains_key("desktop.sidebar.link_picker"));
+        assert!(snap.elements["desktop.sidebar.link_picker.search"].focused);
+        assert_eq!(
+            snap.elements["desktop.sidebar.link_picker.count"]
+                .text
+                .as_deref(),
+            Some(before_docs.len().to_string().as_str())
+        );
+    });
+    app.click("desktop.sidebar.link_picker.clear");
+    app.shell(|view, window, _| {
+        assert_eq!(
+            window.frame_snapshot().elements["desktop.sidebar.link_picker.count"]
+                .text
+                .as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            view.state.store.folder_link_targets("f-eng", LinkKind::Doc),
+            before_docs
+        );
+    });
+    app.click("desktop.sidebar.link_picker.cancel");
+    app.shell(|view, _, _| {
+        assert!(!view.has_blocking_modal());
+        assert_eq!(
+            view.state.store.folder_link_targets("f-eng", LinkKind::Doc),
+            before_docs
+        );
+    });
+
+    // Re-open Add docs, select a doc already linked in another folder (f-desktop), and Confirm:
+    // the doc becomes linked in f-eng without losing its link in f-desktop.
+    let f_desktop_before = app.shell(|view, _, _| {
+        view.state
+            .store
+            .folder_link_targets("f-desktop", LinkKind::Doc)
+    });
+    let target_doc = f_desktop_before
+        .iter()
+        .find(|id| !before_docs.contains(*id))
+        .cloned()
+        .expect("doc in f-desktop not in f-eng");
+    app.hover("desktop.sidebar.folder.f-eng");
+    app.click("desktop.sidebar.node.more");
+    app.click("desktop.sidebar.tree_menu.add_docs");
+    let target_item_id = app.shell(|view, window, _| {
+        let title = view
+            .state
+            .store
+            .get_doc(&target_doc)
+            .expect("target doc")
+            .meta
+            .title
+            .clone();
+        window
+            .frame_snapshot()
+            .elements
+            .values()
+            .find(|el| {
+                el.id.starts_with("desktop.sidebar.link_picker.item.")
+                    && el.text.as_deref() == Some(title.as_str())
+            })
+            .map(|el| el.id.clone())
+            .expect("picker row for target doc")
+    });
+    app.click(&target_item_id);
+    app.click("desktop.sidebar.link_picker.confirm");
+    app.shell(|view, _, _| {
+        assert!(!view.has_blocking_modal());
+        assert!(
+            view.state
+                .store
+                .folder_link_targets("f-eng", LinkKind::Doc)
+                .contains(&target_doc)
+        );
+        assert_eq!(
+            view.state
+                .store
+                .folder_link_targets("f-desktop", LinkKind::Doc),
+            f_desktop_before
+        );
+    });
+
+    // Open Add others submenu -> Add tags / Add collections -> Confirm reconciles links.
+    for (menu_item, kind) in [
+        ("desktop.sidebar.tree_menu.add_tags", LinkKind::Tag),
+        (
+            "desktop.sidebar.tree_menu.add_collections",
+            LinkKind::Collection,
+        ),
+    ] {
+        app.hover("desktop.sidebar.folder.f-eng");
+        app.click("desktop.sidebar.node.more");
+        app.click("desktop.sidebar.tree_menu.add_others");
+        app.shell(|_, window, _| {
+            let elements = &window.frame_snapshot().elements;
+            assert!(elements.contains_key("desktop.sidebar.tree_menu.add_others_menu"));
+            assert!(elements.contains_key("desktop.sidebar.tree_menu.add_tags"));
+            assert!(elements.contains_key("desktop.sidebar.tree_menu.add_collections"));
+        });
+        app.click(menu_item);
+        app.click("desktop.sidebar.link_picker.item.0");
+        app.click("desktop.sidebar.link_picker.confirm");
+        app.shell(|view, _, _| {
+            assert!(
+                !view
+                    .state
+                    .store
+                    .folder_link_targets("f-eng", kind)
+                    .is_empty(),
+                "{kind:?} link should be added on confirm"
+            );
+        });
+    }
+
+    // Lifecycle guard: deleting the target folder while the picker is open closes the modal.
+    app.hover("desktop.sidebar.folder.f-eng");
+    app.click("desktop.sidebar.node.more");
+    app.click("desktop.sidebar.tree_menu.add_docs");
+    app.shell(|view, _, cx| {
+        assert!(view.state.sidebar.has_link_picker_modal());
+        view.state.store.delete_folder_subtree("f-eng");
+        cx.notify();
+    });
+    app.frame();
+    app.frame();
+    app.shell(|view, _, _| {
+        assert!(!view.state.sidebar.has_link_picker_modal());
     });
 }

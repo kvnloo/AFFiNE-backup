@@ -5,14 +5,15 @@ use affine_store::workspace_db::{FavoriteKind, FavoriteRef};
 use ui::{
     App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
     Point, RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, svg,
 };
 use ui_i18n::Locale;
+use ui_tokens::icons;
 
 use super::{
     Popup, SidebarSection, SidebarState, close_drawer,
     collection_confirm::CollectionConfirm,
-    controls::{command_popup_panel, command_root},
+    controls::{command_popup_panel, command_root, trigger_hit_area},
     icon_picker::rename_icon_button,
     link_picker::LinkPicker,
     name_input::NameInput,
@@ -21,7 +22,7 @@ use super::{
 use crate::{
     DesktopFlexExt, DesktopPalette,
     doc_store::ExplorerIconKind,
-    motion::anchored_overlay::AnchoredOverlay,
+    motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement, TriggerBounds},
     sidebar_tree::DocPath,
     split_view::DesktopRoute,
     widgets::menu_item::{MenuRowStyle, menu_divider, menu_row},
@@ -109,6 +110,9 @@ pub(crate) struct TreeMenu {
     pub(super) confirm: Option<Entity<CollectionConfirm>>,
     favorite: bool,
     scroll_y: Pixels,
+    add_others_open: bool,
+    add_others_trigger: TriggerBounds,
+    add_others_bounds: TriggerBounds,
 }
 impl TreeMenu {
     pub(super) fn composing(&self, cx: &App) -> bool {
@@ -132,6 +136,9 @@ impl TreeMenu {
             confirm: None,
             favorite,
             scroll_y: px(0.0),
+            add_others_open: false,
+            add_others_trigger: TriggerBounds::default(),
+            add_others_bounds: TriggerBounds::default(),
         }
     }
 
@@ -152,8 +159,8 @@ impl TreeMenu {
             TreeTarget::Folder(_) => &[
                 Rename,
                 ChildFolder,
-                AddTags,
-                AddCollections,
+                AddFolderDocs,
+                AddOthers,
                 FavoriteFolder,
                 DeleteFolder,
             ],
@@ -200,10 +207,13 @@ pub(super) fn tree_popup(
     let Some(Popup::Tree(tree)) = &sidebar.popup else {
         return None;
     };
+    if !tree.add_others_open {
+        tree.add_others_bounds.set(None);
+    }
     let mut panel = command_popup_panel(
         "desktop.sidebar.tree_menu",
         palette,
-        None,
+        Some(tree.add_others_bounds.clone()),
         Some(submit_name),
         cx,
     );
@@ -277,7 +287,8 @@ impl RenderOnce for TreePopup {
             let target = self.tree.target.clone();
             let enabled = !readonly || !command.writes();
             let shell = self.shell.clone();
-            let row = tree_menu_row(
+            let is_add_others = matches!(command, Command::AddOthers);
+            let mut row = tree_menu_row(
                 key,
                 label,
                 (icon, icon_color),
@@ -286,15 +297,71 @@ impl RenderOnce for TreePopup {
                 command.dangerous(),
             )
             .snapshot(key, Some("desktop.sidebar.tree_menu"))
-            .snapshot_text(label)
-            .when(enabled, |el| {
-                el.on_click(move |_, window, app| {
-                    shell.update(app, |this, cx| {
-                        command.run(this, &target, window, cx);
-                        cx.notify();
+            .snapshot_text(label);
+            if is_add_others {
+                let hover_shell = shell.clone();
+                let click_shell = shell.clone();
+                row = row
+                    .relative()
+                    .child(
+                        svg()
+                            .data(icons::ARROW_RIGHT_SMALL.svg.as_bytes())
+                            .size(px(16.0))
+                            .flex_shrink(0.0)
+                            .mirror_in_rtl(true)
+                            .text_color(self.palette.text_secondary),
+                    )
+                    .child(trigger_hit_area(self.tree.add_others_trigger.clone()))
+                    .when(enabled, |el| {
+                        el.on_click(move |_, _, app| {
+                            click_shell.update(app, |this, cx| {
+                                if let Some(Popup::Tree(tree)) = &mut this.state.sidebar.popup {
+                                    tree.add_others_open = true;
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                            });
+                        })
                     });
-                })
-            });
+                if enabled {
+                    row.interactivity().on_hover(move |hovered, _, app| {
+                        if *hovered {
+                            hover_shell.update(app, |this, cx| {
+                                if let Some(Popup::Tree(tree)) = &mut this.state.sidebar.popup
+                                    && !tree.add_others_open
+                                {
+                                    tree.add_others_open = true;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    });
+                }
+            } else {
+                let hover_shell = shell.clone();
+                if self.tree.add_others_open {
+                    row.interactivity().on_hover(move |hovered, _, app| {
+                        if *hovered {
+                            hover_shell.update(app, |this, cx| {
+                                if let Some(Popup::Tree(tree)) = &mut this.state.sidebar.popup
+                                    && tree.add_others_open
+                                {
+                                    tree.add_others_open = false;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    });
+                }
+                row = row.when(enabled, |el| {
+                    el.on_click(move |_, window, app| {
+                        shell.update(app, |this, cx| {
+                            command.run(this, &target, window, cx);
+                            cx.notify();
+                        });
+                    })
+                });
+            }
             height += MENU_ROW_HEIGHT;
             content = content.child(row);
         }
@@ -304,7 +371,7 @@ impl RenderOnce for TreePopup {
             let scroll_y = self.tree.scroll_y.min(max_scroll);
             panel = panel.child(content.relative().top(-scroll_y));
             if max_scroll > px(0.0) {
-                let shell = self.shell;
+                let shell = self.shell.clone();
                 panel = panel
                     .snapshot_scroll_range(
                         ui::point(px(0.0), scroll_y),
@@ -323,11 +390,62 @@ impl RenderOnce for TreePopup {
                     });
             }
         }
-        let root = command_root("desktop.sidebar.tree_menu.root", 214.0, panel);
-        AnchoredOverlay::at_point(self.tree.position, root)
+        let submenu = (self.tree.add_others_open && !readonly).then(|| {
+            let theme = self.shell.read(app).state.theme;
+            let mut sub_panel = div()
+                .id("sidebar-tree-add-others-menu")
+                .snapshot(
+                    ui::snap_id!("desktop.sidebar.tree_menu.add_others_menu"),
+                    Some("desktop.sidebar.tree_menu"),
+                )
+                .flex()
+                .flex_col()
+                .p(px(4.0))
+                .rounded(px(8.0))
+                .bg(self.palette.bg_elevated)
+                .border_1()
+                .border_color(self.palette.border)
+                .shadow(crate::theme_shadow(theme, "--affine-menu-shadow"))
+                .occlude();
+            for command in [Command::AddTags, Command::AddCollections] {
+                let (text, icon) = command.presentation(false);
+                let (key, label) = (command.id(), text.t(self.locale));
+                let target = self.tree.target.clone();
+                let shell = self.shell.clone();
+                let row = tree_menu_row(
+                    key,
+                    label,
+                    (icon, self.palette.text_secondary),
+                    self.palette,
+                    true,
+                    false,
+                )
+                .snapshot(key, Some("desktop.sidebar.tree_menu.add_others_menu"))
+                .snapshot_text(label)
+                .on_click(move |_, window, app| {
+                    shell.update(app, |this, cx| {
+                        command.run(this, &target, window, cx);
+                        cx.notify();
+                    });
+                });
+                sub_panel = sub_panel.child(row);
+            }
+            let sub_root = command_root("sidebar-tree-add-others-root", 180.0, sub_panel);
+            AnchoredOverlay::for_trigger(
+                self.tree.add_others_trigger.clone(),
+                OverlayPlacement::Submenu,
+                sub_root,
+            )
             .margin(px(8.0))
-            .enter_key("desktop.sidebar.tree_menu")
-            .into_any_element()
+            .priority(1)
+            .bounds_out(self.tree.add_others_bounds.clone())
+        });
+        let root = command_root("desktop.sidebar.tree_menu.root", 214.0, panel);
+        let main = AnchoredOverlay::at_point(self.tree.position, root)
+            .margin(px(8.0))
+            .ignore_bounds(self.tree.add_others_bounds)
+            .enter_key("desktop.sidebar.tree_menu");
+        div().child(main).children(submenu).into_any_element()
     }
 }
 
