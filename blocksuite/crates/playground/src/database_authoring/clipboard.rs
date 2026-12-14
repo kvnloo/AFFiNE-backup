@@ -4,6 +4,7 @@ use blocksuite_editor::{
         table_area_html, write_text_and_html,
     },
     database::{self, TableClipboardCell},
+    i18n,
 };
 use ui::{ClipboardEntry, ClipboardItem, Context};
 
@@ -53,6 +54,29 @@ impl PlaygroundView {
             return false;
         }
         true
+    }
+
+    /// Copy every shown cell of the rows of the Table row selection of `block_id` and show
+    /// how many rows were copied (`0.27.5` `Copy` of the multi-row menu).
+    pub(super) fn copy_database_row_selection(&mut self, block_id: &str, cx: &mut Context<Self>) {
+        let (Some(data), Some(page)) = (self.database_data(block_id), self.page()) else {
+            return;
+        };
+        let offset = self.utc_offset_resolver();
+        let Some(rows) = database::copy_table_cells(
+            page.guid(),
+            &self.flow.database_state,
+            block_id,
+            data,
+            &self.page_titles,
+            &offset,
+        ) else {
+            return;
+        };
+        let message = i18n::editor_database_rows_copied(self.locale, rows.len() as u64);
+        let (plain, html) = TableClipboard::encode(rows);
+        write_text_and_html(plain, html, cx);
+        self.show_timed_context_toast(&message, cx);
     }
 
     /// Paste into the focused Table cell of the active database. Return false

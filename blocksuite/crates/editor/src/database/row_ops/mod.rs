@@ -1,7 +1,8 @@
 //! Single-transaction atomic row mutations for the row / card and Kanban lane `…` context
-//! menus, and Calendar event duration resize helpers.
+//! menus, the right click and `/` entries of the row / card menu, and Calendar event duration
+//! resize helpers.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeSet};
 
 use blocksuite_playground_doc::{
     DocResult,
@@ -25,18 +26,103 @@ use super::{
 mod menus;
 
 pub(super) use menus::{
-    ROW_MENU_ITEM_H, ROW_MENU_PAD, ROW_MENU_W, maybe_set_row_menu_anchor, measure_lane_menu_size,
-    push_add_view_button, push_menu_item, push_touch_row_ops, render_lane_menu_at,
-    render_row_menu_at,
+    ROW_MENU_ITEM_H, ROW_MENU_PAD, maybe_set_row_menu_anchor, measure_lane_menu_size,
+    measure_row_menu_size, push_add_view_button, push_menu_item, push_touch_row_ops,
+    render_lane_menu_at, render_row_menu_at, row_menu_hit_anchor,
 };
 
-/// Active row or Kanban card `…` context menu popover state.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// Active row or Kanban card context menu popover state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RowMenuState {
     pub row_id: String,
     pub origin_bucket_key: Option<String>,
     pub move_to_open: bool,
     pub move_to_scroll_y: u32,
+    pub anchor: RowMenuAnchor,
+    /// Group of the Table row in a grouped Table, where a multi-select row shows in each group
+    /// of its tags. Kanban cards use `origin_bucket_key`.
+    pub table_group_key: Option<String>,
+    /// Whether the Table row selection held more than one row when the menu opened. The menu
+    /// then shows `Copy` and `Delete Rows`, which act on the shown rows of the live row
+    /// selection (`0.27.5` `table/pc/menu.ts` `popRowMenu`).
+    pub multi_row: bool,
+}
+
+/// Element that the row or card menu opens at.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RowMenuAnchor {
+    /// The `…` button of the row or card.
+    #[default]
+    More,
+    /// The cell of this column in the row or card.
+    Cell(String),
+    /// The whole Kanban card.
+    Card,
+}
+
+/// Open the row or card menu as a right click (`0.27.5` `row.ts` and `card.ts` `contextMenu`)
+/// or `/` on a focused cell (`hotkeys.ts`) does. A Table row becomes the row selection unless
+/// the row selection holds it already, and a row selection of more rows gives the multi-row
+/// menu. `group` is the group of the Table row in a grouped Table.
+pub fn open_row_menu_at(
+    flow_state: &mut DatabaseFlowState,
+    block_id: &str,
+    row_id: &str,
+    group: Option<&str>,
+    origin_bucket_key: Option<&str>,
+    anchor: RowMenuAnchor,
+) {
+    let mut multi_row = false;
+    if origin_bucket_key.is_none() {
+        let entry = flow_state
+            .ui_states
+            .entry(block_id.to_string())
+            .or_default();
+        let order = flow_state
+            .row_selection_order
+            .entry(block_id.to_string())
+            .or_default();
+        if !entry.selected_rows.contains(row_id) {
+            entry.selected_rows = BTreeSet::from([row_id.to_string()]);
+            *order = vec![(group.map(str::to_string), row_id.to_string())];
+        }
+        entry.focused_cell = None;
+        entry.cell_range = None;
+        entry.focused_group = None;
+        multi_row = entry.selected_rows.len() > 1;
+        flow_state.mark_dirty(block_id);
+    }
+    let auth = flow_state.authoring_mut(block_id);
+    auth.dismiss_popovers();
+    auth.row_menu = Some(RowMenuState {
+        row_id: row_id.to_string(),
+        origin_bucket_key: origin_bucket_key.map(str::to_string),
+        anchor,
+        table_group_key: group.map(str::to_string),
+        multi_row,
+        ..RowMenuState::default()
+    });
+}
+
+/// `0.27.5` `hotkeys.ts` `/`: select the row of the focused Table cell and open the row menu at
+/// the cell. Returns `false` for a row selection, an open cell editor, or no focused cell.
+pub fn open_focused_row_menu(flow_state: &mut DatabaseFlowState, block_id: &str) -> bool {
+    let ui = flow_state.state_for(block_id);
+    if !ui.selected_rows.is_empty() || ui.authoring.active_cell.is_some() {
+        return false;
+    }
+    let Some((row_id, column_id)) = ui.focused_cell.clone() else {
+        return false;
+    };
+    open_row_menu_at(
+        flow_state,
+        block_id,
+        &row_id,
+        ui.focused_group.as_deref(),
+        None,
+        RowMenuAnchor::Cell(column_id),
+    );
+    true
 }
 
 /// Active Kanban lane header `…` context menu popover state.
@@ -105,8 +191,8 @@ fn inherited_group_cells(
         .map_or_else(Vec::new, |spec| vec![(col_id.into_owned(), spec)])
 }
 
-/// Execute `Insert Before`, `Insert After`, `Duplicate`, or `Delete Row` for a database row/card
-/// in a single atomic tracked undo transaction.
+/// Execute `Insert Before`, `Insert After`, or `Delete Row` for a database row or card in a
+/// single atomic tracked undo transaction.
 pub(super) fn handle_row_menu_action(
     page: &mut PageDocSession,
     flow_state: &mut DatabaseFlowState,
@@ -130,8 +216,7 @@ pub(super) fn handle_row_menu_action(
                 auth.row_menu = Some(RowMenuState {
                     row_id: row_id.clone(),
                     origin_bucket_key: origin_bucket_key.clone(),
-                    move_to_open: false,
-                    move_to_scroll_y: 0,
+                    ..RowMenuState::default()
                 });
             }
             Ok(AuthoringActionResult {
@@ -193,15 +278,6 @@ pub(super) fn handle_row_menu_action(
             } else {
                 flow_state.authoring_mut(block_id).dismiss_popovers();
             }
-            Ok(AuthoringActionResult {
-                handled: true,
-                doc_mutated: commit.is_some(),
-            })
-        }
-        DatabaseAuthoringHitKind::RowMenuDuplicate { row_id } => {
-            let new_id = fresh_database_id(page, data, "row");
-            let commit = page.duplicate_database_row(block_id, row_id, &new_id, now_ms)?;
-            flow_state.authoring_mut(block_id).dismiss_popovers();
             Ok(AuthoringActionResult {
                 handled: true,
                 doc_mutated: commit.is_some(),

@@ -1,15 +1,15 @@
-//! Row / card and Kanban lane `…` context menu popovers, their popover anchors, and the
-//! desktop `+` add-view trigger.
+//! Row / card and Kanban lane context menu popovers, their popover anchors, and the desktop
+//! `+` add-view trigger.
 
 use crate::{
     block_flow::{FlowRect, InlineStyle},
     i18n::Key,
-    theme::{FONT_SANS, IconPaint, TYPOGRAPHY},
+    theme::{FONT_SANS, IconDef, IconPaint, TYPOGRAPHY},
 };
 
 use super::{
     DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabasePopoverAnchor, DatabasePrim,
-    DbRenderCtx, InlineAxis, LaneMenuState, RowMenuState, UNGROUPS_KEY,
+    DbRenderCtx, InlineAxis, LaneMenuState, RowMenuAnchor, RowMenuState, UNGROUPS_KEY,
     group_view_rows_with_titles, resolve_effective_group_by,
 };
 
@@ -160,6 +160,100 @@ pub(in crate::database) fn push_menu_item(
     });
 }
 
+/// One row of the row or card menu: label, icon, action, and whether it is destructive.
+type RowMenuItem = (Key, &'static IconDef, DatabaseAuthoringHitKind, bool);
+
+/// The groups of the row or card menu, in order. A divider splits two groups on desktop
+/// (`0.27.5` `table/pc/menu.ts` `popRowMenu` and `kanban/pc/menu.ts` `popCardMenu`). Touch hosts
+/// show the Table row menu without its insert group.
+pub(in crate::database) fn row_menu_groups(
+    menu: &RowMenuState,
+    touch: bool,
+) -> Vec<Vec<RowMenuItem>> {
+    use DatabaseAuthoringHitKind as Hit;
+    use ui_tokens::icons;
+
+    if menu.multi_row {
+        return vec![
+            vec![(
+                Key::EditorCommonCopy,
+                &icons::COPY,
+                Hit::RowMenuCopyRows,
+                false,
+            )],
+            vec![(
+                Key::EditorDatabaseRowMenuDeleteRows,
+                &icons::DELETE,
+                Hit::RowMenuDeleteRows,
+                true,
+            )],
+        ];
+    }
+    let is_kanban = menu.origin_bucket_key.is_some();
+    let row_id = || menu.row_id.clone();
+    let (expand, delete) = if is_kanban {
+        (
+            Key::EditorDatabaseRowMenuExpandCard,
+            Key::EditorDatabaseRowMenuDeleteCard,
+        )
+    } else {
+        (
+            Key::EditorDatabaseRowMenuExpandRow,
+            Key::EditorDatabaseRowMenuDeleteRow,
+        )
+    };
+    let mut head = vec![(
+        expand,
+        &icons::EXPAND_FULL,
+        Hit::OpenRowPeek { row_id: row_id() },
+        false,
+    )];
+    if is_kanban {
+        head.push((
+            Key::EditorDatabaseRowMenuMoveTo,
+            &icons::ARROW_RIGHT_BIG,
+            Hit::RowMenuOpenMoveTo,
+            false,
+        ));
+    }
+    let insert = vec![
+        (
+            Key::EditorDatabaseRowMenuInsertBefore,
+            &icons::INSERT_ABOVE,
+            Hit::RowMenuInsertAbove { row_id: row_id() },
+            false,
+        ),
+        (
+            Key::EditorDatabaseRowMenuInsertAfter,
+            &icons::INSERT_BELOW,
+            Hit::RowMenuInsertBelow { row_id: row_id() },
+            false,
+        ),
+    ];
+    let delete = vec![(
+        delete,
+        &icons::DELETE,
+        Hit::RowMenuDelete { row_id: row_id() },
+        true,
+    )];
+    if touch && !is_kanban {
+        vec![head, delete]
+    } else {
+        vec![head, insert, delete]
+    }
+}
+
+/// Size of the row or card menu with the groups of [`row_menu_groups`].
+pub(in crate::database) fn measure_row_menu_size(menu: &RowMenuState, touch: bool) -> (f32, f32) {
+    let groups = row_menu_groups(menu, touch);
+    let rows: usize = groups.iter().map(Vec::len).sum();
+    let dividers = if touch { 0 } else { groups.len() - 1 };
+    (
+        ROW_MENU_W,
+        ROW_MENU_PAD * 2.0 + rows as f32 * ROW_MENU_ITEM_H + dividers as f32 * 5.0,
+    )
+}
+
 pub(in crate::database) fn render_row_menu_at(
     ctx: &DbRenderCtx<'_>,
     menu: &RowMenuState,
@@ -174,98 +268,37 @@ pub(in crate::database) fn render_row_menu_at(
         radius: 8.0,
         dashed: false,
     });
-    use DatabaseAuthoringHitKind as Hit;
-    use ui_tokens::icons;
-
-    let is_kanban = menu.origin_bucket_key.is_some();
-    let row_id = || menu.row_id.clone();
-    let expand = if is_kanban {
-        Key::EditorDatabaseRowMenuExpandCard
-    } else {
-        Key::EditorDatabaseRowMenuExpandRow
-    };
-    let delete = if is_kanban {
-        Key::EditorDatabaseRowMenuDeleteCard
-    } else {
-        Key::EditorDatabaseRowMenuDeleteRow
-    };
-    let before = (
-        Key::EditorDatabaseRowMenuInsertBefore,
-        &icons::INSERT_ABOVE,
-        Hit::RowMenuInsertAbove { row_id: row_id() },
-    );
-    let after = (
-        Key::EditorDatabaseRowMenuInsertAfter,
-        &icons::INSERT_BELOW,
-        Hit::RowMenuInsertBelow { row_id: row_id() },
-    );
-    let expand = (
-        expand,
-        &icons::EXPAND_FULL,
-        Hit::OpenRowPeek { row_id: row_id() },
-    );
-    let delete = (
-        delete,
-        &icons::DELETE,
-        Hit::RowMenuDelete { row_id: row_id() },
-    );
-    let items = if is_kanban {
-        [
-            expand,
-            (
-                Key::EditorDatabaseRowMenuMoveTo,
-                &icons::ARROW_RIGHT_BIG,
-                Hit::RowMenuOpenMoveTo,
-            ),
-            before,
-            after,
-            delete,
-        ]
-    } else {
-        [
-            expand,
-            before,
-            after,
-            (
-                Key::EditorCommonDuplicate,
-                &icons::DUPLICATE,
-                Hit::RowMenuDuplicate { row_id: row_id() },
-            ),
-            delete,
-        ]
-    };
     let touch = ctx.form_factor.is_touch_form_factor();
     let mut y = menu_rect.y + ROW_MENU_PAD;
-    for (idx, (label, icon, kind)) in items.into_iter().enumerate() {
-        if touch && !is_kanban && (1..4).contains(&idx) {
-            continue;
-        }
-        if !touch && (idx == 4 || (is_kanban && idx == 2)) {
+    for (idx, group) in row_menu_groups(menu, touch).into_iter().enumerate() {
+        if !touch && idx > 0 {
             prims.push(DbRenderCtx::hairline(
                 FlowRect::new(menu_rect.x + 6.0, y + 2.0, menu_rect.w - 12.0, 1.0),
                 ctx.palette.border,
             ));
             y += 5.0;
         }
-        if matches!(kind, Hit::RowMenuOpenMoveTo) {
-            prims.push(DatabasePrim::Icon {
-                rect: FlowRect::new(menu_rect.right() - 22.0, y + 8.0, 14.0, 14.0),
-                icon: IconPaint::from_def(&icons::ARROW_RIGHT_SMALL),
-                color: ctx.palette.icon,
-            });
+        for (label, icon, kind, destructive) in group {
+            if matches!(kind, DatabaseAuthoringHitKind::RowMenuOpenMoveTo) {
+                prims.push(DatabasePrim::Icon {
+                    rect: FlowRect::new(menu_rect.right() - 22.0, y + 8.0, 14.0, 14.0),
+                    icon: IconPaint::from_def(&ui_tokens::icons::ARROW_RIGHT_SMALL),
+                    color: ctx.palette.icon,
+                });
+            }
+            push_menu_item(
+                ctx,
+                menu_rect,
+                y,
+                label.t(ctx.locale),
+                Some(IconPaint::from_def(icon)),
+                kind,
+                destructive,
+                prims,
+                hits,
+            );
+            y += ROW_MENU_ITEM_H;
         }
-        push_menu_item(
-            ctx,
-            menu_rect,
-            y,
-            label.t(ctx.locale),
-            Some(IconPaint::from_def(icon)),
-            kind,
-            idx == 4,
-            prims,
-            hits,
-        );
-        y += ROW_MENU_ITEM_H;
     }
 }
 
@@ -357,7 +390,40 @@ pub(in crate::database) fn render_lane_menu_at(
     }
 }
 
-/// Record `popover_anchor` when `row_menu` is open for `row_id`.
+/// Anchor of a Kanban card menu that opens at a cell or at the card ([`RowMenuAnchor::Cell`] and
+/// [`RowMenuAnchor::Card`]): the rect of that cell or card among the laid-out `hits`. A cell
+/// that the card does not show falls back to the card. The Table row places its cell anchor
+/// while it lays the row out.
+pub(in crate::database) fn row_menu_hit_anchor(
+    menu: &RowMenuState,
+    hits: &[DatabaseAuthoringHit],
+) -> Option<DatabasePopoverAnchor> {
+    use DatabaseAuthoringHitKind as Hit;
+    let bucket = menu.origin_bucket_key.as_deref()?;
+    let card = hits.iter().find(|h| {
+        matches!(&h.kind, Hit::KanbanCardDragRegion { row_id, origin_bucket_key, .. }
+            if *row_id == menu.row_id && origin_bucket_key == bucket)
+    });
+    let hit = match &menu.anchor {
+        RowMenuAnchor::More => return None,
+        RowMenuAnchor::Card => card?,
+        RowMenuAnchor::Cell(column) => hits
+            .iter()
+            .find(|h| {
+                matches!(&h.kind, Hit::EditCell { row_id, column_id, .. }
+                    if *row_id == menu.row_id && column_id == column)
+                    && card.is_some_and(|c| c.rect.contains(h.rect.x + 1.0, h.rect.y + 1.0))
+            })
+            .or(card)?,
+    };
+    Some(DatabasePopoverAnchor {
+        rect: hit.rect,
+        scrolls_x: hit.scrolls_x,
+    })
+}
+
+/// Record `popover_anchor` at the `…` button when `row_menu` is open for `row_id`. A menu that
+/// opens at a cell takes this anchor only until the row lays that cell out.
 pub(in crate::database) fn maybe_set_row_menu_anchor(
     ctx: &DbRenderCtx<'_>,
     row_id: &str,
@@ -366,12 +432,11 @@ pub(in crate::database) fn maybe_set_row_menu_anchor(
     popover_anchor: &mut Option<DatabasePopoverAnchor>,
 ) {
     if !ctx.mobile_readonly
-        && ctx
-            .ui_state
-            .authoring
-            .row_menu
-            .as_ref()
-            .is_some_and(|m| m.origin_bucket_key.is_some() == is_kanban && m.row_id == row_id)
+        && ctx.ui_state.authoring.row_menu.as_ref().is_some_and(|m| {
+            m.origin_bucket_key.is_some() == is_kanban
+                && m.row_id == row_id
+                && (m.anchor == RowMenuAnchor::More || popover_anchor.is_none())
+        })
     {
         *popover_anchor = Some(DatabasePopoverAnchor {
             rect: FlowRect::new(

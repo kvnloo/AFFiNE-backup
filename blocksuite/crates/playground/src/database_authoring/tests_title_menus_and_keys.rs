@@ -1431,8 +1431,7 @@ mod view_menu_hover_tests {
                     view.flow.database_state.authoring_mut(db).row_menu = Some(RowMenuState {
                         row_id: "r1".into(),
                         origin_bucket_key: None,
-                        move_to_open: false,
-                        move_to_scroll_y: 0,
+                        ..Default::default()
                     });
                     None
                 }
@@ -1440,8 +1439,7 @@ mod view_menu_hover_tests {
                     view.flow.database_state.authoring_mut(db).row_menu = Some(RowMenuState {
                         row_id: "r1".into(),
                         origin_bucket_key: Some("opt-todo".into()),
-                        move_to_open: false,
-                        move_to_scroll_y: 0,
+                        ..Default::default()
                     });
                     None
                 }
@@ -1463,8 +1461,7 @@ mod view_menu_hover_tests {
         fn expected_desktop_dividers(self) -> usize {
             match self {
                 Self::ColumnMenu => 5,
-                Self::RowMenuTable => 1,
-                Self::ViewTab | Self::RowMenuKanban => 2,
+                Self::ViewTab | Self::RowMenuTable | Self::RowMenuKanban => 2,
                 Self::ViewSettings => 4,
             }
         }

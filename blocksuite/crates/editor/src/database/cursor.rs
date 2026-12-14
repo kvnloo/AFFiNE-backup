@@ -104,7 +104,8 @@ pub fn database_authoring_hit_cursor(
         | DatabaseAuthoringHitKind::RowMenuMoveToGroup { .. }
         | DatabaseAuthoringHitKind::RowMenuInsertAbove { .. }
         | DatabaseAuthoringHitKind::RowMenuInsertBelow { .. }
-        | DatabaseAuthoringHitKind::RowMenuDuplicate { .. }
+        | DatabaseAuthoringHitKind::RowMenuCopyRows
+        | DatabaseAuthoringHitKind::RowMenuDeleteRows
         | DatabaseAuthoringHitKind::RowMenuDelete { .. }
         | DatabaseAuthoringHitKind::ColumnMenuToggleTypeSubmenu
         | DatabaseAuthoringHitKind::ColumnMenuSelectType { .. }

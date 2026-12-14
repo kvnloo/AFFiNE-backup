@@ -80,8 +80,24 @@ pub fn copy_table_cells(
     offset: &dyn Fn(i64) -> i32,
 ) -> Option<Vec<Vec<TableClipboardCell>>> {
     let (rows, columns) = table_grid(state, block_id, data, titles, offset)?;
-    let (selected_rows, selected_cols) =
-        selected_axes(&state.state_for(block_id), &rows, &columns)?;
+    let ui = state.state_for(block_id);
+    let (selected_rows, selected_cols) = if ui.selected_rows.is_empty() {
+        selected_axes(&ui, &rows, &columns)?
+    } else {
+        // A row selection copies every shown column of its shown rows in view order, each row
+        // once (`0.27.5` `clipboard.ts` `getSelectedArea`). Paste and clear keep cell axes only.
+        let mut seen = BTreeSet::new();
+        let row_indices: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, row))| ui.selected_rows.contains(row) && seen.insert(row.as_str()))
+            .map(|(i, _)| i)
+            .collect();
+        if row_indices.is_empty() {
+            return None;
+        }
+        (row_indices, (0..columns.len()).collect())
+    };
     let by_id: BTreeMap<_, _> = data.rows.iter().map(|r| (r.row_id.as_str(), r)).collect();
     Some(
         selected_rows

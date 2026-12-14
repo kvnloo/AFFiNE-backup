@@ -173,7 +173,7 @@ fn database_hover_cursors_popover_isolation_and_desktop_peek_and_row_ops() {
     });
     tick();
 
-    // 3. Table row `…` menu -> Duplicate adds 1 row in 1 undo step.
+    // 3. Table row `…` menu -> Insert After adds 1 row.
     let before_rows = app.update(|cx| {
         win.read(cx)
             .unwrap()
@@ -187,7 +187,7 @@ fn database_hover_cursors_popover_isolation_and_desktop_peek_and_row_ops() {
     tick();
     headless.simulate_click(point(px(msx), px(msy)));
     tick();
-    let dup_pt = app.update(|cx| {
+    let insert_pt = app.update(|cx| {
         win.update(cx, |v, w, _| {
             let layout = v.flow_layout().unwrap();
             let (_, ov) = v
@@ -196,13 +196,13 @@ fn database_hover_cursors_popover_isolation_and_desktop_peek_and_row_ops() {
             let dup = ov
                 .hits
                 .iter()
-                .find(|h| matches!(h.kind, DatabaseAuthoringHitKind::RowMenuDuplicate { .. }))
-                .expect("Duplicate hit");
+                .find(|h| matches!(h.kind, DatabaseAuthoringHitKind::RowMenuInsertBelow { .. }))
+                .expect("Insert After hit");
             (dup.rect.x + 12.0, dup.rect.y + dup.rect.h * 0.5)
         })
         .unwrap()
     });
-    headless.simulate_click(point(px(dup_pt.0), px(dup_pt.1)));
+    headless.simulate_click(point(px(insert_pt.0), px(insert_pt.1)));
     tick();
     let after_rows = app.update(|cx| {
         win.read(cx)
@@ -212,7 +212,7 @@ fn database_hover_cursors_popover_isolation_and_desktop_peek_and_row_ops() {
             .rows
             .len()
     });
-    assert_eq!(after_rows, before_rows + 1, "Duplicate must add one row");
+    assert_eq!(after_rows, before_rows + 1, "Insert After must add one row");
 
     // 4. Kanban view: card hover shows OPEN/… ops and lane hover shows + (add at start).
     app.update(|cx| {

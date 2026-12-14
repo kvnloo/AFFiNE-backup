@@ -679,7 +679,6 @@ pub fn handle_authoring_hit(
         | DatabaseAuthoringHitKind::RowMenuOpenMoveTo
         | DatabaseAuthoringHitKind::RowMenuInsertAbove { .. }
         | DatabaseAuthoringHitKind::RowMenuInsertBelow { .. }
-        | DatabaseAuthoringHitKind::RowMenuDuplicate { .. }
         | DatabaseAuthoringHitKind::RowMenuDelete { .. } => super::row_ops::handle_row_menu_action(
             page, flow_state, block_id, data, &hit.kind, now_ms,
         ),
@@ -705,6 +704,8 @@ pub fn handle_authoring_hit(
         | DatabaseAuthoringHitKind::ResizeColumnHandle { .. }
         | DatabaseAuthoringHitKind::SetProgress { .. }
         | DatabaseAuthoringHitKind::OpenRowPeek { .. }
+        | DatabaseAuthoringHitKind::RowMenuCopyRows
+        | DatabaseAuthoringHitKind::RowMenuDeleteRows
         | DatabaseAuthoringHitKind::OpenLinkUrl { .. }
         | DatabaseAuthoringHitKind::CalendarResizeEvent { .. } => Ok(AuthoringActionResult {
             handled: true,

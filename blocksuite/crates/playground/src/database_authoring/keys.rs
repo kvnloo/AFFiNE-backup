@@ -101,6 +101,19 @@ impl PlaygroundView {
             {
                 return self.database_clipboard_key(&block_id, key, cx);
             }
+            // `0.27.5` `hotkeys.ts` `/`: select the row of the focused cell and open its menu.
+            if key == "/"
+                && !cmd
+                && !m.alt
+                && !m.control
+                && !self.is_database_write_readonly()
+                && database::open_focused_row_menu(&mut self.flow.database_state, &block_id)
+            {
+                self.overlays.hide_hover();
+                self.clear_database_hover(cx);
+                cx.notify();
+                return true;
+            }
             let nav = if cmd && key == "a" {
                 Some(DatabaseNavKey::SelectAll)
             } else {

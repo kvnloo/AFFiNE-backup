@@ -115,6 +115,12 @@ impl PlaygroundView {
         let now_ms = self.now_ms(cx);
         self.overlays.close_slash(now_ms);
         self.overlays.close_linked_doc(now_ms);
+        if self.open_database_context_menu_at(x, y, window, cx) {
+            self.dismiss_overlay_text_fields(window, cx);
+            self.context_menu_target = None;
+            self.overlays.close_context_menu(now_ms);
+            return true;
+        }
         let Some(resolved) = self.resolve_context_menu_at(x, y, window, cx) else {
             self.context_menu_target = None;
             self.overlays.close_context_menu(now_ms);

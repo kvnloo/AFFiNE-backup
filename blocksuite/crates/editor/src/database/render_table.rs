@@ -639,6 +639,23 @@ fn render_table_row<'a>(
             authoring_hits,
             popover_anchor,
         );
+        if ctx
+            .ui_state
+            .authoring
+            .row_menu
+            .as_ref()
+            .is_some_and(|menu| {
+                menu.row_id == row.row_id
+                    && menu.table_group_key.as_deref() == group_key
+                    && matches!(&menu.anchor, super::RowMenuAnchor::Cell(c) if *c == col.id)
+            })
+        {
+            // A right click or `/` opens the row menu at this cell (`0.27.5` `row.ts`).
+            *popover_anchor = Some(DatabasePopoverAnchor {
+                rect: cell_rect,
+                scrolls_x: true,
+            });
+        }
         if ctx.mobile_readonly && !matches!(col.col_type.as_str(), "checkbox" | "created-time") {
             hits.push(DatabaseHitTarget {
                 rect: cell_rect,

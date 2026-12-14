@@ -2427,7 +2427,7 @@ mod tests {
         assert!(page.snapshot_cache_mut().leaves.contains_key("p1"));
         assert_matches_uncached(&page, "db toggle multi-select keeps cache warm")?;
 
-        // 3. Row insert, move, duplicate, delete.
+        // 3. Row insert, move, delete.
         page.insert_database_row_at_with_cells(
             "db",
             "r3",
@@ -2452,12 +2452,7 @@ mod tests {
         assert!(page.snapshot_cache_mut().leaves.contains_key("p1"));
         assert_matches_uncached(&page, "db move row keeps cache warm")?;
 
-        page.duplicate_database_row("db", "r1", "r1-dup", 1070)?;
-        assert!(page.snapshot_cache_mut().is_initialized());
-        assert!(page.snapshot_cache_mut().leaves.contains_key("p1"));
-        assert_matches_uncached(&page, "db duplicate row keeps cache warm")?;
-
-        page.delete_database_row("db", "r1-dup", 1080)?;
+        page.delete_database_row("db", "r3", 1080)?;
         assert!(page.snapshot_cache_mut().is_initialized());
         assert!(page.snapshot_cache_mut().leaves.contains_key("p1"));
         assert_matches_uncached(&page, "db delete row keeps cache warm")?;

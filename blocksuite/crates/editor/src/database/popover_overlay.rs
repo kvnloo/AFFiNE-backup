@@ -20,7 +20,7 @@ use super::{
     calculate, column_ops, date_picker, filter_search_and_sort_view_rows, filter_sort_bar,
     popover_snapshots::{PopoverScope, push_popover_snapshots, toolbar_panel_scope},
     render::{DatabasePrim, DbRenderCtx},
-    row_ops::{ROW_MENU_ITEM_H, ROW_MENU_PAD, ROW_MENU_W, RowMenuState, push_menu_item},
+    row_ops::{ROW_MENU_ITEM_H, ROW_MENU_PAD, RowMenuState, push_menu_item},
     search, select_popover,
     view_tabs::tab_label_for,
 };
@@ -264,7 +264,7 @@ pub fn layout_database_popover_overlay(
             Some("column_menu"),
         )
     } else if !mobile_readonly && let Some(menu) = &auth.row_menu {
-        let bounds = place(measure_row_menu_size(menu, touch));
+        let bounds = place(super::row_ops::measure_row_menu_size(menu, touch));
         let submenu_x = move_to_submenu_x(bounds, viewport, direction);
         row_move_to_inline = submenu_x.is_none();
         if let Some((rect, start, scroll_limit)) = move_to.and_then(|menu| {
@@ -473,22 +473,6 @@ fn place_select_popover_over_cell(
         anchor.y.clamp(min_y, max_y)
     };
     FlowRect::new(x.round(), y.round(), w, h)
-}
-
-fn measure_row_menu_size(menu: &RowMenuState, touch: bool) -> (f32, f32) {
-    let is_kanban = menu.origin_bucket_key.is_some();
-    let rows = if touch && !is_kanban { 2.0 } else { 5.0 };
-    let separators = if touch {
-        0.0
-    } else if is_kanban {
-        10.0
-    } else {
-        5.0
-    };
-    (
-        ROW_MENU_W,
-        ROW_MENU_PAD * 2.0 + rows * ROW_MENU_ITEM_H + separators,
-    )
 }
 
 const MOVE_TO_WIDTH: f32 = 200.0;

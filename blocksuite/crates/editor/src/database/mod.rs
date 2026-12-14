@@ -132,7 +132,10 @@ pub use render::{DatabaseLayoutOutput, DatabasePrim, layout_database_block};
 pub use render_calendar::resolve_calendar_display_month;
 pub use render_types::DatabaseActiveCellLayout;
 pub(crate) use row_icon::row_type_icon;
-pub use row_ops::{LaneMenuState, RowMenuState, resize_calendar_event_day};
+pub use row_ops::{
+    LaneMenuState, RowMenuAnchor, RowMenuState, open_focused_row_menu, open_row_menu_at,
+    resize_calendar_event_day,
+};
 pub use search::row_matches_search;
 pub use select_popover::{
     SELECT_POPOVER_MAX_HEIGHT, SELECT_POPOVER_WIDTH, keep_select_active_row_visible,
@@ -1094,9 +1097,7 @@ mod tests {
         add("row menu", &|s| {
             s.authoring.row_menu = Some(RowMenuState {
                 row_id: "r0".into(),
-                origin_bucket_key: None,
-                move_to_open: false,
-                move_to_scroll_y: 0,
+                ..RowMenuState::default()
             })
         });
         add("lane menu", &|s| {

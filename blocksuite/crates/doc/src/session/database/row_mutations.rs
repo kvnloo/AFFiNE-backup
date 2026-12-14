@@ -1,10 +1,10 @@
-//! Atomic single-transaction row insertion, deletion, and lossless duplication for
-//! `affine:database` (`sys:version = 3`).
+//! Atomic single-transaction row insertion and deletion for `affine:database`
+//! (`sys:version = 3`).
 
 use std::collections::HashSet;
 
 use serde_json::Value as JsonValue;
-use y_octo::{Any, SessionReadValue, SessionValue, TextDeltaOp, TypePath, TypeTarget};
+use y_octo::{Any, SessionReadValue, SessionValue, TypePath, TypeTarget};
 
 use crate::{
     DocError, DocResult,
@@ -80,66 +80,6 @@ pub(super) fn live_database_row_ids(
         }
     }
     Ok(live)
-}
-
-fn clone_session_read_value(
-    page: &PageDocSession,
-    val: &SessionReadValue,
-) -> DocResult<SessionValue> {
-    match val {
-        SessionReadValue::Any(any) => Ok(any_to_session_value(any.clone())),
-        SessionReadValue::Text(id) => {
-            let delta = page
-                .inner()
-                .read_text_delta(&TypeTarget::Identity(id.clone()))?;
-            Ok(SessionValue::Text(delta))
-        }
-        SessionReadValue::Array(id) => {
-            let items = page.inner().read_array(&TypeTarget::Identity(id.clone()))?;
-            let mut cloned = Vec::with_capacity(items.len());
-            for item in &items {
-                cloned.push(clone_session_read_value(page, item)?);
-            }
-            Ok(SessionValue::Array(cloned))
-        }
-        SessionReadValue::Map(id) => {
-            let entries = page.inner().read_map(&TypeTarget::Identity(id.clone()))?;
-            let mut cloned = Vec::with_capacity(entries.len());
-            for (k, v) in &entries {
-                cloned.push((k.clone(), clone_session_read_value(page, v)?));
-            }
-            Ok(SessionValue::Map(cloned))
-        }
-        _ => Ok(SessionValue::Any(Any::Null)),
-    }
-}
-
-fn read_cloned_row_cells(
-    page: &PageDocSession,
-    block_id: &str,
-    source_row_id: &str,
-) -> DocResult<SessionValue> {
-    let db_target = TypeTarget::Path(TypePath::root("blocks").key(block_id));
-    match page.inner().get_map_value(&db_target, "prop:cells")? {
-        Some(SessionReadValue::Map(cells_id)) => {
-            let cells_target = TypeTarget::Identity(cells_id);
-            if let Some(row_val) = page.inner().get_map_value(&cells_target, source_row_id)? {
-                return clone_session_read_value(page, &row_val);
-            }
-        }
-        Some(SessionReadValue::Any(Any::Object(mut cells_obj))) => {
-            if let Some(row_any) = cells_obj.remove(source_row_id) {
-                return Ok(any_to_session_value(row_any));
-            }
-        }
-        None => {}
-        Some(_) => {
-            return Err(DocError::InvalidState(
-                "database prop:cells has unsupported scalar representation".into(),
-            ));
-        }
-    }
-    Ok(SessionValue::Map(Vec::new()))
 }
 
 fn write_new_row_cells_entry_in_tx(
@@ -382,61 +322,6 @@ impl PageDocSession {
             Ok(())
         })
     }
-
-    /// Losslessly duplicate `source_row_id` (preserving full `Y.Text` deltas with marks, inline
-    /// equations, and `@reference` embeds across the row title and all `prop:cells` columns) and
-    /// insert `new_row_id` directly below `source_row_id` in one atomic tracked undo transaction.
-    pub fn duplicate_database_row(
-        &mut self,
-        block_id: &str,
-        source_row_id: &str,
-        new_row_id: &str,
-        now_ms: u64,
-    ) -> DocResult<PageCommit> {
-        ensure_database_block_exists(self, block_id)?;
-        let (dedup_ids, had_dups) = self.unique_children_with_dups(block_id)?;
-        let Some(source_idx) = dedup_ids.iter().position(|id| id == source_row_id) else {
-            return Ok(None);
-        };
-        let title_target =
-            TypeTarget::Path(TypePath::root("blocks").key(source_row_id).key("prop:text"));
-        let title_delta: Vec<TextDeltaOp> = self
-            .inner()
-            .read_text_delta(&title_target)
-            .unwrap_or_default();
-        let cloned_cells = read_cloned_row_cells(self, block_id, source_row_id)?;
-
-        let block_id = block_id.to_string();
-        let new_row_id = new_row_id.to_string();
-        let insert_idx = (source_idx + 1) as u64;
-
-        self.structural_edit(now_ms, move |page| {
-            write_new_row_cells_entry_in_tx(page, &block_id, &new_row_id, cloned_cells)?;
-            let mut entries = BlockSpec::Paragraph {
-                paragraph_type: ParagraphType::Text,
-                text: String::new(),
-            }
-            .into_yblock_entries(&new_row_id);
-            if let Some((_, val)) = entries.iter_mut().find(|(k, _)| k == "prop:text") {
-                *val = SessionValue::Text(title_delta);
-            }
-            let blocks_target = TypeTarget::Path(TypePath::root("blocks"));
-            page.session_mut_in_tx()?.map_set(
-                &blocks_target,
-                new_row_id.clone(),
-                SessionValue::Map(entries),
-            )?;
-            if had_dups {
-                page.dedup_children_in_tx(&block_id)?;
-            }
-            page.session_mut_in_tx()?.array_insert(
-                &children_target(&block_id),
-                insert_idx,
-                vec![SessionValue::Any(Any::String(new_row_id.clone()))],
-            )?;
-            Ok(())
-        })
-    }
 }
 
 #[cfg(test)]
@@ -444,7 +329,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use serde_json::json;
-    use y_octo::{AHashMap, Any, TextDeltaOp, TextInsert, TypePath, TypeTarget};
+    use y_octo::{AHashMap, Any, TypePath, TypeTarget};
 
     use crate::{
         read::{BlockContent, DatabaseCellValue},
@@ -572,55 +457,8 @@ mod tests {
     }
 
     #[test]
-    fn insert_at_duplicate_lossless_and_delete_all_undo_in_single_step() {
+    fn insert_at_and_delete_undo_in_single_step() {
         let mut page = seed_db();
-
-        // Format r1 title with bold + @reference and r1 rich-text cell with bold + @reference.
-        let mut ref_obj = AHashMap::default();
-        ref_obj.insert("type".to_string(), Any::String("LinkedPage".into()));
-        ref_obj.insert("pageId".to_string(), Any::String("target-page-9".into()));
-        let bold_attrs = BTreeMap::from([("bold".to_string(), Any::True)]);
-        let ref_attrs = BTreeMap::from([("reference".to_string(), Any::Object(Box::new(ref_obj)))]);
-        page.structural_edit(100, move |p| {
-            let title_target =
-                TypeTarget::Path(TypePath::root("blocks").key("r1").key("prop:text"));
-            p.inner_mut().text_apply_delta(
-                &title_target,
-                &[
-                    TextDeltaOp::Retain {
-                        retain: 5,
-                        format: Some(bold_attrs.clone()),
-                    },
-                    TextDeltaOp::Insert {
-                        insert: TextInsert::Text(" ".into()),
-                        format: Some(ref_attrs.clone()),
-                    },
-                ],
-            )?;
-            let cell_target = TypeTarget::Path(
-                TypePath::root("blocks")
-                    .key("db1")
-                    .key("prop:cells")
-                    .key("r1")
-                    .key("c-rich")
-                    .key("value"),
-            );
-            p.inner_mut().text_apply_delta(
-                &cell_target,
-                &[
-                    TextDeltaOp::Retain {
-                        retain: 5,
-                        format: Some(bold_attrs),
-                    },
-                    TextDeltaOp::Insert {
-                        insert: TextInsert::Text(" ".into()),
-                        format: Some(ref_attrs),
-                    },
-                ],
-            )?;
-            Ok(())
-        })
-        .unwrap();
 
         // 1. Insert above r1 -> single step undo removes row completely.
         page.insert_database_row_at_with_cells(
@@ -643,55 +481,7 @@ mod tests {
                 .is_none()
         );
 
-        // 2. Duplicate r1 -> lands directly below r1, preserves bold + @reference in title & cell,
-        //    and 1 undo removes it completely.
-        page.duplicate_database_row("db1", "r1", "r1-dup", 300)
-            .unwrap();
-        assert_eq!(row_ids(&page), vec!["r1", "r1-dup", "r2"]);
-        {
-            let snap = page.read_page_snapshot().unwrap();
-            let Some(BlockContent::Database(db)) = snap.block("db1").map(|b| &b.content) else {
-                panic!("missing db1");
-            };
-            let dup = db.rows.iter().find(|r| r.row_id == "r1-dup").unwrap();
-            assert!(
-                dup.title.delta.iter().any(|op| matches!(
-                    op,
-                    TextDeltaOp::Insert { format: Some(f), .. } if f.get("bold") == Some(&Any::True)
-                )),
-                "duplicated row title must preserve bold mark"
-            );
-            assert!(
-                dup.title.delta.iter().any(|op| matches!(
-                    op,
-                    TextDeltaOp::Insert { format: Some(f), .. } if f.contains_key("reference")
-                )),
-                "duplicated row title must preserve @reference embed"
-            );
-            let Some(DatabaseCellValue::RichText(rt)) =
-                db.cells.get(&("r1-dup".into(), "c-rich".into()))
-            else {
-                panic!("missing duplicated rich-text cell");
-            };
-            assert!(
-                rt.delta.iter().any(|op| matches!(
-                    op,
-                    TextDeltaOp::Insert { format: Some(f), .. } if f.get("bold") == Some(&Any::True)
-                )),
-                "duplicated rich-text cell must preserve bold mark"
-            );
-            assert!(
-                rt.delta.iter().any(|op| matches!(
-                    op,
-                    TextDeltaOp::Insert { format: Some(f), .. } if f.contains_key("reference")
-                )),
-                "duplicated rich-text cell must preserve @reference embed"
-            );
-        }
-        assert!(page.undo().unwrap().is_some());
-        assert_eq!(row_ids(&page), vec!["r1", "r2"]);
-
-        // 3. Delete r1 -> removes sys:children, blocks[r1], AND prop:cells[r1]; 1 undo restores all.
+        // 2. Delete r1 -> removes sys:children, blocks[r1], AND prop:cells[r1]; 1 undo restores all.
         page.delete_database_row("db1", "r1", 400).unwrap();
         assert_eq!(row_ids(&page), vec!["r2"]);
         assert!(page.read_page_snapshot().unwrap().block("r1").is_none());

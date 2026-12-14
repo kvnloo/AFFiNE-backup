@@ -236,7 +236,7 @@ fn database_atomic_undo_lane_menu_single_date_calendar_readonly_link_and_modal_i
     };
     tick();
 
-    // 1. Table row menu: Insert Before, Insert After, Duplicate, Delete each undo in 1 step,
+    // 1. Table row menu: Insert Before, Insert After, Delete each undo in 1 step,
     //    and Delete cleans prop:cells[r1].
     let open_r1_menu = || {
         let menu_r = app.update(|cx| {
@@ -289,9 +289,6 @@ fn database_atomic_undo_lane_menu_single_date_calendar_readonly_link_and_modal_i
         ),
         ("InsertBelow", |k| {
             matches!(k, DatabaseAuthoringHitKind::RowMenuInsertBelow { .. })
-        }),
-        ("Duplicate", |k| {
-            matches!(k, DatabaseAuthoringHitKind::RowMenuDuplicate { .. })
         }),
     ] {
         open_r1_menu();

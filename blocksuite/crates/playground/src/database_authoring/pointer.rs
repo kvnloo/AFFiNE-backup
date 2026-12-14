@@ -377,6 +377,36 @@ impl PlaygroundView {
             );
         }
 
+        if matches!(hit.kind, DatabaseAuthoringHitKind::RowMenuDeleteRows) {
+            // `Delete` on the row selection deletes its shown rows in one undo step.
+            self.flow
+                .database_state
+                .authoring_mut(&block_id)
+                .dismiss_popovers();
+            if !self.is_database_write_readonly() {
+                self.dispatch_database_navigation(
+                    &block_id,
+                    database::DatabaseNavKey::Delete,
+                    window,
+                    cx,
+                );
+            }
+            self.clear_database_hover(cx);
+            self.editor_focus.focus(window, cx);
+            return true;
+        }
+        if matches!(hit.kind, DatabaseAuthoringHitKind::RowMenuCopyRows) {
+            self.flow
+                .database_state
+                .authoring_mut(&block_id)
+                .dismiss_popovers();
+            self.copy_database_row_selection(&block_id, cx);
+            self.clear_database_hover(cx);
+            self.editor_focus.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+
         if let DatabaseAuthoringHitKind::RowMenuMoveToGroup {
             row_id,
             origin_bucket_key,

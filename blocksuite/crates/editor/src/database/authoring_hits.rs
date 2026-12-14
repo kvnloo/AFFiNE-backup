@@ -170,9 +170,10 @@ pub enum DatabaseAuthoringHitKind {
     RowMenuInsertBelow {
         row_id: String,
     },
-    RowMenuDuplicate {
-        row_id: String,
-    },
+    /// Copy the rows of a Table row selection (`Copy` of the multi-row menu).
+    RowMenuCopyRows,
+    /// Delete the shown rows of a Table row selection (`Delete Rows` of the multi-row menu).
+    RowMenuDeleteRows,
     RowMenuDelete {
         row_id: String,
     },

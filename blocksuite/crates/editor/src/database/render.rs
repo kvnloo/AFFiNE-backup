@@ -519,6 +519,13 @@ pub(crate) fn layout_database_block_cached(
         })
     } else if ui_state.authoring.view_menu.is_some() {
         active_tab
+    } else if let Some(anchor) = ui_state
+        .authoring
+        .row_menu
+        .as_ref()
+        .and_then(|menu| super::row_ops::row_menu_hit_anchor(menu, &authoring_hits))
+    {
+        Some(anchor)
     } else if ui_state.authoring.column_menu.is_some()
         || ui_state.authoring.row_menu.is_some()
         || ui_state.authoring.lane_menu.is_some()
