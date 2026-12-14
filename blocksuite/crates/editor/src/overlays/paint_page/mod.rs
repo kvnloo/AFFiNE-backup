@@ -2,6 +2,8 @@ mod controls;
 mod geometry;
 mod handle;
 mod media_controls;
+#[cfg(test)]
+mod table_tests;
 
 pub use geometry::{
     SelectionGeometryWork, TextSelectionStyle, block_selection_visual_rects, block_text,
@@ -21,8 +23,8 @@ use ui::{
 
 use crate::{
     block_flow::{
-        FlowKind, FlowRect, PAGE_SURFACE_ID, PagePaint, heading_marker_rect_for_direction,
-        paint_chevron,
+        FlowKind, FlowRect, PAGE_SURFACE_ID, PagePaint, TableCellHit, TableCells,
+        heading_marker_rect_for_direction, paint_chevron,
     },
     rich_text::DecorationKind,
     theme::Palette,
@@ -37,6 +39,25 @@ struct LazyDisplay<F>(F);
 impl<F: Fn(&mut std::fmt::Formatter<'_>) -> std::fmt::Result> std::fmt::Display for LazyDisplay<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         (self.0)(f)
+    }
+}
+
+fn table_cell_candidates(
+    cells: &TableCells,
+    table: FlowRect,
+    viewport: PageViewport,
+    scale_factor: f32,
+) -> &[TableCellHit] {
+    if scale_factor >= 1.0 && viewport.height > 0.0 {
+        // Allow for rounding when the final intersection adds the table origin to each cell.
+        let roundoff = 2.0
+            * f32::EPSILON
+            * (table.y.abs() + table.h.abs() + viewport.scroll_y.abs() + viewport.height);
+        let top = viewport.scroll_y - table.y - roundoff;
+        let bottom = viewport.scroll_y + viewport.height - table.y + roundoff;
+        &cells[cells.in_band(top, bottom)]
+    } else {
+        cells
     }
 }
 
@@ -335,7 +356,12 @@ impl Overlays {
                     let table_scroll_x = self.code_scroll_x(&block.block_id);
                     let vis_left = rect.x;
                     let vis_right = rect.right();
-                    for cell in block.body.table_cells.iter() {
+                    for cell in table_cell_candidates(
+                        &block.body.table_cells,
+                        rect,
+                        viewport,
+                        window.scale_factor(),
+                    ) {
                         let raw_target = cell.rect.translated(rect.x - table_scroll_x, rect.y);
                         let left = raw_target.x.max(vis_left);
                         let right = raw_target.right().min(vis_right);
