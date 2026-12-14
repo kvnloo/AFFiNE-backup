@@ -391,9 +391,52 @@ fn menu_action_row(
         )
 }
 
+/// The `Enable Cloud` button of the active local workspace row (`0.27.5` `WorkspaceCard`).
+fn enable_cloud_button(
+    busy: bool,
+    locale: Locale,
+    palette: DesktopPalette,
+    cx: &Context<DesktopShellView>,
+) -> Stateful<ui::Div> {
+    let label = Key::ShellWorkbenchEnableCloudCard.t(locale);
+    div()
+        .id("desktop.sidebar.enable_cloud")
+        .snapshot(
+            "desktop.sidebar.enable_cloud",
+            Some("desktop.sidebar.workspace_menu"),
+        )
+        .snapshot_text(label)
+        .flex()
+        .items_center()
+        .flex_shrink(0.0)
+        .h(px(28.0))
+        .px(px(12.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.bg_elevated)
+        .text_size(px(12.0))
+        .text_color(palette.text_primary)
+        .child(label)
+        .when(busy, |el| el.opacity(0.5))
+        .when(!busy, |el| {
+            el.cursor_pointer()
+                .hover(move |s| s.bg(palette.hover_color))
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            // A press on the disabled button must not reach the row or close the menu.
+            cx.stop_propagation();
+            if busy {
+                return;
+            }
+            close_drawer(&mut this.state.sidebar, window);
+            this.open_enable_cloud(cx);
+        }))
+}
+
 fn workspace_row_controls(
     settings_id: ui::ElementId,
-    selected: bool,
+    (selected, enable_cloud): (bool, Option<Stateful<ui::Div>>),
     palette: DesktopPalette,
     cx: &Context<DesktopShellView>,
 ) -> ui::Div {
@@ -402,6 +445,7 @@ fn workspace_row_controls(
         .items_center()
         .gap(px(4.0))
         .flex_shrink(0.0)
+        .children(enable_cloud)
         .when(selected, |el| {
             el.child(
                 div()
@@ -550,7 +594,7 @@ pub(super) fn workspace_list(
                 })
                 .child(workspace_row_controls(
                     ("ws-cloud-settings", key).into(),
-                    selected,
+                    (selected, None),
                     palette,
                     cx,
                 ))
@@ -577,7 +621,7 @@ pub(super) fn workspace_list(
                 menu_action_row(
                     "desktop.sidebar.cloud_sign_in",
                     ui_tokens::icons::ACCOUNT.svg.as_bytes(),
-                    Key::ShellWorkbenchSignIn.t(locale),
+                    Key::CloudSignInSignInTitle.t(locale),
                     palette.text_primary,
                     palette.text_primary,
                     cloud.busy,
@@ -587,6 +631,7 @@ pub(super) fn workspace_list(
                     "desktop.sidebar.cloud_sign_in",
                     Some("desktop.sidebar.workspace_menu"),
                 )
+                .snapshot_text(Key::CloudSignInSignInTitle.t(locale))
                 .on_click(cx.listener(|this, _, window, cx| {
                     close_drawer(&mut this.state.sidebar, window);
                     this.open_cloud_sign_in(None, None, String::new(), cx);
@@ -604,6 +649,9 @@ pub(super) fn workspace_list(
         palette,
     ));
 
+    // `0.27.5` shows `Enable Cloud` on hover in every local row. The shell shows it only in the
+    // row of the active local workspace, because `open_enable_cloud` moves that workspace.
+    let can_enable_cloud = store.can_enable_cloud();
     for (index, workspace) in store
         .workspaces
         .iter()
@@ -634,7 +682,11 @@ pub(super) fn workspace_list(
             })
             .child(workspace_row_controls(
                 ("ws-local-settings", key).into(),
-                selected,
+                (
+                    selected,
+                    (selected && can_enable_cloud)
+                        .then(|| enable_cloud_button(cloud.busy, locale, palette, cx)),
+                ),
                 palette,
                 cx,
             ))
@@ -648,9 +700,32 @@ pub(super) fn workspace_list(
         );
     }
 
-    let show_enable_cloud = store.can_enable_cloud();
     let show_add_account = has_cloud_section || cloud.active_scope.is_some();
 
+    // `0.27.5` order: `Add Server` (native only) under the lists, a divider, then the rows that
+    // add a workspace.
+    let add_server = cloud.native.then(|| {
+        menu_action_row(
+            "desktop.sidebar.add_server",
+            PLUS_ICON_SVG,
+            Key::ShellWorkbenchAddServer.t(locale),
+            palette.text_secondary,
+            palette.text_primary,
+            cloud.busy,
+            palette,
+        )
+        .snapshot(
+            "desktop.sidebar.add_server",
+            Some("desktop.sidebar.workspace_menu"),
+        )
+        .snapshot_text(Key::ShellWorkbenchAddServer.t(locale))
+        .on_click(cx.listener(|this, _, window, cx| {
+            close_drawer(&mut this.state.sidebar, window);
+            this.cloud.dialog = Some(crate::cloud::CloudDialog::AddServer);
+            this.cloud.error = None;
+            cx.notify();
+        }))
+    });
     let footer = div()
         .flex()
         .flex_col()
@@ -659,25 +734,10 @@ pub(super) fn workspace_list(
         .mt(px(4.0))
         .border_t_1()
         .border_color(palette.border)
-        .children(show_enable_cloud.then(|| {
-            menu_action_row(
-                "desktop.sidebar.enable_cloud",
-                ui_tokens::icons::PUBLISH.svg.as_bytes(),
-                Key::ShellWorkbenchEnableCloud.t(locale),
-                palette.accent,
-                palette.accent,
-                cloud.busy,
-                palette,
-            )
-            .snapshot(
-                "desktop.sidebar.enable_cloud",
-                Some("desktop.sidebar.workspace_menu"),
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                close_drawer(&mut this.state.sidebar, window);
-                this.open_enable_cloud(cx);
-            }))
-        }))
+        .children(add_server)
+        .when(cloud.native, |el| {
+            el.child(div().h(px(1.0)).w_full().my(px(4.0)).bg(palette.border))
+        })
         .children(show_add_account.then(|| {
             menu_action_row(
                 "desktop.sidebar.cloud_sign_in",
@@ -692,6 +752,7 @@ pub(super) fn workspace_list(
                 "desktop.sidebar.cloud_sign_in",
                 Some("desktop.sidebar.workspace_menu"),
             )
+            .snapshot_text(Key::ShellWorkbenchAddAccount.t(locale))
             .on_click(cx.listener(|this, _, window, cx| {
                 close_drawer(&mut this.state.sidebar, window);
                 this.open_cloud_sign_in(None, None, String::new(), cx);
@@ -701,7 +762,7 @@ pub(super) fn workspace_list(
             menu_action_row(
                 "desktop.sidebar.create_workspace",
                 PLUS_ICON_SVG,
-                Key::ShellWorkbenchNewWorkspace.t(locale),
+                Key::ShellWorkbenchCreateWorkspace.t(locale),
                 palette.text_secondary,
                 palette.text_primary,
                 false,
@@ -711,32 +772,12 @@ pub(super) fn workspace_list(
                 "desktop.sidebar.create_workspace",
                 Some("desktop.sidebar.workspace_menu"),
             )
+            .snapshot_text(Key::ShellWorkbenchCreateWorkspace.t(locale))
             .on_click(cx.listener(|this, _, window, cx| {
                 close_drawer(&mut this.state.sidebar, window);
                 this.open_create_workspace(cx);
             })),
-        )
-        .children(cloud.native.then(|| {
-            menu_action_row(
-                "desktop.sidebar.add_server",
-                PLUS_ICON_SVG,
-                Key::ShellWorkbenchAddServer.t(locale),
-                palette.text_secondary,
-                palette.text_primary,
-                cloud.busy,
-                palette,
-            )
-            .snapshot(
-                "desktop.sidebar.add_server",
-                Some("desktop.sidebar.workspace_menu"),
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                close_drawer(&mut this.state.sidebar, window);
-                this.cloud.dialog = Some(crate::cloud::CloudDialog::AddServer);
-                this.cloud.error = None;
-                cx.notify();
-            }))
-        }));
+        );
     list.child(footer)
 }
 
@@ -917,6 +958,113 @@ mod tests {
                         assert_eq!(required_scope.as_ref(), Some(&scope));
                     })
                     .unwrap();
+            });
+        }
+    }
+
+    #[test]
+    fn signed_out_workspace_menu_follows_the_0275_rows_and_enables_cloud_from_the_active_row() {
+        for (tag, theme, native) in [
+            ("light-web", ThemeMode::Light, false),
+            ("dark-web", ThemeMode::Dark, false),
+            ("light-native", ThemeMode::Light, true),
+            ("dark-native", ThemeMode::Dark, true),
+        ] {
+            let platform = HeadlessPlatform::new(1280, 800, 1.0);
+            let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+            let shell = app.update(|cx| {
+                register_desktop_fonts(cx).unwrap();
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(|cx| {
+                        let state = DesktopAppState::seed_showcase(theme, "2026-12-14");
+                        let mut view = DesktopShellView::new(state, cx);
+                        view.cloud.native = native;
+                        view
+                    })
+                })
+                .unwrap()
+            });
+            let window = platform.windows().remove(0);
+            window.request_frame();
+            let frame = || {
+                app.update(|cx| {
+                    shell
+                        .update(cx, |_, window, _| window.frame_snapshot().clone())
+                        .unwrap()
+                })
+            };
+            let click = |id: &str| {
+                let bounds = frame().elements[id].bounds;
+                window.simulate_click(point(
+                    px(bounds.x + bounds.width / 2.0),
+                    px(bounds.center_y()),
+                ));
+                window.request_frame();
+            };
+            let active = app.update(|cx| {
+                shell
+                    .update(cx, |view, _, _| {
+                        view.state.store.active_workspace().id.clone()
+                    })
+                    .unwrap()
+            });
+            click("desktop.sidebar.workspace_switcher");
+            let snapshot = frame();
+            let text = |id: &str| snapshot.elements.get(id).and_then(|el| el.text.clone());
+            for (id, label) in [
+                ("desktop.sidebar.cloud_sign_in", "Sign in to AFFiNE"),
+                ("desktop.sidebar.enable_cloud", "Enable Cloud"),
+                ("desktop.sidebar.create_workspace", "Create workspace"),
+            ] {
+                assert_eq!(text(id).as_deref(), Some(label), "{tag} {id}");
+            }
+            let add_server = text("desktop.sidebar.add_server");
+            assert_eq!(
+                add_server.as_deref(),
+                native.then_some("Add Server"),
+                "{tag}"
+            );
+            let row =
+                snapshot.elements[format!("desktop.sidebar.workspace.{active}").as_str()].bounds;
+            let button = snapshot.elements["desktop.sidebar.enable_cloud"].bounds;
+            assert!(
+                button.x >= row.x
+                    && button.x + button.width <= row.x + row.width
+                    && button.y >= row.y
+                    && button.y + button.height <= row.y + row.height,
+                "{tag}: the button sits inside the active row"
+            );
+            if native {
+                let server = snapshot.elements["desktop.sidebar.add_server"].bounds;
+                let create = snapshot.elements["desktop.sidebar.create_workspace"].bounds;
+                assert!(server.y < create.y, "{tag}: Add Server comes first");
+            }
+            if let Some(dir) = std::env::var_os("AFFINE_DESKTOP_SETTINGS_EVIDENCE") {
+                app.update(|cx| {
+                    shell
+                        .update(cx, |_, window, _| {
+                            let image = window.render_to_image().unwrap();
+                            let name = format!("workspace-menu-{tag}.png");
+                            image.save(std::path::Path::new(&dir).join(name)).unwrap();
+                        })
+                        .unwrap()
+                });
+            }
+            click("desktop.sidebar.enable_cloud");
+            app.update(|cx| {
+                shell
+                    .update(cx, |view, _, _| {
+                        assert!(
+                            matches!(
+                                view.cloud.dialog,
+                                Some(crate::cloud::CloudDialog::SignIn { .. })
+                            ),
+                            "{tag}: a signed-out move asks for a sign-in"
+                        );
+                        assert_eq!(view.state.store.active_workspace().id, active, "{tag}");
+                        assert!(!view.state.sidebar.workspace_menu_open, "{tag}");
+                    })
+                    .unwrap()
             });
         }
     }

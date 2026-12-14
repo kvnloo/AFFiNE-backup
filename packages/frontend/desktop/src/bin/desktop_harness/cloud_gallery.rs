@@ -5,6 +5,7 @@
 //! - [`attach_collab_fixture`]: attaches the gallery cloud, collaboration, and administration
 //!   ports and opens their cloud workspace, so the Account, Members, Share, History, and
 //!   administration views have data.
+//! - [`attach_signed_out_cloud`]: attaches the gallery cloud of a native host with no account.
 
 use std::path::PathBuf;
 
@@ -66,6 +67,23 @@ pub(super) fn attach_collab_fixture(session: &DesktopSession, admin: GalleryAdmi
         )
     })?;
     update_shell(session, |view, cx| view.load_workspace_members(true, cx))
+}
+
+/// Attaches the gallery cloud of a native host with no account, so the shell shows the
+/// signed-out rows and the native-only `Add Server` row.
+pub(super) fn attach_signed_out_cloud(session: &DesktopSession) -> Result<()> {
+    let cloud = GalleryCloud {
+        signed_in: false,
+        live_doc_bytes: Vec::new(),
+    };
+    let desktop_cloud = DesktopCloud::new(
+        PlatformKind::Desktop,
+        demo_origin(),
+        Box::new(cloud.clone()),
+        Box::new(cloud.clone()),
+        Box::new(cloud),
+    );
+    update_shell(session, |view, cx| view.attach_cloud(desktop_cloud, cx))
 }
 
 fn update_shell(

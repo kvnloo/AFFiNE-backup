@@ -5,8 +5,9 @@
 //! host keys are:
 //! - `theme`: `light` (default) or `dark`.
 //! - `fixture`: `showcase` (default), `cloud-collab` (the showcase signed in to the gallery
-//!   cloud, with members, publication, and history data), or `sqlite:<path>` (a `.affine`
-//!   file opened read-only; the run fails when the file changed).
+//!   cloud, with members, publication, and history data), `cloud-signed-out` (the showcase
+//!   with the gallery cloud of a native host and no account), or `sqlite:<path>` (a
+//!   `.affine` file opened read-only; the run fails when the file changed).
 //! - `route`: one route or a list of routes of `affine_desktop::route_spec`, applied in order.
 //! - `admin_setup`: with `cloud-collab`, the gallery server reports that it has no account
 //!   yet and the sign-in dialog opens, so the shell shows the `Setup` page of the
@@ -23,7 +24,9 @@ use ui_harness::{DumpFields, ShotHost, ShotTarget};
 use ui_tokens::ThemeMode;
 
 use super::{
-    DesktopSession, admin_gallery_ports::GalleryAdmin, cloud_gallery::attach_collab_fixture,
+    DesktopSession,
+    admin_gallery_ports::GalleryAdmin,
+    cloud_gallery::{attach_collab_fixture, attach_signed_out_cloud},
     start_session,
 };
 
@@ -120,12 +123,17 @@ pub(super) fn run_shot(args: &[String]) -> Result<()> {
                 let (store, _) = DesktopDocStore::open_sqlite_file(&path)?;
                 DesktopAppState::from_doc_store_in_memory(store, theme, SHOT_TODAY)
             }
-            None if matches!(fixture, "showcase" | "cloud-collab") => {
+            None if matches!(fixture, "showcase" | "cloud-collab" | "cloud-signed-out") => {
                 DesktopAppState::seed_showcase(theme, SHOT_TODAY)
             }
-            _ => bail!("unknown fixture {fixture:?} (showcase|cloud-collab|sqlite:<path>)"),
+            _ => bail!(
+                "unknown fixture {fixture:?} (showcase|cloud-collab|cloud-signed-out|sqlite:<path>)"
+            ),
         };
         let session = start_session(config.width, config.height, config.scale, state)?;
+        if fixture == "cloud-signed-out" {
+            attach_signed_out_cloud(&session)?;
+        }
         if fixture == "cloud-collab" {
             let admin = GalleryAdmin::default();
             attach_collab_fixture(&session, admin.clone())?;
