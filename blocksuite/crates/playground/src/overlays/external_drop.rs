@@ -25,7 +25,7 @@ use crate::{
     edgeless::{NOTE_CARD_PADDING, SpatialItemKind},
 };
 
-use super::{OverlayEvent, can_accept_nested_child, covering_collapsed_headings_for_slot};
+use super::{OverlayEvent, can_hold_children, covering_collapsed_headings_for_slot};
 
 /// The gap below the last block of a Note that takes a drop at the end of the Note.
 const END_GAP: f32 = 5.0;
@@ -134,8 +134,7 @@ fn collect_gaps(
     gaps: &mut Vec<Gap>,
 ) {
     let takes_card = depth == 0
-        || (can_accept_nested_child(parent)
-            && !matches!(parent.content, BlockContent::Callout { .. }));
+        || (can_hold_children(parent) && !matches!(parent.content, BlockContent::Callout { .. }));
     for (index, child) in parent.children.iter().enumerate() {
         let Some(rect) = rects.get(child.id.as_str()) else {
             continue;

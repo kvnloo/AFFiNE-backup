@@ -2053,10 +2053,10 @@ mod tests {
         }
     }
 
-    /// A drop checks its parent again on release: a held drop into a heading whose last child an
-    /// edit moved away writes nothing, as a heading never takes a drop inside. A paragraph does,
-    /// so the same drop there lands as a fresh drop at that point would. Dropping the only child
-    /// of a heading back before itself writes nothing either.
+    /// A drop checks its parent again on release: a held drop into a heading or paragraph whose
+    /// last child an edit moved away writes nothing, as neither takes a direct `in` drop. A list
+    /// does, so the same drop there lands as a fresh drop at that point would. Dropping the only
+    /// child of a heading back before itself writes nothing either.
     #[test]
     fn drops_into_a_heading_need_a_child_that_stays() {
         let doc = |parent| {
@@ -2097,6 +2097,13 @@ mod tests {
             (
                 "paragraph emptied under a held drop",
                 para(ParagraphType::Text, "Para"),
+                true,
+                vec![("h", 0), ("a", 0), ("x", 0)],
+                0,
+            ),
+            (
+                "list emptied under a held drop",
+                todo("List"),
                 true,
                 vec![("h", 0), ("x", 1), ("a", 0)],
                 1,

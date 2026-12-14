@@ -58,18 +58,18 @@ pub fn edge_auto_scroll_delta(pointer_y: f32, viewport_top: f32, viewport_bottom
     0.0
 }
 
-/// Single source of truth for whether a content block may accept nested child blocks.
+/// Single source of truth for whether a content block may accept a direct `in` drop as a nested
+/// child, matching BlockSuite `0.27.5` `drag-event-watcher.ts:218-242` and `:267-278`.
 ///
-/// A drop (`TreeDropTarget`) nests directly inside only these blocks: lists, callouts, and
-/// paragraphs other than headings (`H1`–`H6`), quotes included. BlockSuite allows that only for a
-/// list without children. A heading holds the children that `Tab` gives it
-/// ([`can_hold_children`]), and a drop lands only between them.
+/// Only a `List` block accepts direct `in` nesting (an expanded list with visible children lands
+/// new first children through the before-first-child slot instead). Paragraphs (including quotes
+/// and headings) and callouts hold children via `Tab` indentation ([`can_hold_children`]) and
+/// accept drops only before, between, or after their existing visible children.
 pub fn can_accept_nested_child(node: &BlockNode) -> bool {
-    match &node.content {
-        BlockContent::List { .. } | BlockContent::Callout { .. } => true,
-        BlockContent::Paragraph { kind, .. } => kind.heading_level().is_none(),
-        _ => false,
-    }
+    matches!(
+        node.content,
+        BlockContent::List { collapsed, .. } if node.children.is_empty() || collapsed
+    )
 }
 
 fn can_nest_under_parent(target: &BlockNode, dragged: &BlockNode) -> bool {
@@ -109,10 +109,13 @@ fn can_nest_under_parent(target: &BlockNode, dragged: &BlockNode) -> bool {
     }
 }
 
-/// Whether `node` may hold child blocks under BlockSuite's flavour schema: any paragraph, a
-/// heading too, a list, or a callout. `Tab` indentation (`indentBlock`) checks only this.
+/// Whether `node` may hold child blocks under BlockSuite's flavour schema: any paragraph (a
+/// heading or quote too), a list, or a callout. `Tab` indentation (`indentBlock`) checks only this.
 pub fn can_hold_children(node: &BlockNode) -> bool {
-    matches!(node.content, BlockContent::Paragraph { .. }) || can_accept_nested_child(node)
+    matches!(
+        node.content,
+        BlockContent::Paragraph { .. } | BlockContent::List { .. } | BlockContent::Callout { .. }
+    )
 }
 
 /// Returns `true` when `target_parent_id` is a valid drop/reparent container for `dragged_ids`
@@ -147,10 +150,11 @@ pub fn is_valid_reparent_target(
 }
 
 /// Whether a drop may put `dragged_ids` under `parent_id`: [`is_valid_reparent_target`], and
-/// the parent is a Page-visible `Note`, takes a drop directly inside
-/// ([`can_accept_nested_child`]), or keeps a child that is not dragged to land before or after,
-/// as BlockSuite gives the `in` position to no heading. The drop target and its commit both
-/// check it, so a remote edit that empties a heading under a held drop writes nothing.
+/// the parent is a Page-visible `Note`, a `List` (which accepts a direct `in` drop when empty or
+/// collapsed, and stays valid when all of its children are dragged in place), or another container
+/// that keeps a child that is not dragged to land before or after. Both the drop target and its
+/// commit check this, so a remote edit that empties a paragraph, heading, or callout under a held
+/// drop writes nothing.
 pub fn is_valid_drop_parent(root: &BlockNode, dragged_ids: &[String], parent_id: &str) -> bool {
     is_valid_reparent_target(root, dragged_ids, parent_id)
         && root
@@ -158,7 +162,7 @@ pub fn is_valid_drop_parent(root: &BlockNode, dragged_ids: &[String], parent_id:
             .find(|n| n.id == parent_id)
             .is_some_and(|parent| {
                 parent.is_page_visible_note()
-                    || can_accept_nested_child(parent)
+                    || matches!(parent.content, BlockContent::List { .. })
                     || (parent.children.iter()).any(|c| !dragged_ids.contains(&c.id))
             })
 }
@@ -406,19 +410,34 @@ pub fn resolve_tree_drop_target(
 
     let min_depth = below_idx.map_or(0, |bi| rows[bi].depth);
 
-    // Build candidate (depth, parent_id, insert_index) chain for this gap from shallowest to deepest.
-    let mut candidates: Vec<(usize, String, usize)> = Vec::new();
+    // Map horizontal pointer offset to desired nesting depth in +24px steps.
+    let logical_indent = match scene.direction {
+        ui::Direction::Ltr => world_x,
+        ui::Direction::Rtl => scene.layout.width - world_x,
+    };
+    let desired_depth = (logical_indent / CHILD_INDENT).floor().max(0.0) as usize;
+
+    // Build candidate (depth, parent_id, insert_index, indicator_world_y) chain for this gap from
+    // shallowest to deepest.
+    let mut candidates: Vec<(usize, String, usize, f32)> = Vec::new();
 
     match above_idx {
         None => {
             // Top of document: insert before the first row.
             let first = &rows[below_idx?];
             if is_valid_drop_parent(root, dragged_ids, &first.parent_id) {
-                candidates.push((first.depth, first.parent_id.clone(), first.child_index));
+                candidates.push((
+                    first.depth,
+                    first.parent_id.clone(),
+                    first.child_index,
+                    indicator_world_y,
+                ));
             }
         }
         Some(ai) => {
             let above = &rows[ai];
+            let before_first_child =
+                below_idx.is_some_and(|bi| rows[bi].parent_id == above.node.id);
 
             // 1. Walk up from `above` down to `min_depth` for sibling / ancestor-sibling insertions.
             let mut cur_id = above.node.id.as_str();
@@ -426,7 +445,12 @@ pub fn resolve_tree_drop_target(
             while let Some((parent, slot)) = find_parent(root, cur_id) {
                 if cur_depth >= min_depth && is_valid_drop_parent(root, dragged_ids, &parent.id) {
                     let insert_index = slot_after_collapsed_heading(parent, slot);
-                    candidates.push((cur_depth, parent.id.clone(), insert_index));
+                    candidates.push((
+                        cur_depth,
+                        parent.id.clone(),
+                        insert_index,
+                        indicator_world_y,
+                    ));
                 }
                 if cur_depth <= min_depth || cur_depth == 0 {
                     break;
@@ -435,11 +459,30 @@ pub fn resolve_tree_drop_target(
                 cur_depth -= 1;
             }
 
-            // 2. Deeper level: nest directly inside `above.node` if a drop may (never a heading),
-            // or land before its first shown child, as BlockSuite drops `before` a child into
-            // the child's parent. A collapsed heading shows none, so nothing nests into it.
-            let before_first_child =
-                below_idx.is_some_and(|bi| rows[bi].parent_id == above.node.id);
+            // 2. Lower half of a parent with visible children (`before_first_child` with pointer
+            // still at or above the gap and horizontally at or left of `above`'s depth): matching
+            // BlockSuite `0.27.5` `drag-event-watcher.ts:267-278`, offer dropping after `above` and
+            // its entire visible subtree at `above.depth`, with the indicator aligned below the
+            // subtree. At child indent (`desired_depth >= above.depth + 1`, native 24 px stepped
+            // indent model) or on the first child's upper half, step 3 lands before the first
+            // child.
+            if before_first_child
+                && world_y <= indicator_world_y
+                && desired_depth <= above.depth
+                && let Some((parent, slot)) = find_parent(root, above.node.id.as_str())
+                && is_valid_drop_parent(root, dragged_ids, &parent.id)
+            {
+                let mut subtree_end = ai;
+                while subtree_end + 1 < rows.len() && rows[subtree_end + 1].depth > above.depth {
+                    subtree_end += 1;
+                }
+                let subtree_end_y = gaps[subtree_end + 1].2;
+                let insert_index = slot_after_collapsed_heading(parent, slot);
+                candidates.push((above.depth, parent.id.clone(), insert_index, subtree_end_y));
+            }
+
+            // 3. Deeper level: nest directly inside `above.node` only when BlockSuite allows a
+            // direct `in` drop (childless or collapsed list), or land before its first shown child.
             if (can_accept_nested_child(above.node) || before_first_child)
                 && is_valid_drop_parent(root, dragged_ids, &above.node.id)
             {
@@ -451,7 +494,12 @@ pub fn resolve_tree_drop_target(
                     } else {
                         0
                     };
-                    candidates.push((child_depth, above.node.id.clone(), insert_index));
+                    candidates.push((
+                        child_depth,
+                        above.node.id.clone(),
+                        insert_index,
+                        indicator_world_y,
+                    ));
                 }
             }
         }
@@ -461,21 +509,14 @@ pub fn resolve_tree_drop_target(
     candidates.sort_by_key(|c| c.0);
     candidates.dedup_by_key(|c| c.0);
 
-    // Map horizontal pointer offset to desired nesting depth in +24px steps.
-    let logical_indent = match scene.direction {
-        ui::Direction::Ltr => world_x,
-        ui::Direction::Rtl => scene.layout.width - world_x,
-    };
-    let desired_depth = (logical_indent / CHILD_INDENT).floor().max(0.0) as usize;
-
     let min_avail = candidates.first()?.0;
     let max_avail = candidates.last()?.0;
     let clamped_depth = desired_depth.clamp(min_avail, max_avail);
 
     // Pick candidate matching `clamped_depth`, or nearest available depth.
-    let (depth, parent_id, insert_index) = candidates
+    let (depth, parent_id, insert_index, indicator_world_y) = candidates
         .into_iter()
-        .min_by_key(|(d, _, _)| d.abs_diff(clamped_depth))?;
+        .min_by_key(|(d, _, _, _)| d.abs_diff(clamped_depth))?;
 
     let indent_px = depth as f32 * CHILD_INDENT;
     let indicator_world_width = (scene.layout.width - indent_px).max(0.0);
@@ -597,6 +638,7 @@ mod tests {
                 BlockContent::Note { .. } => "affine:note",
                 BlockContent::Paragraph { .. } => "affine:paragraph",
                 BlockContent::List { .. } => "affine:list",
+                BlockContent::Callout { .. } => "affine:callout",
                 BlockContent::Code { .. } => "affine:code",
                 BlockContent::Divider => "affine:divider",
                 _ => "affine:page",
@@ -641,7 +683,59 @@ mod tests {
     #[test]
     fn shared_nesting_predicate_and_cycle_detection() {
         let child = para("child", vec![]);
-        let parent = list("parent", vec![child]);
+        let expanded_list = list("parent", vec![child]);
+        let empty_list = list("empty-list", vec![]);
+        let collapsed_list = node(
+            "collapsed-list",
+            BlockContent::List {
+                kind: ListType::Bulleted,
+                text: RichText::default(),
+                checked: false,
+                collapsed: true,
+                order: None,
+                numbered_index: None,
+                text_align: None,
+            },
+            vec![para("hidden-child", vec![])],
+        );
+        let quote = node(
+            "quote",
+            BlockContent::Paragraph {
+                kind: ParagraphType::Quote,
+                text: RichText::default(),
+                collapsed: false,
+                text_align: None,
+            },
+            vec![],
+        );
+        let heading = node(
+            "heading",
+            BlockContent::Paragraph {
+                kind: ParagraphType::H2,
+                text: RichText::default(),
+                collapsed: false,
+                text_align: None,
+            },
+            vec![],
+        );
+        let empty_callout = node(
+            "empty-callout",
+            BlockContent::Callout {
+                icon: "\u{1F4A1}".into(),
+                text: RichText::default(),
+                background_color: None,
+            },
+            vec![],
+        );
+        let populated_callout = node(
+            "populated-callout",
+            BlockContent::Callout {
+                icon: "\u{1F4A1}".into(),
+                text: RichText::default(),
+                background_color: None,
+            },
+            vec![para("callout-child", vec![])],
+        );
         let code = node(
             "code",
             BlockContent::Code {
@@ -660,7 +754,16 @@ mod tests {
                 xywh: "[0,0,800,95]".into(),
                 background: serde_json::Value::Null,
             },
-            vec![parent, code],
+            vec![
+                expanded_list,
+                empty_list,
+                collapsed_list,
+                quote,
+                heading,
+                empty_callout,
+                populated_callout,
+                code,
+            ],
         );
         let root = node(
             "page",
@@ -670,17 +773,39 @@ mod tests {
             vec![note],
         );
 
-        assert!(can_accept_nested_child(
-            root.walk().find(|n| n.id == "parent").unwrap()
-        ));
-        assert!(can_accept_nested_child(
-            root.walk().find(|n| n.id == "child").unwrap()
-        ));
-        assert!(!can_accept_nested_child(
-            root.walk().find(|n| n.id == "code").unwrap()
-        ));
+        // Table-driven check matching BlockSuite 0.27.5 `drag-event-watcher.ts:218-242` / `:267-278`:
+        // (id, can_accept_nested_child, can_hold_children, is_valid_drop_parent_for_child)
+        for (id, expect_in, expect_hold, expect_drop_parent) in [
+            ("empty-list", true, true, true),
+            ("collapsed-list", true, true, true),
+            ("parent", false, true, true),
+            ("child", false, true, false),
+            ("quote", false, true, false),
+            ("heading", false, true, false),
+            ("empty-callout", false, true, false),
+            ("populated-callout", false, true, true),
+            ("code", false, false, false),
+        ] {
+            let n = root.walk().find(|n| n.id == id).unwrap();
+            assert_eq!(
+                can_accept_nested_child(n),
+                expect_in,
+                "can_accept_nested_child({id})"
+            );
+            assert_eq!(can_hold_children(n), expect_hold, "can_hold_children({id})");
+            assert_eq!(
+                is_valid_drop_parent(&root, &["child".into()], id),
+                expect_drop_parent,
+                "is_valid_drop_parent({id})"
+            );
+        }
 
         assert!(is_valid_reparent_target(&root, &["child".into()], "note"));
+        assert!(is_valid_reparent_target(
+            &root,
+            &["child".into()],
+            "empty-callout"
+        ));
         assert!(!is_valid_reparent_target(&root, &["child".into()], "code"));
         assert!(!is_valid_reparent_target(
             &root,

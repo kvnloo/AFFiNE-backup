@@ -26,7 +26,8 @@ mod tests {
 
     use crate::overlays::{
         DROP_INDICATOR_THICKNESS, EDGE_AUTO_SCROLL_MAX_DELTA_PX, OverlayEvent, block_text,
-        can_accept_nested_child, edge_auto_scroll_delta, is_valid_reparent_target,
+        can_accept_nested_child, can_hold_children, edge_auto_scroll_delta,
+        is_valid_reparent_target,
     };
 
     struct Harness {
@@ -415,7 +416,8 @@ mod tests {
 
         let snap = h.read(|v| v.page_snapshot().unwrap().clone());
         let root = snap.root.as_ref().unwrap();
-        assert!(can_accept_nested_child(snap.block("callout-1").unwrap()));
+        assert!(!can_accept_nested_child(snap.block("callout-1").unwrap()));
+        assert!(can_hold_children(snap.block("callout-1").unwrap()));
         assert!(is_valid_reparent_target(
             root,
             &["only-child".into()],
@@ -1033,5 +1035,213 @@ mod tests {
         h.undo();
         assert_eq!(h.children("note"), initial);
         assert!(collapsed("h1-a") && collapsed("h2-b"));
+    }
+
+    #[test]
+    fn tree_dnd_drop_target_nesting_and_subtree_lower_half() {
+        let h = Harness::open(|p| {
+            para(p, "plain-p", "note", ParagraphType::Text, "Plain para", 10);
+            para(
+                p,
+                "quote-p",
+                "note",
+                ParagraphType::Quote,
+                "Quote block",
+                11,
+            );
+            p.add_block(
+                "callout-empty",
+                BlockSpec::Callout {
+                    icon: "\u{1F4A1}".into(),
+                    background_color: None,
+                },
+                Some("note"),
+                None,
+                12,
+            )
+            .unwrap();
+            p.add_block(
+                "callout-pop",
+                BlockSpec::Callout {
+                    icon: "\u{1F4CC}".into(),
+                    background_color: None,
+                },
+                Some("note"),
+                None,
+                13,
+            )
+            .unwrap();
+            para(
+                p,
+                "callout-child",
+                "callout-pop",
+                ParagraphType::Text,
+                "Inside callout",
+                14,
+            );
+            list(
+                p,
+                "empty-list",
+                "note",
+                ListType::Bulleted,
+                "Empty bullet",
+                None,
+                15,
+            );
+            list(
+                p,
+                "parent-list",
+                "note",
+                ListType::Bulleted,
+                "Parent bullet",
+                None,
+                16,
+            );
+            para(
+                p,
+                "child-1",
+                "parent-list",
+                ParagraphType::Text,
+                "Child 1",
+                17,
+            );
+            para(
+                p,
+                "child-2",
+                "parent-list",
+                ParagraphType::Text,
+                "Child 2",
+                18,
+            );
+            para(p, "mover", "note", ParagraphType::Text, "Dragged block", 19);
+        });
+
+        let col_x = crate::block_flow::page_geometry(1280.0).column_x;
+        let layout_w = h.read(|v| v.flow_layout().unwrap().width);
+        let initial_note = h.children("note");
+
+        // 1. Plain paragraph, quote, and empty callout never accept direct `in` drops even at
+        // indented pointer X (+40px); indicator stays at depth 0 and drop lands as sibling.
+        for (target_id, expected_idx) in [("plain-p", 1usize), ("quote-p", 2), ("callout-empty", 3)]
+        {
+            let rect = h.block_rect(target_id);
+            let hover_x = col_x + 40.0;
+            let hover_y = TOPBAR_HEIGHT + rect.bottom() + 1.0;
+            h.overlay(OverlayEvent::DragStart("mover".into()));
+            h.frame();
+            h.move_mouse(hover_x, hover_y, true);
+            let f = h.frame();
+            let ind = f.elements["overlay.drop_indicator"].bounds;
+            assert!(
+                (ind.x - col_x).abs() < 1.0 && (ind.width - layout_w).abs() < 1.0,
+                "{target_id}: expected depth-0 indicator, got {ind:?}"
+            );
+            h.mouse_up(hover_x, hover_y);
+            assert!(
+                h.children(target_id).is_empty(),
+                "{target_id} must not accept direct `in` drop"
+            );
+            assert_eq!(h.children("note")[expected_idx], "mover");
+            h.undo();
+            assert_eq!(h.children("note"), initial_note);
+        }
+
+        // 2. Populated callout still allows dropping before its existing child (depth 1).
+        let callout_child = h.block_rect("callout-child");
+        h.drag_to("mover", col_x + 32.0, TOPBAR_HEIGHT + callout_child.y + 4.0);
+        assert_eq!(h.children("callout-pop"), vec!["mover", "callout-child"]);
+        h.undo();
+        assert_eq!(h.children("callout-pop"), vec!["callout-child"]);
+
+        // 3. Empty list accepts `in` drop at indented X (+32px) and sibling drop at depth-0 X (+8px).
+        let empty_list = h.block_rect("empty-list");
+        h.overlay(OverlayEvent::DragStart("mover".into()));
+        h.frame();
+        h.move_mouse(
+            col_x + 32.0,
+            TOPBAR_HEIGHT + empty_list.bottom() + 1.0,
+            true,
+        );
+        let ind_in = h.frame().elements["overlay.drop_indicator"].bounds;
+        assert!((ind_in.x - (col_x + 24.0)).abs() < 1.0);
+        h.mouse_up(col_x + 32.0, TOPBAR_HEIGHT + empty_list.bottom() + 1.0);
+        assert_eq!(h.children("empty-list"), vec!["mover"]);
+        h.undo();
+        assert!(h.children("empty-list").is_empty());
+
+        // 4. Parent with visible children (`parent-list` -> `[child-1, child-2]`):
+        //    (a) Lower half of `parent-list` at parent indent (+8px) -> depth-0 indicator below
+        //        the entire subtree (`child-2.bottom()`) and drop lands after `parent-list`.
+        //    (b) Lower half of `parent-list` at child indent (+32px) -> depth-1 indicator between
+        //        `parent-list` and `child-1` and drop lands at `parent-list[0]`.
+        //    (c) Upper half of `child-1` even at depth-0 X (+8px) -> depth-1 indicator between
+        //        `parent-list` and `child-1` and drop lands at `parent-list[0]`.
+        let parent_rect = h.block_rect("parent-list");
+        let child1_rect = h.block_rect("child-1");
+        let child2_rect = h.block_rect("child-2");
+        let lower_half_y = TOPBAR_HEIGHT + parent_rect.bottom() - 2.0;
+        let child1_upper_y = TOPBAR_HEIGHT + child1_rect.y + 4.0;
+
+        // (a) Drag `plain-p` onto lower half of `parent-list` at parent indent (+8px).
+        h.overlay(OverlayEvent::DragStart("plain-p".into()));
+        h.frame();
+        h.move_mouse(col_x + 8.0, lower_half_y, true);
+        let ind_after_subtree = h.frame().elements["overlay.drop_indicator"].bounds;
+        assert!(
+            (ind_after_subtree.x - col_x).abs() < 1.0
+                && (ind_after_subtree.width - layout_w).abs() < 1.0
+                && ind_after_subtree.y > TOPBAR_HEIGHT + child2_rect.bottom() - 2.0,
+            "expected depth-0 indicator below subtree, got {ind_after_subtree:?} (child2.bottom={})",
+            TOPBAR_HEIGHT + child2_rect.bottom()
+        );
+        h.mouse_up(col_x + 8.0, lower_half_y);
+        assert_eq!(h.children("parent-list"), vec!["child-1", "child-2"]);
+        let note_after = h.children("note");
+        let p_pos = note_after
+            .iter()
+            .position(|id| id == "parent-list")
+            .unwrap();
+        assert_eq!(note_after[p_pos + 1], "plain-p");
+        h.undo();
+        assert_eq!(h.children("note"), initial_note);
+
+        // (b) Drag `plain-p` onto lower half of `parent-list` at child indent (+32px).
+        h.overlay(OverlayEvent::DragStart("plain-p".into()));
+        h.frame();
+        h.move_mouse(col_x + 32.0, lower_half_y, true);
+        let ind_first_child = h.frame().elements["overlay.drop_indicator"].bounds;
+        assert!(
+            (ind_first_child.x - (col_x + 24.0)).abs() < 1.0
+                && (ind_first_child.width - (layout_w - 24.0)).abs() < 1.0
+                && ind_first_child.y < TOPBAR_HEIGHT + child1_rect.y,
+            "expected depth-1 indicator before child-1, got {ind_first_child:?}"
+        );
+        h.mouse_up(col_x + 32.0, lower_half_y);
+        assert_eq!(
+            h.children("parent-list"),
+            vec!["plain-p", "child-1", "child-2"]
+        );
+        h.undo();
+        assert_eq!(h.children("parent-list"), vec!["child-1", "child-2"]);
+        assert_eq!(h.children("note"), initial_note);
+
+        // (c) Drag `plain-p` onto upper half of `child-1` at depth-0 X (+8px).
+        h.overlay(OverlayEvent::DragStart("plain-p".into()));
+        h.frame();
+        h.move_mouse(col_x + 8.0, child1_upper_y, true);
+        let ind_before_c1 = h.frame().elements["overlay.drop_indicator"].bounds;
+        assert!(
+            (ind_before_c1.x - (col_x + 24.0)).abs() < 1.0
+                && ind_before_c1.y < TOPBAR_HEIGHT + child1_rect.y,
+            "expected depth-1 indicator before child-1, got {ind_before_c1:?}"
+        );
+        h.mouse_up(col_x + 8.0, child1_upper_y);
+        assert_eq!(
+            h.children("parent-list"),
+            vec!["plain-p", "child-1", "child-2"]
+        );
+        h.undo();
+        assert_eq!(h.children("parent-list"), vec!["child-1", "child-2"]);
+        assert_eq!(h.children("note"), initial_note);
     }
 }

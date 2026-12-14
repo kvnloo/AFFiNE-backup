@@ -715,12 +715,14 @@ fn heading_collapse_split_and_numbered_list_renumber() {
     )
     .unwrap();
 
-    // P0-3: headings must not accept nested children.
+    // Only childless/collapsed lists accept direct `in` drops; paragraphs and headings hold
+    // children via `Tab` indentation (`can_hold_children`), not direct `in` drops.
     let snap = page.read_page_snapshot().unwrap();
     assert!(!super::can_accept_nested_child(snap.block("h1").unwrap()));
-    assert!(super::can_accept_nested_child(
+    assert!(!super::can_accept_nested_child(
         snap.block("p_parent").unwrap()
     ));
+    assert!(super::can_hold_children(snap.block("p_parent").unwrap()));
 
     // P0-2: split on locally collapsed paragraph inserts sibling after, NOT into (p_parent, 0).
     page.split_text_block_with_collapsed(
