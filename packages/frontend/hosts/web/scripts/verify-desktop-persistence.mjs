@@ -762,6 +762,14 @@ async function checkExternalDrop(page, url, save, workTmp) {
   const shield = () =>
     page.evaluate("!!document.querySelector('[data-external-drag-shield]')");
   try {
+    await page.load('Page.navigate', {
+      url: `${url}&workspace=${SCRATCH_WORKSPACE}`,
+    });
+    await settledFrame(page);
+    const query = new URLSearchParams(await page.evaluate('location.search'));
+    if (query.get('workspace') !== SCRATCH_WORKSPACE || !query.get('doc')) {
+      await page.click(CLICKS['desktop.sidebar.new_page']);
+    }
     const id = await routeDoc(page, SCRATCH_WORKSPACE);
     const route = new URL(url);
     route.search = new URLSearchParams({
@@ -1163,23 +1171,51 @@ async function runShard(args, assets, shard) {
     browser = await connectBrowserTarget(debugPort);
 
     if (shard === 'a') {
-      const { initialRoot } = await withPage(debugPort, browser, async page => {
+      const { initialRoot, scratchId } = await withPage(
+        debugPort,
+        browser,
+        async page => {
+          if (args.cpuRate !== 1) {
+            await page.send('Emulation.setCPUThrottlingRate', {
+              rate: args.cpuRate,
+            });
+          }
+          const result = await measure('persistence', () =>
+            checkPersistence(page, url, save)
+          );
+          await measure('HTML preview wheel', () =>
+            checkHtmlPreviewWheel(page)
+          );
+          assert.deepEqual(page.errors, []);
+          return result;
+        }
+      );
+      await withPage(debugPort, browser, page =>
+        measure('no IndexedDB', async () => {
+          await page.send('Page.addScriptToEvaluateOnNewDocument', {
+            source:
+              "Object.defineProperty(window, 'indexedDB', { value: undefined });",
+          });
+          await page.load('Page.navigate', { url });
+          const memory = await settledFrame(page);
+          save('no-indexeddb.png', memory.png);
+          assert.deepEqual(page.errors, []);
+        })
+      );
+      // Run `cloud` before `cloud restore`: `cloud` starts with `offline: true`,
+      // and `cloud restore` resets the fixture state at entry.
+      await withPage(debugPort, browser, page =>
+        measure('cloud', () => checkDesktopCloud(page, url, cloudFixture))
+      );
+      await withPage(debugPort, browser, async page => {
         if (args.cpuRate !== 1) {
           await page.send('Emulation.setCPUThrottlingRate', {
             rate: args.cpuRate,
           });
         }
-        const result = await measure('persistence', () =>
-          checkPersistence(page, url, save)
-        );
-        await measure('HTML preview wheel', () => checkHtmlPreviewWheel(page));
-        await measure('external drop', () =>
-          checkExternalDrop(page, url, save, harness.workTmp)
-        );
         await measure('block search', () =>
-          checkBlockSearch(page, url, result.scratchId, save)
+          checkBlockSearch(page, url, scratchId, save)
         );
-        return result;
       });
       await withPage(debugPort, browser, page =>
         measure('cloud restore', () =>
@@ -1200,18 +1236,6 @@ async function runShard(args, assets, shard) {
           checkPublicReconnect(page, url, publicFixture, save)
         )
       );
-      await withPage(debugPort, browser, page =>
-        measure('no IndexedDB', async () => {
-          await page.send('Page.addScriptToEvaluateOnNewDocument', {
-            source:
-              "Object.defineProperty(window, 'indexedDB', { value: undefined });",
-          });
-          await page.load('Page.navigate', { url });
-          const memory = await settledFrame(page);
-          save('no-indexeddb.png', memory.png);
-          assert.deepEqual(page.errors, []);
-        })
-      );
       for (const locks of [false, true]) {
         await measure(`two first opens (${locks ? 'locks' : 'no locks'})`, () =>
           checkTwoFirstOpens(
@@ -1225,9 +1249,17 @@ async function runShard(args, assets, shard) {
           )
         );
       }
-      await withPage(debugPort, browser, page =>
-        measure('cloud', () => checkDesktopCloud(page, url, cloudFixture))
-      );
+      await withPage(debugPort, browser, async page => {
+        if (args.cpuRate !== 1) {
+          await page.send('Emulation.setCPUThrottlingRate', {
+            rate: args.cpuRate,
+          });
+        }
+        await measure('external drop', () =>
+          checkExternalDrop(page, url, save, harness.workTmp)
+        );
+        assert.deepEqual(page.errors, []);
+      });
       assert.deepEqual(
         searchFiles(),
         [],
