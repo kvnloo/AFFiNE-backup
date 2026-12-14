@@ -34,6 +34,7 @@ mod notifications_sheet;
 mod page;
 mod page_contrib_bar;
 mod page_directory;
+pub(crate) mod page_doc_info_row;
 mod page_editor;
 pub(crate) mod page_immersive;
 mod palette;
@@ -163,6 +164,7 @@ pub struct MobileShellView {
     last_viewport: (f32, f32),
     pub(crate) last_safe_area: SafeAreaMetrics,
     page_editor: page_editor::EmbeddedPageEditor,
+    page_info_slot: page_doc_info_row::InfoSlotCache,
     /// `PlaygroundView::keyboard_toolbar_notify_state` of the page editor at its last change.
     keyboard_toolbar_state: u8,
     pub(super) card_swipe: Option<(String, String, ui::Pixels)>,
@@ -234,6 +236,7 @@ impl MobileShellView {
             last_viewport: (390.0, 844.0),
             last_safe_area: SafeAreaMetrics::default(),
             page_editor: page_editor::EmbeddedPageEditor::default(),
+            page_info_slot: page_doc_info_row::InfoSlotCache::default(),
             keyboard_toolbar_state: 0,
             card_swipe: None,
             journal_swipe: journals::JournalSwipe::default(),
@@ -485,6 +488,7 @@ impl Render for MobileShellView {
                 let editor = self
                     .page_editor
                     .sync(&mut self.state, &doc_id, content_w, window, cx);
+                self.sync_page_info_slot(editor.as_ref(), &doc_id, window, cx);
                 #[cfg(not(target_family = "wasm"))]
                 self.bind_native_media(cx);
                 editor
@@ -744,27 +748,12 @@ impl Render for MobileShellView {
             )
         });
 
+        let tabbar = show_tabbar
+            .then(|| app_tabs::render_bottom_tabbar(&self.state, palette, dir, &a11y_bounds, cx));
         if bottom_dock_open && let Some(dock) = active_sheet_el {
-            root = root.child(dock);
-            if show_tabbar {
-                root = root.child(app_tabs::render_bottom_tabbar(
-                    &self.state,
-                    palette,
-                    dir,
-                    &a11y_bounds,
-                    cx,
-                ));
-            }
+            root = root.child(dock).children(tabbar);
         } else {
-            if show_tabbar {
-                root = root.child(app_tabs::render_bottom_tabbar(
-                    &self.state,
-                    palette,
-                    dir,
-                    &a11y_bounds,
-                    cx,
-                ));
-            }
+            root = root.children(tabbar);
             if let Some(overlay) = active_sheet_el {
                 root = root.child(overlay);
             }

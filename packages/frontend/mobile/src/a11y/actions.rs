@@ -408,6 +408,21 @@ pub(crate) fn perform_a11y_action_with_layout(
             );
             true
         }
+        crate::views::page_doc_info_row::PAGE_INFO_ROW_ID => {
+            if state
+                .page_doc_id()
+                .is_some_and(|doc_id| state.page_view_mode(doc_id) == crate::state::DocMode::Page)
+            {
+                state.open_sheet_from(
+                    MobileSheet::DocInfo,
+                    Some(crate::views::page_doc_info_row::PAGE_INFO_ROW_ID),
+                    now_ms,
+                );
+                true
+            } else {
+                false
+            }
+        }
         "mobile.home.workspace_btn" => {
             state.open_sheet_from(
                 MobileSheet::WorkspaceSelector,

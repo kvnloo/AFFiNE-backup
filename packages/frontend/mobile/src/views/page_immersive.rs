@@ -1272,7 +1272,13 @@ mod tests {
         let children = &tree.nodes["app.main"].children;
         let title = children.iter().position(|id| id == "mobile.page.title");
         assert_eq!(
-            children.get(title.map_or(usize::MAX, |at| at + 1)),
+            children
+                .get(title.map_or(usize::MAX, |at| at + 1))
+                .map(String::as_str),
+            Some(crate::views::page_doc_info_row::PAGE_INFO_ROW_ID)
+        );
+        assert_eq!(
+            children.get(title.map_or(usize::MAX, |at| at + 2)),
             ids.first()
         );
         assert_eq!(

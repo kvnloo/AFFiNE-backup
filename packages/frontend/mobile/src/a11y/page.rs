@@ -18,6 +18,7 @@ use super::{
     SafeAreaMetrics,
     database::{DATABASE_PREFIX, DatabaseViewport, database_id},
 };
+use crate::views::page_doc_info_row::{PAGE_INFO_ROW_ID, clip_info_row_a11y, insert_info_a11y};
 
 /// ID prefix of the nodes of the document blocks.
 const BLOCK_PREFIX: &str = "mobile.page.block.";
@@ -52,26 +53,19 @@ pub(super) fn insert_page_a11y_nodes(
     let header = !chrome_hidden;
     if chrome_hidden {
         // The hidden chrome of an immersive page: one action shows `Back` and the tab bar.
-        let id = crate::views::page_immersive::PAGE_SHOW_CHROME_ID.to_string();
-        nodes.insert(
-            id.clone(),
-            AccessibilityNode {
-                id: id.clone(),
-                role: AccessibilityRole::Button,
-                name: Key::MobileShellShowPageChrome.t(locale).to_string(),
-                value: None,
-                state: AccessibilityState::default(),
-                focused: false,
-                bounds: AccessibilityBounds {
-                    x: content_left,
-                    y: safe_top,
-                    width: content_w,
-                    height: 44.0,
-                },
-                children: Vec::new(),
+        push_button(
+            crate::views::page_immersive::PAGE_SHOW_CHROME_ID.to_string(),
+            Key::MobileShellShowPageChrome.t(locale).to_string(),
+            AccessibilityState::default(),
+            AccessibilityBounds {
+                x: content_left,
+                y: safe_top,
+                width: content_w,
+                height: 44.0,
             },
+            nodes,
+            main_children,
         );
-        main_children.push(id);
     }
     let toggles_readonly = header && !in_trash && state.page_toggles_readonly(doc_id);
     let shows_share = header && state.page_shows_share(doc_id);
@@ -86,110 +80,82 @@ pub(super) fn insert_page_a11y_nodes(
     };
 
     if toggles_readonly {
-        let toggle_id = "mobile.page.readonly_toggle".to_string();
         let readonly = state.page_readonly(doc_id);
-        nodes.insert(
-            toggle_id.clone(),
-            AccessibilityNode {
-                id: toggle_id.clone(),
-                role: AccessibilityRole::Button,
-                name: if readonly {
-                    Key::MobileShellReadonlyToggleReadOnly.t(locale)
-                } else {
-                    Key::MobileShellReadonlyToggleEditing.t(locale)
-                }
-                .to_string(),
-                value: None,
-                state: AccessibilityState {
-                    checked: Some(readonly),
-                    ..AccessibilityState::default()
-                },
-                focused: false,
-                bounds: AccessibilityBounds {
-                    x: end_slot(if shows_share { 2.0 } else { 1.0 }),
-                    y: safe_top + 4.0,
-                    width: 44.0,
-                    height: 44.0,
-                },
-                children: Vec::new(),
+        let name = if readonly {
+            Key::MobileShellReadonlyToggleReadOnly
+        } else {
+            Key::MobileShellReadonlyToggleEditing
+        };
+        push_button(
+            "mobile.page.readonly_toggle".to_string(),
+            name.t(locale).to_string(),
+            AccessibilityState {
+                checked: Some(readonly),
+                ..AccessibilityState::default()
             },
+            AccessibilityBounds {
+                x: end_slot(if shows_share { 2.0 } else { 1.0 }),
+                y: safe_top + 4.0,
+                width: 44.0,
+                height: 44.0,
+            },
+            nodes,
+            main_children,
         );
-        main_children.push(toggle_id);
     }
 
     if shows_share {
-        let share_id = crate::views::page_immersive::PAGE_SHARE_ID.to_string();
-        nodes.insert(
-            share_id.clone(),
-            AccessibilityNode {
-                id: share_id.clone(),
-                role: AccessibilityRole::Button,
-                name: Key::MobileCollabShareTitle.t(locale).to_string(),
-                value: None,
-                state: AccessibilityState {
-                    expanded: Some(state.active_sheet == MobileSheet::Share),
-                    ..AccessibilityState::default()
-                },
-                focused: false,
-                bounds: AccessibilityBounds {
-                    x: end_slot(1.0),
-                    y: safe_top + 4.0,
-                    width: 44.0,
-                    height: 44.0,
-                },
-                children: Vec::new(),
+        push_button(
+            crate::views::page_immersive::PAGE_SHARE_ID.to_string(),
+            Key::MobileCollabShareTitle.t(locale).to_string(),
+            AccessibilityState {
+                expanded: Some(state.active_sheet == MobileSheet::Share),
+                ..AccessibilityState::default()
             },
+            AccessibilityBounds {
+                x: end_slot(1.0),
+                y: safe_top + 4.0,
+                width: 44.0,
+                height: 44.0,
+            },
+            nodes,
+            main_children,
         );
-        main_children.push(share_id);
     }
 
     if header && !in_trash {
         for (idx, (id, label)) in state.contrib_page_header_a11y.iter().enumerate() {
             let slot = (idx as f32) + 1.0 + f32::from(shows_share) + f32::from(toggles_readonly);
-            let node_id = (*id).to_string();
-            nodes.insert(
-                node_id.clone(),
-                AccessibilityNode {
-                    id: node_id.clone(),
-                    role: AccessibilityRole::Button,
-                    name: (*label).to_string(),
-                    value: None,
-                    state: AccessibilityState::default(),
-                    focused: false,
-                    bounds: AccessibilityBounds {
-                        x: end_slot(slot),
-                        y: safe_top + 4.0,
-                        width: 44.0,
-                        height: 44.0,
-                    },
-                    children: Vec::new(),
-                },
-            );
-            main_children.push(node_id);
-        }
-        let more_id = "mobile.page.more_btn".to_string();
-        nodes.insert(
-            more_id.clone(),
-            AccessibilityNode {
-                id: more_id.clone(),
-                role: AccessibilityRole::Button,
-                name: Key::MobileShellDocActionsTitle.t(locale).to_string(),
-                value: None,
-                state: AccessibilityState {
-                    expanded: Some(state.active_sheet == MobileSheet::DocActions),
-                    ..AccessibilityState::default()
-                },
-                focused: false,
-                bounds: AccessibilityBounds {
-                    x: end_slot(0.0),
+            push_button(
+                (*id).to_string(),
+                (*label).to_string(),
+                AccessibilityState::default(),
+                AccessibilityBounds {
+                    x: end_slot(slot),
                     y: safe_top + 4.0,
                     width: 44.0,
                     height: 44.0,
                 },
-                children: Vec::new(),
+                nodes,
+                main_children,
+            );
+        }
+        push_button(
+            "mobile.page.more_btn".to_string(),
+            Key::MobileShellDocActionsTitle.t(locale).to_string(),
+            AccessibilityState {
+                expanded: Some(state.active_sheet == MobileSheet::DocActions),
+                ..AccessibilityState::default()
             },
+            AccessibilityBounds {
+                x: end_slot(0.0),
+                y: safe_top + 4.0,
+                width: 44.0,
+                height: 44.0,
+            },
+            nodes,
+            main_children,
         );
-        main_children.push(more_id);
     }
 
     if !in_trash
@@ -384,6 +350,7 @@ pub(super) fn insert_page_a11y_nodes(
         },
     );
     main_children.push(title_id);
+    insert_info_a11y(state, doc_id, nodes, main_children);
 
     if doc.blocks.is_empty() {
         let body_id = "mobile.page.block.body".to_string();
@@ -425,6 +392,30 @@ pub(super) fn insert_page_a11y_nodes(
             main_children,
         );
     }
+}
+
+fn push_button(
+    id: String,
+    name: String,
+    state: AccessibilityState,
+    bounds: AccessibilityBounds,
+    nodes: &mut BTreeMap<String, AccessibilityNode>,
+    main_children: &mut Vec<String>,
+) {
+    nodes.insert(
+        id.clone(),
+        AccessibilityNode {
+            id: id.clone(),
+            role: AccessibilityRole::Button,
+            name,
+            value: None,
+            state,
+            focused: false,
+            bounds,
+            children: Vec::new(),
+        },
+    );
+    main_children.push(id);
 }
 
 /// Estimated block rows of a page that no editor measures.
@@ -570,7 +561,7 @@ fn place_block_ids(tree: &mut AccessibilityTree, ids: Vec<String>, focus_in_tree
     let at = main
         .children
         .iter()
-        .position(|id| id == "mobile.page.title")
+        .rposition(|id| id == PAGE_INFO_ROW_ID || id == "mobile.page.title")
         .map_or(main.children.len(), |idx| idx + 1);
     main.children.splice(at..at, ids);
     if focus_in_tree {
@@ -686,6 +677,7 @@ pub(crate) fn measure_page_content(
     if let Some(node) = tree.nodes.get_mut("mobile.page.title") {
         node.bounds = measure(layout.blocks[0].rect());
     }
+    clip_info_row_a11y(tree, state, doc_id, &layout, &measure);
     let keep_body_placeholder =
         doc.blocks.is_empty() && layout.blocks.get(1).is_none_or(|block| block.editable());
     if keep_body_placeholder {
@@ -884,7 +876,13 @@ mod tests {
             let children = &tree.nodes["app.main"].children;
             let title = children.iter().position(|id| id == "mobile.page.title");
             assert_eq!(
-                children.get(title.map_or(usize::MAX, |at| at + 1)),
+                children
+                    .get(title.map_or(usize::MAX, |at| at + 1))
+                    .map(String::as_str),
+                Some(crate::views::page_doc_info_row::PAGE_INFO_ROW_ID)
+            );
+            assert_eq!(
+                children.get(title.map_or(usize::MAX, |at| at + 2)),
                 expected.first()
             );
             assert_eq!(
