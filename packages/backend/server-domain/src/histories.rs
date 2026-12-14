@@ -733,11 +733,23 @@ async fn commit_compaction_phase3(
     return Ok(Phase3Outcome::LockNotAcquired);
   }
 
-  let ws_exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = $1)")
-    .bind(workspace_id)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(map_phase3_sqlx("check workspace exists before compaction"))?;
+  // Lock `workspaces` before writing `snapshots` on root doc compaction.
+  // This keeps the lock order aligned with `server-blob` and `server-sync`
+  // (`workspaces` before `workspace_admin_stats_dirty`).
+  let ws_exists: bool = if workspace_id == doc_id {
+    sqlx::query_scalar::<_, String>("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
+      .bind(workspace_id)
+      .fetch_optional(&mut **tx)
+      .await
+      .map_err(map_phase3_sqlx("lock workspace before root doc compaction"))?
+      .is_some()
+  } else {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = $1)")
+      .bind(workspace_id)
+      .fetch_one(&mut **tx)
+      .await
+      .map_err(map_phase3_sqlx("check workspace exists before compaction"))?
+  };
   if !ws_exists {
     return Ok(Phase3Outcome::Skipped);
   }

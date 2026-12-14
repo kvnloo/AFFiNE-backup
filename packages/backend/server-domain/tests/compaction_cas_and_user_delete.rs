@@ -955,3 +955,163 @@ fn delete_user_returns_partial_cleanup_on_midway_error_and_leaves_account_retrya
   });
   drop(lease);
 }
+
+#[test]
+fn root_doc_compaction_locks_workspace_before_dirty_stats_without_deadlock_against_blob_finalize() {
+  let (lease, rt, db) = setup_test_db();
+  rt.block_on(async {
+    let ws_id = Uuid::new_v4().to_string();
+    let reservation_id = Uuid::new_v4();
+    let expires_at = Utc::now() + Duration::minutes(5);
+    let root_update = encode_doc_with_entry("name", "Root Compaction Workspace");
+
+    sqlx::query("INSERT INTO workspaces (id) VALUES ($1)")
+      .bind(&ws_id)
+      .execute(db.pool())
+      .await
+      .expect("insert workspace");
+    sqlx::query(
+      "INSERT INTO blobs (workspace_id, key, mime, size, status, reservation_id, reservation_expires_at, created_at)
+       VALUES ($1, 'pending-blob', 'application/octet-stream', 16, 'pending', $2, $3, now())",
+    )
+    .bind(&ws_id)
+    .bind(reservation_id)
+    .bind(expires_at)
+    .execute(db.pool())
+    .await
+    .expect("insert pending blob");
+    sqlx::query("INSERT INTO updates (workspace_id, guid, blob, created_at) VALUES ($1, $2, $3, $4)")
+      .bind(&ws_id)
+      .bind(&ws_id)
+      .bind(&root_update)
+      .bind(Utc::now() - Duration::seconds(10))
+      .execute(db.pool())
+      .await
+      .expect("insert root doc update");
+
+    // Tx A simulates server-blob finalize: lock workspaces(W) FOR NO KEY UPDATE first.
+    let mut tx_a = db.pool().begin().await.expect("begin blob finalize tx");
+    let pid_a: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+      .fetch_one(&mut *tx_a)
+      .await
+      .expect("load tx_a backend pid");
+    let locked_ws: Option<String> = sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
+      .bind(&ws_id)
+      .fetch_optional(&mut *tx_a)
+      .await
+      .expect("lock workspace in tx_a");
+    assert_eq!(locked_ws.as_deref(), Some(ws_id.as_str()));
+
+    // Tx B runs real root doc compaction (workspace_id == doc_id).
+    let (entered_tx, entered_rx) = oneshot::channel::<()>();
+    let entered_tx = Arc::new(Mutex::new(Some(entered_tx)));
+    let attempts = Arc::new(Mutex::new(Vec::<usize>::new()));
+    let attempts_b = Arc::clone(&attempts);
+    let db_b = db.clone();
+    let ws_b = ws_id.clone();
+    let compact_task = tokio::spawn(async move {
+      compact_pending_doc_updates_with_merge_hook(&db_b, &ws_b, &ws_b, 100, 0, 3600, move |attempt| {
+        let entered_tx = Arc::clone(&entered_tx);
+        let attempts_b = Arc::clone(&attempts_b);
+        async move {
+          attempts_b.lock().unwrap().push(attempt);
+          if attempt == 0
+            && let Some(tx) = entered_tx.lock().unwrap().take()
+          {
+            let _ = tx.send(());
+          }
+        }
+      })
+      .await
+    });
+
+    entered_rx.await.expect("compaction entered phase 2");
+
+    // Deterministically wait until Tx B is blocked waiting on Tx A's workspace row lock.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+      let blocked_by_a: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+           SELECT 1
+           FROM pg_stat_activity
+           WHERE datname = current_database()
+             AND $1 = ANY(pg_blocking_pids(pid))
+         )",
+      )
+      .bind(pid_a)
+      .fetch_one(db.pool())
+      .await
+      .expect("check pg_blocking_pids");
+      if blocked_by_a {
+        break;
+      }
+      assert!(
+        tokio::time::Instant::now() < deadline,
+        "root doc compaction did not block on tx_a workspace lock"
+      );
+      tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    // Tx A now updates blobs, firing workspace_admin_stats_dirty_blobs.
+    // Before the fix, Tx B already holds workspace_admin_stats_dirty(W) from snapshots, causing 40P01 deadlock.
+    let finalized_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+      "UPDATE blobs
+       SET status = 'completed',
+           reservation_id = gen_random_uuid(),
+           reservation_expires_at = NULL
+       WHERE workspace_id = $1
+         AND key = 'pending-blob'
+         AND status = 'pending'
+         AND deleted_at IS NULL
+         AND reservation_id = $2
+         AND reservation_expires_at > clock_timestamp()
+       RETURNING created_at",
+    )
+    .bind(&ws_id)
+    .bind(reservation_id)
+    .fetch_optional(&mut *tx_a)
+    .await
+    .expect("blob finalize UPDATE must not deadlock with root doc compaction");
+    assert!(finalized_at.is_some());
+    tx_a.commit().await.expect("commit blob finalize tx");
+
+    let outcome = compact_task
+      .await
+      .expect("join root doc compaction")
+      .expect("root doc compaction succeeds");
+    assert!(outcome.lock_acquired);
+    assert_eq!(outcome.updates_merged, 1);
+    assert_eq!(
+      *attempts.lock().unwrap(),
+      vec![0],
+      "root doc compaction must serialize cleanly without deadlock retry"
+    );
+
+    let blob_status: String =
+      sqlx::query_scalar("SELECT status::text FROM blobs WHERE workspace_id = $1 AND key = 'pending-blob'")
+        .bind(&ws_id)
+        .fetch_one(db.pool())
+        .await
+        .expect("load blob status");
+    assert_eq!(blob_status, "completed");
+
+    let snap_exists: bool =
+      sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM snapshots WHERE workspace_id = $1 AND guid = $2)")
+        .bind(&ws_id)
+        .bind(&ws_id)
+        .fetch_one(db.pool())
+        .await
+        .expect("check root snapshot");
+    assert!(snap_exists);
+
+    let remaining_updates: i64 =
+      sqlx::query_scalar("SELECT COUNT(*)::bigint FROM updates WHERE workspace_id = $1 AND guid = $2")
+        .bind(&ws_id)
+        .bind(&ws_id)
+        .fetch_one(db.pool())
+        .await
+        .expect("count remaining root updates");
+    assert_eq!(remaining_updates, 0);
+  });
+  drop(lease);
+}
