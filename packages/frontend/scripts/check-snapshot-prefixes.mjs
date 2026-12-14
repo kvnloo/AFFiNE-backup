@@ -4,7 +4,8 @@
 /**
  * Verifies that production Wasm bundles (`playground_bg.wasm`,
  * `affine_desktop_bg.wasm`) contain zero harness snapshot ID prefixes in
- * WebAssembly Section 11 (Data).
+ * WebAssembly Section 11 (Data), and checks in `--source-only` mode that
+ * every prefix stays live and is not passed to runtime `.id(...)` calls.
  *
  * Modes:
  *   node scripts/check-snapshot-prefixes.mjs --source-only
@@ -509,8 +510,10 @@ function readProductionSources(files) {
         cutEnd = decl.end;
       }
     }
-    for (const cut of cuts.reverse()) {
-      kept.splice(cut.start, cut.end - cut.start + 1);
+    for (const cut of cuts) {
+      for (let line = cut.start; line <= cut.end; line += 1) {
+        kept[line] = '';
+      }
     }
     sources.set(file, kept.join('\n'));
   }
@@ -518,17 +521,458 @@ function readProductionSources(files) {
 }
 
 /**
+ * Skips a Rust line comment, nested block comment, char/byte-char literal,
+ * raw string, or quoted string starting at `index`. Returns the next index
+ * and any string literal payload.
+ *
+ * @param {string} src
+ * @param {number} index
+ * @returns {{ next: number, literal?: string } | null}
+ */
+function skipRustTriviaOrLiteral(src, index) {
+  const ch = src[index];
+  if (ch === '/' && src[index + 1] === '/') {
+    const nl = src.indexOf('\n', index + 2);
+    return { next: nl === -1 ? src.length : nl + 1 };
+  }
+  if (ch === '/' && src[index + 1] === '*') {
+    let depth = 1;
+    let i = index + 2;
+    while (i < src.length && depth > 0) {
+      if (src[i] === '/' && src[i + 1] === '*') {
+        depth += 1;
+        i += 2;
+      } else if (src[i] === '*' && src[i + 1] === '/') {
+        depth -= 1;
+        i += 2;
+      } else {
+        i += 1;
+      }
+    }
+    return { next: i };
+  }
+  const isByteChar =
+    ch === 'b' &&
+    src[index + 1] === "'" &&
+    (index === 0 || !/[A-Za-z0-9_]/.test(src[index - 1]));
+  if (ch === "'" || isByteChar) {
+    const q = isByteChar ? index + 1 : index;
+    if (src[q + 1] === '\\') {
+      let i = q + 3;
+      while (i < src.length && src[i] !== "'" && src[i] !== '\n') {
+        i += 1;
+      }
+      if (src[i] === "'") {
+        return { next: i + 1 };
+      }
+    } else if (q + 1 < src.length && src[q + 1] !== '\n') {
+      const cp = src.codePointAt(q + 1) ?? 0;
+      const step = cp > 0xffff ? 2 : 1;
+      if (src[q + 1 + step] === "'") {
+        return { next: q + 2 + step };
+      }
+    }
+    return null;
+  }
+  if (
+    (ch === 'r' || ((ch === 'b' || ch === 'c') && src[index + 1] === 'r')) &&
+    (index === 0 || !/[A-Za-z0-9_]/.test(src[index - 1]))
+  ) {
+    let i = ch === 'r' ? index + 1 : index + 2;
+    let hashes = 0;
+    while (src[i] === '#') {
+      hashes += 1;
+      i += 1;
+    }
+    if (src[i] === '"') {
+      const start = i + 1;
+      const closing = '"' + '#'.repeat(hashes);
+      const end = src.indexOf(closing, start);
+      if (end === -1) {
+        return { next: src.length, literal: src.slice(start) };
+      }
+      return { next: end + closing.length, literal: src.slice(start, end) };
+    }
+  }
+  if (ch === '"') {
+    const start = index + 1;
+    let i = start;
+    while (i < src.length) {
+      if (src[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (src[i] === '"') {
+        return { next: i + 1, literal: src.slice(start, i) };
+      }
+      i += 1;
+    }
+    return { next: src.length, literal: src.slice(start) };
+  }
+  return null;
+}
+
+/**
+ * Masks Rust comments and string/char literals with spaces while preserving
+ * exact offsets and newlines so regex scans never match inside comments or
+ * string payloads.
+ *
+ * @param {string} src
+ * @returns {string}
+ */
+function maskRustCommentsAndLiterals(src) {
+  /** @type {string[]} */
+  const parts = [];
+  let plainStart = 0;
+  let i = 0;
+  while (i < src.length) {
+    const skipped = skipRustTriviaOrLiteral(src, i);
+    if (!skipped) {
+      i += 1;
+      continue;
+    }
+    if (i > plainStart) {
+      parts.push(src.slice(plainStart, i));
+    }
+    parts.push(src.slice(i, skipped.next).replace(/[^\n]/g, ' '));
+    i = skipped.next;
+    plainStart = i;
+  }
+  if (plainStart < src.length) {
+    parts.push(src.slice(plainStart));
+  }
+  return parts.join('');
+}
+
+/**
+ * Finds the matching closing delimiter for `openCh` at `openIndex`.
+ *
+ * @param {string} src
+ * @param {number} openIndex
+ * @param {string} openCh
+ * @param {string} closeCh
+ * @returns {number}
+ */
+function findMatchingDelimiter(src, openIndex, openCh, closeCh) {
+  let depth = 0;
+  let i = openIndex;
+  while (i < src.length) {
+    const skipped = skipRustTriviaOrLiteral(src, i);
+    if (skipped) {
+      i = skipped.next;
+      continue;
+    }
+    if (src[i] === openCh) {
+      depth += 1;
+    } else if (src[i] === closeCh) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+/**
+ * Splits a comma-separated Rust argument or parameter list at top level.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+function splitTopLevelCommas(text) {
+  /** @type {string[]} */
+  const parts = [];
+  let start = 0;
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let i = 0;
+  while (i < text.length) {
+    const skipped = skipRustTriviaOrLiteral(text, i);
+    if (skipped) {
+      i = skipped.next;
+      continue;
+    }
+    const ch = text[i];
+    if (ch === '(') paren += 1;
+    else if (ch === ')') paren -= 1;
+    else if (ch === '[') bracket += 1;
+    else if (ch === ']') bracket -= 1;
+    else if (ch === '{') brace += 1;
+    else if (ch === '}') brace -= 1;
+    else if (ch === ',' && paren === 0 && bracket === 0 && brace === 0) {
+      parts.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+    i += 1;
+  }
+  const tail = text.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+/**
+ * Collects every `.id(...)` call in `src` with its byte offset and argument
+ * text.
+ *
+ * @param {string} src
+ * @returns {Array<{ pos: number, arg: string }>}
+ */
+function collectRuntimeIdCalls(src) {
+  /** @type {Array<{ pos: number, arg: string }>} */
+  const calls = [];
+  let i = 0;
+  while (i < src.length) {
+    const skipped = skipRustTriviaOrLiteral(src, i);
+    if (skipped) {
+      i = skipped.next;
+      continue;
+    }
+    if (
+      src[i] === '.' &&
+      src.startsWith('id', i + 1) &&
+      !/[A-Za-z0-9_]/.test(src[i + 3] ?? '')
+    ) {
+      let open = i + 3;
+      while (open < src.length && /\s/.test(src[open])) open += 1;
+      if (src[open] === '(') {
+        const close = findMatchingDelimiter(src, open, '(', ')');
+        if (close !== -1) {
+          calls.push({ pos: i, arg: src.slice(open + 1, close).trim() });
+          i = close + 1;
+          continue;
+        }
+      }
+    }
+    i += 1;
+  }
+  return calls;
+}
+
+/**
+ * Extracts string literals from `code`, skipping harness-only `snap_id!(...)`
+ * invocations.
+ *
+ * @param {string} code
+ * @returns {string[]}
+ */
+function extractRuntimeStringLiterals(code) {
+  /** @type {string[]} */
+  const literals = [];
+  let i = 0;
+  while (i < code.length) {
+    if (
+      code.startsWith('snap_id!', i) &&
+      (i === 0 || !/[A-Za-z0-9_]/.test(code[i - 1]))
+    ) {
+      let open = i + 'snap_id!'.length;
+      while (open < code.length && /\s/.test(code[open])) open += 1;
+      if (code[open] === '(') {
+        const close = findMatchingDelimiter(code, open, '(', ')');
+        if (close !== -1) {
+          i = close + 1;
+          continue;
+        }
+      }
+    }
+    const skipped = skipRustTriviaOrLiteral(code, i);
+    if (skipped) {
+      if (skipped.literal !== undefined) {
+        literals.push(skipped.literal);
+      }
+      i = skipped.next;
+      continue;
+    }
+    i += 1;
+  }
+  return literals;
+}
+
+/**
+ * Counts 1-based line number of `offset` in `src`.
+ *
+ * @param {string} src
+ * @param {number} offset
+ * @returns {number}
+ */
+function lineNumberAt(src, offset) {
+  let line = 1;
+  for (let i = 0; i < offset; i += 1) {
+    if (src.charCodeAt(i) === 10) line += 1;
+  }
+  return line;
+}
+
+/**
+ * Scans production Rust sources for runtime `.id(...)` calls (direct or via
+ * same-file block-body closure/function parameters) that receive forbidden
+ * snapshot prefix literals.
+ *
+ * This is a fast local early warning; the Wasm Section 11 binary scan remains
+ * the authoritative gate. Known static-check boundaries include nested generic
+ * helpers, `Self::f`/`self.f` calls, expression-body or return-typed closures,
+ * `let`/`const` indirection, multi-hop helpers, turbofish, `concat!`, and
+ * `macro_rules!`.
+ *
+ * @param {{ repoRoot?: string, prefixes?: readonly string[], sources?: Map<string, string> }} [options]
+ * @returns {{ ok: boolean, violations: Array<{ file: string, line: number, prefix: string, literal: string, kind: string }>, scannedFiles: number }}
+ */
+export function verifyRuntimeIdPrefixes(options = {}) {
+  const repoRoot = options.repoRoot ?? DEFAULT_REPO_ROOT;
+  const prefixes = options.prefixes ?? ZERO_IN_PRODUCTION;
+  const sources =
+    options.sources ?? readProductionSources(collectRustSourceFiles(repoRoot));
+
+  /** @type {Array<{ file: string, line: number, prefix: string, literal: string, kind: string }>} */
+  const violations = [];
+  let scannedFiles = 0;
+
+  for (const [file, src] of sources.entries()) {
+    const normalizedPath = file.replaceAll('\\', '/');
+    if (normalizedPath.includes('/src/bin/')) continue;
+    scannedFiles += 1;
+
+    for (const { pos, arg } of collectRuntimeIdCalls(src)) {
+      for (const literal of extractRuntimeStringLiterals(arg)) {
+        const prefix = prefixes.find(candidate => literal.includes(candidate));
+        if (prefix) {
+          violations.push({
+            file,
+            line: lineNumberAt(src, pos),
+            prefix,
+            literal,
+            kind: 'direct .id()',
+          });
+        }
+      }
+    }
+
+    const masked = maskRustCommentsAndLiterals(src);
+    /** @type {Map<string, Set<number>>} */
+    const idFlowHelpers = new Map();
+    /**
+     * @param {string} name
+     * @param {string[]} params
+     * @param {string} body
+     */
+    const recordFlowParams = (name, params, body) => {
+      /** @type {Set<string>} */
+      const idIdents = new Set();
+      for (const { arg } of collectRuntimeIdCalls(body)) {
+        const maskedArg = maskRustCommentsAndLiterals(arg);
+        const normalizedArg = maskedArg
+          .replace(
+            /\b[A-Za-z_][A-Za-z0-9_]*\s*\.\s*[A-Za-z_][A-Za-z0-9_]*\b(?!\s*\()/g,
+            ''
+          )
+          .replace(/\.\s*[A-Za-z_][A-Za-z0-9_]*\b(?=\s*\()/g, '');
+        for (const match of normalizedArg.matchAll(
+          /\b([A-Za-z_][A-Za-z0-9_]*)\b/g
+        )) {
+          idIdents.add(match[1]);
+        }
+      }
+      params.forEach((param, idx) => {
+        if (!param || !idIdents.has(param)) return;
+        let slots = idFlowHelpers.get(name);
+        if (!slots) {
+          slots = new Set();
+          idFlowHelpers.set(name, slots);
+        }
+        slots.add(idx);
+      });
+    };
+
+    for (const match of masked.matchAll(
+      /\blet\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:move\s+)?\|([^|]*)\|\s*\{/g
+    )) {
+      const params = splitTopLevelCommas(match[2]).map(param =>
+        param.split(':')[0].replace(/^mut\s+/, '').trim()
+      );
+      const openBrace = match.index + match[0].length - 1;
+      const closeBrace = findMatchingDelimiter(src, openBrace, '{', '}');
+      if (closeBrace !== -1) {
+        recordFlowParams(
+          match[1],
+          params,
+          src.slice(openBrace, closeBrace + 1)
+        );
+      }
+    }
+
+    for (const match of masked.matchAll(
+      /\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(/g
+    )) {
+      const openParen = match.index + match[0].length - 1;
+      const closeParen = findMatchingDelimiter(src, openParen, '(', ')');
+      if (closeParen === -1) continue;
+      const params = splitTopLevelCommas(
+        src.slice(openParen + 1, closeParen)
+      ).map(param => param.split(':')[0].replace(/^mut\s+/, '').trim());
+      const openBrace = masked.indexOf('{', closeParen);
+      const semi = masked.indexOf(';', closeParen);
+      if (openBrace === -1 || (semi !== -1 && semi < openBrace)) continue;
+      const closeBrace = findMatchingDelimiter(src, openBrace, '{', '}');
+      if (closeBrace !== -1) {
+        recordFlowParams(
+          match[1],
+          params,
+          src.slice(openBrace, closeBrace + 1)
+        );
+      }
+    }
+
+    for (const [helperName, paramSlots] of idFlowHelpers.entries()) {
+      const callRe = new RegExp(
+        `(?<![.:])(?<!fn\\s)(?<!let\\s)\\b${helperName}\\s*\\(`,
+        'g'
+      );
+      for (const callMatch of masked.matchAll(callRe)) {
+        const openParen = callMatch.index + callMatch[0].length - 1;
+        const closeParen = findMatchingDelimiter(src, openParen, '(', ')');
+        if (closeParen === -1) continue;
+        const args = splitTopLevelCommas(src.slice(openParen + 1, closeParen));
+        for (const slot of paramSlots) {
+          if (slot >= args.length) continue;
+          for (const literal of extractRuntimeStringLiterals(args[slot])) {
+            const prefix = prefixes.find(candidate =>
+              literal.includes(candidate)
+            );
+            if (prefix) {
+              violations.push({
+                file,
+                line: lineNumberAt(src, callMatch.index),
+                prefix,
+                literal,
+                kind: `${helperName}(arg ${slot}) -> .id()`,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+    scannedFiles,
+  };
+}
+
+/**
  * Checks that every prefix in `prefixes` appears at least once in Rust sources
  * under `<repoRoot>/blocksuite/crates/<crate>/src/**` and
  * `<repoRoot>/packages/frontend/desktop/src/**`.
  *
- * @param {{ repoRoot?: string, prefixes?: readonly string[] }} [options]
+ * @param {{ repoRoot?: string, prefixes?: readonly string[], sources?: Map<string, string> }} [options]
  * @returns {{ ok: boolean, missing: string[], counts: Record<string, number>, scannedFiles: number }}
  */
 export function verifySourcePrefixes(options = {}) {
   const repoRoot = options.repoRoot ?? DEFAULT_REPO_ROOT;
   const prefixes = options.prefixes ?? ZERO_IN_PRODUCTION;
-  const sources = readProductionSources(collectRustSourceFiles(repoRoot));
+  const sources =
+    options.sources ?? readProductionSources(collectRustSourceFiles(repoRoot));
 
   /** @type {Record<string, number>} */
   const counts = Object.fromEntries(prefixes.map(prefix => [prefix, 0]));
@@ -856,16 +1300,32 @@ function main(argv) {
     );
   }
 
-  const sourceResult = verifySourcePrefixes();
+  const sources = readProductionSources(
+    collectRustSourceFiles(DEFAULT_REPO_ROOT)
+  );
+  const sourceResult = verifySourcePrefixes({ sources });
   if (!sourceResult.ok) {
     throw new Error(
       `Snapshot prefix liveness check failed across ${sourceResult.scannedFiles} Rust files. Missing prefixes: ${sourceResult.missing.join(', ')}`
     );
   }
 
+  const runtimeIdResult = verifyRuntimeIdPrefixes({ sources });
+  if (!runtimeIdResult.ok) {
+    const detail = runtimeIdResult.violations
+      .map(
+        v =>
+          `  - ${v.file}:${v.line}: [${v.prefix}] via ${v.kind} ("${v.literal}")`
+      )
+      .join('\n');
+    throw new Error(
+      `Forbidden snapshot prefixes passed to runtime .id() in production Rust sources:\n${detail}`
+    );
+  }
+
   if (argv[0] === '--source-only') {
     console.log(
-      `Snapshot prefix source liveness check passed (${ZERO_IN_PRODUCTION.length}/${ZERO_IN_PRODUCTION.length} prefixes found across ${sourceResult.scannedFiles} Rust files).`
+      `Snapshot prefix checks passed (${ZERO_IN_PRODUCTION.length}/${ZERO_IN_PRODUCTION.length} prefixes live across ${sourceResult.scannedFiles} Rust files, 0 runtime .id() leaks across ${runtimeIdResult.scannedFiles} shipping files).`
     );
     return;
   }

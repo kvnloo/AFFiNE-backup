@@ -1262,7 +1262,7 @@ jobs:
               EXCLUDE_ARGS=(--exclude affine-mobile --exclude affine-android-host --exclude affine-ios-host --exclude blocksuite-preview)
               ;;
           esac
-          cargo test --locked --workspace "${EXCLUDE_ARGS[@]}"
+          cargo test --locked --workspace --no-fail-fast "${EXCLUDE_ARGS[@]}"
           echo "Workspace tests (default)	$(( $(date +%s) - t0 ))" >> /tmp/np-headless-timings.tsv
 
       - name: Run workspace unit tests (harness)
@@ -1278,7 +1278,7 @@ jobs:
               ;;
           esac
           cargo test --locked -p ui --features harness --test ui_harness_integration
-          cargo test --locked --workspace "${EXCLUDE_ARGS[@]}" --features harness --bin bs-harness "${MOBILE_HARNESS_ARGS[@]}"
+          cargo test --locked --workspace --no-fail-fast "${EXCLUDE_ARGS[@]}" --features harness --bin bs-harness "${MOBILE_HARNESS_ARGS[@]}"
           echo "Workspace tests (harness)	$(( $(date +%s) - t0 ))" >> /tmp/np-headless-timings.tsv
 
       - name: Deterministic headless render, audit, 4-fps check, and 30-frame bench

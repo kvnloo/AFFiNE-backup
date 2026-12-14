@@ -940,7 +940,7 @@ if grep -qE '(-all_load|-undefined[ ,]+dynamic_lookup|-z[ ,]+nodelete)' <<<"$LIN
   fail "Detected leaked root NAPI linker flags in rustc invocation"
 fi
 
-echo "==> Checking snapshot prefix liveness"
+echo "==> Checking snapshot prefix liveness and runtime .id() usage"
 node "$SCRIPT_DIR/check-snapshot-prefixes.mjs" --source-only
 
 echo "==> Checking text catalogs against their locale files"

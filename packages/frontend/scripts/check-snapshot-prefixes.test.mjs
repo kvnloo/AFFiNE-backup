@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   scanWasmDataPrefixes,
+  verifyRuntimeIdPrefixes,
   verifySourcePrefixes,
   ZERO_IN_PRODUCTION,
 } from './check-snapshot-prefixes.mjs';
@@ -875,5 +876,156 @@ test('fails CLI gate on desktop prefixes in Section 11 and ignores custom/code s
     assert.match(singleRun.stdout, /affine_desktop_bg\.opt\.wasm/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('detects forbidden snapshot prefixes in runtime .id() calls and local helpers', () => {
+  const repoResult = verifyRuntimeIdPrefixes();
+  assert.equal(
+    repoResult.ok,
+    true,
+    `Unexpected runtime .id() leaks in repo: ${JSON.stringify(repoResult.violations)}`
+  );
+
+  const cases = [
+    {
+      name: 'direct string literal in .id()',
+      rel: 'blocksuite/crates/editor/src/picker.rs',
+      src: 'fn view() { div().id("overlay.linked_doc_menu.more"); }\n',
+      expected: [
+        {
+          line: 1,
+          prefix: 'overlay.linked_doc_menu.more',
+          kind: 'direct .id()',
+        },
+      ],
+    },
+    {
+      name: 'format! and raw string inside .id()',
+      rel: 'packages/frontend/desktop/src/row.rs',
+      src: [
+        'fn view(id: &str) {',
+        '  div().id(SharedString::from(format!("desktop.list.doc.{id}")));',
+        '  div().id(r#"overlay.slash_menu"#);',
+        '}',
+      ].join('\n'),
+      expected: [
+        { line: 2, prefix: 'desktop.list.doc.', kind: 'direct .id()' },
+        { line: 3, prefix: 'overlay.slash_menu', kind: 'direct .id()' },
+      ],
+    },
+    {
+      name: 'closure and fn parameter forwarding including .into() and .clone()',
+      rel: 'blocksuite/crates/editor/src/date_picker.rs',
+      src: [
+        "fn nav_btn(elem_id: &'static str) {",
+        '  div().id(elem_id.into()).snapshot(elem_id, Some("overlay.slash_menu"));',
+        '}',
+        'fn view() {',
+        "  let header_btn = |elem_id: &'static str, label: &str| {",
+        '    let quote = \'"\';',
+        '    div().id(elem_id.clone()).child(label).child(quote)',
+        '  };',
+        '  header_btn("overlay.slash_menu.preview", "Month");',
+        '  nav_btn("overlay.slash_menu.query");',
+        '}',
+      ].join('\n'),
+      expected: [
+        {
+          line: 9,
+          prefix: 'overlay.slash_menu.preview',
+          kind: 'header_btn(arg 0) -> .id()',
+        },
+        {
+          line: 10,
+          prefix: 'overlay.slash_menu.query',
+          kind: 'nav_btn(arg 0) -> .id()',
+        },
+      ],
+    },
+    {
+      name: 'escaped quote char literal does not desync scanning',
+      rel: 'blocksuite/crates/editor/src/lex.rs',
+      src: [
+        'fn view() {',
+        "  let chars = ['\\'', '\"', b'\"', '😀'];",
+        '  let _ = chars;',
+        '  div().id("overlay.slash_menu");',
+        '}',
+      ].join('\n'),
+      expected: [
+        { line: 4, prefix: 'overlay.slash_menu', kind: 'direct .id()' },
+      ],
+    },
+    {
+      name: 'line number stays accurate after inline #[cfg(test)] module',
+      rel: 'packages/frontend/desktop/src/after_test.rs',
+      src: [
+        '#[cfg(test)]',
+        'mod tests {',
+        '  fn t() { div().id("overlay.slash_menu"); }',
+        '}',
+        '',
+        'fn live() {',
+        '  div().id("overlay.slash_menu");',
+        '}',
+      ].join('\n'),
+      expected: [
+        { line: 7, prefix: 'overlay.slash_menu', kind: 'direct .id()' },
+      ],
+    },
+    {
+      name: 'commented helper calls, snap_id!(), string-only params, and #[cfg(test)] are ignored',
+      rel: 'packages/frontend/desktop/src/clean.rs',
+      src: [
+        '/// Example: nav("overlay.slash_menu.query")',
+        "fn nav(elem_id: &'static str, label: &str) {",
+        '  div().id(elem_id).id("label").child(label);',
+        '}',
+        'fn view() {',
+        '  // nav("overlay.slash_menu.query");',
+        '  /* nav("desktop.list.doc.1"); */',
+        '  let doc = "nav(\\"overlay.slash_menu.query\\")";',
+        '  let _ = doc;',
+        '  nav("safe-runtime-id", "overlay.slash_menu.query");',
+        '  div()',
+        '    .id("safe-runtime-id")',
+        '    .snapshot(ui::snap_id!("overlay.slash_menu"), None);',
+        '}',
+        '#[cfg(test)]',
+        'mod tests {',
+        '  fn t() { div().id("overlay.slash_menu"); }',
+        '}',
+      ].join('\n'),
+      expected: [],
+    },
+    {
+      name: 'harness binary under src/bin/ is ignored',
+      rel: 'packages/frontend/desktop/src/bin/desktop_harness.rs',
+      src: 'fn main() { div().id("overlay.slash_menu"); }\n',
+      expected: [],
+    },
+  ];
+
+  for (const tc of cases) {
+    const dir = mkdtempSync(join(tmpdir(), 'snapshot-prefix-runtime-id-'));
+    try {
+      const full = join(dir, tc.rel);
+      mkdirSync(join(full, '..'), { recursive: true });
+      writeFileSync(full, tc.src);
+      const result = verifyRuntimeIdPrefixes({ repoRoot: dir });
+      assert.equal(result.ok, tc.expected.length === 0, tc.name);
+      assert.deepEqual(
+        result.violations.map(({ line, prefix, kind }) => ({
+          line,
+          prefix,
+          kind,
+        })),
+        tc.expected,
+        tc.name
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
