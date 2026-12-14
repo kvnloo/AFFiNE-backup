@@ -250,11 +250,11 @@ fn database_readonly_toast_record_sheet_phone_calendar_and_responsive_tabs() {
             .contains_key("overlay.database_record_sheet"),
         "Record sheet must mount on row tap"
     );
-    assert_eq!(
-        sheet_snap.elements["overlay.database_record_sheet.header"]
-            .text
-            .as_deref(),
-        Some("Record")
+    assert!(
+        !sheet_snap
+            .elements
+            .contains_key("overlay.database_record_sheet.header"),
+        "mobile RecordSheet must omit the non-upstream Record header title"
     );
     assert!(
         !s.view(|v| v.wants_software_keyboard()),

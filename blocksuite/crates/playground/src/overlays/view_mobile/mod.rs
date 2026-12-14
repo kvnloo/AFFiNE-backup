@@ -723,13 +723,7 @@ impl PlaygroundView {
             cx.notify();
             return true;
         }
-        if self.state.workspace.page(page_id).is_some() {
-            if let Some(prev) = self.page_id.clone() {
-                self.nav_history.push(prev);
-            }
-            self.switch_active_page(page_id, window, true, cx);
-            true
-        } else if self.hide_chrome
+        if self.hide_chrome
             && self
                 .doc_directory()
                 .doc_preview(&crate::directory::EditorDocId::new(page_id))
@@ -738,6 +732,12 @@ impl PlaygroundView {
         {
             open(page_id);
             cx.notify();
+            true
+        } else if self.state.workspace.page(page_id).is_some() {
+            if let Some(prev) = self.page_id.clone() {
+                self.nav_history.push(prev);
+            }
+            self.switch_active_page(page_id, window, true, cx);
             true
         } else {
             self.show_timed_context_toast(Key::EditorLinkedDocNotFound.t(self.locale), cx);

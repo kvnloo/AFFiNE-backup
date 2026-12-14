@@ -20,26 +20,34 @@ impl PlaygroundView {
         cx: &mut Context<Self>,
     ) -> Div {
         let value_w = p.value_w;
+        let full_height_touch_target = !p.is_desktop_peek
+            && !p.readonly
+            && row.editable
+            && matches!(
+                row.value,
+                PreparedFieldValue::Checkbox { .. } | PreparedFieldValue::Text { url: Some(_), .. }
+            );
         let mut row_el = div()
             .w_full()
             .h(px(row.row_h))
-            .py(px(8.0))
             .px(px(4.0))
             .border_b_1()
             .border_color(palette.border)
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(96.0))
-                    .h(px(row.label_h))
-                    .overflow_hidden()
-                    .child(inline_canvas(row.label_layout.clone(), 96.0, row.label_h)),
-            );
-        let field_editable = p.is_desktop_peek
-            && !p.readonly
+            .gap(px(12.0));
+        if !full_height_touch_target {
+            row_el = row_el.py(px(8.0));
+        }
+        row_el = row_el.child(
+            div()
+                .flex_none()
+                .w(px(96.0))
+                .h(px(row.label_h))
+                .overflow_hidden()
+                .child(inline_canvas(row.label_layout.clone(), 96.0, row.label_h)),
+        );
+        let field_editable = !p.readonly
             && !matches!(row.value, PreparedFieldValue::Checkbox { .. })
             && row.editable;
         if field_editable {
@@ -74,11 +82,16 @@ impl PlaygroundView {
                 } else {
                     palette.icon
                 };
+                let checkbox_h = if !p.is_desktop_peek && !p.readonly {
+                    row.row_h
+                } else {
+                    24.0
+                };
                 let mut el = div()
                     .id(SharedString::from(format!("db-record-checkbox-{idx}")))
                     .w(px(value_w))
                     .min_w(px(0.0))
-                    .h(px(24.0))
+                    .h(px(checkbox_h))
                     .flex()
                     .items_center()
                     .child(
@@ -218,9 +231,16 @@ impl PlaygroundView {
                 height,
             } => {
                 let open_url = valid_url.clone();
+                let opener_w = if p.is_desktop_peek { 28.0 } else { 44.0 };
+                let opener_h = if p.is_desktop_peek {
+                    *height
+                } else {
+                    (*height).max(44.0)
+                };
+                let container_h = if field_editable { opener_h } else { *height };
                 let mut opener = div()
                     .id(SharedString::from(format!("db-record-open-url-{idx}")))
-                    .h(px(*height))
+                    .h(px(opener_h))
                     .flex()
                     .items_center()
                     .cursor_pointer()
@@ -233,18 +253,18 @@ impl PlaygroundView {
                     .id(SharedString::from(format!("db-record-url-{idx}")))
                     .w(px(value_w))
                     .min_w(px(0.0))
-                    .h(px(*height))
+                    .h(px(container_h))
                     .flex()
                     .items_center()
                     .overflow_hidden();
                 if field_editable {
-                    let edit_w = (value_w - 28.0).max(1.0);
+                    let edit_w = (value_w - opener_w).max(1.0);
                     el = el.child(div().w(px(edit_w)).overflow_hidden().child(inline_canvas(
                         layout.clone(),
                         edit_w,
                         *height,
                     )));
-                    opener = opener.w(px(28.0)).justify_center().child("↗");
+                    opener = opener.w(px(opener_w)).justify_center().child("↗");
                 } else {
                     opener = opener.child(inline_canvas(layout.clone(), value_w, *height));
                 }

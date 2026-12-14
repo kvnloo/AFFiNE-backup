@@ -1,4 +1,5 @@
-//! Rendering for the iOS 27 `"Record"` bottom detail sheet from a single [`PreparedRecordSheet`].
+//! Rendering for the database record detail sheet and desktop `RecordPeek` from a single
+//! [`PreparedRecordSheet`].
 
 use blocksuite_editor::i18n::{self, Key};
 use ui::{AnyElement, ClickEvent, Context, FontWeight, MouseButton, Window, div, prelude::*, px};
@@ -86,7 +87,7 @@ impl PlaygroundView {
 
         if p.hidden_count > 0 {
             cursor_y += 10.0;
-            let toggle_h = if p.is_phone { 44.0 } else { 36.0 };
+            let toggle_h = p.hidden_toggle_h;
             let toggle_vis = in_body_viewport(cursor_y, toggle_h);
             let toggle_label = i18n::editor_record_sheet_hidden_fields(locale, &p.hidden_count);
             let chevron_icon = crate::theme::IconPaint::named(if p.hidden_expanded {
@@ -162,95 +163,117 @@ impl PlaygroundView {
             }
         }
 
-        if p.is_desktop_peek {
-            if !p.readonly {
-                let add = div()
-                    .w_full()
-                    .h(px(34.0))
-                    .flex()
-                    .items_center()
-                    .text_color(palette.text_secondary)
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &ui::MouseDownEvent, w, cx| {
-                            cx.stop_propagation();
-                            this.record_add_property(w, cx);
-                        }),
-                    )
+        if !p.readonly {
+            cursor_y += 10.0;
+            let add_h = p.add_row_h;
+            let add_vis = in_body_viewport(cursor_y, add_h);
+            let add_label = Key::EditorRecordSheetAddProperty.t(locale);
+            let mut add = div()
+                .w_full()
+                .h(px(add_h))
+                .flex()
+                .items_center()
+                .text_color(palette.text_secondary)
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &ui::MouseDownEvent, w, cx| {
+                        cx.stop_propagation();
+                        this.record_add_property(w, cx);
+                    }),
+                )
+                .child(add_label);
+            if !p.is_desktop_peek {
+                add = add.text_size(px(TYPOGRAPHY.font_sm_px));
+            }
+            if add_vis {
+                add = add
                     .snapshot(
                         "overlay.database_record_sheet.add_property",
                         Some("overlay.database_record_sheet"),
                     )
-                    .child(Key::EditorRecordSheetAddProperty.t(locale));
-                body_content = body_content.child(add);
+                    .snapshot_text(add_label);
             }
-            if p.can_create_linked_doc || !p.legacy_notes.is_empty() {
-                let mut note_section = div()
+            body_content = body_content.child(add);
+            cursor_y += add_h;
+        }
+        if p.can_create_linked_doc || !p.legacy_notes.is_empty() {
+            cursor_y += 10.0 + 17.0;
+            let mut note_section = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(div().w_full().h(px(1.0)).mb(px(16.0)).bg(palette.border));
+            if let Some(layout) = &p.create_linked_doc_layout {
+                let prompt_h = p.create_linked_doc_row_h;
+                let prompt_vis = in_body_viewport(cursor_y, prompt_h);
+                let prompt_text = Key::EditorRecordSheetCreateLinkedDoc.t(locale);
+                let mut prompt = div()
+                    .id("db-record-create-linked-doc")
                     .w_full()
+                    .h(px(prompt_h))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(6.0))
                     .flex()
-                    .flex_col()
-                    .child(div().w_full().h(px(1.0)).mb(px(16.0)).bg(palette.border));
-                if let Some(layout) = &p.create_linked_doc_layout {
-                    let prompt_text = Key::EditorRecordSheetCreateLinkedDoc.t(locale);
-                    let prompt = div()
-                        .id("db-record-create-linked-doc")
-                        .w_full()
-                        .h(px(p.create_linked_doc_h + 8.0))
-                        .px(px(8.0))
-                        .py(px(4.0))
-                        .rounded(px(6.0))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.record_create_linked_doc(window, cx);
-                        }))
-                        .child(inline_canvas(
-                            layout.clone(),
-                            p.create_linked_doc_w,
-                            p.create_linked_doc_h,
-                        ));
-                    note_section = note_section.child(
-                        prompt
-                            .snapshot(
-                                "overlay.database_record_sheet.create_linked_doc",
-                                Some("overlay.database_record_sheet"),
-                            )
-                            .snapshot_text(prompt_text),
-                    );
+                    .items_center()
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.record_create_linked_doc(window, cx);
+                    }))
+                    .child(inline_canvas(
+                        layout.clone(),
+                        p.create_linked_doc_w,
+                        p.create_linked_doc_h,
+                    ));
+                if prompt_vis {
+                    prompt = prompt
+                        .snapshot(
+                            "overlay.database_record_sheet.create_linked_doc",
+                            Some("overlay.database_record_sheet"),
+                        )
+                        .snapshot_text(prompt_text);
                 }
-                for (index, (layout, text, height)) in p.legacy_notes.iter().enumerate() {
-                    let mt = if index > 0 || p.can_create_linked_doc {
-                        8.0
-                    } else {
-                        0.0
-                    };
-                    let note = div()
-                        .w_full()
-                        .flex_none()
-                        .mt(px(mt))
-                        .h(px(*height + 16.0))
-                        .px(px(12.0))
-                        .py(px(8.0))
-                        .rounded(px(8.0))
-                        .bg(palette.background_secondary)
-                        .overflow_hidden()
-                        .child(inline_canvas(
-                            layout.clone(),
-                            (p.create_linked_doc_w - 16.0).max(40.0),
-                            *height,
-                        ))
+                note_section = note_section.child(prompt);
+                cursor_y += prompt_h;
+            }
+            for (index, (layout, text, height)) in p.legacy_notes.iter().enumerate() {
+                let mt = if index > 0 || p.can_create_linked_doc {
+                    8.0
+                } else {
+                    0.0
+                };
+                cursor_y += mt;
+                let note_h = *height + 16.0;
+                let note_vis = in_body_viewport(cursor_y, note_h);
+                let mut note = div()
+                    .w_full()
+                    .flex_none()
+                    .mt(px(mt))
+                    .h(px(note_h))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(palette.background_secondary)
+                    .overflow_hidden()
+                    .child(inline_canvas(
+                        layout.clone(),
+                        (p.create_linked_doc_w - 16.0).max(40.0),
+                        *height,
+                    ));
+                if note_vis {
+                    note = note
                         .snapshot(
                             ui::snap_id!("overlay.database_record_sheet.legacy_note.{index}"),
                             Some("overlay.database_record_sheet"),
                         )
                         .snapshot_text(text.clone());
-                    note_section = note_section.child(note);
                 }
-                body_content = body_content.child(note_section);
+                note_section = note_section.child(note);
+                cursor_y += note_h;
             }
+            body_content = body_content.child(note_section);
         }
         let body = div()
             .w_full()
@@ -297,52 +320,58 @@ impl PlaygroundView {
             .snapshot_text(Key::EditorCommonClose.t(locale))
             .child("\u{00D7}");
 
-        let (header, outside_close) = if p.is_desktop_peek {
-            let mut nav = div()
-                .absolute()
-                .left(px(16.0))
-                .top(px(12.0))
+        let nav_top = if p.is_desktop_peek { 12.0 } else { 4.0 };
+        let nav_radius = if p.is_desktop_peek { 4.0 } else { 8.0 };
+        let mut nav = div()
+            .absolute()
+            .left(px(16.0))
+            .top(px(nav_top))
+            .flex()
+            .gap(px(4.0));
+        for (idx, (target, label)) in self
+            .record_neighbours()
+            .into_iter()
+            .zip(["↑", "↓"])
+            .enumerate()
+        {
+            let mut btn = div()
+                .w(px(p.close_sz))
+                .h(px(p.close_sz))
+                .rounded(px(nav_radius))
                 .flex()
-                .gap(px(4.0));
-            for (idx, (target, label)) in self
-                .record_neighbours()
-                .into_iter()
-                .zip(["↑", "↓"])
-                .enumerate()
-            {
-                let mut btn = div()
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded(px(4.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(label);
-                if let Some(row) = target {
-                    let block = p.block_id.clone();
-                    btn = btn
-                        .cursor_pointer()
-                        .text_color(palette.text_primary)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &ui::MouseDownEvent, w, cx| {
-                                cx.stop_propagation();
-                                this.finish_record_sheet_field_edit(Some(w), cx);
-                                this.open_database_record_sheet(&block, &row, cx);
-                            }),
-                        );
-                } else {
-                    btn = btn.text_color(palette.placeholder);
-                }
-                nav = nav.child(btn.snapshot(
-                    if idx == 0 {
-                        "overlay.database_record_sheet.previous"
-                    } else {
-                        "overlay.database_record_sheet.next"
-                    },
-                    Some("overlay.database_record_sheet"),
-                ));
+                .items_center()
+                .justify_center()
+                .child(label);
+            if !p.is_desktop_peek {
+                btn = btn.text_size(px(18.0));
             }
+            if let Some(row) = target {
+                let block = p.block_id.clone();
+                btn = btn
+                    .cursor_pointer()
+                    .text_color(palette.text_primary)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &ui::MouseDownEvent, w, cx| {
+                            cx.stop_propagation();
+                            this.finish_record_sheet_field_edit(Some(w), cx);
+                            this.open_database_record_sheet(&block, &row, cx);
+                        }),
+                    );
+            } else {
+                btn = btn.text_color(palette.placeholder);
+            }
+            nav = nav.child(btn.snapshot(
+                if idx == 0 {
+                    "overlay.database_record_sheet.previous"
+                } else {
+                    "overlay.database_record_sheet.next"
+                },
+                Some("overlay.database_record_sheet"),
+            ));
+        }
+
+        let (header, outside_close) = if p.is_desktop_peek {
             let mut hdr = div()
                 .relative()
                 .w_full()
@@ -381,21 +410,7 @@ impl PlaygroundView {
                 .w_full()
                 .h(px(p.close_sz + 8.0))
                 .px(px(16.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .text_size(px(16.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_primary)
-                        .snapshot(
-                            "overlay.database_record_sheet.header",
-                            Some("overlay.database_record_sheet"),
-                        )
-                        .snapshot_text(Key::EditorRecordSheetTitle.t(locale))
-                        .child(Key::EditorRecordSheetTitle.t(locale)),
-                )
+                .child(nav)
                 .child(
                     div()
                         .absolute()

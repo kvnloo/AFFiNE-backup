@@ -9,10 +9,12 @@ use blocksuite_playground_doc::schema::{
     BlockSpec, DatabaseCellSpec, DatabaseColumnSpec, ParagraphType,
 };
 use ui::{
-    AppContext, Bounds, Direction, HeadlessPlatform, Modifiers, MouseButton, MouseDownEvent,
-    PlatformInput, TouchEvent, TouchId, TouchPhase, WindowBounds, WindowOptions, point, px, size,
+    AppContext, Bounds, Direction, EntityInputHandler, HeadlessPlatform, Modifiers, MouseButton,
+    MouseDownEvent, PlatformInput, TouchEvent, TouchId, TouchPhase, WindowBounds, WindowOptions,
+    point, px, size,
 };
 
+use super::{OpenDocRequest, ReferenceOpenMode, single_linked_doc_id};
 use crate::{
     FormFactor, HOME_PAGE_ID, PlaygroundOptions, PlaygroundView, database::DatabaseHitKind,
     room_client::DocState,
@@ -623,4 +625,314 @@ fn kanban_and_record_sheet_render_graphical_checkbox_and_progress() {
     let snap = h.snap();
     assert!(snap.elements.contains_key("overlay.database_record_sheet"));
     h.save_evidence_png("p5-checkbox-progress-after.png");
+}
+
+impl TestHarness {
+    fn click(&self, x: f32, y: f32) {
+        let pos = point(px(x), px(y));
+        self.hw
+            .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: pos,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+        self.hw
+            .dispatch_input(PlatformInput::MouseUp(ui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: pos,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }));
+        self.platform.run_until_parked();
+        self.pump();
+    }
+
+    fn key(&self, name: &'static str) {
+        self.hw
+            .dispatch_input(PlatformInput::KeyDown(ui::KeyDownEvent {
+                keystroke: ui::Keystroke::parse(name).unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            }));
+        self.pump();
+    }
+
+    fn scroll_sheet_end(&self) {
+        let max_s = self.view(|v, w, _| v.record_sheet_geometry(w).unwrap().4);
+        self.view(|v, _, cx| {
+            v.database_record_sheet.as_mut().unwrap().scroll_y = max_s;
+            cx.notify();
+        });
+        self.pump();
+    }
+}
+
+fn open_writable_phone_record_sheet() -> TestHarness {
+    let mut state = build_record_sheet_doc(0);
+    {
+        let page = state.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+        page.delete_block_subtree("db", "showcase-db-row-1", 101)
+            .unwrap();
+        page.add_block(
+            "showcase-db-row-1",
+            para("Ship mobile record sheet"),
+            Some("db"),
+            None,
+            102,
+        )
+        .unwrap();
+        page.add_block(
+            "showcase-db-row-2",
+            para("Second row"),
+            Some("db"),
+            None,
+            103,
+        )
+        .unwrap();
+        page.add_block(
+            "legacy-note-1",
+            para("Legacy mobile note"),
+            Some("showcase-db-row-1"),
+            None,
+            104,
+        )
+        .unwrap();
+        page.stop_capturing().unwrap();
+    }
+    let mut opts = PlaygroundOptions::for_form_factor(FormFactor::Phone);
+    opts.page_readonly = false;
+    opts.database_readonly = false;
+    let h = TestHarness::open(390, 844, opts, state);
+    h.view(|v, _, cx| {
+        v.set_database_mobile_readonly(false, cx);
+        v.open_database_record_sheet("db", "showcase-db-row-1", cx);
+    });
+    h
+}
+
+#[cfg(test)]
+mod parity {
+    use super::*;
+
+    #[test]
+    fn phone_record_sheet_header_add_property_and_pickers() {
+        use crate::database_authoring::RecordSlot;
+        use blocksuite_editor::database::DatabaseAuthoringHitKind;
+        use blocksuite_playground_doc::read::DatabaseCellValue;
+
+        let h = open_writable_phone_record_sheet();
+        let snap = h.snap();
+        assert!(
+            !snap
+                .elements
+                .contains_key("overlay.database_record_sheet.header")
+        );
+        for id in ["previous", "next", "close"] {
+            assert!(
+                snap.elements[&format!("overlay.database_record_sheet.{id}")]
+                    .bounds
+                    .height
+                    >= 44.0
+            );
+        }
+        for col in ["col-status", "col-tags", "col-start", "col-budget"] {
+            let rect = h.view(|v, w, _| v.record_value_rect(RecordSlot::Field(col), w).unwrap());
+            assert!(rect.h + 6.0 >= 44.0, "editable row {col} < 44pt");
+        }
+        let cb_el = snap
+            .elements
+            .iter()
+            .find(|(id, _)| id.starts_with("overlay.database_record_sheet.checkbox."))
+            .expect("checkbox snapshot in phone RecordSheet")
+            .1;
+        assert!(
+            cb_el.bounds.height >= 44.0,
+            "touch checkbox target must be >= 44pt, got {}",
+            cb_el.bounds.height
+        );
+        // RTL layout places value cells at sheet_left + border + 20.0.
+        h.view(|_, w, _| w.set_root_layout_direction(Direction::Rtl));
+        h.pump();
+        let (sheet_left, rtl_rect) = h.view(|v, w, _| {
+            (
+                v.record_sheet_geometry(w).unwrap().0,
+                v.record_value_rect(RecordSlot::Field("col-status"), w)
+                    .unwrap(),
+            )
+        });
+        assert!(
+            (rtl_rect.x - (sheet_left + 20.0)).abs() <= 0.5,
+            "RTL record_value_rect.x must sit at sheet_left + 20.0, got {} vs {}",
+            rtl_rect.x,
+            sheet_left + 20.0
+        );
+        h.view(|_, w, _| w.set_root_layout_direction(Direction::Ltr));
+        h.pump();
+        for (btn, row) in [
+            ("next", "showcase-db-row-2"),
+            ("previous", "showcase-db-row-1"),
+        ] {
+            let b = h.snap().elements[&format!("overlay.database_record_sheet.{btn}")].bounds;
+            h.click(b.x + b.width * 0.5, b.y + b.height * 0.5);
+            assert_eq!(
+                h.view(|v, _, _| v.database_record_sheet().unwrap().row_id.clone()),
+                row
+            );
+        }
+        for col in ["col-status", "col-start"] {
+            let rect = h.view(|v, w, _| v.record_value_rect(RecordSlot::Field(col), w).unwrap());
+            h.click(rect.x + 12.0, rect.y + rect.h * 0.5);
+            let bounds = h.view(|v, w, _| {
+                v.database_popover_overlay(&v.flow_layout().unwrap(), w)
+                    .unwrap()
+                    .1
+                    .bounds
+            });
+            assert!(bounds.x >= 0.0 && bounds.right() <= 390.5 && bounds.bottom() <= 844.5);
+            h.key("escape");
+        }
+
+        h.scroll_sheet_end();
+        let end_snap = h.snap();
+        for id in ["add_property", "create_linked_doc"] {
+            assert!(
+                end_snap.elements[&format!("overlay.database_record_sheet.{id}")]
+                    .bounds
+                    .height
+                    >= 44.0
+            );
+        }
+        let orig_cols = h.view(|v, _, _| v.database_snapshot_data("db").unwrap().columns);
+        let add_b = end_snap.elements["overlay.database_record_sheet.add_property"].bounds;
+        h.click(add_b.x + add_b.width * 0.5, add_b.y + add_b.height * 0.5);
+        let num_pt = h.view(|v, w, _| {
+            let (_, panel) = v
+                .database_popover_overlay(&v.flow_layout().unwrap(), w)
+                .unwrap();
+            let r = panel
+                .hits
+                .iter()
+                .find_map(|hit| match &hit.kind {
+                    DatabaseAuthoringHitKind::CreateProperty { column_type }
+                        if column_type == "number" =>
+                    {
+                        Some(hit.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            (r.x + r.w * 0.5, r.y + r.h * 0.5)
+        });
+        h.click(num_pt.0, num_pt.1);
+        let after_cols = h.view(|v, _, _| v.database_snapshot_data("db").unwrap().columns);
+        assert_eq!(after_cols.len(), orig_cols.len() + 1);
+        let new_col = after_cols
+            .iter()
+            .find(|c| !orig_cols.iter().any(|o| o.id == c.id))
+            .unwrap()
+            .id
+            .clone();
+        h.scroll_sheet_end();
+        let field_rect =
+            h.view(|v, w, _| v.record_value_rect(RecordSlot::Field(&new_col), w).unwrap());
+        h.click(field_rect.x + 12.0, field_rect.y + field_rect.h * 0.5);
+        h.view(|v, w, cx| v.replace_text_in_range(None, "42", w, cx));
+        h.key("enter");
+        assert_eq!(
+            h.view(|v, _, _| v
+                .database_snapshot_data("db")
+                .unwrap()
+                .cells
+                .get(&("showcase-db-row-1".into(), new_col))
+                .and_then(DatabaseCellValue::as_f64)),
+            Some(42.0)
+        );
+        h.view(|v, w, cx| {
+            let _ = v.history(false, w, cx);
+            let _ = v.history(false, w, cx);
+        });
+        h.pump();
+        assert_eq!(
+            h.view(|v, _, _| v.database_snapshot_data("db").unwrap().columns),
+            orig_cols
+        );
+    }
+
+    #[test]
+    fn phone_record_sheet_linked_doc_active_view_and_readonly_legacy_notes() {
+        use blocksuite_playground_doc::read::BlockContent;
+
+        let h = open_writable_phone_record_sheet();
+        for page_ro in [false, true] {
+            h.view(|v, _, cx| {
+                if page_ro {
+                    v.set_page_readonly(true, cx);
+                } else {
+                    v.set_database_mobile_readonly(true, cx);
+                }
+            });
+            let ro = h.snap();
+            assert!(
+                !ro.elements
+                    .contains_key("overlay.database_record_sheet.add_property")
+            );
+            assert!(
+                !ro.elements
+                    .contains_key("overlay.database_record_sheet.create_linked_doc")
+            );
+            assert_eq!(
+                ro.elements["overlay.database_record_sheet.legacy_note.0"]
+                    .text
+                    .as_deref(),
+                Some("Legacy mobile note")
+            );
+            h.view(|v, _, cx| {
+                v.set_page_readonly(false, cx);
+                v.set_database_mobile_readonly(false, cx);
+            });
+        }
+        let opened: Rc<std::cell::RefCell<Vec<OpenDocRequest>>> =
+            Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = opened.clone();
+        h.view(|v, _, _| v.set_open_doc_handler(move |req, _, _| log.borrow_mut().push(req)));
+        h.scroll_sheet_end();
+        let prompt_b = h.snap().elements["overlay.database_record_sheet.create_linked_doc"].bounds;
+        h.click(
+            prompt_b.x + prompt_b.width * 0.5,
+            prompt_b.y + prompt_b.height * 0.5,
+        );
+        assert!(h.view(|v, _, _| v.database_record_sheet().is_none()));
+        assert_eq!(opened.borrow().len(), 1);
+        assert_eq!(opened.borrow()[0].open_mode, ReferenceOpenMode::ActiveView);
+        let new_doc_id = opened.borrow()[0].doc_id.clone();
+        let (has_ref, child_count) = h.view(|v, _, _| {
+            let snap = v.snapshot.as_ref().unwrap();
+            let BlockContent::Database(db) = &snap.block("db").unwrap().content else {
+                panic!()
+            };
+            let row = db
+                .rows
+                .iter()
+                .find(|r| r.row_id == "showcase-db-row-1")
+                .unwrap();
+            (
+                single_linked_doc_id(&row.title).as_deref() == Some(new_doc_id.as_str()),
+                snap.block("showcase-db-row-1").unwrap().children.len(),
+            )
+        });
+        assert!(has_ref && child_count == 1);
+        h.view(|v, w, cx| {
+            let _ = v.history(false, w, cx);
+        });
+        h.pump();
+        h.view(|v, _, cx| v.open_database_record_sheet("db", "showcase-db-row-1", cx));
+        h.scroll_sheet_end();
+        assert!(
+            h.snap()
+                .elements
+                .contains_key("overlay.database_record_sheet.create_linked_doc")
+        );
+    }
 }

@@ -68,6 +68,31 @@ fn allocate_doc_id(
     }
 }
 
+fn register_created_doc(
+    shared: &mut MobileDirShared,
+    summary: &EditorDocSummary,
+    journal: Option<JournalDay>,
+) {
+    let id = summary.id.to_string();
+    shared.docs.push(summary.clone());
+    shared.previews.insert(
+        id.clone(),
+        EditorDocPreview {
+            title: summary.title.clone(),
+            snippet: String::new(),
+            updated_at_ms: summary.updated_at_ms,
+            revision: 1,
+        },
+    );
+    shared.displays.insert(
+        id,
+        EditorDocDisplay {
+            mode: summary.mode,
+            journal,
+        },
+    );
+}
+
 /// Live `WorkspaceDocDirectory` adapter injected into `PlaygroundView` for `@` mention search,
 /// navigation, and inline linked-doc creation against the active mobile workspace.
 #[derive(Clone)]
@@ -156,14 +181,7 @@ impl WorkspaceDocDirectory for MobileShellDocDirectory {
             mode,
             updated_at_ms: 1_764_002_000,
         };
-        shared.docs.push(summary.clone());
-        shared.displays.insert(
-            id.clone(),
-            EditorDocDisplay {
-                mode,
-                journal: None,
-            },
-        );
+        register_created_doc(&mut shared, &summary, None);
         if let Some(intent) = intent_id {
             shared
                 .create_intents
@@ -198,14 +216,7 @@ impl WorkspaceDocDirectory for MobileShellDocDirectory {
             mode: EditorDocMode::Page,
             updated_at_ms: 1_764_002_000,
         };
-        shared.docs.push(summary.clone());
-        shared.displays.insert(
-            id.clone(),
-            EditorDocDisplay {
-                mode: EditorDocMode::Page,
-                journal: Some(relative),
-            },
-        );
+        register_created_doc(&mut shared, &summary, Some(relative));
         shared
             .journal_dates
             .insert(date.to_string(), summary.id.clone());
@@ -599,6 +610,11 @@ mod tests {
         let first = directory
             .ensure_journal_doc("2026-12-10", JournalDay::Future)
             .expect("create mobile journal");
+        assert_eq!(
+            directory.doc_preview(&first.id).map(|p| p.title),
+            Some(first.title.clone()),
+            "newly created journal must expose an immediate preview"
+        );
         let docs_count_after_first = state.active_workspace().docs().len();
         drain_editor_events(&mut state, &shared, 2.0);
         assert_eq!(
@@ -632,5 +648,32 @@ mod tests {
             docs_count_after_first + 1,
             "selecting the same date again must reuse without creating duplicate docs"
         );
+    }
+
+    #[test]
+    fn create_linked_doc_registers_immediate_preview_for_same_turn_open() {
+        use playground::directory::{EditorDocMode, WorkspaceDocDirectory};
+
+        use super::{EditorShellEvent, MobileShellDocDirectory, drain_editor_events};
+
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-04");
+        let shared = Rc::new(RefCell::new(MobileDirShared::default()));
+        sync_directory_snapshot(&state, &shared, None);
+        let mut directory = MobileShellDocDirectory::new(shared.clone());
+
+        let created = directory
+            .create_linked_doc("Row Note", EditorDocMode::Page, None)
+            .expect("create linked doc");
+        let preview = directory
+            .doc_preview(&created.id)
+            .expect("newly created linked doc must expose an immediate preview");
+        assert_eq!(preview.title, "Row Note");
+
+        shared
+            .borrow_mut()
+            .pending_events
+            .push(EditorShellEvent::OpenDoc(created.id.to_string()));
+        drain_editor_events(&mut state, &shared, 5.0);
+        assert_eq!(state.page_doc_id(), Some(created.id.as_str()));
     }
 }

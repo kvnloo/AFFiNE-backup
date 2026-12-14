@@ -1,14 +1,12 @@
 //! Database record detail sheet (iOS 27 bottom sheet on touch, centered `RecordPeek` on desktop).
 //!
-//! Desktop `RecordPeek` follows BlockSuite `0.27.5` `CenterPeek` + `RecordDetail`:
-//! - Centered `min(760px, vp_w - 64px)` modal with minimum height so sparse records never collapse.
-//! - No `"Record"` header title on desktop; top-left `↑`/`↓` row switchers and outside-right close.
-//! - Below properties, plain-text rows show `"Click to create a linked doc in center peek."` which
-//!   creates a linked doc and replaces the row title with a `LinkedPage` reference in one undo step.
-//! - Legacy non-empty `row.children` blocks render read-only to prevent data loss (never written).
-//!
-//! Touch form factors keep the iOS 27 `"Record"` bottom sheet shell (`38pt` top corners, grabber
-//! pill, centered `"Record"` title, and concentric close button).
+//! Follows BlockSuite `0.27.5` `CenterPeek` + `RecordDetail`:
+//! - Desktop: centered `min(760px, vp_w - 64px)` modal with minimum height and outside-right close.
+//! - Touch: iOS 27 bottom sheet shell (`38pt` top corners, grabber pill, concentric close button).
+//! - Both form factors omit any `"Record"` header title, provide top-left `↑`/`↓` row switchers,
+//!   render `+ Add Property` below the property list when writable, show the linked-document prompt
+//!   for plain-text rows (`ReferenceOpenMode::CenterPeek` on desktop, `ActiveView` on touch/narrow),
+//!   and display legacy non-empty `row.children` blocks read-only without ever writing under them.
 
 use blocksuite_editor::i18n::Key;
 use std::rc::Rc;
@@ -82,10 +80,12 @@ struct PreparedRecordSheet {
     block_id: String,
     row_id: String,
     readonly: bool,
-    is_phone: bool,
     is_desktop_peek: bool,
+    border: f32,
     close_outside: bool,
     close_sz: f32,
+    hidden_toggle_h: f32,
+    add_row_h: f32,
     sheet_left: f32,
     sheet_top: f32,
     sheet_w: f32,
@@ -102,6 +102,7 @@ struct PreparedRecordSheet {
     can_create_linked_doc: bool,
     create_linked_doc_w: f32,
     create_linked_doc_h: f32,
+    create_linked_doc_row_h: f32,
     create_linked_doc_layout: Option<Rc<InlineLayout>>,
     legacy_notes: Vec<(Rc<InlineLayout>, String, f32)>,
     visible_rows: Vec<PreparedFieldRow>,
@@ -126,7 +127,13 @@ fn inline_canvas(layout: Rc<InlineLayout>, w: f32, h: f32) -> AnyElement {
 }
 
 impl PlaygroundView {
-    /// Open the `"Record"` detail sheet for a database row.
+    pub(super) fn record_sheet_is_desktop_peek(&self) -> bool {
+        !self.form_factor.is_touch_form_factor()
+            && self.form_factor != crate::FormFactor::Phone
+            && self.window_size.0 >= 600.0
+    }
+
+    /// Open the record detail sheet for a database row.
     pub fn open_database_record_sheet(
         &mut self,
         block_id: impl Into<String>,
@@ -258,14 +265,12 @@ impl PlaygroundView {
 
         let (win_w, win_h) = self.window_size;
         let is_phone = self.form_factor == crate::FormFactor::Phone || win_w < 600.0;
-        let is_desktop_peek = !self.form_factor.is_touch_form_factor() && !is_phone;
-        let close_sz = if is_phone {
-            44.0_f32
-        } else if is_desktop_peek {
-            28.0_f32
-        } else {
-            36.0_f32
-        };
+        let is_desktop_peek = self.record_sheet_is_desktop_peek();
+        let border = if is_desktop_peek { 1.0_f32 } else { 0.0_f32 };
+        let hidden_toggle_h = if is_desktop_peek { 36.0_f32 } else { 44.0_f32 };
+        let add_row_h = if is_desktop_peek { 34.0_f32 } else { 44.0_f32 };
+        let readonly = self.is_database_write_readonly();
+        let close_sz = if is_desktop_peek { 28.0_f32 } else { 44.0_f32 };
         let sheet_w = if is_phone {
             win_w.max(280.0)
         } else if is_desktop_peek {
@@ -418,10 +423,16 @@ impl PlaygroundView {
                 } else {
                     &val_style
                 };
+                let text_max_w =
+                    if !is_desktop_peek && !readonly && field.editable && field.url.is_some() {
+                        (value_w - 44.0).max(40.0)
+                    } else {
+                        value_w
+                    };
                 let layout = Rc::new(layout_inline(
                     &raw,
                     style,
-                    value_w,
+                    text_max_w,
                     20.0,
                     InlineBaseline::At(15.0),
                     InlineAlign::Left,
@@ -439,7 +450,12 @@ impl PlaygroundView {
                     h,
                 )
             };
-            let row_h = label_h.max(value_h) + 17.0;
+            let base_row_h = label_h.max(value_h) + 17.0;
+            let row_h = if !is_desktop_peek && !readonly && field.editable {
+                base_row_h.max(44.0)
+            } else {
+                base_row_h
+            };
             PreparedFieldRow {
                 editable: field.editable,
                 col_id: field.col_id.clone(),
@@ -453,8 +469,8 @@ impl PlaygroundView {
         let visible_rows: Vec<PreparedFieldRow> = visible_fields.iter().map(&prepare_row).collect();
         let hidden_rows: Vec<PreparedFieldRow> = hidden_fields.iter().map(&prepare_row).collect();
         let visible_h: f32 = visible_rows.iter().map(|r| r.row_h).sum();
-        let hidden_toggle_h = if hidden_count > 0 {
-            10.0 + if is_phone { 44.0 } else { 36.0 }
+        let hidden_toggle_total_h = if hidden_count > 0 {
+            10.0 + hidden_toggle_h
         } else {
             0.0
         };
@@ -463,28 +479,29 @@ impl PlaygroundView {
         } else {
             0.0
         };
-        let readonly = self.is_database_write_readonly();
         let note_inner_w = (sheet_w - 48.0).max(40.0);
-        let can_create_linked_doc = is_desktop_peek && !readonly && is_pure_text_title(&row.title);
-        let (create_linked_doc_layout, create_linked_doc_h) = if can_create_linked_doc {
-            let prompt_style =
-                InlineStyle::new(FONT_SANS, TYPOGRAPHY.font_sm_px, 400.0, palette.placeholder);
-            let layout = Rc::new(layout_inline(
-                Key::EditorRecordSheetCreateLinkedDoc.t(locale),
-                &prompt_style,
-                note_inner_w,
-                22.0,
-                InlineBaseline::At(16.0),
-                InlineAlign::Left,
-                window,
-            ));
-            let h = layout.height().max(22.0).ceil();
-            (Some(layout), h)
-        } else {
-            (None, 0.0)
-        };
+        let can_create_linked_doc = !readonly && is_pure_text_title(&row.title);
+        let (create_linked_doc_layout, create_linked_doc_h, create_linked_doc_row_h) =
+            if can_create_linked_doc {
+                let prompt_style =
+                    InlineStyle::new(FONT_SANS, TYPOGRAPHY.font_sm_px, 400.0, palette.placeholder);
+                let layout = Rc::new(layout_inline(
+                    Key::EditorRecordSheetCreateLinkedDoc.t(locale),
+                    &prompt_style,
+                    note_inner_w,
+                    22.0,
+                    InlineBaseline::At(16.0),
+                    InlineAlign::Left,
+                    window,
+                ));
+                let h = layout.height().max(22.0).ceil();
+                let row_h = (h + 8.0).max(if is_desktop_peek { 30.0 } else { 44.0 });
+                (Some(layout), h, row_h)
+            } else {
+                (None, 0.0, 0.0)
+            };
         let mut legacy_notes = Vec::new();
-        if is_desktop_peek && let Some(node) = snapshot.block(&row.row_id) {
+        if let Some(node) = snapshot.block(&row.row_id) {
             for child in &node.children {
                 let text = match &child.content {
                     BlockContent::Paragraph { text, .. } | BlockContent::List { text, .. } => {
@@ -509,17 +526,12 @@ impl PlaygroundView {
                 legacy_notes.push((layout, text, h));
             }
         }
-        let add_property_h = if is_desktop_peek && !readonly {
-            10.0 + 34.0
-        } else {
-            0.0
-        };
-        let has_note_section =
-            is_desktop_peek && (can_create_linked_doc || !legacy_notes.is_empty());
+        let add_property_h = if !readonly { 10.0 + add_row_h } else { 0.0 };
+        let has_note_section = can_create_linked_doc || !legacy_notes.is_empty();
         let note_section_h = if has_note_section {
             let mut h = 10.0 + 17.0; // gap + 1px divider + 16px margin-bottom
             if can_create_linked_doc {
-                h += create_linked_doc_h + 8.0;
+                h += create_linked_doc_row_h;
             }
             for (idx, (_, _, note_h)) in legacy_notes.iter().enumerate() {
                 if idx > 0 || can_create_linked_doc {
@@ -534,7 +546,7 @@ impl PlaygroundView {
         let body_total_h = title_card_h
             + 10.0
             + visible_h
-            + hidden_toggle_h
+            + hidden_toggle_total_h
             + hidden_rows_h
             + add_property_h
             + note_section_h
@@ -557,10 +569,12 @@ impl PlaygroundView {
             block_id: sheet.block_id.clone(),
             row_id: sheet.row_id.clone(),
             readonly,
-            is_phone,
             is_desktop_peek,
+            border,
             close_outside,
             close_sz,
+            hidden_toggle_h,
+            add_row_h,
             sheet_left,
             sheet_top,
             sheet_w,
@@ -577,6 +591,7 @@ impl PlaygroundView {
             can_create_linked_doc,
             create_linked_doc_w: note_inner_w,
             create_linked_doc_h,
+            create_linked_doc_row_h,
             create_linked_doc_layout,
             legacy_notes,
             visible_rows,
@@ -593,11 +608,10 @@ impl PlaygroundView {
     /// Screen rectangle of the title card of the open record sheet.
     pub(crate) fn record_sheet_title_card_rect(&self, window: &Window) -> Option<FlowRect> {
         let p = self.prepare_record_sheet(&self.theme.palette(), window)?;
-        let border = if p.is_desktop_peek { 1.0 } else { 0.0 };
         Some(FlowRect::new(
-            p.sheet_left + border + 16.0,
+            p.sheet_left + p.border + 16.0,
             p.sheet_top + (p.sheet_h - p.body_viewport_h) - p.scroll_y,
-            p.sheet_w - 2.0 * border - 32.0,
+            p.sheet_w - 2.0 * p.border - 32.0,
             p.title_card_h,
         ))
     }

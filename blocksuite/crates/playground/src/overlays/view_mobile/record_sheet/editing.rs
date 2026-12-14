@@ -16,7 +16,7 @@ impl PlaygroundView {
                 if p.hidden_count == 0 {
                     continue;
                 }
-                y += 46.0;
+                y += 10.0 + p.hidden_toggle_h;
                 if !p.hidden_expanded {
                     continue;
                 }
@@ -24,12 +24,15 @@ impl PlaygroundView {
             }
             for row in rows {
                 if matches!(slot, RecordSlot::Field(id) if row.col_id == id) {
-                    let rect = FlowRect::new(
-                        p.sheet_left + 129.0,
-                        y + 3.0,
-                        p.value_w,
-                        (row.row_h - 6.0).max(1.0),
-                    );
+                    let value_x = p.sheet_left
+                        + p.border
+                        + if window.layout_direction().is_rtl() {
+                            20.0
+                        } else {
+                            128.0
+                        };
+                    let rect =
+                        FlowRect::new(value_x, y + 3.0, p.value_w, (row.row_h - 6.0).max(1.0));
                     return (rect.bottom() > body_top && rect.y < p.sheet_top + p.sheet_h)
                         .then_some(rect);
                 }
@@ -38,10 +41,10 @@ impl PlaygroundView {
         }
         if matches!(slot, RecordSlot::AddProperty) {
             return Some(FlowRect::new(
-                p.sheet_left + 17.0,
+                p.sheet_left + p.border + 16.0,
                 y + 10.0,
-                p.sheet_w - 34.0,
-                34.0,
+                p.sheet_w - 2.0 * p.border - 32.0,
+                p.add_row_h,
             ));
         }
         None
@@ -182,8 +185,9 @@ impl PlaygroundView {
 
     /// Mirrors BlockSuite `0.27.5` `NoteRenderer.addNote`: creates a linked document titled after
     /// the current plain-text row, replaces the row's `prop:text` with a `LinkedPage` reference
-    /// in a single undoable transaction, closes the record peek, and opens the new doc in CenterPeek
-    /// (falling back to standalone `open_linked_doc` when no host open-doc handler is registered).
+    /// in a single undoable transaction, closes the record sheet, and opens the new document via
+    /// `ReferenceOpenMode::CenterPeek` on desktop or `ReferenceOpenMode::ActiveView` on touch and
+    /// narrow viewports (falling back to standalone `open_linked_doc` without a host handler).
     pub(super) fn record_create_linked_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_database_write_readonly() {
             return;
@@ -269,6 +273,11 @@ impl PlaygroundView {
         if commit.is_none() {
             return;
         }
+        let open_mode = if self.record_sheet_is_desktop_peek() {
+            super::ReferenceOpenMode::CenterPeek
+        } else {
+            super::ReferenceOpenMode::ActiveView
+        };
         self.apply_database_commit(commit, Some(window), cx);
         self.close_record_sheet_panel(cx);
         self.dispatch_open_doc_request(
@@ -277,7 +286,7 @@ impl PlaygroundView {
                 mode: Some(crate::directory::EditorDocMode::Page),
                 block_ids: Vec::new(),
                 element_ids: Vec::new(),
-                open_mode: super::ReferenceOpenMode::CenterPeek,
+                open_mode,
             },
             window,
             cx,
