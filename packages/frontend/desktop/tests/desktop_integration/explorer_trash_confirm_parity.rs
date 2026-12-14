@@ -70,9 +70,7 @@ fn explorer_trash_prompt_traps_focus_and_dispatches_each_key_once() -> Result<()
 fn explorer_trash_prompt_returns_focus_to_the_selection_on_cancel() -> Result<()> {
     for cancel in ["escape", "enter"] {
         let (desktop, doc) = Desktop::explorer(ThemeMode::Light, 1280, 800)?;
-        desktop.click("desktop.explorer.display")?;
-        desktop.click("desktop.explorer.select")?;
-        desktop.click(&format!("desktop.list.doc.{doc}"))?;
+        desktop.shift_click(&format!("desktop.list.doc.{doc}"))?;
         desktop.click("desktop.explorer.trash")?;
         if cancel == "enter" {
             desktop.key("shift-tab", false)?;
@@ -296,6 +294,32 @@ impl Desktop {
 
     fn click(&self, id: &str) -> Result<()> {
         self.window.simulate_click(center(self.element(id)?.bounds));
+        self.frame();
+        Ok(())
+    }
+
+    /// `Shift+Click`, which starts select mode from a document row.
+    fn shift_click(&self, id: &str) -> Result<()> {
+        let position = center(self.element(id)?.bounds);
+        let modifiers = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        self.window
+            .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }));
+        self.window
+            .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+            }));
         self.frame();
         Ok(())
     }

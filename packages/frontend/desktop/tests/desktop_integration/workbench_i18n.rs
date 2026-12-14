@@ -5,7 +5,8 @@ use affine_i18n::Key;
 use anyhow::{Context as _, Result};
 use ui::{
     AppContext, Application, ApplicationHandle, Bounds, HeadlessPlatform, HeadlessWindow,
-    SnapshotRect, WindowBounds, WindowHandle, WindowOptions, point, px, size,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, SnapshotRect,
+    WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
 use ui_i18n::Locale;
 use ui_tokens::ThemeMode;
@@ -115,6 +116,36 @@ impl WorkbenchHost {
             px(rect.x + rect.width / 2.0),
             px(rect.y + rect.height / 2.0),
         ));
+        self.frame();
+        Ok(())
+    }
+
+    /// `Shift+Click`, which starts select mode from a document row.
+    fn shift_click(&self, id: &str) -> Result<()> {
+        let rect = self.snap_bounds(id)?;
+        let position = point(
+            px(rect.x + rect.width / 2.0),
+            px(rect.y + rect.height / 2.0),
+        );
+        let modifiers = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        self.window
+            .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }));
+        self.window
+            .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+            }));
         self.frame();
         Ok(())
     }
@@ -297,18 +328,12 @@ fn en_to_zh_hans_to_en_updates_workbench_same_frame_and_restores_layout() -> Res
 
 #[test]
 fn italian_explorer_trash_and_french_all_docs_header_follow_official_copy() -> Result<()> {
-    // 1. Italian: All Docs select label + 2 selected.
+    // 1. Italian: 2 selected.
     let host = WorkbenchHost::open(ThemeMode::Light, "it")?;
     host.update_state(|state| {
         state.navigate_active_pane(DesktopRoute::AllDocs);
     })?;
-    host.click("desktop.explorer.display")?;
-    assert_eq!(
-        host.snap_text("desktop.explorer.select")?.as_deref(),
-        Some("Seleziona")
-    );
-    host.click("desktop.explorer.select")?;
-    host.click("desktop.list.doc.doc-arch")?;
+    host.shift_click("desktop.list.doc.doc-arch")?;
     host.click("desktop.list.doc.doc-sync")?;
     assert_eq!(
         host.snap_text("desktop.explorer.selected")?.as_deref(),
@@ -331,6 +356,10 @@ fn italian_explorer_trash_and_french_all_docs_header_follow_official_copy() -> R
     assert_eq!(
         host.snap_text("desktop.sidebar.all_docs")?.as_deref(),
         Some("Toutes les pages")
+    );
+    assert_eq!(
+        host.snap_text("desktop.explorer.nav.docs")?.as_deref(),
+        Some("Documents")
     );
     assert_eq!(
         host.route_title(DesktopRoute::AllDocs)?,

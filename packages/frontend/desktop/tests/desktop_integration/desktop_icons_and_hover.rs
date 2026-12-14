@@ -7,8 +7,8 @@ use affine_desktop::{
 use anyhow::{Context as _, Result};
 use ui::{
     AppContext, Application, ApplicationHandle, Bounds, HeadlessPlatform, HeadlessWindow, Hsla,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Rgba,
-    SnapshotRect, Window, WindowBounds, WindowHandle, WindowOptions, point, px, size,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, Rgba, SnapshotRect, Window, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
 use ui_tokens::ThemeMode;
 
@@ -82,7 +82,7 @@ fn explorer_list_and_row_menu_use_their_own_hover_colors() -> Result<()> {
         shell.click("desktop.explorer.doc_menu.doc-sync")?;
         shell.bounds("desktop.explorer.menu")?;
         shell.check_hover(
-            "desktop.explorer.menu.peek",
+            "desktop.explorer.menu.new_tab",
             0.85,
             Some(palette.hover_color),
         )?;
@@ -107,9 +107,11 @@ fn explorer_grid_hover_keeps_card_fill_and_highlights_the_edge() -> Result<()> {
             (true, primary, primary),
         ] {
             if selected {
-                shell.click("desktop.explorer.display")?;
-                shell.click("desktop.explorer.select")?;
+                // Shift+Click on another card starts select mode, so the press that selects
+                // `card` is a plain click, as it was from the removed Display menu row.
+                shell.shift_click("desktop.list.doc.doc-arch")?;
                 shell.click(card)?;
+                shell.click("desktop.list.doc.doc-arch")?;
             }
             let bounds = shell.bounds(card)?;
             let x = (bounds.x + bounds.width * 0.75) as u32;
@@ -236,21 +238,38 @@ impl Shell {
     }
 
     fn right_click(&self, id: &str) -> Result<()> {
+        self.press(id, MouseButton::Right, Modifiers::default())
+    }
+
+    /// `Shift+Click`, which starts select mode from a document row.
+    fn shift_click(&self, id: &str) -> Result<()> {
+        self.press(
+            id,
+            MouseButton::Left,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        )
+    }
+
+    fn press(&self, id: &str, button: MouseButton, modifiers: Modifiers) -> Result<()> {
         let position = self.center(id)?;
         self.hover(position);
         self.window
             .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Right,
+                button,
                 position,
+                modifiers,
                 click_count: 1,
                 ..Default::default()
             }));
         self.window
             .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Right,
+                button,
                 position,
+                modifiers,
                 click_count: 1,
-                ..Default::default()
             }));
         self.window.request_frame();
         Ok(())

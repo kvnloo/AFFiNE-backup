@@ -525,7 +525,7 @@ fn explorer_order_sort_filter_mutations_routes_grid_and_selection_stay_accurate(
         vec![doc_alpha.clone(), doc_gamma.clone()]
     );
 
-    // List <-> Grid toggle & Select + Shift+Click range selection.
+    // List <-> Grid toggle & Shift+Click starts select mode, then selects a range.
     shell.click("desktop.explorer.grid");
     assert!(
         shell
@@ -533,8 +533,6 @@ fn explorer_order_sort_filter_mutations_routes_grid_and_selection_stay_accurate(
             .height
             >= 148.0
     );
-    shell.click("desktop.explorer.display");
-    shell.click("desktop.explorer.select");
     let shift = Modifiers {
         shift: true,
         ..Modifiers::default()
@@ -542,7 +540,7 @@ fn explorer_order_sort_filter_mutations_routes_grid_and_selection_stay_accurate(
     shell.press(
         &format!("desktop.list.doc.{doc_alpha}"),
         MouseButton::Left,
-        Modifiers::default(),
+        shift,
     );
     shell.press(
         &format!("desktop.list.doc.{doc_gamma}"),

@@ -149,7 +149,7 @@ fn explorer_row_clicks_open_in_place_a_background_tab_a_split_view_select_or_the
             "{case}"
         );
         if outcome == Outcome::Menu {
-            for item in ["favorite", "new_tab", "split", "peek", "duplicate", "trash"] {
+            for item in ["favorite", "info", "new_tab", "split", "duplicate", "trash"] {
                 let id = format!("desktop.explorer.menu.{item}");
                 assert!(app.interactive(&id), "{case}: {id}");
             }
@@ -225,9 +225,14 @@ fn explorer_duplicate_and_move_to_trash_wait_for_the_row_menu_and_confirmation()
     assert!(app.doc(&docs[0], |doc| doc.trashed));
     assert!(!app.contains("desktop.trash_prompt"));
 
-    app.click("desktop.explorer.display");
-    app.click("desktop.explorer.select");
-    app.click(&format!("desktop.list.doc.{}", docs[1]));
+    app.press(
+        &format!("desktop.list.doc.{}", docs[1]),
+        MouseButton::Left,
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    );
     app.click(&format!("desktop.list.doc.{}", docs[2]));
     app.click("desktop.explorer.trash");
     assert_eq!(
@@ -415,9 +420,14 @@ fn import_card_opens_the_import_dialog_that_a_read_only_workspace_refuses() {
 #[test]
 fn explorer_escape_closes_the_menu_or_prompt_before_it_ends_the_selection() {
     let (app, docs) = explorer(false, DesktopRoute::AllDocs);
-    app.click("desktop.explorer.display");
-    app.click("desktop.explorer.select");
-    app.click(&format!("desktop.list.doc.{}", docs[0]));
+    app.press(
+        &format!("desktop.list.doc.{}", docs[0]),
+        MouseButton::Left,
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    );
     app.click(&format!("desktop.list.doc.{}", docs[1]));
     let open_row_menu = |app: &Shell| app.right_click(&format!("desktop.list.doc.{}", docs[2]));
     let open_prompt = |app: &Shell| app.click("desktop.explorer.trash");

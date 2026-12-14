@@ -51,6 +51,7 @@ pub(super) fn doc_row(
             &state.selected,
             palette,
             controls,
+            app,
         );
     }
 
@@ -136,7 +137,6 @@ fn doc_item(
 ) -> AnyElement {
     let id = &display.doc_id;
     let identity = doc_identity(id);
-    let group = "desktop-explorer-row";
     let state = &controls.shell.read(app).state;
     let icon = doc_icon(doc, &state.today_date);
     let custom_icon = state.store.doc_icon(id);
@@ -149,7 +149,6 @@ fn doc_item(
         .when_some(doc_group, |row, key| {
             row.snapshot_surface(ui::snap_id!("group.{key}"))
         })
-        .group(group)
         .min_w_0()
         .cursor_pointer();
     let mut base = base.on_click(controls.row_click(id.clone(), order.clone(), writable));
@@ -166,14 +165,6 @@ fn doc_item(
     base.interactivity()
         .on_aux_click(controls.row_aux_click(id.clone()));
 
-    let hover_only = |mut element: ui::Stateful<Div>| {
-        element.style().visibility = Some(ui::Visibility::Hidden);
-        element.group_hover(group, |mut style| {
-            style.visibility = Some(ui::Visibility::Visible);
-            style
-        })
-    };
-
     let actions = build_quick_actions(
         doc,
         id,
@@ -182,7 +173,6 @@ fn doc_item(
         prefs,
         palette,
         controls,
-        &hover_only,
         grid,
         app,
     );
@@ -362,7 +352,6 @@ fn build_quick_actions(
     prefs: &DisplayPreference,
     palette: DesktopPalette,
     controls: &Controls,
-    hover_only: &impl Fn(ui::Stateful<Div>) -> ui::Stateful<Div>,
     grid: bool,
     app: &App,
 ) -> Vec<AnyElement> {
@@ -400,14 +389,7 @@ fn build_quick_actions(
                         palette.text_secondary
                     }),
             );
-        actions.push(
-            if doc.is_favorite {
-                star
-            } else {
-                hover_only(star)
-            }
-            .into_any_element(),
-        );
+        actions.push(star.into_any_element());
     }
 
     if prefs.quick_split && can_split {
@@ -432,7 +414,7 @@ fn build_quick_actions(
                     .size(px(16.0))
                     .text_color(palette.text_secondary),
             );
-        actions.push(hover_only(btn).into_any_element());
+        actions.push(btn.into_any_element());
     }
 
     if prefs.quick_tab {
@@ -457,7 +439,7 @@ fn build_quick_actions(
                     .size(px(16.0))
                     .text_color(palette.text_secondary),
             );
-        actions.push(hover_only(btn).into_any_element());
+        actions.push(btn.into_any_element());
     }
 
     if prefs.quick_trash && writable {
@@ -482,7 +464,7 @@ fn build_quick_actions(
                     .size(px(16.0))
                     .text_color(palette.danger),
             );
-        actions.push(hover_only(btn).into_any_element());
+        actions.push(btn.into_any_element());
     }
 
     if prefs.quick_select && writable && !selecting {
@@ -514,7 +496,7 @@ fn build_quick_actions(
                 });
             })
             .child(selection_icon(selected, palette));
-        actions.push(hover_only(btn).into_any_element());
+        actions.push(btn.into_any_element());
     }
 
     if grid && selecting {
@@ -542,7 +524,7 @@ fn build_quick_actions(
                 .text_color(palette.text_secondary),
         );
     let more = controls.popup_button(more, super::Menu::Row(id.clone()), app);
-    actions.push(hover_only(more).into_any_element());
+    actions.push(more.into_any_element());
     actions
 }
 

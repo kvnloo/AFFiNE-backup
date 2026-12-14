@@ -154,7 +154,7 @@ impl ExplorerShell {
         self.update(|_, window, _| window.frame_snapshot().elements.contains_key(id))
     }
 
-    fn bounds(&self, id: &str) -> ui::SnapshotRect {
+    pub(super) fn bounds(&self, id: &str) -> ui::SnapshotRect {
         self.update(|_, window, _| {
             let snap = window.frame_snapshot();
             snap.elements
@@ -175,6 +175,12 @@ impl ExplorerShell {
     pub(super) fn click(&self, id: &str) {
         let b = self.bounds(id);
         self.click_at(point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0)));
+    }
+
+    pub(super) fn shift_click(&self, id: &str) {
+        let b = self.bounds(id);
+        let center = point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0));
+        self.click_at_modified(center, Modifiers::shift());
     }
 
     fn click_at(&self, pos: Point<ui::Pixels>) {
@@ -327,56 +333,50 @@ mod selection_toolbars {
         const TRASH: &str = "desktop.explorer.trash";
         const NOW: i64 = 1_796_385_600_000;
 
-        for empty_at_entry in [true, false] {
-            let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-05");
-            let trash_ids: Vec<_> = state
-                .store
-                .docs
-                .values()
-                .filter(|doc| !doc.meta.trashed && (empty_at_entry || doc.meta.id != DOC))
-                .map(|doc| doc.meta.id.clone())
-                .collect();
-            for id in trash_ids {
-                assert!(state.store.trash_doc(&id, NOW));
-            }
-            let shell = ExplorerShell::open(1280, 800, state);
-            assert_eq!(shell.contains(ROW), !empty_at_entry);
-            shell.click("desktop.explorer.display");
-            shell.click("desktop.explorer.select");
-            if !empty_at_entry {
-                shell.click(ROW);
-                shell.update(|view, _, cx| {
-                    assert!(view.state.store.trash_doc(DOC, NOW));
-                    cx.notify();
-                });
-                shell.window.request_frame();
-            }
-            assert!(!shell.contains(ROW));
-            assert!(shell.contains(BAR));
-            shell.update(|_, window, _| {
-                let elements = &window.frame_snapshot().elements;
-                assert_eq!(
-                    elements["desktop.explorer.selected"].text.as_deref(),
-                    Some("0 selected")
-                );
-                assert!(elements[CLOSE].interactive);
-                assert!(!elements[TRASH].interactive);
-            });
-            shell.click(CLOSE);
-            assert!(!shell.contains(BAR));
-            shell.update(|view, _, cx| {
-                assert!(view.state.store.restore_doc(DOC, NOW));
-                cx.notify();
-            });
-            shell.window.request_frame();
-            shell.click(ROW);
-            shell.update(|view, _, _| {
-                assert_eq!(
-                    view.state.split.active().active_route(),
-                    &DesktopRoute::Doc(DOC.into())
-                );
-            });
+        // Shift+Click starts select mode with the only document, which then leaves the list.
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-05");
+        let trash_ids: Vec<_> = state
+            .store
+            .docs
+            .values()
+            .filter(|doc| !doc.meta.trashed && doc.meta.id != DOC)
+            .map(|doc| doc.meta.id.clone())
+            .collect();
+        for id in trash_ids {
+            assert!(state.store.trash_doc(&id, NOW));
         }
+        let shell = ExplorerShell::open(1280, 800, state);
+        shell.shift_click(ROW);
+        shell.update(|view, _, cx| {
+            assert!(view.state.store.trash_doc(DOC, NOW));
+            cx.notify();
+        });
+        shell.window.request_frame();
+        assert!(!shell.contains(ROW));
+        assert!(shell.contains(BAR));
+        shell.update(|_, window, _| {
+            let elements = &window.frame_snapshot().elements;
+            assert_eq!(
+                elements["desktop.explorer.selected"].text.as_deref(),
+                Some("0 selected")
+            );
+            assert!(elements[CLOSE].interactive);
+            assert!(!elements[TRASH].interactive);
+        });
+        shell.click(CLOSE);
+        assert!(!shell.contains(BAR));
+        shell.update(|view, _, cx| {
+            assert!(view.state.store.restore_doc(DOC, NOW));
+            cx.notify();
+        });
+        shell.window.request_frame();
+        shell.click(ROW);
+        shell.update(|view, _, _| {
+            assert_eq!(
+                view.state.split.active().active_route(),
+                &DesktopRoute::Doc(DOC.into())
+            );
+        });
     }
 }
 
@@ -726,10 +726,10 @@ fn display_menu_grouping_properties_quick_actions_and_route_persistence() {
     assert!(shell.contains("desktop.explorer.group_header.rust"));
     assert!(shell.contains("desktop.list.doc.doc-sync"));
 
-    // Toggle collapse on `rust` group hides docs inside it and restores on second click.
-    shell.click("desktop.explorer.group_header.rust");
+    // The toggle of the `rust` group hides the docs inside it and shows them on a second click.
+    shell.click("desktop.explorer.group_toggle.rust");
     assert!(shell.contains("desktop.explorer.group_header.rust"));
-    shell.click("desktop.explorer.group_header.rust");
+    shell.click("desktop.explorer.group_toggle.rust");
     assert!(shell.contains("desktop.list.doc.doc-sync"));
 
     // Group Select all selects documents in that group.
@@ -894,7 +894,7 @@ mod display_menu_frames {
             shell.click("desktop.explorer.display.group.tags");
             shell.key("escape");
             if shell.contains("desktop.explorer.group_header.design") {
-                shell.click("desktop.explorer.group_header.design");
+                shell.click("desktop.explorer.group_toggle.design");
             }
             shell.click("desktop.explorer.display");
             if !shell.contains("desktop.explorer.display.group.tags") {
@@ -1533,12 +1533,10 @@ mod menu_popups {
                 "{route:?}: hovering a non-submenu control must close the flyout"
             );
 
-            shell.click("desktop.explorer.select");
+            // As in `0.27.5`, the menu has no row that starts select mode.
+            assert!(!shell.contains("desktop.explorer.select"), "{route:?}");
+            shell.key("escape");
             assert!(!shell.contains("desktop.explorer.menu"));
-            assert!(shell.contains("desktop.explorer.selected"), "{route:?}");
-            shell.click("desktop.explorer.display");
-            shell.click("desktop.explorer.select");
-            assert!(!shell.contains("desktop.explorer.selected"), "{route:?}");
 
             // Only All docs has the pinned filter bar entry.
             if route == DesktopRoute::AllDocs {
@@ -1602,8 +1600,7 @@ mod menu_popups {
             800,
             DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-05"),
         );
-        shell.click("desktop.explorer.display");
-        shell.click("desktop.explorer.select");
+        shell.shift_click("desktop.list.doc.doc-arch");
         shell.click("desktop.explorer.select_all");
         let tag_action = "desktop.explorer.add_tag";
         shell.click(tag_action);
@@ -1824,8 +1821,7 @@ mod explorer_interactions {
             state.sidebar.width = 440.0;
             let shell = ExplorerShell::open(1280, 800, state);
             if trigger == "desktop.explorer.add_tag" {
-                shell.click("desktop.explorer.display");
-                shell.click("desktop.explorer.select");
+                shell.shift_click("desktop.list.doc.doc-arch");
                 shell.click("desktop.explorer.select_all");
             }
             shell.click(trigger);

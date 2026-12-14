@@ -120,7 +120,7 @@ requires rebuilding the layout and its cached block bodies. Programmatic
 Use `prefix: desktop.list.doc.` to list document rows. Use `prefix: desktop.explorer.`
 to find their hover controls.
 
-Hover `desktop.list.doc.<doc-id>` to show the controls. The favorite button uses
+The controls show on every row, as in `0.27.5`. The favorite button uses
 `desktop.explorer.favorite.<doc-id>`. The More button uses `desktop.explorer.doc_menu.<doc-id>`.
 
 After the menu opens, click a menu item by its `desktop.explorer.menu.<action>` ID,

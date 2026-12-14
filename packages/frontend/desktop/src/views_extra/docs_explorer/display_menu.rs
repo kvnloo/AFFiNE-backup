@@ -1,6 +1,6 @@
 //! `ExplorerDisplayMenuButton` popover: Grouping, Ordering, Display Properties, List/Card view
-//! options (`Icon` / `Body`), Quick actions flyout submenus, and the selection mode, with viewport
-//! clamping and wheel + keyboard (`Tab`/`↑`/`↓`/`→`/`←`/`Enter`/`Space`/`Esc`) navigation.
+//! options (`Icon` / `Body`), and Quick actions flyout submenus, with viewport clamping
+//! and wheel + keyboard (`Tab`/`↑`/`↓`/`→`/`←`/`Enter`/`Space`/`Esc`) navigation.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -18,8 +18,8 @@ use super::{
     Controls,
     display_sections::{
         SUBMENU_ROOT, StopSlot, menu_divider, order_direction_icon, property_pill,
-        render_grouping_list, render_ordering_list, render_quick_actions_list, render_select_row,
-        section_label, submenu_trigger,
+        render_grouping_list, render_ordering_list, render_quick_actions_list, section_label,
+        submenu_trigger,
     },
     popup_anchor::TriggerBounds,
 };
@@ -300,7 +300,6 @@ pub(super) fn render_display_menu(
         m.submenu_trigger_bounds.set(None);
         (m.active_submenu, m.submenu_trigger_bounds.clone())
     };
-    let selecting = controls.state.read(app).selecting;
     let language = &controls.shell.read(app).state.display_language;
     let locale = Locale::parse(language);
 
@@ -339,7 +338,6 @@ pub(super) fn render_display_menu(
     let stop_count = 3
         + builtin_properties.len()
         + custom_defs.len()
-        + usize::from(writable)
         + if view == ExplorerViewMode::List { 2 } else { 1 };
     let (stops, scroll_offset, scroll_max_cell, viewport_cell) = prepare_menu_stops(
         menu_entity,
@@ -423,7 +421,7 @@ pub(super) fn render_display_menu(
             (("explorer_display_prop", index).into(), snapshot),
             label.into(),
             active,
-            palette,
+            (palette, theme),
             next_stop(),
             menu_entity,
             move |_, app| {
@@ -456,7 +454,7 @@ pub(super) fn render_display_menu(
                 ),
                 label,
                 active,
-                palette,
+                (palette, theme),
                 next_stop(),
                 menu_entity,
                 move |_, app| {
@@ -488,7 +486,7 @@ pub(super) fn render_display_menu(
             ),
             Key::ShellLabelsIcon.t(locale).into(),
             prefs.show_doc_icon,
-            palette,
+            (palette, theme),
             next_stop(),
             menu_entity,
             move |_, app| {
@@ -505,7 +503,7 @@ pub(super) fn render_display_menu(
             ),
             Key::ShellWorkbenchBody.t(locale).into(),
             prefs.show_doc_preview,
-            palette,
+            (palette, theme),
             next_stop(),
             menu_entity,
             move |_, app| {
@@ -519,16 +517,6 @@ pub(super) fn render_display_menu(
         .child(section_label(view_label, palette))
         .child(view_wrap)
         .child(menu_divider(palette));
-    if writable {
-        content = content.child(render_select_row(
-            selecting,
-            controls,
-            locale,
-            palette,
-            next_stop(),
-            menu_entity,
-        ));
-    }
     let qa_stop = next_stop();
     let qa_focus = qa_stop.0.clone();
     let quick_open = active_submenu == Some(DisplaySubmenu::QuickActions);

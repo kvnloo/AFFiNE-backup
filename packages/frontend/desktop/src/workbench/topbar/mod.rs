@@ -432,9 +432,10 @@ mod tests {
                         let frame = window.render_to_image().expect("offscreen frame");
                         assert_eq!(frame.dimensions(), (1280, 800));
 
-                        // Sample the canvas to the right of the title.
+                        // Sample the canvas to the right of the title and, on `AllDocs`, of the
+                        // `Docs`, `Collections`, and `Tags` navigation.
                         let background =
-                            relative_luminance(frame.get_pixel(sidebar_width + 160, 26).0);
+                            relative_luminance(frame.get_pixel(sidebar_width + 240, 26).0);
                         let title_pixels = frame.view(sidebar_width + 12, 12, 148, 28);
                         let bright_pixels = title_pixels
                             .pixels()

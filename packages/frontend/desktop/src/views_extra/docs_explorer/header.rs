@@ -198,7 +198,7 @@ fn navigation(
     window: &Window,
     app: &mut App,
 ) -> Div {
-    // A short window hides the pinned collections, so `All docs` also drops a selected one.
+    // A short window hides the pinned collections, so `Docs` also drops a selected one.
     let clear_pinned = compact_height(window)
         && controls.location.route == DesktopRoute::AllDocs
         && controls.update_ws_prefs(app, |prefs, ws, _| {
@@ -224,7 +224,7 @@ fn navigation(
             [
                 (
                     "desktop.explorer.nav.docs",
-                    Key::ShellWorkbenchAllDocs.t(locale),
+                    Key::ShellWorkbenchDocsHeader.t(locale),
                     Destination::Docs,
                 ),
                 (

@@ -538,8 +538,6 @@ mod tests {
         };
         let open_create: Open = |shell| shell.click("desktop.explorer.new_doc");
         let open_trash: Open = |shell| {
-            shell.click("desktop.explorer.display");
-            shell.click("desktop.explorer.select");
             let row = shell.update(|_, window, _| {
                 let snapshot = window.frame_snapshot();
                 let mut rows: Vec<&String> = snapshot
@@ -552,7 +550,7 @@ mod tests {
                     .map(|row| row.to_string())
                     .expect("a document row")
             });
-            shell.click(&row);
+            shell.shift_click(&row);
             shell.click("desktop.explorer.trash");
         };
         // (modal, opener, collection route, the key that closes it, documents that it adds)

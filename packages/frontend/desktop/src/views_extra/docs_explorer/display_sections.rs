@@ -1,5 +1,5 @@
 //! Subsections of `ExplorerDisplayMenuButton`: Grouping, Ordering, Display Properties,
-//! List/Card view options (`Icon` / `Body`), Quick actions, and the selection mode.
+//! List/Card view options (`Icon` / `Body`), and Quick actions.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -11,7 +11,7 @@ use ui::{
     Window, canvas, div, prelude::FluentBuilder as _, px, svg,
 };
 use ui_i18n::Locale;
-use ui_tokens::icons;
+use ui_tokens::{ThemeMode, icons};
 
 use super::{
     Controls,
@@ -224,42 +224,49 @@ pub(super) fn submenu_trigger(
     row
 }
 
+/// A display property chip: a `0.27.5` secondary `Button` of the default size, on
+/// `button/secondary` when shown and on `button/emptyIconBackground` with secondary text when
+/// hidden (`display-menu/properties.css.ts`).
 pub(super) fn property_pill(
     (id, snapshot): (ElementId, SnapshotId),
     label: SharedString,
     active: bool,
-    palette: DesktopPalette,
+    (palette, theme): (DesktopPalette, ThemeMode),
     stop: StopSlot,
     menu_entity: &Entity<DisplayMenuState>,
     toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let tokens = crate::theme_tokens_for(theme);
+    let token = |name, fallback| crate::theme_color(tokens, name, fallback);
     let pill = div()
         .id(id)
         .snapshot(snapshot, Some("desktop.explorer.menu"))
-        .h(px(24.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
+        .h(px(28.0))
+        .px(px(12.0))
+        .rounded(px(8.0))
         .border_1()
-        .border_color(if active {
-            palette.accent
-        } else {
-            ui::transparent_black()
-        })
+        .border_color(token(
+            "--affine-v2-layer-insideBorder-blackBorder",
+            tokens.border,
+        ))
         .bg(if active {
-            palette.accent_soft
+            token("--affine-v2-button-secondary", tokens.background_primary)
         } else {
-            palette.bg_pill
+            token("--affine-v2-button-emptyIconBackground", tokens.hover)
         })
         .flex()
+        .flex_shrink(0.0)
         .items_center()
         .text_size(px(12.0))
+        .line_height(px(20.0))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(if active {
             palette.text_primary
         } else {
             palette.text_secondary
         })
         .cursor_pointer()
-        .hover(move |s| s.bg(palette.hover_color))
+        .hover(move |s| s.bg(palette.hover_overlay))
         .child(label);
     close_submenu_on_hover(attach_stop(pill, stop, toggle), menu_entity)
 }
@@ -456,53 +463,6 @@ pub(super) fn render_ordering_list(
         }));
     }
     list
-}
-
-/// Starts or ends the mode that selects several documents, and closes the menu.
-pub(super) fn render_select_row(
-    selecting: bool,
-    controls: &Controls,
-    locale: Locale,
-    palette: DesktopPalette,
-    stop: StopSlot,
-    menu_entity: &Entity<DisplayMenuState>,
-) -> Stateful<Div> {
-    let label = if selecting {
-        Key::ShellLabelsDone.t(locale)
-    } else {
-        Key::ShellLabelsSelect.t(locale)
-    };
-    let controls = controls.clone();
-    let row = div()
-        .id("desktop.explorer.select")
-        .snapshot("desktop.explorer.select", Some("desktop.explorer.menu"))
-        .snapshot_text(label)
-        .h(px(30.0))
-        .px(px(8.0))
-        .rounded(px(4.0))
-        .flex()
-        .flex_shrink(0.0)
-        .items_center()
-        .text_size(px(13.0))
-        .text_color(palette.text_primary)
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.hover_color))
-        .child(label);
-    close_submenu_on_hover(
-        attach_stop(row, stop, move |window, app| {
-            window.focus(&controls.focus, app);
-            controls.state.update(app, |state, cx| {
-                if state.selecting {
-                    state.leave_selection();
-                } else {
-                    state.selecting = true;
-                }
-                state.popup = None;
-                cx.notify();
-            });
-        }),
-        menu_entity,
-    )
 }
 
 pub(super) fn render_quick_actions_list(

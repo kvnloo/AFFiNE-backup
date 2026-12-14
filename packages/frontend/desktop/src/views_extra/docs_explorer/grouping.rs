@@ -11,10 +11,11 @@ use affine_i18n::Key;
 use affine_store::directory::DocMode;
 use blocksuite_editor::{block_flow::civil_from_days, database::parse_date_input_ms};
 use ui::{
-    AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, svg,
 };
 use ui_i18n::Locale;
+use ui_kit::LogicalStyled as _;
 use ui_tokens::{ThemeMode, icons};
 
 use super::{Controls, DocRowKey, ExplorerState, LocalZone, normalize_timestamp};
@@ -491,6 +492,10 @@ fn header_icon(icon: GroupHeaderIcon, palette: DesktopPalette) -> Option<AnyElem
     }
 }
 
+/// `DocGroupHeader` of `0.27.5`: `<label> · <count>`, the `selected/total` count in select mode,
+/// and the collapse toggle and `Select all` that show while the pointer is over the header. As in
+/// `0.27.5`, only the toggle collapses the group, so a press on `Select all` before it shows lands
+/// on a header that does nothing. Both controls keep a 24 px hit target.
 pub(super) fn render_group_header(
     group: &ExplorerGroup,
     collapsed: bool,
@@ -498,9 +503,24 @@ pub(super) fn render_group_header(
     selected: &BTreeSet<String>,
     palette: DesktopPalette,
     controls: &Controls,
+    app: &App,
 ) -> AnyElement {
     let key = group.key.clone();
     let hover_group = "desktop-explorer-group-hdr";
+    let show_on_hover = |mut element: ui::Stateful<Div>| {
+        element.style().visibility = Some(ui::Visibility::Hidden);
+        element.group_hover(hover_group, |mut style| {
+            style.visibility = Some(ui::Visibility::Visible);
+            style
+        })
+    };
+    let state = &controls.shell.read(app).state;
+    let (locale, theme) = (state.locale(), state.theme);
+    let tertiary = crate::theme_color(
+        crate::theme_tokens_for(theme),
+        "--affine-v2-text-tertiary",
+        crate::theme_tokens_for(theme).text_secondary,
+    );
     let selected_count = if selected.is_empty() {
         0
     } else {
@@ -533,28 +553,32 @@ pub(super) fn render_group_header(
         }),
     ];
     let chevron = if collapsed {
-        icons::ARROW_RIGHT_SMALL.svg.as_bytes()
+        icons::TOGGLE_RIGHT.svg.as_bytes()
     } else {
-        icons::ARROW_DOWN_SMALL.svg.as_bytes()
+        icons::TOGGLE_DOWN.svg.as_bytes()
     };
 
-    let mut select_btn = div()
+    let select_btn = div()
         .id(("desktop.explorer.group_select", ui::hash(&key)))
         .snapshot(
             ui::snap_id!("desktop.explorer.group_select.{key}"),
             Some("desktop.workbench"),
         )
-        .px(px(6.0))
-        .py(px(2.0))
+        .flex_shrink(0.0)
+        .h(px(24.0))
+        .flex()
+        .items_center()
+        .px(px(4.0))
         .rounded(px(4.0))
         .text_size(px(12.0))
+        .line_height(px(20.0))
         .text_color(palette.text_secondary)
         .cursor_pointer()
-        .hover(move |s| s.bg(palette.hover_color).text_color(palette.text_primary))
+        .hover(move |s| s.bg(palette.hover_overlay))
         .child(if all_selected {
-            "Clear selection"
+            Key::ShellWorkbenchClearSelection.t(locale)
         } else {
-            "Select all"
+            Key::ShellWorkbenchSelectAll.t(locale)
         })
         .on_click({
             let state = controls.state.clone();
@@ -574,17 +598,30 @@ pub(super) fn render_group_header(
                             state.selected.insert(id.clone());
                         }
                     }
+                    state.popup = None;
                     cx.notify();
                 });
             }
         });
-    if !selecting {
-        select_btn.style().visibility = Some(ui::Visibility::Hidden);
-        select_btn = select_btn.group_hover(hover_group, |mut style| {
-            style.visibility = Some(ui::Visibility::Visible);
-            style
-        });
-    }
+
+    let icon = header_icon(group.icon, palette);
+    let content = div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .when(icon.is_none(), |content| content.pl(px(4.0)))
+        .text_size(px(15.0))
+        .line_height(px(24.0))
+        .text_color(palette.text_secondary)
+        .children(icon)
+        .child(div().min_w_0().truncate().child(group.label.clone()))
+        .child(div().flex_shrink(0.0).child("·"))
+        .child(
+            div()
+                .flex_shrink(0.0)
+                .child(group.doc_ids.len().to_string()),
+        );
 
     div()
         .id(("desktop.explorer.group_header", ui::hash(&key)))
@@ -595,78 +632,65 @@ pub(super) fn render_group_header(
         .group(hover_group)
         .w_full()
         .h(px(24.0))
-        .px(px(6.0))
+        .px(px(4.0))
         .rounded(px(4.0))
         .flex()
         .items_center()
-        .gap(px(6.0))
-        .cursor_pointer()
         .hover(move |style| style.bg(palette.hover_overlay))
-        .on_click({
-            let state = controls.state.clone();
-            let key = key.clone();
-            move |_, _, app| {
-                app.stop_propagation();
-                state.update(app, |state, cx| {
-                    if !state.collapsed_groups.remove(&key) {
-                        state.collapsed_groups.insert(key.clone());
-                    }
-                    state.popup = None;
-                    cx.notify();
-                });
-            }
-        })
-        .children(header_icon(group.icon, palette))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(14.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_secondary)
-                .child(group.label.clone()),
-        )
-        .child(
-            div()
-                .flex_shrink(0.0)
-                .px(px(5.0))
-                .py(px(1.0))
-                .rounded(px(4.0))
-                .bg(palette.bg_pill)
-                .text_size(px(11.0))
-                .text_color(palette.text_muted)
-                .child(group.doc_ids.len().to_string()),
-        )
+        .child(content)
         .when(selecting, |row| {
             row.child(
                 div()
                     .flex_shrink(0.0)
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
+                    .ms(px(12.0), ui::Direction::Ltr)
+                    .text_size(px(14.0))
+                    .line_height(px(22.0))
+                    .text_color(tertiary)
                     .child(format!("{selected_count}/{}", group.doc_ids.len())),
             )
         })
-        .child(
+        .child(show_on_hover(
             div()
                 .id(("desktop.explorer.group_toggle", ui::hash(&group.key)))
                 .snapshot(
                     ui::snap_id!("desktop.explorer.group_toggle.{}", group.key),
                     Some("desktop.workbench"),
                 )
-                .size(px(20.0))
+                .size(px(24.0))
                 .flex()
                 .flex_shrink(0.0)
                 .items_center()
                 .justify_center()
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(move |style| style.bg(palette.hover_overlay))
+                .on_click({
+                    let state = controls.state.clone();
+                    let key = key.clone();
+                    move |_, _, app| {
+                        app.stop_propagation();
+                        state.update(app, |state, cx| {
+                            if !state.collapsed_groups.remove(&key) {
+                                state.collapsed_groups.insert(key.clone());
+                            }
+                            state.popup = None;
+                            cx.notify();
+                        });
+                    }
+                })
                 .child(
                     svg()
                         .data(chevron)
-                        .size(px(14.0))
-                        .text_color(palette.text_secondary),
+                        .size(px(16.0))
+                        .text_color(crate::theme_color(
+                            crate::theme_tokens_for(theme),
+                            "--affine-v2-icon-primary",
+                            crate::theme_tokens_for(theme).icon,
+                        )),
                 ),
-        )
+        ))
         .child(div().flex_1())
-        .when(writable, |row| row.child(select_btn))
+        .when(writable, |row| row.child(show_on_hover(select_btn)))
         .children(markers.into_iter().flatten())
         .into_any_element()
 }
@@ -840,15 +864,19 @@ mod tests {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let controls = Controls::keyed(self.shell.clone(), self.location.clone(), window, cx);
             *self.controls_slot.borrow_mut() = Some(controls.clone());
-            let selected = controls.state.read(cx).selected.clone();
+            let (selecting, selected) = {
+                let state = controls.state.read(cx);
+                (state.selecting, state.selected.clone())
+            };
             let before = Rc::strong_count(&self.group.doc_ids);
             let element = render_group_header(
                 &self.group,
                 false,
-                (true, true),
+                (selecting, true),
                 &selected,
                 palette_for(ThemeMode::Light),
                 &controls,
+                cx,
             );
             let after = Rc::strong_count(&self.group.doc_ids);
             self.strong_count_delta.set(after - before);
@@ -857,7 +885,8 @@ mod tests {
     }
 
     #[test]
-    fn grouped_1000_docs_shares_rc_doc_ids_and_preserves_header_selection_and_lookup() {
+    fn grouped_1000_docs_share_rc_doc_ids_and_group_select_all_enters_select_mode_without_collapsing()
+     {
         let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-03");
         let mut created_ids = Vec::with_capacity(1_000);
         for idx in 0..1_000 {
@@ -973,12 +1002,18 @@ mod tests {
             window.request_frame();
         };
 
-        // First click: Select all inserts every document in the group.
+        // Outside select mode, Select all starts select mode and inserts every document in the
+        // group, and the group stays expanded.
+        app.update(|cx| {
+            let controls = controls_slot.borrow().as_ref().expect("controls").clone();
+            assert!(!controls.state.read(cx).selecting);
+        });
         click_select();
         let selected_len = app.update(|cx| {
             let controls = controls_slot.borrow().as_ref().expect("controls").clone();
             let st = controls.state.read(cx);
             assert!(st.selecting);
+            assert!(!st.collapsed_groups.contains("page"));
             for id in &created_ids {
                 assert!(st.selected.contains(id), "missing selected doc {id}");
             }

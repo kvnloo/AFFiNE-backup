@@ -632,6 +632,7 @@ impl RenderOnce for DocsExplorer {
                         &state.selected,
                         palette,
                         &render_controls,
+                        app,
                     )
                 };
                 root.child(masonry_scroll(

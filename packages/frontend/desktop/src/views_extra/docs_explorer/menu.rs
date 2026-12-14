@@ -11,8 +11,8 @@ use ui_tokens::{ThemeMode, icons};
 
 use super::{Controls, DocAction, Menu, Popup, button, vertical_scroll};
 use crate::{
-    DOC_ICON_SVG, DesktopFlexExt, DesktopPalette, EDGELESS_ICON_SVG, PEEK_ICON_SVG,
-    STAR_FILLED_SVG, STAR_ICON_SVG, TRASH_ICON_SVG,
+    DOC_ICON_SVG, DesktopFlexExt, DesktopPalette, EDGELESS_ICON_SVG, STAR_FILLED_SVG,
+    STAR_ICON_SVG, TRASH_ICON_SVG,
     doc_store::DocViews,
     split_view::DesktopRoute,
     widgets::menu_item::{MenuRowStyle, menu_row, menu_surface},
@@ -227,15 +227,6 @@ pub(super) fn render_menu(
                         .on_click(controls.doc_action(one(), DocAction::Split)),
                     )
                 })
-                .child(
-                    item(
-                        "peek",
-                        Key::ShellLabelsOpenInCenterPeek.t(locale),
-                        PEEK_ICON_SVG,
-                        true,
-                    )
-                    .on_click(controls.doc_action(one(), DocAction::Peek)),
-                )
                 .child(
                     item(
                         "duplicate",

@@ -110,7 +110,6 @@ pub(crate) const CHEVRON_LEFT_SVG: &[u8] = ui_tokens::icons::ARROW_LEFT_SMALL.sv
 pub(crate) const CHEVRON_RIGHT_SVG: &[u8] = ui_tokens::icons::ARROW_RIGHT_SMALL.svg.as_bytes();
 pub(crate) const CHEVRON_DOWN_SVG: &[u8] = ui_tokens::icons::ARROW_DOWN_SMALL.svg.as_bytes();
 pub(crate) const CLOSE_ICON_SVG: &[u8] = ui_tokens::icons::CLOSE.svg.as_bytes();
-pub(crate) const PEEK_ICON_SVG: &[u8] = ui_tokens::icons::CENTER_PEEK.svg.as_bytes();
 
 /// Resolved color palette for the AFFiNE Web Desktop shell.
 #[derive(Clone, Copy, Debug)]

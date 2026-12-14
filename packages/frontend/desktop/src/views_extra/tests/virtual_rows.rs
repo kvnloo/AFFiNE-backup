@@ -1,6 +1,6 @@
 use affine_store::directory::DocMode;
 use image::GenericImageView;
-use ui::px;
+use ui::{Modifiers, MouseButton, px};
 use ui_tokens::ThemeMode;
 
 use super::{
@@ -115,9 +115,8 @@ fn explorer_row_menu_keeps_the_document_identity_after_scrolling() {
     let row = format!("desktop.list.doc.{target}");
 
     app.right_click(&row);
-    app.click("desktop.explorer.menu.peek");
-    assert!(app.contains("desktop.peek.modal"));
-    app.click("desktop.peek.close");
+    app.click("desktop.explorer.menu.favorite");
+    app.update(|shell, _, _| assert!(shell.state.store.get_doc(target).unwrap().meta.is_favorite));
 
     app.right_click(&row);
     assert!(app.contains("desktop.explorer.menu.trash"));
@@ -150,8 +149,14 @@ fn explorer_select_all_includes_every_document_in_the_collection() {
     state.navigate_active_pane(DesktopRoute::Collection("virtual-list-test".into()));
     let app = Shell::with_state(1280, state);
     assert!(!app.contains(&format!("desktop.list.doc.{}", selected[0])));
-    app.click("desktop.explorer.display");
-    app.click("desktop.explorer.select");
+    app.press(
+        &format!("desktop.list.doc.{}", selected.last().unwrap()),
+        MouseButton::Left,
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    );
     app.click("desktop.explorer.select_all");
     app.click("desktop.explorer.trash");
     app.click("desktop.trash_prompt.confirm");
