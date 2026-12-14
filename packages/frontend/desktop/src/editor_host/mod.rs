@@ -264,7 +264,7 @@ impl DesktopEditorHost {
         // Track the originating slot (`Some(pane_id)` for panes, `None` for peek) so step 3
         // can skip echoing a sole writer's own edit (including DeleteSets that `encode_diff_v1`
         // re-emits) back into itself.
-        let mut dirty_updates: Vec<(Option<PaneId>, String, Vec<u8>)> = Vec::new();
+        let mut dirty_updates: Vec<(Option<PaneId>, String, Vec<u8>, u64)> = Vec::new();
         for (slot, mounted) in self
             .pane_editors
             .iter_mut()
@@ -299,7 +299,12 @@ impl DesktopEditorHost {
                     mounted.last_seen_view_sv = sv;
                 }
                 if !bytes.is_empty() && bytes.as_slice() != [0, 0] {
-                    dirty_updates.push((slot, mounted.doc_id.clone(), bytes));
+                    dirty_updates.push((
+                        slot,
+                        mounted.doc_id.clone(),
+                        bytes,
+                        mounted.last_synced_store_rev,
+                    ));
                 }
             }
         }
@@ -309,9 +314,17 @@ impl DesktopEditorHost {
         // (`None` once more than one mounted editor writes to the same doc).
         let mut applied_sources: HashMap<String, (u64, u64, Option<Option<PaneId>>)> =
             HashMap::new();
-        for (slot, doc_id, bytes) in dirty_updates {
+        let single_writer = dirty_updates.len() == 1;
+        for (slot, doc_id, bytes, synced_rev) in dirty_updates {
             let pre_rev = store.get_doc(&doc_id).map_or(0, |entry| entry.revision);
-            if store.apply_remote_doc_update(&doc_id, &bytes) {
+            let accepted = if single_writer && synced_rev == pre_rev {
+                store.apply_mounted_doc_update(&doc_id, &bytes, &|instance, revision| {
+                    directory.release_text_snapshot(&doc_id, instance, revision);
+                })
+            } else {
+                store.apply_remote_doc_update(&doc_id, &bytes)
+            };
+            if accepted {
                 changed = true;
                 let post_rev = store.get_doc(&doc_id).map_or(0, |entry| entry.revision);
                 applied_sources
@@ -2266,7 +2279,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .unwrap();
             entry.revision = entry.session.revision();
-            entry.snapshot = entry.session.read_page_snapshot().unwrap();
+            entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
             let _ = commit;
             note_1
         };

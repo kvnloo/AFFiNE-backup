@@ -1,6 +1,7 @@
 //! Hydration of stored workspaces and updates to live document replicas.
 
 mod merge;
+mod text_projection;
 
 use std::collections::BTreeMap;
 
@@ -19,7 +20,7 @@ use blocksuite_playground_doc::{
 use crate::StoredDocs;
 
 pub(super) use super::{
-    DesktopDocStore, DocHydrationState, DocMap, WorkspaceKind,
+    DesktopDocStore, DocHydrationState, DocMap, LiveDocEntry, WorkspaceKind,
     load::{
         self, LoadedWorkspaceMetadata, has_deferred_session_doc, hydrated_doc_entry,
         load_workspace_metadata, record_deferred_session_docs, take_deferred_session_doc_revision,
@@ -376,7 +377,7 @@ impl DesktopDocStore {
         }
         let snap = entry
             .session
-            .read_page_snapshot()
+            .read_page_snapshot_arc()
             .map_err(|e| format!("failed to read page snapshot for `{doc_id}`: {e}"))?;
         populate_note_and_surface_ids(entry, &snap);
         let summary_filled = entry.meta.summary.is_empty();

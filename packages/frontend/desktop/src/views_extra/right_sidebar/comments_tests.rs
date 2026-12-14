@@ -370,7 +370,7 @@ impl Desktop {
                 11,
             )
             .expect("anchor mark");
-        entry.snapshot = entry.session.read_page_snapshot().expect("snapshot");
+        entry.snapshot = entry.session.read_page_snapshot_arc().expect("snapshot");
         entry.revision += 1;
 
         let platform = HeadlessPlatform::new(1280, 800, 1.0);

@@ -265,7 +265,7 @@ impl RenderOnce for FramePanel {
                     .state
                     .store
                     .get_doc(&target.doc)
-                    .map(|entry| (entry.revision, &entry.snapshot)),
+                    .map(|entry| (entry.revision, entry.snapshot.as_ref())),
                 theme,
                 shell.state.locale(),
                 shell.state.store.derived.meta_rev,

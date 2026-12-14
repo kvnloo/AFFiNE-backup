@@ -10,7 +10,7 @@ use affine_store::{
     workspace_db::{FavoriteKind, FolderRow, UserdataTableName, WorkspaceDb, WorkspaceDbTableName},
 };
 use anyhow::{Context as _, Result};
-use blocksuite_playground_doc::{read::PageSnapshot, session::PageDocSession};
+use blocksuite_playground_doc::session::PageDocSession;
 
 use super::{
     DesktopDocMeta, DocHydrationState, DocMap, LiveDocEntry, PageWidth,
@@ -57,7 +57,7 @@ fn table_rows<T: serde::de::DeserializeOwned>(
 /// Build an unhydrated document entry with an empty replica under `client_id`.
 pub(crate) fn unhydrated_doc_entry(meta: DesktopDocMeta, client_id: u64) -> Result<LiveDocEntry> {
     let session = PageDocSession::new(&meta.id, client_id)?;
-    let snapshot = session.read_page_snapshot()?;
+    let snapshot = session.read_page_snapshot_arc()?;
     Ok(LiveDocEntry {
         meta,
         session,
@@ -83,7 +83,7 @@ pub(crate) fn hydrated_doc_entry(
         adopt_client_if_required(&mut session);
     }
     let snapshot = session
-        .read_page_snapshot()
+        .read_page_snapshot_arc()
         .with_context(|| format!("failed to read page snapshot for `{}`", meta.id))?;
     if meta.summary.is_empty() {
         meta.summary = snapshot_summary(&snapshot);
@@ -94,18 +94,11 @@ pub(crate) fn hydrated_doc_entry(
         session,
         note_id: String::new(),
         surface_id: String::new(),
-        snapshot: PageSnapshot {
-            doc_id: String::new(),
-            root: None,
-            detached: Vec::new(),
-            surface_ref_registration: Default::default(),
-            lookup: Default::default(),
-        },
+        snapshot: Arc::clone(&snapshot),
         revision,
         hydration: DocHydrationState::Hydrated,
     };
     populate_note_and_surface_ids(&mut entry, &snapshot);
-    entry.snapshot = snapshot;
     let _ = sync_entry_links(&mut entry);
     Ok(entry)
 }

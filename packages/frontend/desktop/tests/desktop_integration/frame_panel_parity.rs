@@ -138,7 +138,7 @@ fn add_media_frame(entry: &mut affine_desktop::doc_store::LiveDocEntry) -> Resul
             session.set_block_xywh(id, xywh, now)?;
         }
     }
-    entry.snapshot = session.read_page_snapshot()?;
+    entry.snapshot = session.read_page_snapshot_arc()?;
     Ok(())
 }
 

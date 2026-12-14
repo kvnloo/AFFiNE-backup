@@ -5,7 +5,7 @@
 //! synchronize incrementally via Yjs V1 state-vector diffs (`encode_diff_v1`) through
 //! `DesktopEditorHost::sync_all`.
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use affine_client::{
     FolderForestCache, LinkGraph, WeightedSearchEngine,
@@ -196,7 +196,7 @@ pub struct LiveDocEntry {
     pub session: PageDocSession,
     pub note_id: String,
     pub surface_id: String,
-    pub snapshot: PageSnapshot,
+    pub snapshot: Arc<PageSnapshot>,
     pub revision: u64,
     pub hydration: DocHydrationState,
 }

@@ -17,6 +17,7 @@ static NEXT_DOC_MAP_ID: AtomicU64 = AtomicU64::new(1);
 /// Ordered document map whose write methods advance a monotonic mutation cursor.
 pub struct DocMap {
     inner: BTreeMap<String, LiveDocEntry>,
+    projection_revisions: BTreeMap<String, ((u64, u64), u64)>,
     map_id: u64,
     seq: u64,
 }
@@ -26,6 +27,7 @@ impl DocMap {
     pub fn new() -> Self {
         Self {
             inner: BTreeMap::new(),
+            projection_revisions: BTreeMap::new(),
             map_id: NEXT_DOC_MAP_ID.fetch_add(1, Ordering::Relaxed),
             seq: 0,
         }
@@ -33,6 +35,30 @@ impl DocMap {
 
     pub(crate) fn cursor(&self) -> (u64, u64) {
         (self.map_id, self.seq)
+    }
+
+    /// Key for projections that depend on the structure, headings, or references.
+    pub(crate) fn projection_key(&self, id: &str, entry: &LiveDocEntry) -> (u64, u64) {
+        let key = (entry.session.instance_id(), entry.revision);
+        self.projection_revisions
+            .get(id)
+            .filter(|(current, _)| *current == key)
+            .map_or(key, |(_, projected)| (key.0, *projected))
+    }
+
+    pub(super) fn preserve_projection(
+        &mut self,
+        id: &str,
+        instance: u64,
+        rev: u64,
+        projected: u64,
+    ) {
+        let value = ((instance, rev), projected);
+        if let Some(key) = self.projection_revisions.get_mut(id) {
+            *key = value;
+        } else {
+            self.projection_revisions.insert(id.to_owned(), value);
+        }
     }
 
     /// Return a mutable entry and advance `seq` before handing out the reference.
@@ -49,6 +75,7 @@ impl DocMap {
     /// Insert an entry and advance `seq`.
     pub fn insert(&mut self, id: String, entry: LiveDocEntry) -> Option<LiveDocEntry> {
         self.seq += 1;
+        self.projection_revisions.remove(&id);
         self.inner.insert(id, entry)
     }
 
@@ -59,6 +86,7 @@ impl DocMap {
         Q: Ord + ?Sized,
     {
         let removed = self.inner.remove(key)?;
+        self.projection_revisions.remove(key);
         self.seq += 1;
         Some(removed)
     }
@@ -68,6 +96,7 @@ impl DocMap {
         if !self.inner.is_empty() {
             self.seq += 1;
             self.inner.clear();
+            self.projection_revisions.clear();
         }
     }
 

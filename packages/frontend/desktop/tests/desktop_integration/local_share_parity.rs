@@ -1044,7 +1044,7 @@ fn local_share_nested_page_selection_uses_highest_ancestors_in_both_directions()
             None,
             100,
         )?;
-        entry.snapshot = entry.session.read_page_snapshot()?;
+        entry.snapshot = entry.session.read_page_snapshot_arc()?;
     }
     state.open_doc_in_active_pane_with_mode("doc-arch", Some(DocViewMode::Page));
     let desktop = Desktop::open_state(state)?;

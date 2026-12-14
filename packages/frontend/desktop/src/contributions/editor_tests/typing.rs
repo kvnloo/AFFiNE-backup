@@ -84,12 +84,14 @@ fn shell_keystroke_replaces_the_block_body_in_the_previous_page_layout() {
 fn split_pane_keystroke_syncs_peer_without_echoing_source() {
     let ui = Ui::new();
     ui.platform.advance_clock(Duration::from_millis(600));
-    ui.shell(|shell, _, cx| {
+    let split_block = ui.shell(|shell, _, cx| {
+        let id = shell.state.store.append_paragraph(DOC, "Body", 1).unwrap();
         shell
             .state
             .open_doc_in_split_with_mode(DOC.to_string(), crate::DocViewMode::Page);
         shell.state.split.focus_pane(0);
         cx.notify();
+        id
     });
     ui.frame();
     let (pane_a, pane_b) =
@@ -97,12 +99,11 @@ fn split_pane_keystroke_syncs_peer_without_echoing_source() {
     let editor_a = ui.shell(|shell, _, _| shell.editor_host().pane_entity(pane_a).unwrap());
     let editor_b = ui.shell(|shell, _, _| shell.editor_host().pane_entity(pane_b).unwrap());
 
-    // Use a short single-line block so split-pane width never wraps its height on a keystroke.
-    const SPLIT_BLOCK: &str = "h1-1";
+    // Use a short line so a keystroke keeps its height at split-pane width.
     ui.shell(|_, window, cx| {
         editor_a.update(cx, |view, cx| {
             let selection = ActiveSelection {
-                block_id: SPLIT_BLOCK.into(),
+                block_id: split_block.clone(),
                 start_utf16: 0,
                 end_utf16: 0,
             };
@@ -121,7 +122,7 @@ fn split_pane_keystroke_syncs_peer_without_echoing_source() {
                 .workspace
                 .page(DOC)
                 .unwrap()
-                .read_editable_text(SPLIT_BLOCK)
+                .read_editable_text(&split_block)
                 .unwrap()
                 .0
                 .plain
@@ -168,4 +169,51 @@ fn split_pane_keystroke_syncs_peer_without_echoing_source() {
         );
         assert_eq!(text_b(), expected_text, "peer sync {typed}");
     }
+}
+
+#[test]
+fn first_body_character_in_an_empty_page_hides_the_starter_bar() {
+    let ui = Ui::new();
+    let (id, paragraph) = ui.shell(|shell, _, cx| {
+        let id = shell
+            .state
+            .create_new_doc(affine_store::directory::DocMode::Page);
+        shell.state.open_doc_in_active_pane(&id);
+        let entry = shell.state.store.get_doc(&id).unwrap();
+        let note = entry.snapshot.block(&entry.note_id).unwrap();
+        let paragraph = note.children[0].id.clone();
+        cx.notify();
+        (id, paragraph)
+    });
+    ui.frame();
+    let shows_starter = || {
+        ui.shell(|_, window, _| {
+            window
+                .frame_snapshot()
+                .elements
+                .contains_key("desktop.page_footer.starter_bar")
+        })
+    };
+    assert!(shows_starter());
+    ui.view(|view, window, cx| {
+        view.dispatch_overlay(
+            OverlayEvent::SetSelection(Some(ActiveSelection {
+                block_id: paragraph,
+                start_utf16: 0,
+                end_utf16: 0,
+            })),
+            window,
+            cx,
+        );
+        view.replace_text_in_range(None, "x", window, cx);
+    });
+    ui.frame();
+    assert!(!shows_starter());
+    ui.shell(|shell, _, _| {
+        let entry = shell.state.store.get_doc(&id).unwrap();
+        assert!(!crate::doc_store::DesktopDocStore::is_snapshot_empty(
+            &entry.snapshot
+        ));
+        assert_eq!(*entry.snapshot, entry.session.read_page_snapshot().unwrap());
+    });
 }

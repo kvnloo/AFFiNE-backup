@@ -329,7 +329,7 @@ impl DesktopDocStore {
                 entry.session.apply_remote_update_v1(&bytes)?;
                 entry.revision = entry.session.revision();
                 populate_note_and_surface_ids(entry, &snapshot);
-                entry.snapshot = snapshot;
+                entry.snapshot = snapshot.into();
                 entry.hydration = DocHydrationState::Hydrated;
             }
             docs.push((doc_id, bytes));

@@ -77,7 +77,7 @@ pub(crate) fn render_outline_rail(
 struct OutlineCache {
     workspace: String,
     doc: String,
-    rev: Option<u64>,
+    rev: Option<(u64, u64)>,
     headings: Rc<[OutlineHeading]>,
 }
 
@@ -101,13 +101,10 @@ impl RenderOnce for OutlineRail {
             app,
             |_, _| OutlineCache::default(),
         );
-        let doc_rev = self
-            .shell
-            .read(app)
-            .state
-            .store
+        let store = &self.shell.read(app).state.store;
+        let doc_rev = store
             .get_doc(&self.doc)
-            .map(|entry| entry.revision);
+            .map(|entry| store.docs.projection_key(&self.doc, entry));
         let headings = {
             let cached = cache.read(app);
             if doc_rev.is_some()
@@ -694,7 +691,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        entry.snapshot = entry.session.read_page_snapshot().unwrap();
+        entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
         entry.revision = entry.session.revision();
         (doc, ids)
     }

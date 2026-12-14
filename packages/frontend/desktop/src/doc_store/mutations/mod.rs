@@ -14,7 +14,7 @@ use affine_store::{
 use blocksuite_playground_doc::{
     read::BlockContent,
     schema::{BlockSpec, ParagraphType},
-    session::PageDocSession,
+    session::{PageDocSession, RemoteApplyResult},
     try_random_client_id,
 };
 
@@ -48,15 +48,22 @@ impl MergeOutcome {
 
 /// Merge an update into a store replica and report whether it changed the document.
 pub(crate) fn merge_into_replica(page: &mut PageDocSession, update: &[u8]) -> MergeOutcome {
-    let Ok(result) = page.apply_remote_update_v1(update) else {
-        return MergeOutcome::Rejected;
-    };
+    apply_replica_update(page, update).map_or(MergeOutcome::Rejected, |result| {
+        if result.commits.is_empty() {
+            MergeOutcome::Unchanged
+        } else {
+            MergeOutcome::Changed
+        }
+    })
+}
+
+pub(super) fn apply_replica_update(
+    page: &mut PageDocSession,
+    update: &[u8],
+) -> Option<RemoteApplyResult> {
+    let result = page.apply_remote_update_v1(update).ok()?;
     adopt_client_if_required(page);
-    if result.commits.is_empty() {
-        MergeOutcome::Unchanged
-    } else {
-        MergeOutcome::Changed
-    }
+    Some(result)
 }
 
 fn rename_page_title(entry: &mut LiveDocEntry, new_title: &str, now_ms: u64) -> Option<Vec<u8>> {
@@ -204,7 +211,7 @@ impl DesktopDocStore {
         let Ok(typed_id) = DocId::new(id.clone()) else {
             return String::new();
         };
-        let Ok(snapshot) = session.read_page_snapshot() else {
+        let Ok(snapshot) = session.read_page_snapshot_arc() else {
             return String::new();
         };
         if self
@@ -309,7 +316,7 @@ impl DesktopDocStore {
                 now_ms as u64,
             )
             .ok()?;
-        entry.snapshot = entry.session.read_page_snapshot().ok()?;
+        entry.snapshot = entry.session.read_page_snapshot_arc().ok()?;
         entry.revision = entry.session.revision();
         entry.meta.updated_at_ms = now_ms;
         entry.meta.summary = text.to_string();
@@ -376,7 +383,7 @@ impl DesktopDocStore {
         } else {
             rename_page_title(entry, new_title, now_ms as u64)
         };
-        if let Ok(snap) = entry.session.read_page_snapshot() {
+        if let Ok(snap) = entry.session.read_page_snapshot_arc() {
             populate_note_and_surface_ids(entry, &snap);
             entry.snapshot = snap;
             entry.revision = entry.session.revision();
@@ -792,8 +799,10 @@ pub(crate) mod tests {
                                 (NOW + 15) as u64,
                             )
                             .expect("tpl surface ref");
-                        tpl_entry.snapshot =
-                            tpl_entry.session.read_page_snapshot().expect("tpl snap");
+                        tpl_entry.snapshot = tpl_entry
+                            .session
+                            .read_page_snapshot_arc()
+                            .expect("tpl snap");
                         tpl_entry.revision = tpl_entry.session.revision();
                         tpl_entry
                             .session
@@ -932,7 +941,7 @@ pub(crate) mod tests {
                 Ok(())
             })
             .unwrap();
-        entry.snapshot = entry.session.read_page_snapshot().unwrap();
+        entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
         entry.revision = entry.session.revision();
         (store, doc)
     }

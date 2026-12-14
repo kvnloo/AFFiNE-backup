@@ -312,7 +312,7 @@ fn inspector_outline_empty_state_matches_web_copy() {
                     Ok(())
                 })
                 .unwrap();
-            entry.snapshot = entry.session.read_page_snapshot().unwrap();
+            entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
             entry.revision = entry.session.revision();
         }
         state.open_doc_in_active_pane(&doc);
@@ -748,7 +748,7 @@ fn frame_panel_virtualizes_and_scrolls_to_the_last_card() {
             )
             .unwrap();
     }
-    entry.snapshot = entry.session.read_page_snapshot().unwrap();
+    entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
 
     let test = FramePanelTest::open(state, 320);
     let last_id = format!("desktop.inspector.frame.item.extra-{}", COUNT - 1);
@@ -949,7 +949,7 @@ mod frame_regressions {
                     )
                     .unwrap();
             }
-            entry.snapshot = entry.session.read_page_snapshot().unwrap();
+            entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
             entry.revision = entry.session.revision();
             let test = FramePanelTest::open(state, 1280);
             let order = || {
@@ -1345,7 +1345,7 @@ mod frame_regressions {
                     2_003,
                 )
                 .unwrap();
-            entry.snapshot = entry.session.read_page_snapshot().unwrap();
+            entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
             entry.revision = entry.session.revision();
 
             let test = FramePanelTest::open(state, 1280);
@@ -1482,7 +1482,7 @@ mod frame_regressions {
                 )
                 .unwrap();
                 entry.revision = page.revision();
-                entry.snapshot = page.read_page_snapshot().unwrap();
+                entry.snapshot = page.read_page_snapshot_arc().unwrap();
 
                 let test = FramePanelTest::open(state, 1280);
                 test.double_click_preview(CARD);

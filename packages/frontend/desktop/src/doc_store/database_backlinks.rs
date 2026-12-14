@@ -446,7 +446,7 @@ impl DesktopDocStore {
         let Ok(snapshot) = entry.session.read_page_snapshot() else {
             return false;
         };
-        entry.snapshot = snapshot;
+        entry.snapshot = snapshot.into();
         entry.revision = entry.session.revision();
         entry.meta.updated_at_ms = now_ms;
         let delta = entry.session.encode_diff_v1(&before).ok();

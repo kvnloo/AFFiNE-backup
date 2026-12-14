@@ -697,7 +697,7 @@ fn cross_doc_surface_ref_previews_its_owner_and_its_nested_groups_and_opens_the_
                 .unwrap();
         }
         board.revision = board.session.revision();
-        board.snapshot = board.session.read_page_snapshot().unwrap();
+        board.snapshot = board.session.read_page_snapshot_arc().unwrap();
     }
     state.open_doc_in_active_pane("doc-arch");
     // Five cards fit in the window.

@@ -37,7 +37,7 @@ fn add_headings(state: &mut DesktopAppState, doc: &str, prefix: &str, count: usi
             Ok(())
         })
         .unwrap();
-    entry.snapshot = entry.session.read_page_snapshot().unwrap();
+    entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
     entry.revision = entry.session.revision();
     ids
 }
@@ -244,7 +244,7 @@ fn inspector_outline_virtualizes_1024_headings_with_38px_stride_and_handles_resi
                         Ok(())
                     })
                     .unwrap();
-                entry.snapshot = entry.session.read_page_snapshot().unwrap();
+                entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
                 entry.revision = entry.session.revision();
                 cx.notify();
             })
@@ -278,7 +278,7 @@ fn inspector_outline_virtualizes_1024_headings_with_38px_stride_and_handles_resi
                         Ok(())
                     })
                     .unwrap();
-                entry.snapshot = entry.session.read_page_snapshot().unwrap();
+                entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
                 entry.revision = entry.session.revision();
                 cx.notify();
             })
@@ -304,7 +304,7 @@ fn inspector_outline_virtualizes_1024_headings_with_38px_stride_and_handles_resi
                         Ok(())
                     })
                     .unwrap();
-                entry.snapshot = entry.session.read_page_snapshot().unwrap();
+                entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
                 entry.revision = entry.session.revision();
                 cx.notify();
             })

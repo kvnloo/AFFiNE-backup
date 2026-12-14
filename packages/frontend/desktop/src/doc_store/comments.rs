@@ -85,7 +85,7 @@ impl DesktopDocStore {
         if !edit(entry) {
             return false;
         }
-        let Ok(snapshot) = entry.session.read_page_snapshot() else {
+        let Ok(snapshot) = entry.session.read_page_snapshot_arc() else {
             return false;
         };
         entry.snapshot = snapshot;
@@ -155,7 +155,7 @@ mod tests {
             .expect("tracked typing");
         assert!(entry.session.undo().expect("undo typing").is_some());
         assert!(entry.session.can_redo());
-        entry.snapshot = entry.session.read_page_snapshot().expect("snapshot");
+        entry.snapshot = entry.session.read_page_snapshot_arc().expect("snapshot");
 
         for (open, expected) in [(Some(false), vec![("t1", false)]), (None, vec![])] {
             assert!(state.store.update_comment_mark(&doc_id, "t1", open));

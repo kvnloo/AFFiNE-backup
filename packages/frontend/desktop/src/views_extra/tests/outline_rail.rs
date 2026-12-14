@@ -32,7 +32,7 @@ fn add_outline_headings(state: &mut DesktopAppState, doc: &str, count: usize) ->
             Ok(())
         })
         .unwrap();
-    entry.snapshot = entry.session.read_page_snapshot().unwrap();
+    entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
     entry.revision = entry.session.revision();
     ids
 }
@@ -194,7 +194,7 @@ fn outline_rail_keeps_first_visible_heading_when_the_list_shrinks_and_grows() {
                     Ok(())
                 })
                 .unwrap();
-            entry.snapshot = entry.session.read_page_snapshot().unwrap();
+            entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
             entry.revision = entry.session.revision();
             cx.notify();
         });

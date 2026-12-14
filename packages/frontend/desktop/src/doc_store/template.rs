@@ -307,7 +307,7 @@ impl DesktopDocStore {
             }
         };
         let full_update = session.encode_update_v1().ok()?;
-        let snapshot = session.read_page_snapshot().ok()?;
+        let snapshot = session.read_page_snapshot_arc().ok()?;
         let (copied_props, copied_page_width) = copied_template_properties(self, template_id);
 
         let local_sv = self
@@ -470,7 +470,7 @@ impl DesktopDocStore {
         };
         let snapshot = entry
             .session
-            .read_page_snapshot()
+            .read_page_snapshot_arc()
             .unwrap_or_else(|_| entry.snapshot.clone());
         Self::is_snapshot_empty(&snapshot)
     }
@@ -536,7 +536,7 @@ impl DesktopDocStore {
                 target_entry.meta.summary = summary;
             }
         }
-        if let Ok(snapshot) = target_entry.session.read_page_snapshot() {
+        if let Ok(snapshot) = target_entry.session.read_page_snapshot_arc() {
             target_entry.snapshot = snapshot;
         }
         let _ = super::mutations::sync_entry_links(&mut target_entry);
@@ -873,7 +873,10 @@ mod tests {
                     105,
                 )
                 .expect("embed synced doc");
-            tpl_entry.snapshot = tpl_entry.session.read_page_snapshot().expect("tpl snap");
+            tpl_entry.snapshot = tpl_entry
+                .session
+                .read_page_snapshot_arc()
+                .expect("tpl snap");
             tpl_entry.revision = tpl_entry.session.revision();
             let _ = crate::doc_store::mutations::sync_entry_links(tpl_entry);
         }

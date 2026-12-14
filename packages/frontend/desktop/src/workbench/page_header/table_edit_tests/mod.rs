@@ -558,7 +558,7 @@ fn add_linked_database(state: &mut DesktopAppState, doc: &str, target: &str) {
             Ok(())
         })
         .expect("database edit");
-    entry.snapshot = entry.session.read_page_snapshot().expect("snapshot");
+    entry.snapshot = entry.session.read_page_snapshot_arc().expect("snapshot");
     entry.revision = entry.session.revision();
     store.index_doc_links(doc);
 }

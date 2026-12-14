@@ -56,7 +56,7 @@ impl ShellHarness {
             )?;
             Ok(())
         })?;
-        entry.snapshot = entry.session.read_page_snapshot()?;
+        entry.snapshot = entry.session.read_page_snapshot_arc()?;
         state.open_doc_in_active_pane(BOARD_DOC);
         state.split.active_mut().set_mode(DocViewMode::Edgeless);
 

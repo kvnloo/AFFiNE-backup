@@ -1683,7 +1683,7 @@ mod doc_info {
             })
             .unwrap();
         entry.revision = entry.session.revision();
-        entry.snapshot = entry.session.read_page_snapshot().unwrap();
+        entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
         let desktop = Desktop::new(state);
         let title = desktop.inspect(|shell, _, _| {
             shell

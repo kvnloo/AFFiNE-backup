@@ -1331,7 +1331,7 @@ mod controls_and_info {
                 Ok(())
             })
             .unwrap();
-        entry.snapshot = entry.session.read_page_snapshot().unwrap();
+        entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
         entry.revision = entry.session.revision();
         state.store.index_doc_links(SOURCE);
     }

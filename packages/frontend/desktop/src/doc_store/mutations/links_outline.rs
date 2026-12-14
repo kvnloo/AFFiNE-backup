@@ -84,7 +84,7 @@ impl DesktopDocStore {
         else {
             return false;
         };
-        let links = if let Ok(snapshot) = entry.session.read_page_snapshot() {
+        let links = if let Ok(snapshot) = entry.session.read_page_snapshot_arc() {
             populate_note_and_surface_ids(entry, &snapshot);
             entry.snapshot = snapshot;
             Some(sync_entry_links(entry))
@@ -127,7 +127,7 @@ impl DesktopDocStore {
         doc_id: &str,
         cached_workspace: &mut String,
         cached_doc: &mut String,
-        cached_rev: &mut Option<u64>,
+        cached_rev: &mut Option<(u64, u64)>,
         headings: &mut Rc<[OutlineHeading]>,
     ) -> bool {
         let workspace = &self.active_workspace().id;
@@ -141,10 +141,8 @@ impl DesktopDocStore {
             }
             return changed;
         };
-        if cached_workspace == workspace
-            && cached_doc == doc_id
-            && *cached_rev == Some(entry.revision)
-        {
+        let key = self.docs.projection_key(doc_id, entry);
+        if cached_workspace == workspace && cached_doc == doc_id && *cached_rev == Some(key) {
             return false;
         }
         if cached_workspace != workspace {
@@ -153,7 +151,7 @@ impl DesktopDocStore {
         if cached_doc != doc_id {
             *cached_doc = doc_id.to_owned();
         }
-        *cached_rev = Some(entry.revision);
+        *cached_rev = Some(key);
 
         let Some(root) = &entry.snapshot.root else {
             if headings.is_empty() {
@@ -285,7 +283,7 @@ impl DesktopDocStore {
         let Ok(doc_id) = DocId::new(meta.id.clone()) else {
             return;
         };
-        let Ok(snapshot) = session.read_page_snapshot() else {
+        let Ok(snapshot) = session.read_page_snapshot_arc() else {
             return;
         };
         let _ = self.directory.create_live_doc(CreateDocRequest {
@@ -722,6 +720,6 @@ mod tests {
             .unwrap();
         let snapshot = saved.read_page_snapshot().unwrap();
         assert!(snapshot.block(&original).is_some());
-        assert_eq!(snapshot, entry.snapshot);
+        assert_eq!(&snapshot, entry.snapshot.as_ref());
     }
 }

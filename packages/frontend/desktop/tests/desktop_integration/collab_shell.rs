@@ -488,7 +488,7 @@ impl DesktopCloudHost for MockCloud {
                 &title,
                 100,
             );
-            let snapshot = page.read_page_snapshot().unwrap();
+            let snapshot = page.read_page_snapshot_arc().unwrap();
             let revision = page.revision();
             bucket.docs.insert(
                 doc_id.clone(),

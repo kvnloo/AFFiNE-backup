@@ -319,7 +319,9 @@ impl DesktopCloudHost for GalleryCloud {
                 "Release Spec",
                 100,
             );
-            let snapshot = doc.read_page_snapshot().expect("snapshot");
+            let snapshot = doc
+                .read_page_snapshot_arc()
+                .map_err(|error| affine_client::ClientError::Host(error.to_string()))?;
             let revision = doc.revision();
             bucket.docs.insert(
                 "doc-spec".into(),

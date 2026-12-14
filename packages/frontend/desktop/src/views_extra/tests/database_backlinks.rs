@@ -176,7 +176,7 @@ fn add_database_rows(
             Ok(())
         })
         .unwrap();
-    entry.snapshot = entry.session.read_page_snapshot().unwrap();
+    entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
     entry.revision = entry.session.revision();
     store.index_doc_links(doc);
 }
@@ -427,7 +427,7 @@ fn database_backlink_cell_edits_write_the_parent_document_in_one_undo_step() {
         );
         let entry = store.docs.get_mut(PARENT).unwrap();
         entry.session.undo().unwrap();
-        entry.snapshot = entry.session.read_page_snapshot().unwrap();
+        entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
         assert_eq!(
             cell(store, column),
             before,
@@ -487,7 +487,7 @@ fn database_backlink_option_edits_create_rename_recolor_and_delete_in_one_undo_s
         );
         let entry = store.docs.get_mut(PARENT).unwrap();
         entry.session.undo().unwrap();
-        entry.snapshot = entry.session.read_page_snapshot().unwrap();
+        entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
         assert_eq!(options(store, column), before, "{column}: one undo step");
     }
 

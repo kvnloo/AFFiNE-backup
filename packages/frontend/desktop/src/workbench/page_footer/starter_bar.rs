@@ -752,7 +752,7 @@ mod tests {
                             1,
                         )
                         .expect("insert concurrent paragraph");
-                    entry.snapshot = entry.session.read_page_snapshot().expect("snapshot");
+                    entry.snapshot = entry.session.read_page_snapshot_arc().expect("snapshot");
                     assert!(view.toggle_doc_tag(&empty_id, "tag-rust"));
                     let entry = view.state.store.get_doc(&empty_id).expect("target");
                     (entry.meta.title.clone(), entry.meta.tags.clone())
@@ -1019,7 +1019,7 @@ mod tests {
                         .session
                         .delete_block_subtree(&note_id, &pid, 1)
                         .expect("delete para");
-                    entry.snapshot = entry.session.read_page_snapshot().expect("snapshot");
+                    entry.snapshot = entry.session.read_page_snapshot_arc().expect("snapshot");
                 }
             }
             state.open_doc_in_active_pane(&empty_doc_id);
@@ -1373,7 +1373,7 @@ mod tests {
                             99,
                         )
                         .expect("remote add block");
-                    entry.snapshot = entry.session.read_page_snapshot().expect("snapshot");
+                    entry.snapshot = entry.session.read_page_snapshot_arc().expect("snapshot");
                     bounds
                 })
                 .expect("simulate remote write")

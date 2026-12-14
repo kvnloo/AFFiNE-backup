@@ -499,7 +499,7 @@ fn workspace(
     for &(id, bytes) in docs {
         let mut live = PageDocSession::new(id, 12).unwrap();
         live.apply_remote_update_v1(bytes).unwrap();
-        let snapshot = live.read_page_snapshot().unwrap();
+        let snapshot = live.read_page_snapshot_arc().unwrap();
         let title = snapshot.title().to_owned();
         session
             .directory()

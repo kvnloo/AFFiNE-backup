@@ -41,7 +41,7 @@ struct CachedHeading {
 struct OutlineCache {
     workspace: String,
     doc: String,
-    rev: Option<u64>,
+    rev: Option<(u64, u64)>,
     headings: Rc<[OutlineHeading]>,
     rows: Rc<[CachedHeading]>,
 }
@@ -102,13 +102,10 @@ impl RenderOnce for OutlinePanel {
             app,
             |_, _| OutlineScrollMap::default(),
         );
-        let doc_rev = self
-            .shell
-            .read(app)
-            .state
-            .store
+        let store = &self.shell.read(app).state.store;
+        let doc_rev = store
             .get_doc(&self.doc)
-            .map(|entry| entry.revision);
+            .map(|entry| store.docs.projection_key(&self.doc, entry));
         let rows = {
             let cached = cache.read(app);
             if doc_rev.is_some()

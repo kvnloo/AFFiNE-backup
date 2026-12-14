@@ -399,7 +399,7 @@ fn outline_scrolls_and_reveals_a_heading_in_the_active_pane() {
             Ok(())
         })
         .unwrap();
-    entry.snapshot = entry.session.read_page_snapshot().unwrap();
+    entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
     entry.revision = entry.session.revision();
     state.inspector_tab = Some(DocInspectorTab::Outline);
 
@@ -612,7 +612,7 @@ fn page_outline_rail_scrolls_to_the_last_heading_over_an_inline_reference() {
             Ok(())
         })
         .unwrap();
-    entry.snapshot = entry.session.read_page_snapshot().unwrap();
+    entry.snapshot = entry.session.read_page_snapshot_arc().unwrap();
     entry.revision = entry.session.revision();
 
     let pane = state.split.active().id;

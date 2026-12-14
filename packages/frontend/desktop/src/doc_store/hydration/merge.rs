@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use affine_client::WorkspaceSession;
 use affine_store::workspace_db::{TableDocId, UserdataTableName, WorkspaceDbTableName};
@@ -14,19 +17,41 @@ use super::{
         project_favorites_into, read_folder_rows, read_workspace_metadata,
         remove_deferred_session_doc, unhydrated_doc_entry, upsert_deferred_session_doc,
     },
-    mutations::{MergeOutcome, merge_into_replica, sync_entry_links},
+    mutations::{MergeOutcome, apply_replica_update, merge_into_replica, sync_entry_links},
     populate_note_and_surface_ids, snapshot_summary,
+};
+
+use super::text_projection::{
+    note_excerpt_may_change, plain_text_block, release_for_text_edit, text_edit_block,
 };
 
 impl DesktopDocStore {
     /// Apply a Yjs V1 update originated by a mounted `Entity<PlaygroundView>` into the shared doc
     /// and queue it for the connected session.
     pub fn apply_remote_doc_update(&mut self, doc_id: &str, update: &[u8]) -> bool {
+        self.apply_queued_doc_update(doc_id, update, None)
+    }
+
+    pub(crate) fn apply_mounted_doc_update(
+        &mut self,
+        doc_id: &str,
+        update: &[u8],
+        release: &dyn Fn(u64, u64),
+    ) -> bool {
+        self.apply_queued_doc_update(doc_id, update, Some(release))
+    }
+
+    fn apply_queued_doc_update(
+        &mut self,
+        doc_id: &str,
+        update: &[u8],
+        release: Option<&dyn Fn(u64, u64)>,
+    ) -> bool {
         if update.is_empty() {
             return false;
         }
         self.ensure_local_session_doc_loaded(doc_id);
-        if !self.merge_doc_update(doc_id, update).is_accepted() {
+        if !self.merge_doc_update(doc_id, update, release).is_accepted() {
             return false;
         }
         self.enqueue_doc_update(doc_id, update.to_vec());
@@ -42,7 +67,7 @@ impl DesktopDocStore {
             .docs
             .get(doc_id)
             .is_some_and(|entry| entry.is_hydrated());
-        match self.merge_doc_update(doc_id, update) {
+        match self.merge_doc_update(doc_id, update, None) {
             MergeOutcome::Rejected => return false,
             MergeOutcome::Unchanged if was_hydrated => return true,
             MergeOutcome::Unchanged => {}
@@ -280,22 +305,66 @@ impl DesktopDocStore {
         Ok(())
     }
 
-    fn merge_doc_update(&mut self, doc_id: &str, update: &[u8]) -> MergeOutcome {
-        if update.is_empty() {
+    fn merge_doc_update(
+        &mut self,
+        doc_id: &str,
+        update: &[u8],
+        release: Option<&dyn Fn(u64, u64)>,
+    ) -> MergeOutcome {
+        let Some(before) = self.docs.get(doc_id).filter(|_| !update.is_empty()) else {
             return MergeOutcome::Rejected;
-        }
+        };
+        let (instance, projected) = self.docs.projection_key(doc_id, before);
+        let prev_rev = before.revision;
         let Some(entry) = self.docs.get_mut(doc_id) else {
             return MergeOutcome::Rejected;
         };
         let was_hydrated = entry.is_hydrated();
-        let outcome = merge_into_replica(&mut entry.session, update);
-        if outcome == MergeOutcome::Rejected || (outcome == MergeOutcome::Unchanged && was_hydrated)
-        {
-            return outcome;
-        }
+        let warm = release.is_some()
+            && was_hydrated
+            && prev_rev == entry.session.revision()
+            && entry
+                .session
+                .read_page_snapshot_arc()
+                .is_ok_and(|snap| Arc::ptr_eq(&snap, &entry.snapshot));
+        let Some(result) = apply_replica_update(&mut entry.session, update) else {
+            return MergeOutcome::Rejected;
+        };
+        let outcome = if result.commits.is_empty() {
+            if was_hydrated {
+                return MergeOutcome::Unchanged;
+            }
+            MergeOutcome::Unchanged
+        } else {
+            MergeOutcome::Changed
+        };
+        let text_block = release.filter(|_| warm).and_then(|release| {
+            let id = text_edit_block(&result)?;
+            let block = entry.snapshot.block(id)?;
+            if !plain_text_block(block) {
+                return None;
+            }
+            let excerpt_may_change = note_excerpt_may_change(&entry.snapshot, id);
+            (release_for_text_edit(entry, release) && !excerpt_may_change).then_some(id)
+        });
         let mut title_changed = false;
         let mut refs_changed = false;
-        let snap_edges = if let Ok(snap) = entry.session.read_page_snapshot() {
+        let snap_edges = if let Ok(snap) = entry.session.read_page_snapshot_arc() {
+            if let Some(id) = text_block
+                && snap.block(id).is_some_and(plain_text_block)
+                && snap.title() == entry.meta.title
+                && (entry.meta.trashed || self.link_graph.indexed_clock(doc_id) == Some(prev_rev))
+            {
+                entry.snapshot = snap;
+                entry.revision = entry.session.revision();
+                let rev = entry.revision;
+                let trashed = entry.meta.trashed;
+                self.docs
+                    .preserve_projection(doc_id, instance, rev, projected);
+                let edges = self.link_graph.outbound_edges(doc_id).to_vec();
+                self.update_link_graph(doc_id, edges, trashed, rev, false);
+                return outcome;
+            }
             populate_note_and_surface_ids(entry, &snap);
             if let Some(root) = &snap.root
                 && let BlockContent::Page { title } = &root.content
@@ -339,7 +408,7 @@ impl DesktopDocStore {
             return false;
         }
         let mut refs_changed = false;
-        let snap_edges = if let Ok(snap) = entry.session.read_page_snapshot() {
+        let snap_edges = if let Ok(snap) = entry.session.read_page_snapshot_arc() {
             populate_note_and_surface_ids(entry, &snap);
             if let Some(root) = &snap.root
                 && let BlockContent::Page { title } = &root.content

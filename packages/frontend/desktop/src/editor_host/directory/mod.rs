@@ -120,6 +120,21 @@ impl DesktopDirectory {
         self.catalog.borrow_mut().explicit_today = today;
     }
 
+    /// Release the published copy of this revision before the store patches its snapshot.
+    pub(super) fn release_text_snapshot(&self, id: &str, instance: u64, revision: u64) {
+        let mut catalog = self.catalog.borrow_mut();
+        if catalog
+            .snapshots
+            .get(id)
+            .is_some_and(|(cached_instance, cached_rev, _)| {
+                (*cached_instance, *cached_rev) == (instance, revision)
+            })
+        {
+            catalog.snapshots.remove(id);
+            catalog.docs.clear_doc_snapshot(id);
+        }
+    }
+
     /// Bring the catalog in line with `store`. Returns `(content_changed, display_changed)` since
     /// the last call, so mounted editors lay out updated cards and link icons again.
     pub(super) fn refresh_changes(
@@ -245,7 +260,7 @@ impl DesktopDirectory {
                 continue;
             }
             changed.insert(id.clone());
-            let snapshot = Arc::new(entry.snapshot.clone());
+            let snapshot = Arc::clone(&entry.snapshot);
             update_preview(docs, &entry.meta, entry.revision);
             docs.upsert_snapshot(EditorDocId::new(id), Arc::clone(&snapshot));
             if let Some((_, _, previous)) =
@@ -667,15 +682,15 @@ fn shown_references<'a>(
     id: &str,
 ) -> Option<&'a ShownReferences> {
     let entry = store.get_doc(id).filter(|entry| entry.is_hydrated())?;
-    let instance_id = entry.session.instance_id();
+    let (instance_id, revision) = store.docs.projection_key(id, entry);
     if scanned
         .get(id)
-        .is_none_or(|shown| shown.instance_id != instance_id || shown.revision != entry.revision)
+        .is_none_or(|shown| shown.instance_id != instance_id || shown.revision != revision)
     {
         let snapshot = &entry.snapshot;
         let mut shown = ShownReferences {
             instance_id,
-            revision: entry.revision,
+            revision,
             synced: Vec::new(),
             vertical: Vec::new(),
             unresolved_surfaces: Vec::new(),
@@ -758,6 +773,52 @@ mod tests {
     };
 
     const DATE: &str = "2026-12-04";
+
+    #[test]
+    fn published_snapshot_and_shown_references_follow_a_mounted_text_edit() {
+        let mut store = DesktopDocStore::seed_showcase(DATE);
+        let id = store.create_doc("Target", affine_store::directory::DocMode::Page, None, 1);
+        store.append_paragraph(&id, "Excerpt", 2).unwrap();
+        let body = store.append_paragraph(&id, "Body", 3).unwrap();
+        let directory = DesktopDirectory::new(store.active_workspace().id.clone());
+        directory.refresh(&store);
+
+        let before = store.get_doc(&id).unwrap();
+        let address = Arc::as_ptr(&before.snapshot);
+        let mut editor = PageDocSession::new(&id, 314).unwrap();
+        editor
+            .apply_remote_update_v1(&before.session.encode_update_v1().unwrap())
+            .unwrap();
+        let vector = editor.encode_state_vector_v1().unwrap();
+        let cached_revision = {
+            let mut catalog = directory.catalog.borrow_mut();
+            shown_references(&mut catalog.scanned, &store, &id)
+                .unwrap()
+                .revision
+        };
+
+        editor.insert_text(&body, "prop:text", 0, "x", 4).unwrap();
+        let update = editor.encode_diff_v1(&vector).unwrap();
+        assert!(
+            store.apply_mounted_doc_update(&id, &update, &|instance, revision| {
+                directory.release_text_snapshot(&id, instance, revision);
+            })
+        );
+        assert_eq!(directory.refresh(&store), BTreeSet::from([id.clone()]));
+        let published = directory.doc_snapshot(&EditorDocId::new(&id)).unwrap();
+        assert_eq!(Arc::as_ptr(&published), address);
+        assert_eq!(*published, editor.read_page_snapshot().unwrap());
+
+        let mut cold = HashMap::new();
+        let projected = shown_references(&mut cold, &store, &id).unwrap();
+        let mut catalog = directory.catalog.borrow_mut();
+        let cached = shown_references(&mut catalog.scanned, &store, &id).unwrap();
+        assert_eq!(cached.revision, cached_revision);
+        assert_eq!(cached.synced, projected.synced);
+        assert_eq!(cached.vertical, projected.vertical);
+        assert_eq!(cached.unresolved_surfaces, projected.unresolved_surfaces);
+        assert_eq!(cached.links, projected.links);
+    }
 
     #[test]
     fn catalog_normalizes_linked_doc_timestamps() {
@@ -2561,7 +2622,7 @@ mod tests {
                 session: session_c,
                 note_id: String::new(),
                 surface_id: String::new(),
-                snapshot: snapshot_c,
+                snapshot: snapshot_c.into(),
                 revision: 1,
                 hydration: DocHydrationState::Hydrated,
             },
@@ -2652,7 +2713,7 @@ mod tests {
         );
         let mut entry_1 = store.docs.remove("open").unwrap();
         entry_1.session = session_1;
-        entry_1.snapshot = snapshot_1;
+        entry_1.snapshot = snapshot_1.into();
         entry_1.revision = fixed_revision;
         store.docs.insert("open".into(), entry_1);
 
@@ -2698,7 +2759,7 @@ mod tests {
                 session: session_2,
                 note_id: old.note_id.clone(),
                 surface_id: old.surface_id.clone(),
-                snapshot: snapshot_2,
+                snapshot: snapshot_2.into(),
                 revision: fixed_revision,
                 hydration: old.hydration,
             }
@@ -2729,7 +2790,7 @@ mod tests {
                 && let Some((session, snapshot)) = replacement.take()
             {
                 entry.session = session;
-                entry.snapshot = snapshot;
+                entry.snapshot = snapshot.into();
                 entry.revision = fixed_revision;
             }
             swapped.insert(id, entry);
