@@ -2569,4 +2569,349 @@ mod people_filters {
             shell.click("desktop.collection_editor.cancel");
         }
     }
+
+    #[test]
+    fn display_menu_orders_tags_first_with_extended_properties_and_renders_across_views() {
+        let (mut state, status_id, _) = super::seed_with_custom_properties(ThemeMode::Light);
+        assert!(state.store.set_doc_is_template("doc-sync", true));
+        assert!(state.store.set_doc_edgeless_color_theme("doc-sync", "dark"));
+        let shell = ExplorerShell::open(1280, 800, state);
+
+        // Open Display menu and verify JS 0.27.5 property order:
+        // Group 1 (SystemPropertyTypes): tags, createdBy, updatedBy, updatedAt, createdAt,
+        // edgelessTheme, pageWidth, template.
+        // Group 2 (workspace properties): docPrimaryMode, journal, custom properties.
+        shell.click("desktop.explorer.display");
+        assert!(shell.contains("desktop.explorer.menu"));
+
+        let ordered_ids = [
+            "desktop.explorer.display.prop.system:tags",
+            "desktop.explorer.display.prop.system:createdBy",
+            "desktop.explorer.display.prop.system:updatedBy",
+            "desktop.explorer.display.prop.system:updatedAt",
+            "desktop.explorer.display.prop.system:createdAt",
+            "desktop.explorer.display.prop.system:edgelessTheme",
+            "desktop.explorer.display.prop.system:pageWidth",
+            "desktop.explorer.display.prop.system:template",
+            "desktop.explorer.display.prop.system:docPrimaryMode",
+            "desktop.explorer.display.prop.system:journal",
+        ];
+        let mut prev: Option<(f32, f32)> = None;
+        for id in ordered_ids {
+            assert!(shell.contains(id), "missing display property pill {id}");
+            let b = shell.bounds(id);
+            if let Some((px, py)) = prev {
+                let ordered = b.y > py + 1.0 || ((b.y - py).abs() <= 1.0 && b.x > px);
+                assert!(
+                    ordered,
+                    "expected {id} ({b:?}) after previous pill ({px}, {py})"
+                );
+            }
+            prev = Some((b.x, b.y));
+        }
+        let custom_pill = format!("desktop.explorer.display.prop.property:{status_id}");
+        assert!(shell.contains(&custom_pill));
+        let journal_b = shell.bounds("desktop.explorer.display.prop.system:journal");
+        let custom_b = shell.bounds(&custom_pill);
+        assert!(
+            custom_b.y > journal_b.y + 1.0
+                || ((custom_b.y - journal_b.y).abs() <= 1.0 && custom_b.x > journal_b.x),
+            "expected custom property ({custom_b:?}) after Journal ({journal_b:?})"
+        );
+
+        // Close Display menu and verify List, Grid, and Masonry each manage their own
+        // DisplayPreference: toggling Template and Edgeless theme on/off shows and hides
+        // the rendered badges independently in every view.
+        shell.key("escape");
+        assert!(!shell.contains("desktop.explorer.menu"));
+
+        let badge_text = |id: &str| {
+            shell.update(|_, window, _| {
+                window
+                    .frame_snapshot()
+                    .elements
+                    .get(id)
+                    .and_then(|element| element.text.clone())
+            })
+        };
+
+        for view_btn in [
+            "desktop.explorer.list",
+            "desktop.explorer.grid",
+            "desktop.explorer.masonry",
+        ] {
+            shell.click(view_btn);
+            assert!(shell.contains("desktop.list.doc.doc-sync"), "{view_btn}");
+            assert!(
+                !shell.contains("desktop.list.doc.doc-sync.badge.template")
+                    && !shell.contains("desktop.list.doc.doc-sync.badge.edgeless_theme"),
+                "{view_btn} before toggle should hide Template/Edgeless theme badges"
+            );
+
+            shell.click("desktop.explorer.display");
+            for prop in [
+                "desktop.explorer.display.prop.system:template",
+                "desktop.explorer.display.prop.system:edgelessTheme",
+                "desktop.explorer.display.prop.system:updatedBy",
+            ] {
+                shell.click(prop);
+            }
+            shell.key("escape");
+
+            assert_eq!(
+                badge_text("desktop.list.doc.doc-sync.badge.template").as_deref(),
+                Some("Template"),
+                "{view_btn} should render Template badge on doc-sync"
+            );
+            assert_eq!(
+                badge_text("desktop.list.doc.doc-sync.badge.edgeless_theme").as_deref(),
+                Some("Dark"),
+                "{view_btn} should render Dark Edgeless theme badge on doc-sync"
+            );
+            assert!(
+                !shell.contains("desktop.list.doc.doc-arch.badge.template"),
+                "{view_btn} non-template doc-arch should not render Template badge"
+            );
+            assert_eq!(
+                badge_text("desktop.list.doc.doc-arch.badge.edgeless_theme").as_deref(),
+                Some("Auto"),
+                "{view_btn} default-theme doc-arch should render Auto Edgeless theme badge"
+            );
+
+            shell.click("desktop.explorer.display");
+            for prop in [
+                "desktop.explorer.display.prop.system:template",
+                "desktop.explorer.display.prop.system:edgelessTheme",
+            ] {
+                shell.click(prop);
+            }
+            shell.key("escape");
+
+            assert!(
+                !shell.contains("desktop.list.doc.doc-sync.badge.template")
+                    && !shell.contains("desktop.list.doc.doc-sync.badge.edgeless_theme"),
+                "{view_btn} after disabling should remove Template/Edgeless theme badges"
+            );
+        }
+    }
+
+    #[test]
+    fn explorer_cache_and_narrow_viewport_handle_local_cloud_members_and_direct_property_writes() {
+        use std::cell::RefCell;
+
+        use affine_client::domain::EdgelessThemeValue;
+        use affine_store::workspace_db::{
+            CollectionFilter, WorkspaceCollection, WorkspaceDbTableName,
+        };
+        use ui_i18n::Locale;
+
+        use crate::views_extra::{
+            doc_order::DocOrder,
+            docs_explorer::cache::{ExplorerOrderCache, RevSet},
+        };
+
+        // 1. Local workspace: createdBy/updatedBy are None (no "Local user"), created_label has
+        // no "Created " prefix, and set_doc_is_template / set_doc_edgeless_color_theme take effect.
+        let (mut state, status_id, reviewed_id) =
+            super::seed_with_custom_properties(ThemeMode::Light);
+        assert!(state.store.set_doc_is_template("doc-sync", true));
+        assert!(state.store.set_doc_edgeless_color_theme("doc-sync", "dark"));
+        {
+            let slot = RefCell::new(None);
+            let ids = state.store.views().visible.clone();
+            let empty = RevSet::default();
+            let cached = ExplorerOrderCache::resolve(
+                &slot,
+                &mut state.store,
+                ids,
+                DocOrder::Updated,
+                false,
+                None,
+                &empty,
+                false,
+                &empty,
+                "2026-12-03",
+                ThemeMode::Light,
+                Locale::En,
+                "en",
+            );
+            let doc = &state.store.get_doc("doc-sync").unwrap().meta;
+            let row = cached.row_display(doc, &state.store, ThemeMode::Light, Locale::En);
+            assert_eq!(row.created_by, None);
+            assert_eq!(row.updated_by, None);
+            assert!(
+                row.created_label
+                    .as_deref()
+                    .is_some_and(|label| !label.starts_with("Created ")),
+                "unexpected created_label: {:?}",
+                row.created_label
+            );
+            let meta = cached.builtin_props.doc("doc-sync");
+            assert!(meta.is_template);
+            assert_eq!(meta.edgeless_theme, EdgelessThemeValue::Dark);
+        }
+
+        // 2. Narrow 520x800 viewport with extended properties + custom text/checkbox (doc-arch has
+        // unset checkbox so it renders no empty checkbox pill): 0 frame-audit violations.
+        let narrow = ExplorerShell::open(520, 800, state);
+        for view_btn in [
+            "desktop.explorer.list",
+            "desktop.explorer.grid",
+            "desktop.explorer.masonry",
+        ] {
+            narrow.click(view_btn);
+            narrow.click("desktop.explorer.display");
+            for prop in [
+                "desktop.explorer.display.prop.system:edgelessTheme",
+                "desktop.explorer.display.prop.system:template",
+                "desktop.explorer.display.prop.system:updatedBy",
+                &format!("desktop.explorer.display.prop.property:{status_id}"),
+                &format!("desktop.explorer.display.prop.property:{reviewed_id}"),
+            ] {
+                narrow.click(prop);
+            }
+            narrow.key("escape");
+            narrow.update(|_, window, _| {
+                let violations: Vec<_> = ui::audit_frame_snapshot(window.frame_snapshot())
+                    .into_iter()
+                    .filter(|v| v.rule != "text-truncation")
+                    .collect();
+                assert!(
+                    violations.is_empty(),
+                    "narrow 520x800 {view_btn} violations: {violations:?}"
+                );
+            });
+        }
+
+        // 3. Cloud workspace: createdBy/updatedBy start as Unknown user, refresh automatically on
+        // set_workspace_member_labels, invalidate on direct db$docProperties writes, and match
+        // Filter evaluation from the exact same PropertySource.
+        let mut cloud_state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-03");
+        let store = &mut cloud_state.store;
+        let ws_id = store.active_workspace().id.clone();
+        store.workspaces[store.active_workspace_idx].kind = crate::WorkspaceKind::Cloud;
+        store
+            .directory
+            .db_mut()
+            .upsert_db_row(
+                WorkspaceDbTableName::DocProperties,
+                &serde_json::json!({"id": "doc-sync", "createdBy": "lin", "updatedBy": "mei"}),
+            )
+            .unwrap();
+        store
+            .directory
+            .db_mut()
+            .upsert_db_row(
+                WorkspaceDbTableName::DocProperties,
+                &serde_json::json!({
+                    "id": "doc-arch",
+                    "createdBy": "  lin  ",
+                    "edgelessColorTheme": "light",
+                }),
+            )
+            .unwrap();
+        let slot = RefCell::new(None);
+        let empty = RevSet::default();
+        let resolve_doc = |store: &mut crate::doc_store::DesktopDocStore, doc_id: &str| {
+            let ids = store.views().visible.clone();
+            let cached = ExplorerOrderCache::resolve(
+                &slot,
+                store,
+                ids,
+                DocOrder::Updated,
+                false,
+                None,
+                &empty,
+                false,
+                &empty,
+                "2026-12-03",
+                ThemeMode::Light,
+                Locale::En,
+                "en",
+            );
+            let doc = &store.get_doc(doc_id).unwrap().meta;
+            let row = cached.row_display(doc, store, ThemeMode::Light, Locale::En);
+            let builtin = cached.builtin_props.doc(doc_id);
+            (
+                row,
+                builtin.is_template,
+                builtin.edgeless_theme,
+                builtin.created_by.map(str::to_owned),
+            )
+        };
+        let (row_unknown, _, _, _) = resolve_doc(store, "doc-sync");
+        assert_eq!(row_unknown.created_by.as_deref(), Some("Unknown user"));
+        assert_eq!(row_unknown.updated_by.as_deref(), Some("Unknown user"));
+
+        assert!(store.set_workspace_member_labels(
+            &ws_id,
+            [
+                ("lin".into(), "Lin Chen".into()),
+                ("mei".into(), "Mei Zhou".into()),
+            ],
+        ));
+        let (row_named, _, _, _) = resolve_doc(store, "doc-sync");
+        assert_eq!(row_named.created_by.as_deref(), Some("Lin Chen"));
+        assert_eq!(row_named.updated_by.as_deref(), Some("Mei Zhou"));
+        // Untrimmed ID "  lin  " on doc-arch must not match member "lin" in either Display or Filter.
+        let (arch_row, _, arch_theme, arch_creator) = resolve_doc(store, "doc-arch");
+        assert_eq!(arch_creator.as_deref(), Some("  lin  "));
+        assert_eq!(arch_row.created_by.as_deref(), Some("Unknown user"));
+        assert_eq!(arch_theme, EdgelessThemeValue::Light);
+
+        // Direct db$docProperties write (without touch_meta) must invalidate ExplorerOrderCache.
+        store
+            .directory
+            .db_mut()
+            .upsert_db_row(
+                WorkspaceDbTableName::DocProperties,
+                &serde_json::json!({
+                    "id": "doc-sync",
+                    "createdBy": "mei",
+                    "updatedBy": "lin",
+                    "isTemplate": true,
+                    "edgelessColorTheme": "dark",
+                }),
+            )
+            .unwrap();
+        let (row_updated, is_tpl, theme_updated, creator_updated) = resolve_doc(store, "doc-sync");
+        assert_eq!(creator_updated.as_deref(), Some("mei"));
+        assert_eq!(row_updated.created_by.as_deref(), Some("Mei Zhou"));
+        assert_eq!(row_updated.updated_by.as_deref(), Some("Lin Chen"));
+        assert!(is_tpl);
+        assert_eq!(theme_updated, EdgelessThemeValue::Dark);
+
+        // Single-source Filter <-> Display consistency: Filter rules agree 1:1 with Explorer display.
+        let filter_hits = |kind: &str, key: &str, method: &str, value: &str| {
+            let collection = WorkspaceCollection {
+                id: "col-consistency".into(),
+                name: "Consistency".into(),
+                allow_list: Vec::new(),
+                filters: vec![CollectionFilter {
+                    kind: kind.into(),
+                    key: key.into(),
+                    method: method.into(),
+                    value: Some(value.into()),
+                }],
+            };
+            store.filtered_doc_ids(&collection)
+        };
+        assert_eq!(
+            filter_hits("system", "createdBy", "include", "mei"),
+            ["doc-sync"]
+        );
+        assert!(filter_hits("system", "createdBy", "include", "lin").is_empty());
+        assert_eq!(
+            filter_hits("property", "template", "is", "true"),
+            ["doc-sync"]
+        );
+        assert_eq!(
+            filter_hits("property", "edgelessTheme", "is", "dark"),
+            ["doc-sync"]
+        );
+        assert_eq!(
+            filter_hits("property", "edgelessTheme", "is", "light"),
+            ["doc-arch"]
+        );
+    }
 }

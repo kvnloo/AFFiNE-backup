@@ -22,6 +22,7 @@ mod overview;
 mod overview_controls;
 mod pinned_collections;
 mod popup_anchor;
+mod row_properties;
 pub(in crate::views_extra) mod rows;
 mod save_filters;
 #[cfg(test)]

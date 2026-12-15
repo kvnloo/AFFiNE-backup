@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 
+use affine_client::domain::BuiltinPropertySnapshot;
 use affine_i18n::Key;
 use affine_store::workspace_db::FavoriteKind;
 use ui::{App, SharedString};
@@ -105,6 +106,8 @@ pub(super) struct CachedRowDisplay {
     pub(super) summary: SharedString,
     pub(super) created_label: Option<SharedString>,
     pub(super) updated_label: SharedString,
+    pub(super) created_by: Option<SharedString>,
+    pub(super) updated_by: Option<SharedString>,
     pub(super) tag_chips: Rc<[(SharedString, u32)]>,
 }
 
@@ -116,6 +119,7 @@ pub(super) struct CachedExplorerOrder {
     pub(super) groups: Rc<Vec<ExplorerGroup>>,
     group_indices: Rc<HashMap<String, usize>>,
     pub(super) props: Rc<ExplorerPropertySnapshot>,
+    pub(super) builtin_props: BuiltinPropertySnapshot,
     /// Monotonic generation that advances only when document order, grouping, or collapsed groups
     /// change (unchanged across scroll, selection, and theme switches).
     pub(super) layout_gen: u64,
@@ -143,6 +147,18 @@ impl CachedExplorerOrder {
         }
         let views = store.views();
         let tokens = crate::theme_tokens_for(theme);
+        let is_local = store.active_workspace().kind == crate::doc_store::WorkspaceKind::Local;
+        let resolve_member = |user_id: Option<&str>| -> Option<SharedString> {
+            if is_local {
+                return None;
+            }
+            let id = user_id.filter(|id| !id.is_empty())?;
+            Some(match store.member_display_name(id) {
+                Some(name) => SharedString::from(name.to_owned()),
+                None => SharedString::new_static(Key::CollabDiscussionUnknownUser.t(locale)),
+            })
+        };
+        let builtin = self.builtin_props.doc(&doc.id);
         let row = Rc::new(CachedRowDisplay {
             doc_id: SharedString::from(&doc.id),
             title: doc_title(doc, Key::ShellWorkbenchUntitled.t(locale)),
@@ -151,8 +167,10 @@ impl CachedExplorerOrder {
                 .props
                 .created_at_ms
                 .get(&doc.id)
-                .map(|&created| format!("Created {}", display_time(Some(created))).into()),
+                .map(|&created| display_time(Some(created)).into()),
             updated_label: display_time(Some(doc.updated_at_ms)).into(),
+            created_by: resolve_member(builtin.created_by),
+            updated_by: resolve_member(builtin.updated_by),
             tag_chips: views
                 .defined_doc_tags(&doc.tags)
                 .into_iter()
@@ -171,7 +189,9 @@ impl CachedExplorerOrder {
 
 pub(super) struct ExplorerOrderCache {
     views: Arc<DocViews>,
+    properties_key: Option<(usize, bool, Option<u64>, Option<u64>)>,
     props: Rc<ExplorerPropertySnapshot>,
+    builtin_props: BuiltinPropertySnapshot,
     input_ids: Arc<[String]>,
     order: DocOrder,
     ascending: bool,
@@ -209,7 +229,9 @@ impl ExplorerOrderCache {
         locale: Locale,
         display_language: &str,
     ) -> CachedExplorerOrder {
+        store.sync_property_tables();
         let views = store.views();
+        let properties_key = store.properties_cache_key();
         let selecting_grouped = group_by.is_some() && selecting;
         // Revisions key the cache, so a frame compares two integers and copies no set.
         let selected_rev = selecting_grouped.then(|| selected.rev());
@@ -218,6 +240,7 @@ impl ExplorerOrderCache {
         let mut preserved_layout_gen: Option<u64> = None;
         if let Some(cached) = slot.borrow_mut().as_mut()
             && Arc::ptr_eq(&cached.views, &views)
+            && cached.properties_key == properties_key
         {
             let layout_same = cached.order == order
                 && cached.ascending == ascending
@@ -240,6 +263,7 @@ impl ExplorerOrderCache {
                     groups: Rc::clone(&cached.groups),
                     group_indices: Rc::clone(&cached.group_indices),
                     props: Rc::clone(&cached.props),
+                    builtin_props: cached.builtin_props.clone(),
                     layout_gen: cached.layout_gen,
                     selected_count,
                     row_display: Rc::clone(&cached.row_display),
@@ -252,6 +276,7 @@ impl ExplorerOrderCache {
         }
 
         let props = cached_props.unwrap_or_else(|| Rc::new(store.explorer_property_snapshot()));
+        let builtin_props = store.builtin_property_snapshot();
         let available: Vec<&DesktopDocMeta> = input_ids
             .iter()
             .filter_map(|id| store.get_doc(id).map(|entry| &entry.meta))
@@ -299,7 +324,9 @@ impl ExplorerOrderCache {
         let row_display = Rc::default();
         let mut fresh = Self {
             views,
+            properties_key,
             props: Rc::clone(&props),
+            builtin_props: builtin_props.clone(),
             input_ids,
             order,
             ascending,
@@ -327,6 +354,7 @@ impl ExplorerOrderCache {
             groups,
             group_indices,
             props,
+            builtin_props,
             layout_gen,
             selected_count,
             row_display,

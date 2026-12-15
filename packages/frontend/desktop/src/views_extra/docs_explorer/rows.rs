@@ -1,9 +1,7 @@
 use std::rc::Rc;
 
-use affine_i18n::Key;
-use affine_store::directory::DocMode;
 use ui::{
-    AnyElement, App, BoxShadow, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    AnyElement, App, BoxShadow, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, div, hsla,
     prelude::FluentBuilder as _, px, svg,
 };
@@ -11,11 +9,12 @@ use ui_i18n::Locale;
 use ui_tokens::{ThemeMode, icons};
 
 use super::{
-    Controls, DocAction, DocRowKey, ExplorerState, PageWidth,
+    Controls, DocAction, DocRowKey, ExplorerState,
     cache::{CachedExplorerOrder, CachedRowDisplay},
     doc_identity,
     grouping::{GROUP_HEADER_PREFIX, render_group_header},
-    max_width, selection_icon,
+    row_properties::{render_display_badges, render_inline_properties},
+    selection_icon,
 };
 use crate::{
     DesktopFlexExt, DesktopPalette, SPLIT_ICON_SVG, STAR_FILLED_SVG, STAR_ICON_SVG, TRASH_ICON_SVG,
@@ -108,7 +107,7 @@ pub(super) fn doc_card(
         (grid, writable, can_split, padding_x),
         (selecting, state.selected.contains(&doc.id)),
         prefs,
-        (&cached.props, locale),
+        (&cached.props, &cached.builtin_props, locale),
         (palette, theme),
         (controls, &cached.order_ids, app),
     )
@@ -134,7 +133,11 @@ fn doc_item(
     (grid, writable, can_split, padding_x): (bool, bool, bool, f32),
     (selecting, selected): (bool, bool),
     prefs: &DisplayPreference,
-    (props, locale): (&ExplorerPropertySnapshot, Locale),
+    (props, builtin_props, locale): (
+        &ExplorerPropertySnapshot,
+        &affine_client::domain::BuiltinPropertySnapshot,
+        Locale,
+    ),
     (palette, theme): (DesktopPalette, ThemeMode),
     (controls, order, app): (&Controls, &Rc<Vec<String>>, &App),
 ) -> AnyElement {
@@ -293,8 +296,16 @@ fn doc_item(
         })
         .child(title_block);
 
-    let badges = render_display_badges(doc, prefs, props, &display.tag_chips, locale, palette);
-    let inline_dates = render_inline_dates(display, prefs, palette);
+    let badges = render_display_badges(
+        doc,
+        prefs,
+        props,
+        builtin_props,
+        &display.tag_chips,
+        locale,
+        palette,
+    );
+    let inline_props = render_inline_properties(display, prefs, grid, palette, theme);
 
     if grid {
         let tokens = theme_tokens_for(theme);
@@ -366,8 +377,8 @@ fn doc_item(
                         )
                     })
                     .when(!prefs.show_doc_preview, |card| card.child(div().flex_1()))
-                    .children(badges)
-                    .children(inline_dates),
+                    .children(inline_props)
+                    .children(badges),
             )
             .into_any_element()
     } else {
@@ -388,7 +399,7 @@ fn doc_item(
             .group_hover(row_group, move |style| style.bg(palette.hover_overlay))
             .child(title_row.flex_1().min_w(px(96.0)))
             .children(badges)
-            .children(inline_dates);
+            .children(inline_props);
         for act in actions {
             row = row.child(act);
         }
@@ -589,184 +600,6 @@ fn build_quick_actions(
     let more = controls.popup_button(more, super::Menu::Row(id.clone()), app);
     actions.push(more.into_any_element());
     actions
-}
-
-fn render_display_badges(
-    doc: &DesktopDocMeta,
-    prefs: &DisplayPreference,
-    props: &ExplorerPropertySnapshot,
-    tag_chips: &[(SharedString, u32)],
-    locale: Locale,
-    palette: DesktopPalette,
-) -> Option<Div> {
-    let mut wrap = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(4.0))
-        .min_w_0();
-    let mut count = 0usize;
-
-    let badge_pill = |label: String| {
-        max_width(div(), px(140.0))
-            .h(px(22.0))
-            .px(px(7.0))
-            .rounded(px(11.0))
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.bg_canvas)
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .text_size(px(11.0))
-            .text_color(palette.text_secondary)
-            .truncate()
-            .child(label)
-    };
-
-    if prefs.has_property("system:docPrimaryMode") {
-        let label = match doc.default_mode {
-            DocMode::Page => Key::ShellWorkbenchPage.t(locale),
-            DocMode::Edgeless => Key::ShellWorkbenchEdgeless.t(locale),
-        };
-        wrap = wrap.child(badge_pill(label.to_owned()));
-        count += 1;
-    }
-
-    if prefs.has_property("system:pageWidth")
-        && let Some(width) = doc.page_width
-    {
-        let label = match width {
-            PageWidth::Standard => Key::ShellWorkbenchStandardWidth.t(locale),
-            PageWidth::Full => Key::ShellWorkbenchFullWidth.t(locale),
-        };
-        wrap = wrap.child(badge_pill(label.to_owned()));
-        count += 1;
-    }
-
-    if prefs.has_property("system:journal")
-        && let Some(ref date) = doc.journal_date
-    {
-        wrap = wrap.child(badge_pill(date.clone()));
-        count += 1;
-    }
-
-    for def in &props.custom_defs {
-        if !prefs.has_custom_property(&def.id) {
-            continue;
-        }
-        let name = def
-            .name
-            .as_deref()
-            .filter(|n| !n.is_empty())
-            .unwrap_or(Key::ShellWorkbenchProperty.t(locale));
-        let val = props
-            .custom_values
-            .get(&doc.id)
-            .and_then(|map| map.get(&def.id))
-            .map(String::as_str)
-            .unwrap_or("");
-        if def.property_type == "checkbox" {
-            let checked = val == "true";
-            let glyph = if checked {
-                icons::CHECKBOX_CHECKED_LINEAR
-            } else {
-                icons::CHECKBOX_UNCHECKED
-            };
-            wrap = wrap.child(
-                max_width(div(), px(140.0))
-                    .h(px(22.0))
-                    .px(px(7.0))
-                    .rounded(px(11.0))
-                    .border_1()
-                    .border_color(palette.border)
-                    .bg(palette.bg_canvas)
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .text_size(px(11.0))
-                    .text_color(palette.text_secondary)
-                    .child(
-                        svg()
-                            .data(glyph.svg.as_bytes())
-                            .size(px(12.0))
-                            .flex_shrink(0.0)
-                            .text_color(if checked {
-                                palette.accent
-                            } else {
-                                palette.text_muted
-                            }),
-                    )
-                    .child(div().truncate().child(name.to_owned())),
-            );
-            count += 1;
-        } else if !val.is_empty() {
-            wrap = wrap.child(badge_pill(format!("{name}: {val}")));
-            count += 1;
-        }
-    }
-
-    if prefs.has_property("system:tags") {
-        for (label, color) in tag_chips {
-            wrap = wrap.child(tag_chip(label.clone(), *color, palette));
-            count += 1;
-        }
-    }
-
-    (count > 0).then_some(wrap)
-}
-
-fn tag_chip(tag: SharedString, color: u32, palette: DesktopPalette) -> Div {
-    let dot = ui::rgb(color & 0x00ff_ffff);
-    max_width(div(), ui::relative(1.0))
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .px(px(7.0))
-        .py(px(2.0))
-        .rounded(px(6.0))
-        .bg(palette.bg_pill)
-        .text_size(px(11.0))
-        .text_color(palette.text_secondary)
-        .child(
-            div()
-                .size(px(6.0))
-                .flex_shrink(0.0)
-                .rounded(px(3.0))
-                .bg(dot),
-        )
-        .child(div().truncate().child(tag))
-}
-
-fn render_inline_dates(
-    display: &CachedRowDisplay,
-    prefs: &DisplayPreference,
-    palette: DesktopPalette,
-) -> Option<Div> {
-    let show_created = prefs.has_property("system:createdAt");
-    let show_updated = prefs.has_property("system:updatedAt");
-    if !show_created && !show_updated {
-        return None;
-    }
-    let mut row = div()
-        .flex()
-        .flex_shrink(0.0)
-        .items_center()
-        .gap(px(8.0))
-        .text_size(px(12.0))
-        .text_color(palette.text_muted);
-    if show_created {
-        row = row.child(
-            display
-                .created_label
-                .clone()
-                .unwrap_or(SharedString::new_static("Created —")),
-        );
-    }
-    if show_updated {
-        row = row.child(display.updated_label.clone());
-    }
-    Some(row)
 }
 
 pub(super) fn wrap_list_scroll(

@@ -121,7 +121,12 @@ impl DisplayPreference {
             group_by: (view == ExplorerViewMode::List).then_some(ExplorerGroupBy::UpdatedAt),
             order: ExplorerOrder::Updated,
             ascending: false,
-            display_properties: vec!["system:updatedAt".into(), "system:tags".into()],
+            display_properties: vec![
+                "system:createdAt".into(),
+                "system:updatedAt".into(),
+                "system:createdBy".into(),
+                "system:tags".into(),
+            ],
             show_doc_icon: true,
             show_doc_preview: true,
             quick_favorite: true,
@@ -1124,5 +1129,43 @@ mod tests {
             assert!(snap.created_at_ms.contains_key("d3"));
             assert!(!snap.created_at_ms.contains_key("d4"));
         }
+    }
+
+    #[test]
+    fn default_display_properties_match_js_across_views_and_deserialize_legacy() {
+        let expected = [
+            "system:createdAt",
+            "system:updatedAt",
+            "system:createdBy",
+            "system:tags",
+        ];
+        for view in [
+            ExplorerViewMode::List,
+            ExplorerViewMode::Grid,
+            ExplorerViewMode::Masonry,
+        ] {
+            let prefs = DisplayPreference::default_for(view);
+            assert_eq!(prefs.display_properties, expected, "view={view:?}");
+        }
+
+        let legacy_json = r#"{
+            "groupBy": {"type": "updatedAt"},
+            "order": "updated",
+            "ascending": false,
+            "displayProperties": ["system:updatedAt", "system:tags"],
+            "showDocIcon": true,
+            "showDocPreview": true,
+            "quickFavorite": true,
+            "quickSplit": false,
+            "quickTab": false,
+            "quickTrash": false,
+            "quickSelect": false
+        }"#;
+        let parsed: DisplayPreference =
+            serde_json::from_str(legacy_json).expect("legacy display preference");
+        assert_eq!(
+            parsed.display_properties,
+            vec!["system:updatedAt", "system:tags"]
+        );
     }
 }

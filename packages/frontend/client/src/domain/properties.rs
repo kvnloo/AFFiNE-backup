@@ -120,6 +120,53 @@ impl DocPropertyFacts {
     }
 }
 
+/// Single-source built-in Edgeless theme value shared by filters and explorer display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgelessThemeValue {
+    System,
+    Light,
+    Dark,
+}
+
+/// Borrowed built-in document properties from [`BuiltinPropertySnapshot`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DocBuiltinProperties<'a> {
+    pub is_template: bool,
+    pub edgeless_theme: EdgelessThemeValue,
+    pub created_by: Option<&'a str>,
+    pub updated_by: Option<&'a str>,
+}
+
+/// Immutable handle to the workspace's single-source built-in document properties snapshot.
+#[derive(Clone, Debug, Default)]
+pub struct BuiltinPropertySnapshot(Arc<PropertySnapshot>);
+
+impl BuiltinPropertySnapshot {
+    pub fn doc(&self, doc_id: &str) -> DocBuiltinProperties<'_> {
+        let edgeless_theme = match self.0.edgeless_themes.get(doc_id).map(String::as_str) {
+            Some("light") => EdgelessThemeValue::Light,
+            Some("dark") => EdgelessThemeValue::Dark,
+            _ => EdgelessThemeValue::System,
+        };
+        DocBuiltinProperties {
+            is_template: self.0.template_docs.contains(doc_id),
+            edgeless_theme,
+            created_by: self
+                .0
+                .creators
+                .get(doc_id)
+                .map(String::as_str)
+                .filter(|id| !id.is_empty()),
+            updated_by: self
+                .0
+                .updaters
+                .get(doc_id)
+                .map(String::as_str)
+                .filter(|id| !id.is_empty()),
+        }
+    }
+}
+
 pub struct PropertyReadGuard<'a>(RwLockReadGuard<'a, Arc<PropertySnapshot>>);
 
 impl Deref for PropertyReadGuard<'_> {
@@ -149,6 +196,10 @@ impl PropertySource {
 
     pub fn read(&self) -> PropertyReadGuard<'_> {
         PropertyReadGuard(self.snapshot())
+    }
+
+    pub fn builtin_snapshot(&self) -> BuiltinPropertySnapshot {
+        BuiltinPropertySnapshot(Arc::clone(&self.snapshot()))
     }
 
     pub fn replace(&self, columns: PropertyColumns) {
@@ -263,4 +314,66 @@ pub fn read_property_columns(db: &WorkspaceDb) -> PropertyColumns {
         }
     });
     columns
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_snapshot_reads_single_source_template_theme_and_exact_member_ids() {
+        let mut db = WorkspaceDb::new("ws-builtin-src", "u-1", 1);
+        db.upsert_db_row(
+            WorkspaceDbTableName::DocProperties,
+            &serde_json::json!({
+                "id": "doc-a",
+                "isTemplate": true,
+                "edgelessColorTheme": "dark",
+                "createdBy": "u-author",
+                "updatedBy": "  u-editor  ",
+            }),
+        )
+        .unwrap();
+        db.upsert_db_row(
+            WorkspaceDbTableName::DocProperties,
+            &serde_json::json!({
+                "id": "doc-b",
+                "isTemplate": false,
+                "edgelessColorTheme": "light",
+                "createdBy": "",
+            }),
+        )
+        .unwrap();
+
+        let source = PropertySource::default();
+        source.replace_workspace(&db);
+        let snap = source.builtin_snapshot();
+        assert_eq!(
+            snap.doc("doc-a"),
+            DocBuiltinProperties {
+                is_template: true,
+                edgeless_theme: EdgelessThemeValue::Dark,
+                created_by: Some("u-author"),
+                updated_by: Some("  u-editor  "),
+            }
+        );
+        assert_eq!(
+            snap.doc("doc-b"),
+            DocBuiltinProperties {
+                is_template: false,
+                edgeless_theme: EdgelessThemeValue::Light,
+                created_by: None,
+                updated_by: None,
+            }
+        );
+        assert_eq!(
+            snap.doc("doc-missing"),
+            DocBuiltinProperties {
+                is_template: false,
+                edgeless_theme: EdgelessThemeValue::System,
+                created_by: None,
+                updated_by: None,
+            }
+        );
+    }
 }

@@ -155,6 +155,12 @@ impl DesktopDocStore {
         })
     }
 
+    pub(crate) fn builtin_property_snapshot(
+        &self,
+    ) -> affine_client::domain::BuiltinPropertySnapshot {
+        self.derived.properties.builtin_snapshot()
+    }
+
     /// Read the custom properties of the active workspace again when their tables changed.
     /// Without `force`, only a saved collection that filters by a custom property reads them,
     /// so other workspaces read no property table. While another thread holds the directory of

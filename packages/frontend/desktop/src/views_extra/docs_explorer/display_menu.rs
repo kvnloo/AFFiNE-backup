@@ -303,11 +303,22 @@ pub(super) fn render_display_menu(
     let language = &controls.shell.read(app).state.display_language;
     let locale = Locale::parse(language);
 
-    let builtin_properties = [
+    // Matches JS 0.27.5 `SystemPropertyTypes` order (entries with `showInDocList`).
+    let system_properties = [
         (
-            "system:createdAt",
-            Key::ShellWorkbenchCreated.t(locale),
-            ui::snap_id!("desktop.explorer.display.prop.system:createdAt"),
+            "system:tags",
+            Key::ShellWorkbenchTags.t(locale),
+            ui::snap_id!("desktop.explorer.display.prop.system:tags"),
+        ),
+        (
+            "system:createdBy",
+            Key::SettingsWorkspacePropertyKindsCreatedBy.t(locale),
+            ui::snap_id!("desktop.explorer.display.prop.system:createdBy"),
+        ),
+        (
+            "system:updatedBy",
+            Key::SettingsWorkspacePropertyKindsLastEditedBy.t(locale),
+            ui::snap_id!("desktop.explorer.display.prop.system:updatedBy"),
         ),
         (
             "system:updatedAt",
@@ -315,19 +326,33 @@ pub(super) fn render_display_menu(
             ui::snap_id!("desktop.explorer.display.prop.system:updatedAt"),
         ),
         (
-            "system:tags",
-            Key::ShellWorkbenchTags.t(locale),
-            ui::snap_id!("desktop.explorer.display.prop.system:tags"),
+            "system:createdAt",
+            Key::ShellWorkbenchCreated.t(locale),
+            ui::snap_id!("desktop.explorer.display.prop.system:createdAt"),
         ),
         (
-            "system:docPrimaryMode",
-            Key::ShellWorkbenchDocMode.t(locale),
-            ui::snap_id!("desktop.explorer.display.prop.system:docPrimaryMode"),
+            "system:edgelessTheme",
+            Key::SettingsWorkspacePropertyKindsEdgelessTheme.t(locale),
+            ui::snap_id!("desktop.explorer.display.prop.system:edgelessTheme"),
         ),
         (
             "system:pageWidth",
             Key::ShellWorkbenchPageWidth.t(locale),
             ui::snap_id!("desktop.explorer.display.prop.system:pageWidth"),
+        ),
+        (
+            "system:template",
+            Key::SettingsWorkspacePropertyKindsTemplate.t(locale),
+            ui::snap_id!("desktop.explorer.display.prop.system:template"),
+        ),
+    ];
+    // Matches JS 0.27.5 `DisplayProperties` second group (`!p.systemProperty`): built-in workspace
+    // properties outside `SystemPropertyTypes` (`docPrimaryMode`, `journal`) followed by custom defs.
+    let workspace_builtin_properties = [
+        (
+            "system:docPrimaryMode",
+            Key::ShellWorkbenchDocMode.t(locale),
+            ui::snap_id!("desktop.explorer.display.prop.system:docPrimaryMode"),
         ),
         (
             "system:journal",
@@ -336,7 +361,8 @@ pub(super) fn render_display_menu(
         ),
     ];
     let stop_count = 3
-        + builtin_properties.len()
+        + system_properties.len()
+        + workspace_builtin_properties.len()
         + custom_defs.len()
         + if view == ExplorerViewMode::List { 2 } else { 1 };
     let (stops, scroll_offset, scroll_max_cell, viewport_cell) = prepare_menu_stops(
@@ -420,7 +446,7 @@ pub(super) fn render_display_menu(
         .gap(px(4.0))
         .px(px(6.0))
         .pb(px(4.0));
-    for (index, (key, label, snapshot)) in builtin_properties.into_iter().enumerate() {
+    for (index, (key, label, snapshot)) in system_properties.into_iter().enumerate() {
         let active = prefs.has_property(key);
         let controls = controls.clone();
         prop_wrap = prop_wrap.child(property_pill(
@@ -436,40 +462,54 @@ pub(super) fn render_display_menu(
         ));
     }
     content = content.child(prop_wrap);
-    if !custom_defs.is_empty() {
-        let mut custom_wrap = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(4.0))
-            .px(px(6.0))
-            .pb(px(4.0));
-        for def in custom_defs {
-            let label = def
-                .name
-                .as_deref()
-                .filter(|n| !n.is_empty())
-                .map(SharedString::from)
-                .unwrap_or_else(|| Key::ShellWorkbenchProperty.t(locale).into());
-            let active = prefs.has_custom_property(&def.id);
-            let id = SharedString::from(def.id.as_str());
-            let controls = controls.clone();
-            custom_wrap = custom_wrap.child(property_pill(
-                (
-                    ("explorer_display_custom", ui::hash(&id)).into(),
-                    ui::snap_id!("desktop.explorer.display.prop.property:{id}"),
-                ),
-                label,
-                active,
-                (palette, theme),
-                next_stop(),
-                menu_entity,
-                move |_, app| {
-                    controls.update_display_prefs(scope, app, |p| p.toggle_custom_property(&id));
-                },
-            ));
-        }
-        content = content.child(custom_wrap);
+    let mut workspace_wrap = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(4.0))
+        .px(px(6.0))
+        .pt(px(2.0))
+        .pb(px(4.0));
+    for (index, (key, label, snapshot)) in workspace_builtin_properties.into_iter().enumerate() {
+        let active = prefs.has_property(key);
+        let controls = controls.clone();
+        workspace_wrap = workspace_wrap.child(property_pill(
+            (("explorer_display_ws_prop", index).into(), snapshot),
+            label.into(),
+            active,
+            (palette, theme),
+            next_stop(),
+            menu_entity,
+            move |_, app| {
+                controls.update_display_prefs(scope, app, move |p| p.toggle_property(key));
+            },
+        ));
     }
+    for def in custom_defs {
+        let label = def
+            .name
+            .as_deref()
+            .filter(|n| !n.is_empty())
+            .map(SharedString::from)
+            .unwrap_or_else(|| Key::ShellWorkbenchProperty.t(locale).into());
+        let active = prefs.has_custom_property(&def.id);
+        let id = SharedString::from(def.id.as_str());
+        let controls = controls.clone();
+        workspace_wrap = workspace_wrap.child(property_pill(
+            (
+                ("explorer_display_custom", ui::hash(&id)).into(),
+                ui::snap_id!("desktop.explorer.display.prop.property:{id}"),
+            ),
+            label,
+            active,
+            (palette, theme),
+            next_stop(),
+            menu_entity,
+            move |_, app| {
+                controls.update_display_prefs(scope, app, |p| p.toggle_custom_property(&id));
+            },
+        ));
+    }
+    content = content.child(workspace_wrap);
 
     content = content.child(menu_divider(palette));
     let view_label = if view == ExplorerViewMode::List {
