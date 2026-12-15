@@ -330,17 +330,11 @@ impl PlaygroundView {
             && matches!(node.content, BlockContent::List { .. })
             && parent_of(&snapshot, &id).is_some_and(|(parent, _)| super::page_ops::nests(parent));
         let demote = !nested_empty_list_enter
-            && (matches!(
-                node.content,
-                BlockContent::List { .. }
-                    | BlockContent::Paragraph {
-                        kind: ParagraphType::Quote,
-                        ..
-                    }
-            ) && ((text.is_empty() && key == "enter") || (backwards && offset == 0))
+            && ((matches!(node.content, BlockContent::List { .. })
+                && ((text.is_empty() && key == "enter") || (backwards && offset == 0)))
                 || (backwards
                     && offset == 0
-                    && matches!(node.content,BlockContent::Paragraph {kind,..} if kind!=ParagraphType::Text)));
+                    && matches!(node.content, BlockContent::Paragraph { kind, .. } if kind != ParagraphType::Text)));
         let demote_list_in_place =
             backwards && offset == 0 && matches!(node.content, BlockContent::List { .. });
         let last_nested = backwards
@@ -360,13 +354,7 @@ impl PlaygroundView {
                 focus = DocPoint::new(&fresh, offset);
             }
             let reset_following = (key == "enter"
-                && matches!(
-                    node.content,
-                    BlockContent::List {
-                        kind: blocksuite_playground_doc::schema::ListType::Numbered,
-                        ..
-                    }
-                ))
+                && matches!(node.content, BlockContent::List { .. }))
             .then(|| parent_of(&snapshot, &id).map(|(p, slot)| (p.id.clone(), slot + 1)))
             .flatten();
             let page = self.page_mut()?;

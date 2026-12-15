@@ -323,6 +323,19 @@ impl EntityInputHandler for PlaygroundView {
         {
             return;
         }
+        if r.is_none() && self.editor.preedit.is_none() && matches!(text, "\n" | "\r" | "\r\n") {
+            let enter = ui::KeyDownEvent {
+                keystroke: ui::Keystroke {
+                    modifiers: ui::Modifiers::default(),
+                    key: "enter".to_string(),
+                    key_char: None,
+                },
+                is_held: false,
+                prefer_character_input: false,
+            };
+            self.editor_key_down(&enter, w, cx);
+            return;
+        }
         if self.editor.selection.is_none()
             && !self.editor.block_selection.is_empty()
             && let Some(ret_id) = self.block_selection_return_caret.take()

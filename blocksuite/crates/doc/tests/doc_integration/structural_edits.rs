@@ -1167,3 +1167,88 @@ fn export_block_tree_marks_embeds_and_keeps_their_bounds_payloads_and_marks() ->
     );
     Ok(())
 }
+
+#[test]
+fn split_collapsed_list_at_start_keeps_children_on_original_block() -> DocResult {
+    use blocksuite_playground_doc::schema::ListType;
+
+    for collapsed in [false, true] {
+        let mut page = PageDocSession::new("doc-collapsed-split", 513)?;
+        page.add_block(
+            "root",
+            BlockSpec::Page {
+                title: "Split".into(),
+            },
+            None,
+            None,
+            1,
+        )?;
+        page.add_block(
+            "n1",
+            BlockSpec::Note { xywh: None },
+            Some("root"),
+            Some(0),
+            1,
+        )?;
+        page.add_block(
+            "parent-list",
+            BlockSpec::List {
+                list_type: ListType::Toggle,
+                text: "Heading".into(),
+                checked: false,
+                order: None,
+            },
+            Some("n1"),
+            Some(0),
+            2,
+        )?;
+        page.add_block(
+            "child-list",
+            BlockSpec::List {
+                list_type: ListType::Bulleted,
+                text: "Nested".into(),
+                checked: false,
+                order: None,
+            },
+            Some("parent-list"),
+            Some(0),
+            3,
+        )?;
+        page.split_text_block_with_collapsed(
+            "parent-list",
+            "split-list",
+            0,
+            BlockSpec::List {
+                list_type: ListType::Toggle,
+                text: String::new(),
+                checked: false,
+                order: None,
+            },
+            collapsed,
+            4,
+        )?;
+        let snap = page.read_page_snapshot()?;
+        let parent_children: Vec<&str> = snap
+            .block("parent-list")
+            .unwrap()
+            .children
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        let split_children: Vec<&str> = snap
+            .block("split-list")
+            .unwrap()
+            .children
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        if collapsed {
+            assert_eq!(parent_children, vec!["child-list"]);
+            assert!(split_children.is_empty());
+        } else {
+            assert!(parent_children.is_empty());
+            assert_eq!(split_children, vec!["child-list"]);
+        }
+    }
+    Ok(())
+}

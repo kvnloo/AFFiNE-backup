@@ -182,11 +182,12 @@ impl PlaygroundView {
         Ok(true)
     }
 
-    /// Handle `Enter` inside a `ParagraphType::Quote` block:
-    /// - Normally inserts a soft newline `\n` inside the quote block.
-    /// - When the caret is on a trailing empty line (`offset == n && text.ends_with('\n')`)
-    ///   or the entire quote block is empty, strips the trailing `\n` (if any) and inserts
-    ///   a new `ParagraphType::Text` block below to exit the quote.
+    /// Handle `Enter` inside a `ParagraphType::Quote` block (matching BlockSuite 0.27.5
+    /// `paragraph-keymap.ts`):
+    /// - Normally inserts a soft newline `\n` inside the quote block (including on an empty quote).
+    /// - When the caret is on a trailing empty line (`offset == n && text.ends_with('\n')`),
+    ///   strips the trailing `\n` and inserts a new `ParagraphType::Text` block as child `0`
+    ///   when the quote has children or below the quote otherwise (`addParagraphCommand`).
     pub(crate) fn handle_quote_enter(
         &mut self,
         sel: &DocumentSelection,
@@ -213,23 +214,23 @@ impl PlaygroundView {
         let n = text.encode_utf16().count() as u64;
         let offset = sel.focus.offset();
         let trailing_empty_line = sel.empty() && offset == n && text.ends_with('\n');
-        let empty_quote = sel.empty() && text.is_empty();
-        if trailing_empty_line || empty_quote {
-            let Some((parent, slot)) = parent_of(&snapshot, id) else {
-                return Ok(false);
+        if trailing_empty_line {
+            let (parent_id, insert_at) = if !node.children.is_empty() {
+                (id.clone(), 0u64)
+            } else {
+                let Some((parent, slot)) = parent_of(&snapshot, id) else {
+                    return Ok(false);
+                };
+                (parent.id.clone(), slot as u64 + 1)
             };
             let now = self.now_ms(cx) as u64;
             let new_id = self.fresh_block_id();
             let id_owned = id.clone();
-            let parent_id = parent.id.clone();
-            let insert_at = slot as u64 + 1;
             let page = self.page_mut()?;
             let before = sel.snapshot(page)?;
             page.stop_capturing()?;
             let commit = page.structural_edit(now, |page| {
-                if trailing_empty_line {
-                    page.remove_text(&id_owned, "prop:text", n - 1, 1, now)?;
-                }
+                page.remove_text(&id_owned, "prop:text", n - 1, 1, now)?;
                 page.add_block(&new_id, paragraph(), Some(&parent_id), Some(insert_at), now)?;
                 Ok(())
             })?;
@@ -916,5 +917,755 @@ mod tests {
                 });
             });
         }
+    }
+
+    fn reset_note_blocks(
+        view: &mut PlaygroundView,
+        blocks: Vec<(&str, Option<&str>, BlockSpec)>,
+        base_time: u64,
+    ) -> String {
+        let page = view.page_mut().unwrap();
+        let snap = page.read_page_snapshot().unwrap();
+        let note_id = snap
+            .root
+            .as_ref()
+            .unwrap()
+            .children
+            .iter()
+            .find(|c| c.is_page_visible_note())
+            .unwrap()
+            .id
+            .clone();
+        let mut t = base_time;
+        let existing: Vec<String> = snap
+            .block(&note_id)
+            .unwrap()
+            .children
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        for cid in existing {
+            t += 1;
+            let _ = page.delete_block_subtree(&note_id, &cid, t);
+        }
+        for (id, parent, spec) in blocks {
+            t += 1;
+            page.add_block(id, spec, Some(parent.unwrap_or(&note_id)), None, t)
+                .unwrap();
+        }
+        view.refresh_document();
+        note_id
+    }
+
+    #[test]
+    fn enter_and_soft_return_list_quote_menu_and_block_selection_parity() {
+        #[derive(Clone, Copy)]
+        enum EnterVia {
+            KeyDown,
+            Soft(&'static str),
+        }
+
+        let send_enter = |via: EnterVia,
+                          view: &mut PlaygroundView,
+                          w: &mut Window,
+                          cx: &mut Context<PlaygroundView>| {
+            match via {
+                EnterVia::KeyDown => {
+                    view.editor_key_down(&key_event("enter", Modifiers::default()), w, cx);
+                }
+                EnterVia::Soft(newline) => {
+                    view.replace_text_in_range(None, newline, w, cx);
+                }
+            }
+        };
+
+        for via in [
+            EnterVia::KeyDown,
+            EnterVia::Soft("\n"),
+            EnterVia::Soft("\r"),
+            EnterVia::Soft("\r\n"),
+        ] {
+            let platform = ui::HeadlessPlatform::new(1280, 800, 1.0);
+            let app = ui::Application::with_platform(platform.clone()).run_embedded(|cx| {
+                crate::register_bundled_fonts(cx).unwrap();
+            });
+            let win = app
+                .update(|cx| {
+                    cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                        cx.new(PlaygroundView::new)
+                    })
+                })
+                .unwrap();
+            let hw = platform.windows().into_iter().next().unwrap();
+
+            // 1. Top-level empty Bulleted / Numbered / Todo / Toggle items exit to Paragraph(Text),
+            //    support 1-step Undo (restoring tail order), renumber following Numbered siblings,
+            //    and accept Markdown shortcuts.
+            for (idx, kind) in [
+                ListType::Bulleted,
+                ListType::Numbered,
+                ListType::Todo,
+                ListType::Toggle,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let empty_id = format!("empty-list-{idx}");
+                let tail_num = format!("tail-num-{idx}");
+                app.update(|cx| {
+                    win.update(cx, |view, w, cx| {
+                        reset_note_blocks(
+                            view,
+                            vec![
+                                (
+                                    &empty_id,
+                                    None,
+                                    BlockSpec::List {
+                                        list_type: kind,
+                                        text: String::new(),
+                                        checked: false,
+                                        order: (kind == ListType::Numbered).then_some(2),
+                                    },
+                                ),
+                                (
+                                    &tail_num,
+                                    None,
+                                    BlockSpec::List {
+                                        list_type: ListType::Numbered,
+                                        text: "after".into(),
+                                        checked: false,
+                                        order: Some(3),
+                                    },
+                                ),
+                            ],
+                            2000 + (idx as u64) * 20,
+                        );
+                        view.change_selection(
+                            DocumentSelection::caret(DocPoint::new(&empty_id, 0)),
+                            w,
+                            cx,
+                        );
+                    })
+                    .unwrap();
+                });
+                hw.request_frame();
+
+                app.update(|cx| {
+                    win.update(cx, |view, w, cx| {
+                        send_enter(via, view, w, cx);
+                        let focus_id = view.document_selection().unwrap().focus.block_id.clone();
+                        let snap = view.page_snapshot().unwrap();
+                        assert!(matches!(
+                            snap.block(&focus_id).unwrap().content,
+                            BlockContent::Paragraph {
+                                kind: ParagraphType::Text,
+                                ..
+                            }
+                        ));
+                        assert!(matches!(
+                            snap.block(&tail_num).unwrap().content,
+                            BlockContent::List {
+                                kind: ListType::Numbered,
+                                order: Some(1),
+                                ..
+                            }
+                        ));
+
+                        // Single-step Undo restores the empty list item, caret, and tail order.
+                        view.history(false, w, cx).unwrap();
+                        assert_eq!(view.document_selection().unwrap().focus.block_id, empty_id);
+                        let snap = view.page_snapshot().unwrap();
+                        assert!(matches!(
+                            snap.block(&empty_id).unwrap().content,
+                            BlockContent::List { kind: k, .. } if k == kind
+                        ));
+                        assert!(matches!(
+                            snap.block(&tail_num).unwrap().content,
+                            BlockContent::List {
+                                kind: ListType::Numbered,
+                                order: Some(3),
+                                ..
+                            }
+                        ));
+
+                        // Re-exit and immediately trigger Markdown `# ` and `--- `.
+                        send_enter(via, view, w, cx);
+                        view.replace_text_in_range(None, "# ", w, cx);
+                        let h1_id = view.document_selection().unwrap().focus.block_id.clone();
+                        assert!(matches!(
+                            view.page_snapshot().unwrap().block(&h1_id).unwrap().content,
+                            BlockContent::Paragraph {
+                                kind: ParagraphType::H1,
+                                ..
+                            }
+                        ));
+                        view.replace_text_in_range(None, "Title", w, cx);
+                        send_enter(via, view, w, cx);
+                        view.replace_text_in_range(None, "--- ", w, cx);
+                        assert!(
+                            view.page_snapshot()
+                                .unwrap()
+                                .root
+                                .as_ref()
+                                .unwrap()
+                                .walk()
+                                .any(|n| matches!(n.content, BlockContent::Divider))
+                        );
+                    })
+                    .unwrap();
+                });
+            }
+
+            // 2. Nested empty list item dedents first (taking following siblings) then exits to
+            //    Paragraph on second Enter, preserving children.
+            app.update(|cx| {
+                win.update(cx, |view, w, cx| {
+                    reset_note_blocks(
+                        view,
+                        vec![
+                            (
+                                "outer",
+                                None,
+                                BlockSpec::List {
+                                    list_type: ListType::Bulleted,
+                                    text: "outer".into(),
+                                    checked: false,
+                                    order: None,
+                                },
+                            ),
+                            (
+                                "inner-empty",
+                                Some("outer"),
+                                BlockSpec::List {
+                                    list_type: ListType::Bulleted,
+                                    text: String::new(),
+                                    checked: false,
+                                    order: None,
+                                },
+                            ),
+                            (
+                                "inner-tail",
+                                Some("outer"),
+                                BlockSpec::List {
+                                    list_type: ListType::Bulleted,
+                                    text: "tail".into(),
+                                    checked: false,
+                                    order: None,
+                                },
+                            ),
+                        ],
+                        3000,
+                    );
+                    view.change_selection(
+                        DocumentSelection::caret(DocPoint::new("inner-empty", 0)),
+                        w,
+                        cx,
+                    );
+                })
+                .unwrap();
+            });
+            hw.request_frame();
+
+            app.update(|cx| {
+                win.update(cx, |view, w, cx| {
+                    send_enter(via, view, w, cx);
+                    let snap = view.page_snapshot().unwrap();
+                    assert_eq!(snap.block("inner-empty").unwrap().flavour, "affine:list");
+                    assert_eq!(
+                        snap.block("inner-empty")
+                            .unwrap()
+                            .children
+                            .iter()
+                            .map(|c| c.id.as_str())
+                            .collect::<Vec<_>>(),
+                        vec!["inner-tail"]
+                    );
+
+                    send_enter(via, view, w, cx);
+                    let focus_id = view.document_selection().unwrap().focus.block_id.clone();
+                    let snap = view.page_snapshot().unwrap();
+                    let para = snap.block(&focus_id).unwrap();
+                    assert!(matches!(
+                        para.content,
+                        BlockContent::Paragraph {
+                            kind: ParagraphType::Text,
+                            ..
+                        }
+                    ));
+                    assert_eq!(
+                        para.children
+                            .iter()
+                            .map(|c| c.id.as_str())
+                            .collect::<Vec<_>>(),
+                        vec!["inner-tail"]
+                    );
+                })
+                .unwrap();
+            });
+
+            // 3. Quote Enter (1:1 JS 0.27.5): non-empty double Enter, empty Quote double Enter,
+            //    Quote with children, Undo removing added paragraph, Code soft newline, title split.
+            app.update(|cx| {
+                win.update(cx, |view, w, cx| {
+                    reset_note_blocks(
+                        view,
+                        vec![
+                            (
+                                "q-body",
+                                None,
+                                BlockSpec::Paragraph {
+                                    paragraph_type: ParagraphType::Quote,
+                                    text: "hello".into(),
+                                },
+                            ),
+                            (
+                                "q-empty",
+                                None,
+                                BlockSpec::Paragraph {
+                                    paragraph_type: ParagraphType::Quote,
+                                    text: String::new(),
+                                },
+                            ),
+                            (
+                                "q-parent",
+                                None,
+                                BlockSpec::Paragraph {
+                                    paragraph_type: ParagraphType::Quote,
+                                    text: "parent\n".into(),
+                                },
+                            ),
+                            (
+                                "q-child",
+                                Some("q-parent"),
+                                BlockSpec::Paragraph {
+                                    paragraph_type: ParagraphType::Text,
+                                    text: "child".into(),
+                                },
+                            ),
+                            (
+                                "code-blk",
+                                None,
+                                BlockSpec::Code {
+                                    text: "let x = 1;".into(),
+                                    language: Some("rust".into()),
+                                    caption: String::new(),
+                                },
+                            ),
+                        ],
+                        4000,
+                    );
+                    view.change_selection(
+                        DocumentSelection::caret(DocPoint::new("q-body", 5)),
+                        w,
+                        cx,
+                    );
+                })
+                .unwrap();
+            });
+            hw.request_frame();
+
+            app.update(|cx| {
+                win.update(cx, |view, w, cx| {
+                    send_enter(via, view, w, cx);
+                    assert_eq!(view.block_text("q-body").unwrap(), "hello\n");
+                    send_enter(via, view, w, cx);
+                    assert_eq!(view.block_text("q-body").unwrap(), "hello");
+                    let after_q = view.document_selection().unwrap().focus.block_id.clone();
+                    assert_ne!(after_q, "q-body");
+                    assert!(matches!(
+                        view.page_snapshot()
+                            .unwrap()
+                            .block(&after_q)
+                            .unwrap()
+                            .content,
+                        BlockContent::Paragraph {
+                            kind: ParagraphType::Text,
+                            ..
+                        }
+                    ));
+                    view.history(false, w, cx).unwrap();
+                    assert_eq!(view.block_text("q-body").unwrap(), "hello\n");
+                    assert!(view.page_snapshot().unwrap().block(&after_q).is_none());
+
+                    // Empty quote (1:1 JS 0.27.5): 1st Enter -> "\n", 2nd Enter -> strip "\n" + Text below.
+                    view.change_selection(
+                        DocumentSelection::caret(DocPoint::new("q-empty", 0)),
+                        w,
+                        cx,
+                    );
+                    send_enter(via, view, w, cx);
+                    assert_eq!(view.document_selection().unwrap().focus.block_id, "q-empty");
+                    assert_eq!(view.block_text("q-empty").unwrap(), "\n");
+                    send_enter(via, view, w, cx);
+                    assert_eq!(view.block_text("q-empty").unwrap(), "");
+                    let after_empty = view.document_selection().unwrap().focus.block_id.clone();
+                    assert_ne!(after_empty, "q-empty");
+                    assert!(matches!(
+                        view.page_snapshot()
+                            .unwrap()
+                            .block(&after_empty)
+                            .unwrap()
+                            .content,
+                        BlockContent::Paragraph {
+                            kind: ParagraphType::Text,
+                            ..
+                        }
+                    ));
+                    view.history(false, w, cx).unwrap();
+                    assert_eq!(view.block_text("q-empty").unwrap(), "\n");
+                    assert!(view.page_snapshot().unwrap().block(&after_empty).is_none());
+
+                    // Quote with children: trailing empty line Enter inserts new paragraph at child 0.
+                    view.change_selection(
+                        DocumentSelection::caret(DocPoint::new("q-parent", 7)),
+                        w,
+                        cx,
+                    );
+                    send_enter(via, view, w, cx);
+                    assert_eq!(view.block_text("q-parent").unwrap(), "parent");
+                    let child0 = view.document_selection().unwrap().focus.block_id.clone();
+                    let snap = view.page_snapshot().unwrap();
+                    let children: Vec<&str> = snap
+                        .block("q-parent")
+                        .unwrap()
+                        .children
+                        .iter()
+                        .map(|c| c.id.as_str())
+                        .collect();
+                    assert_eq!(children, vec![child0.as_str(), "q-child"]);
+
+                    // Code block: Enter inserts soft newline inside code.
+                    view.change_selection(
+                        DocumentSelection::caret(DocPoint::new("code-blk", 10)),
+                        w,
+                        cx,
+                    );
+                    send_enter(via, view, w, cx);
+                    assert_eq!(
+                        view.document_selection().unwrap().focus.block_id,
+                        "code-blk"
+                    );
+                    assert_eq!(view.block_text("code-blk").unwrap(), "let x = 1;\n");
+
+                    // Page title: Enter splits title into a new first paragraph.
+                    let root_id = view
+                        .page_snapshot()
+                        .unwrap()
+                        .root
+                        .as_ref()
+                        .unwrap()
+                        .id
+                        .clone();
+                    view.change_selection(
+                        DocumentSelection::caret(DocPoint::new(&root_id, 6)),
+                        w,
+                        cx,
+                    );
+                    send_enter(via, view, w, cx);
+                    let split_id = view.document_selection().unwrap().focus.block_id.clone();
+                    assert_ne!(split_id, root_id);
+                    assert!(matches!(
+                        view.page_snapshot()
+                            .unwrap()
+                            .block(&split_id)
+                            .unwrap()
+                            .content,
+                        BlockContent::Paragraph {
+                            kind: ParagraphType::Text,
+                            ..
+                        }
+                    ));
+                })
+                .unwrap();
+            });
+
+            // 4. Slash `/` and `@` menus with candidates confirm highlighted item with no extra split.
+            if matches!(via, EnterVia::KeyDown | EnterVia::Soft("\n")) {
+                app.update(|cx| {
+                    win.update(cx, |view, w, cx| {
+                        reset_note_blocks(
+                            view,
+                            vec![(
+                                "menu-p",
+                                None,
+                                BlockSpec::Paragraph {
+                                    paragraph_type: ParagraphType::Text,
+                                    text: String::new(),
+                                },
+                            )],
+                            4500,
+                        );
+                        view.change_selection(
+                            DocumentSelection::caret(DocPoint::new("menu-p", 0)),
+                            w,
+                            cx,
+                        );
+                    })
+                    .unwrap();
+                });
+                hw.request_frame();
+
+                app.update(|cx| {
+                    win.update(cx, |view, w, cx| {
+                        let before_count = view.flow_layout().unwrap().blocks.len();
+                        view.replace_text_in_range(None, "/heading 1", w, cx);
+                        assert!(view.overlays().slash_menu().is_some());
+                        send_enter(via, view, w, cx);
+                        assert!(view.overlays().slash_menu().is_none());
+                        assert_eq!(view.flow_layout().unwrap().blocks.len(), before_count);
+                        let focus_id = view.document_selection().unwrap().focus.block_id.clone();
+                        assert!(matches!(
+                            view.page_snapshot()
+                                .unwrap()
+                                .block(&focus_id)
+                                .unwrap()
+                                .content,
+                            BlockContent::Paragraph {
+                                kind: ParagraphType::H1,
+                                ..
+                            }
+                        ));
+
+                        view.replace_text_in_range(None, "@", w, cx);
+                        assert!(view.overlays().linked_doc_menu().is_some());
+                        send_enter(via, view, w, cx);
+                        assert!(view.overlays().linked_doc_menu().is_none());
+                        assert_eq!(view.flow_layout().unwrap().blocks.len(), before_count);
+                    })
+                    .unwrap();
+                });
+            }
+
+            // 5. Edgeless Active Note path: empty Todo & Quote exit identically.
+            if matches!(via, EnterVia::KeyDown | EnterVia::Soft("\n")) {
+                let note_id = app.update(|cx| {
+                    win.update(cx, |view, w, cx| {
+                        let note_id = reset_note_blocks(
+                            view,
+                            vec![
+                                (
+                                    "note-todo",
+                                    None,
+                                    BlockSpec::List {
+                                        list_type: ListType::Todo,
+                                        text: String::new(),
+                                        checked: false,
+                                        order: None,
+                                    },
+                                ),
+                                (
+                                    "note-quote",
+                                    None,
+                                    BlockSpec::Paragraph {
+                                        paragraph_type: ParagraphType::Quote,
+                                        text: "q\n".into(),
+                                    },
+                                ),
+                            ],
+                            5000,
+                        );
+                        view.set_mode(crate::PlaygroundMode::Edgeless, w, cx);
+                        note_id
+                    })
+                    .unwrap()
+                });
+                hw.request_frame();
+
+                app.update(|cx| {
+                    win.update(cx, |view, w, cx| {
+                        assert!(view.edgeless_begin_inline_edit(&note_id, w, cx));
+                        view.change_selection(
+                            DocumentSelection::caret(DocPoint::new("note-todo", 0)),
+                            w,
+                            cx,
+                        );
+                    })
+                    .unwrap();
+                });
+                hw.request_frame();
+
+                app.update(|cx| {
+                    win.update(cx, |view, w, cx| {
+                        send_enter(via, view, w, cx);
+                        let focus_id = view.document_selection().unwrap().focus.block_id.clone();
+                        assert!(matches!(
+                            view.page_snapshot()
+                                .unwrap()
+                                .block(&focus_id)
+                                .unwrap()
+                                .content,
+                            BlockContent::Paragraph {
+                                kind: ParagraphType::Text,
+                                ..
+                            }
+                        ));
+                        view.change_selection(
+                            DocumentSelection::caret(DocPoint::new("note-quote", 2)),
+                            w,
+                            cx,
+                        );
+                        send_enter(via, view, w, cx);
+                        assert_eq!(view.block_text("note-quote").unwrap(), "q");
+                        let after_note_q =
+                            view.document_selection().unwrap().focus.block_id.clone();
+                        assert_ne!(after_note_q, "note-quote");
+                        assert!(matches!(
+                            view.page_snapshot()
+                                .unwrap()
+                                .block(&after_note_q)
+                                .unwrap()
+                                .content,
+                            BlockContent::Paragraph {
+                                kind: ParagraphType::Text,
+                                ..
+                            }
+                        ));
+                    })
+                    .unwrap();
+                });
+            }
+
+            // 6. Block selection with saved return_caret (F6): soft return must not consume
+            //    `block_selection_return_caret` to split `f6-p1`; it must insert a paragraph
+            //    after `f6-div1`, clear block selection, and focus offset 0 of the new block.
+            app.update(|cx| {
+                win.update(cx, |view, w, cx| {
+                    view.set_mode(crate::PlaygroundMode::Page, w, cx);
+                    reset_note_blocks(
+                        view,
+                        vec![
+                            (
+                                "f6-p1",
+                                None,
+                                BlockSpec::Paragraph {
+                                    paragraph_type: ParagraphType::Text,
+                                    text: "keep me".into(),
+                                },
+                            ),
+                            ("f6-div1", None, BlockSpec::Divider),
+                        ],
+                        5500,
+                    );
+                    view.change_selection(
+                        DocumentSelection::caret(DocPoint::new("f6-p1", 7)),
+                        w,
+                        cx,
+                    );
+                })
+                .unwrap();
+            });
+            hw.request_frame();
+
+            app.update(|cx| {
+                win.update(cx, |view, w, cx| {
+                    view.editor_key_down(&key_event("delete", Modifiers::default()), w, cx);
+                    assert_eq!(view.block_selection(), &["f6-div1".to_string()]);
+                    assert_eq!(view.block_selection_return_caret.as_deref(), Some("f6-p1"));
+
+                    send_enter(via, view, w, cx);
+                    assert!(view.block_selection().is_empty());
+                    assert_eq!(view.block_text("f6-p1").unwrap(), "keep me");
+                    let sel = view.document_selection().unwrap().clone();
+                    assert_eq!(sel.focus.offset(), 0);
+                    let inserted_id = sel.focus.block_id;
+                    assert_ne!(inserted_id, "f6-p1");
+                    let snap = view.page_snapshot().unwrap();
+                    assert!(matches!(
+                        snap.block(&inserted_id).unwrap().content,
+                        BlockContent::Paragraph {
+                            kind: ParagraphType::Text,
+                            ..
+                        }
+                    ));
+                    assert_eq!(view.block_text(&inserted_id).unwrap(), "");
+                    let (note, div_slot) = parent_of(snap, "f6-div1").unwrap();
+                    assert_eq!(
+                        note.children.get(div_slot + 1).map(|c| c.id.as_str()),
+                        Some(inserted_id.as_str())
+                    );
+                })
+                .unwrap();
+            });
+        }
+
+        // 6. Explicit range replacement (`r: Some(...)`) and active IME preedit commit with "\n"
+        //    keep literal text replacement semantics instead of routing to `editor_key_down`.
+        let platform = ui::HeadlessPlatform::new(1280, 800, 1.0);
+        let app = ui::Application::with_platform(platform.clone()).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+        let hw = platform.windows().into_iter().next().unwrap();
+
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                reset_note_blocks(
+                    view,
+                    vec![(
+                        "range-p",
+                        None,
+                        BlockSpec::Paragraph {
+                            paragraph_type: ParagraphType::Text,
+                            text: "abcdef".into(),
+                        },
+                    )],
+                    6000,
+                );
+                let root_id = view
+                    .page_snapshot()
+                    .unwrap()
+                    .root
+                    .as_ref()
+                    .unwrap()
+                    .id
+                    .clone();
+                let title_len = view.block_text(&root_id).unwrap().encode_utf16().count();
+                view.change_selection(DocumentSelection::caret(DocPoint::new(&root_id, 0)), w, cx);
+                view.replace_text_in_range(Some(0..title_len), "ABCD", w, cx);
+            })
+            .unwrap();
+        });
+        hw.request_frame();
+
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                let root_id = view
+                    .page_snapshot()
+                    .unwrap()
+                    .root
+                    .as_ref()
+                    .unwrap()
+                    .id
+                    .clone();
+                let count_before = view.flow_layout().unwrap().blocks.len();
+
+                // Explicit range on paragraph: `abcdef` with `Some(2..2)` -> `ab\ncdef`, no split.
+                view.change_selection(DocumentSelection::caret(DocPoint::new("range-p", 2)), w, cx);
+                view.replace_text_in_range(Some(2..2), "\n", w, cx);
+                assert_eq!(view.block_text("range-p").unwrap(), "ab\ncdef");
+                assert_eq!(view.flow_layout().unwrap().blocks.len(), count_before);
+
+                // Explicit range on title: `ABCD` with `Some(1..3)` -> `A\nD`, no title split.
+                view.change_selection(DocumentSelection::caret(DocPoint::new(&root_id, 1)), w, cx);
+                view.replace_text_in_range(Some(1..3), "\n", w, cx);
+                assert_eq!(view.block_text(&root_id).unwrap(), "A\nD");
+                assert_eq!(view.flow_layout().unwrap().blocks.len(), count_before);
+
+                // Active preedit committing "\n" keeps text replacement instead of splitting.
+                view.change_selection(DocumentSelection::caret(DocPoint::new("range-p", 0)), w, cx);
+                view.replace_and_mark_text_in_range(None, "x", Some(1..1), w, cx);
+                assert!(view.editor.preedit.is_some());
+                view.replace_text_in_range(None, "\n", w, cx);
+                assert_eq!(view.block_text("range-p").unwrap(), "\nab\ncdef");
+                assert_eq!(view.flow_layout().unwrap().blocks.len(), count_before);
+            })
+            .unwrap();
+        });
     }
 }

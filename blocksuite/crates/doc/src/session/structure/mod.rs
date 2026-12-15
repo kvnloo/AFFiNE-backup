@@ -435,7 +435,7 @@ impl PageDocSession {
                 index as u64,
                 vec![SessionValue::Any(Any::String(new_block_id.into()))],
             )?;
-            if split_utf16 == 0 && !is_page && !children.is_empty() {
+            if split_utf16 == 0 && !is_page && !children.is_empty() && !collapsed {
                 if block_had_dups {
                     page.dedup_children_in_tx(block_id)?;
                 }
