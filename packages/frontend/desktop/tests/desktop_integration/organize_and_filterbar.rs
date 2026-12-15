@@ -273,9 +273,9 @@ fn all_docs_filter_bar_filters_cancels_and_saves_a_named_pinned_collection() {
     let filter_edgeless = || {
         shell.click("desktop.explorer.pinned.add");
         shell.click("desktop.explorer.pinned.filter");
-        // The `+` button gives way to the bar, and `Add Filter Rule` lists `Doc mode` sixth.
+        // The `+` button gives way to the bar, and `Add Filter Rule` lists `Doc mode` seventh.
         assert!(shell.ids("desktop.explorer.pinned.add").is_empty());
-        shell.click("desktop.explorer.filters.menu.item.5");
+        shell.click("desktop.explorer.filters.menu.item.6");
         shell.click("desktop.explorer.filters.menu.item.1");
         assert_eq!(shell.ids("desktop.list.doc."), edgeless);
         assert_eq!(shell.ids("desktop.explorer.filters.filter.").len(), 4);
@@ -363,7 +363,7 @@ fn all_docs_filter_bar_save_writes_nothing_in_a_read_only_workspace() {
     shell.click("desktop.sidebar.all_docs");
     shell.click("desktop.explorer.pinned.add");
     shell.click("desktop.explorer.pinned.filter");
-    shell.click("desktop.explorer.filters.menu.item.5");
+    shell.click("desktop.explorer.filters.menu.item.6");
     shell.click("desktop.explorer.filters.menu.item.1");
     let before = shell.update(|view, _, _| view.state.store.collections.len());
     shell.click("desktop.explorer.filters.save");

@@ -202,13 +202,13 @@ fn non_english_locales_render_localized_tree_menu_filters_save_dialog_and_header
         shell.click("desktop.explorer.pinned.filter");
         assert_eq!(
             shell
-                .text("desktop.explorer.filters.menu.item.1")
+                .text("desktop.explorer.filters.menu.item.2")
                 .as_deref(),
             Some(Key::ShellWorkbenchTags.t(locale)),
             "{code}"
         );
-        // Select `Tags` (index 1) and open its method menu.
-        shell.click("desktop.explorer.filters.menu.item.1");
+        // Select `Tags` (index 2) and open its method menu.
+        shell.click("desktop.explorer.filters.menu.item.2");
         assert_eq!(
             shell.text("desktop.explorer.filters.filter.0").as_deref(),
             Some(Key::ShellWorkbenchTags.t(locale)),

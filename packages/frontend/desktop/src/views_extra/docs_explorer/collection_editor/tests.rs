@@ -258,7 +258,7 @@ fn collection_editor_saves_docs_and_rules_that_survive_a_cold_reopen() {
     app.frame();
     app.click("desktop.collection_editor.filter.remove.0");
     app.click("desktop.collection_editor.add_filter");
-    app.click("desktop.collection_editor.menu.item.1");
+    app.click("desktop.collection_editor.menu.item.2");
     app.click("desktop.collection_editor.filter.method.0");
     // `contains one of`
     app.click("desktop.collection_editor.menu.item.1");
@@ -273,7 +273,11 @@ fn collection_editor_saves_docs_and_rules_that_survive_a_cold_reopen() {
     assert!(app.editor_open(), "the first Escape closes the menu");
     app.click("desktop.collection_editor.add_filter");
     // `Doc mode` opens its value menu with `Page` and `Edgeless`.
-    app.click("desktop.collection_editor.menu.item.5");
+    app.click("desktop.collection_editor.menu.item.6");
+    app.click("desktop.collection_editor.menu.item.1");
+    app.click("desktop.collection_editor.add_filter");
+    // `Shared` opens its value menu with `True` and `False`.
+    app.click("desktop.collection_editor.menu.item.1");
     app.click("desktop.collection_editor.menu.item.1");
     assert_eq!(
         app.text("desktop.collection_editor.count").as_deref(),
@@ -287,6 +291,7 @@ fn collection_editor_saves_docs_and_rules_that_survive_a_cold_reopen() {
         filters: vec![
             filter("tags", "include-any-of", Some("design")),
             filter("docPrimaryMode", "is", Some("edgeless")),
+            filter("shared", "is", Some("false")),
         ],
     };
     assert_eq!(app.collection(), expected);
@@ -423,7 +428,7 @@ fn collection_editor_tag_menu_scrolls_by_wheel_and_keys_in_a_short_window() {
     app.click("desktop.collection_editor.filter.remove.0");
     app.click("desktop.collection_editor.add_filter");
     // `Tags`, then `contains all`, then the tag menu.
-    app.click("desktop.collection_editor.menu.item.1");
+    app.click("desktop.collection_editor.menu.item.2");
     app.click("desktop.collection_editor.filter.method.0");
     app.click("desktop.collection_editor.menu.item.0");
     app.click("desktop.collection_editor.filter.value.0");
@@ -504,8 +509,9 @@ fn collection_editor_add_filter_menu_takes_arrow_keys_enter_and_escape() {
     assert!(!app.menu_open() && app.editor_open());
     assert_eq!(count(&app), before);
 
-    // `Favourited`, then `Tags`: `is not empty` has no value menu.
+    // `Favourited`, `Shared`, then `Tags`: `is not empty` has no value menu.
     app.click("desktop.collection_editor.add_filter");
+    app.key("down");
     app.key("down");
     app.key("down");
     app.key("enter");

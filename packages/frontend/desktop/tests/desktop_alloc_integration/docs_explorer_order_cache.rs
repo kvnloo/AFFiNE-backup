@@ -179,8 +179,8 @@ impl Shell {
         }
         self.click("desktop.explorer.pinned.add");
         self.click("desktop.explorer.pinned.filter");
-        // `Add Filter Rule` lists `Doc mode` sixth (index 5) and `Edgeless` second (index 1).
-        self.click("desktop.explorer.filters.menu.item.5");
+        // `Add Filter Rule` lists `Doc mode` seventh (index 6) and `Edgeless` second (index 1).
+        self.click("desktop.explorer.filters.menu.item.6");
         let value_idx = if mode == "edgeless" { 1 } else { 0 };
         self.click(&format!("desktop.explorer.filters.menu.item.{value_idx}"));
     }

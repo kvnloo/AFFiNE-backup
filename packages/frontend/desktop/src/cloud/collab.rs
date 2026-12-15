@@ -182,6 +182,7 @@ pub(super) struct FilterMemberCancel {
 #[derive(Default)]
 pub(crate) struct DocFactsRequests {
     pub(super) shared: Option<FactsRead>,
+    pub(super) shared_filter_active: bool,
     pub(super) filter_members: Option<FilterMemberRead>,
     pub(super) filter_member_revision: u64,
     pub(super) members: Option<FactsRead>,
@@ -210,6 +211,7 @@ impl DocFactsRequests {
     pub(super) fn forget_reads(&mut self) {
         self.refresh = self.refresh.wrapping_add(1);
         self.shared = None;
+        self.shared_filter_active = false;
         self.clear_filter_members();
         self.members = None;
         self.in_flight_share_overrides = None;

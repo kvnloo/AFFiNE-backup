@@ -1,12 +1,173 @@
+use affine_i18n::Key;
 use affine_store::workspace_db::{CollectionFilter, WorkspaceDbTableName};
 use ui_i18n::Locale;
 use ui_tokens::icons;
 
-use super::{FILTERS, FilterDef, IS, ValueKind};
 use crate::{
     doc_store::{DesktopDocStore, SYSTEM_PROPERTIES},
     workbench::DesktopShellView,
 };
+
+/// How a condition picks its value.
+#[derive(Clone, Copy)]
+pub(super) enum ValueKind {
+    /// Tag IDs, separated by commas.
+    Tags,
+    /// Creator IDs, separated by commas.
+    People,
+    /// `YYYY-MM-DD`, or two dates separated by a comma for `between`.
+    Date,
+    /// `true` or `false`.
+    Flag,
+    /// One stored value with its localized label.
+    Choice(&'static [&'static str]),
+    /// Any text.
+    Text,
+    Number,
+}
+
+/// The controls for a system or custom property filter.
+#[derive(Clone, Copy)]
+pub(super) struct FilterDef {
+    pub(super) key: &'static str,
+    pub(super) icon: &'static [u8],
+    pub(super) methods: &'static [&'static str],
+    /// The method and value of a new condition, or `None` for a key that the add menu
+    /// does not offer.
+    pub(super) default: Option<(&'static str, Option<&'static str>)>,
+    pub(super) value: ValueKind,
+}
+
+impl FilterDef {
+    pub(super) fn name(&self, locale: Locale) -> &'static str {
+        match self.key {
+            "favorite" => Key::ShellWorkbenchFavourited.t(locale),
+            "shared" => Key::ShellWorkbenchShared.t(locale),
+            "tags" => Key::ShellWorkbenchTags.t(locale),
+            "updatedAt" => Key::ShellWorkbenchUpdated.t(locale),
+            "updatedBy" => Key::SettingsWorkspacePropertyKindsLastEditedBy.t(locale),
+            "createdAt" => Key::ShellWorkbenchCreated.t(locale),
+            "pageWidth" => Key::ShellWorkbenchPageWidth.t(locale),
+            "docPrimaryMode" => Key::ShellWorkbenchDocMode.t(locale),
+            "journal" => Key::ShellLabelsJournal.t(locale),
+            "title" => Key::ShellWorkbenchTitle.t(locale),
+            "Text" => Key::DocPageHeaderPropText.t(locale),
+            "Number" => Key::DocPageHeaderPropNumber.t(locale),
+            "Checkbox" => Key::DocPageHeaderPropCheckbox.t(locale),
+            "Date" => Key::DocPageHeaderPropDate.t(locale),
+            _ => DesktopShellView::workspace_property_name(locale, self.key).unwrap_or(self.key),
+        }
+    }
+}
+
+pub(super) fn choice_label(stored: &str, locale: Locale) -> &'static str {
+    match stored {
+        "standard" => Key::ShellWorkbenchStandardWidth.t(locale),
+        "fullWidth" => Key::ShellWorkbenchFullWidth.t(locale),
+        "page" => Key::ShellWorkbenchPage.t(locale),
+        "edgeless" => Key::ShellWorkbenchEdgeless.t(locale),
+        _ => DesktopShellView::edgeless_theme_options(locale)
+            .into_iter()
+            .find_map(|(value, label)| (value == stored).then_some(label))
+            .unwrap_or_default(),
+    }
+}
+
+pub(super) const IS: &[&str] = &["is", "is-not"];
+const DATE_METHODS: &[&str] = &[
+    "after",
+    "before",
+    "between",
+    "last-3-days",
+    "last-7-days",
+    "last-15-days",
+    "last-30-days",
+    "this-week",
+    "this-month",
+    "this-quarter",
+    "this-year",
+];
+
+/// The conditions in the order of the `Add Filter Rule` menu.
+pub(super) const FILTERS: &[FilterDef] = &[
+    FilterDef {
+        key: "favorite",
+        icon: icons::FAVORITE.svg.as_bytes(),
+        methods: &["is"],
+        default: Some(("is", Some("true"))),
+        value: ValueKind::Flag,
+    },
+    FilterDef {
+        key: "shared",
+        icon: icons::CLOUD_WORKSPACE.svg.as_bytes(),
+        methods: &["is"],
+        default: Some(("is", Some("true"))),
+        value: ValueKind::Flag,
+    },
+    FilterDef {
+        key: "tags",
+        icon: icons::TAG.svg.as_bytes(),
+        methods: &[
+            "include-all",
+            "include-any-of",
+            "not-include-all",
+            "not-include-any-of",
+            "is-not-empty",
+            "is-empty",
+        ],
+        default: Some(("is-not-empty", None)),
+        value: ValueKind::Tags,
+    },
+    FilterDef {
+        key: "updatedAt",
+        icon: icons::DATE_TIME.svg.as_bytes(),
+        methods: DATE_METHODS,
+        default: Some(("this-week", None)),
+        value: ValueKind::Date,
+    },
+    FilterDef {
+        key: "createdAt",
+        icon: icons::HISTORY.svg.as_bytes(),
+        methods: DATE_METHODS,
+        default: Some(("this-week", None)),
+        value: ValueKind::Date,
+    },
+    FilterDef {
+        key: "pageWidth",
+        icon: icons::PAGE_WIDTH.svg.as_bytes(),
+        methods: IS,
+        default: Some(("is", Some("fullWidth"))),
+        value: ValueKind::Choice(&["standard", "fullWidth"]),
+    },
+    FilterDef {
+        key: "docPrimaryMode",
+        icon: icons::FILE.svg.as_bytes(),
+        methods: IS,
+        default: Some(("is", Some("page"))),
+        value: ValueKind::Choice(&["page", "edgeless"]),
+    },
+    FilterDef {
+        key: "journal",
+        icon: icons::TODAY.svg.as_bytes(),
+        methods: IS,
+        default: Some(("is", Some("true"))),
+        value: ValueKind::Flag,
+    },
+    FilterDef {
+        key: "title",
+        icon: icons::TITLE.svg.as_bytes(),
+        methods: &["match"],
+        default: None,
+        value: ValueKind::Text,
+    },
+    FilterDef {
+        key: "updatedBy",
+        icon: icons::MEMBER.svg.as_bytes(),
+        methods: &["include"],
+        default: Some(("include", Some(""))),
+        value: ValueKind::People,
+    },
+];
 
 fn custom_definition(kind: &str) -> Option<FilterDef> {
     let (key, icon, methods, default, value) = match kind {
@@ -88,10 +249,9 @@ pub(super) fn property_filter(kind: &str) -> Option<FilterDef> {
     if let Some(def) = custom_definition(kind) {
         return Some(def);
     }
-    if let Some(def) = FILTERS
-        .iter()
-        .find(|def| def.key == kind && def.default.is_some() && def.key != "favorite")
-    {
+    if let Some(def) = FILTERS.iter().find(|def| {
+        def.key == kind && def.default.is_some() && !matches!(def.key, "favorite" | "shared")
+    }) {
         return Some(FilterDef {
             icon: DesktopShellView::workspace_property_icon(kind)
                 .svg

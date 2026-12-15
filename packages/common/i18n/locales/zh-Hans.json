@@ -1950,6 +1950,7 @@
   "shell.workbench.selected_docs": "选中的文档",
   "shell.workbench.settings": "设置",
   "shell.workbench.share": "分享",
+  "shell.workbench.shared": "已分享",
   "shell.workbench.sign_in": "登录",
   "shell.workbench.standard_width": "标准",
   "shell.workbench.tag_name_placeholder": "在这输入标签名称...",

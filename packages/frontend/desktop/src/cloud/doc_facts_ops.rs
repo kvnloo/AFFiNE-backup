@@ -10,6 +10,7 @@ use std::{
 
 use affine_client::{
     AccountAccess,
+    domain::CollectionRule,
     remote::{DocPublicationPort, MemberQuery, WorkspaceMember, WorkspaceMembersPort},
 };
 use ui::{Context, EntityId};
@@ -21,7 +22,7 @@ use super::{
     },
     members_ops::member_label,
 };
-use crate::DesktopShellView;
+use crate::{DesktopRoute, DesktopShellView};
 
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 const FILTER_MEMBER_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -63,8 +64,15 @@ impl DesktopShellView {
         {
             facts.clear_filter_members();
         }
-        let Some(key) = key else { return };
-        if self.cloud.doc_facts.shared.is_none()
+        let Some(key) = key else {
+            self.cloud.doc_facts.shared_filter_active = false;
+            return;
+        };
+        let had_shared_read = self.cloud.doc_facts.shared.is_some();
+        let shared_active = self.has_active_shared_filter();
+        let activated_shared = shared_active && !self.cloud.doc_facts.shared_filter_active;
+        self.cloud.doc_facts.shared_filter_active = shared_active;
+        if (!had_shared_read || activated_shared)
             && let Some(port) = self.collab_runtime.doc_facts_publication.take()
         {
             self.read_shared_docs(key.clone(), port, cx);
@@ -75,6 +83,50 @@ impl DesktopShellView {
         {
             self.read_member_names(key, port, cx);
         }
+    }
+
+    /// Refresh only the cloud workspace's published document list when a `shared` filter rule is
+    /// added or activated. Does not re-fetch workspace members and does not start another request
+    /// while a publication read is already in flight.
+    pub(crate) fn refresh_shared_docs(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.doc_facts_key() else {
+            return;
+        };
+        if let Some(port) = self.collab_runtime.doc_facts_publication.take() {
+            self.read_shared_docs(key, port, cx);
+        }
+    }
+
+    fn has_active_shared_filter(&self) -> bool {
+        let editor_has_shared = self.state.collection_editor.as_ref().is_some_and(|editor| {
+            editor
+                .value
+                .filters
+                .iter()
+                .any(|filter| filter.kind == "system" && filter.key == "shared")
+        });
+        if editor_has_shared {
+            return true;
+        }
+        self.state.split.panes.iter().any(|pane| {
+            let DesktopRoute::Collection(id) = pane.active_route() else {
+                return false;
+            };
+            self.state
+                .store
+                .collections
+                .iter()
+                .find(|collection| collection.id == *id)
+                .is_some_and(|collection| {
+                    collection.rules.iter().any(|rule| {
+                        matches!(
+                            rule,
+                            CollectionRule::Filter(filter)
+                                if filter.params().kind == "system" && filter.params().key == "shared"
+                        )
+                    })
+                })
+        })
     }
 
     fn read_shared_docs(

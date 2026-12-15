@@ -213,7 +213,7 @@ async fn save_as_collection_readonly_guard_error_retry_and_cancel_cleanup() {
         shell.click("desktop.sidebar.all_docs");
         shell.click("desktop.explorer.pinned.add");
         shell.click("desktop.explorer.pinned.filter");
-        shell.click("desktop.explorer.filters.menu.item.5");
+        shell.click("desktop.explorer.filters.menu.item.6");
         shell.click("desktop.explorer.filters.menu.item.1");
         assert!(shell.contains("desktop.explorer.filters.filter.0"));
     };
@@ -394,8 +394,8 @@ fn filterbar_method_shapes_focus_and_spelling_parity() {
 
     // 1. Tags: verify `"does not contain"` spelling and that switching to `is-empty` clears
     //    residual tag IDs instead of carrying them back when switching to a tag-value method.
-    // `Add Filter Rule` lists `Tags` at index 1.
-    shell.click("desktop.explorer.filters.menu.item.1");
+    // `Add Filter Rule` lists `Tags` at index 2.
+    shell.click("desktop.explorer.filters.menu.item.2");
     shell.click("desktop.explorer.filters.filter.method.0");
     assert_eq!(
         shell
@@ -437,11 +437,11 @@ fn filterbar_method_shapes_focus_and_spelling_parity() {
     // Remove Tags condition so Created becomes index 0.
     shell.click("desktop.explorer.filters.filter.remove.0");
 
-    // 2. Created (`createdAt`, index 3 in Add Filter Rule):
+    // 2. Created (`createdAt`, index 4 in Add Filter Rule):
     //    - `after` -> type `2026-12-01` -> switch to `before` (same shape): keeps text & focus!
     //    - `before` -> switch to `between` (different shape): clears text & refreshes placeholder!
     shell.click("desktop.explorer.filters.add_filter");
-    shell.click("desktop.explorer.filters.menu.item.3");
+    shell.click("desktop.explorer.filters.menu.item.4");
     // Open method menu and pick `after` (index 0).
     shell.click("desktop.explorer.filters.filter.method.0");
     shell.click("desktop.explorer.filters.menu.item.0");
@@ -485,7 +485,7 @@ fn text_field_live_theme_switch_updates_colors_and_keeps_text_and_focus() {
     shell.click("desktop.explorer.pinned.filter");
 
     // 1. Open FilterBar date `TextField` (`Created` -> `after`), type a date, keep focus.
-    shell.click("desktop.explorer.filters.menu.item.3");
+    shell.click("desktop.explorer.filters.menu.item.4");
     shell.click("desktop.explorer.filters.filter.method.0");
     shell.click("desktop.explorer.filters.menu.item.0");
     let date_field = "desktop.explorer.filters.filter.date.0";
@@ -597,7 +597,7 @@ fn custom_property_filters_offer_real_operators_and_keep_tag_choices() {
         shell.click("desktop.explorer.pinned.filter");
         let menu = |index| format!("desktop.explorer.filters.menu.item.{index}");
         let option = |label| {
-            (7..11)
+            (8..12)
                 .map(menu)
                 .find(|id| shell.text(id).as_deref() == Some(label))
                 .expect("custom property option")
@@ -622,7 +622,7 @@ fn custom_property_filters_offer_real_operators_and_keep_tag_choices() {
         );
         shell.key("escape");
         shell.click("desktop.explorer.filters.add_filter");
-        shell.click(&menu(1));
+        shell.click(&menu(2));
         shell.click("desktop.explorer.filters.filter.method.1");
         shell.click(&menu(0));
         shell.click("desktop.explorer.filters.filter.value.1");
@@ -654,15 +654,15 @@ fn deleting_a_selected_property_does_not_save_its_neighbor() {
         shell.click("desktop.explorer.pinned.add");
         shell.click("desktop.explorer.pinned.filter");
         let option = |label| {
-            (7..9)
+            (8..10)
                 .map(|i| format!("desktop.explorer.filters.menu.item.{i}"))
                 .find(|id| shell.text(id).as_deref() == Some(label))
                 .expect("custom property option")
         };
-        assert_eq!(option("A"), "desktop.explorer.filters.menu.item.7");
+        assert_eq!(option("A"), "desktop.explorer.filters.menu.item.8");
         let stale = shell.center(&option("A"));
         if key.is_some() {
-            for _ in 0..8 {
+            for _ in 0..9 {
                 shell.key("down");
             }
         }
@@ -716,9 +716,9 @@ fn deleting_a_selected_property_does_not_save_its_neighbor() {
         shell.update(|_, _, cx| cx.notify());
         shell.frame();
         assert!(!shell.contains("desktop.explorer.filters.filter.0"));
-        assert_eq!(option("B"), "desktop.explorer.filters.menu.item.7");
+        assert_eq!(option("B"), "desktop.explorer.filters.menu.item.8");
         if let Some(key) = key {
-            for _ in 0..8 {
+            for _ in 0..9 {
                 shell.key("down");
             }
             shell.key(key);
@@ -764,7 +764,7 @@ fn adding_a_custom_property_filter_narrows_the_visible_documents() {
     assert!(shell.contains("desktop.list.doc.doc-sync"));
     shell.click("desktop.explorer.pinned.add");
     shell.click("desktop.explorer.pinned.filter");
-    let option = "desktop.explorer.filters.menu.item.7";
+    let option = "desktop.explorer.filters.menu.item.8";
     assert_eq!(shell.text(option).as_deref(), Some("Reviewed by"));
     shell.click(option);
     assert!(shell.contains("desktop.list.doc.doc-arch"));

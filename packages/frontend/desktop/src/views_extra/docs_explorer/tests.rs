@@ -2345,8 +2345,8 @@ fn filter_menus_follow_their_button_through_resizes_and_keep_it_for_the_next_men
     shell.click("desktop.explorer.pinned.add");
     shell.click("desktop.explorer.pinned.filter");
     assert_below(&shell, "desktop.explorer.filters.add_filter", "add filter");
-    // `Add Filter Rule` lists `Tags` at index 1.
-    shell.click("desktop.explorer.filters.menu.item.1");
+    // `Add Filter Rule` lists `Tags` at index 2.
+    shell.click("desktop.explorer.filters.menu.item.2");
     let method = "desktop.explorer.filters.filter.method.0";
     shell.click(method);
     assert_below(&shell, method, "method");

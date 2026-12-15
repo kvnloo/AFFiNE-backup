@@ -498,6 +498,59 @@ fn document_facts_ports_alone_read_published_docs_and_members_once_per_sign_in()
 }
 
 #[test]
+fn activating_shared_filter_rule_refreshes_published_docs_without_refetching_members() {
+    use affine_store::workspace_db::{CollectionFilter, WorkspaceCollection};
+
+    use crate::DesktopRoute;
+
+    let server = Server::default();
+    server.stale_first.set(true);
+    let shell = Shell::open_with_ports(server, true, false);
+    shell.release();
+    shell.update(|view, _| {
+        assert_eq!(view.state.store.shared_doc_ids(), shared(&["doc-stale"]));
+    });
+    let initial_members = shell.reads().0;
+    assert_eq!(shell.reads().1, 1);
+
+    // Normal redraws do not trigger extra publication or member requests.
+    shell.update(|_, cx| cx.notify());
+    assert_eq!(shell.reads(), (initial_members, 1));
+
+    // Activating a collection with a `shared` rule refreshes only the published docs once.
+    shell.update(|view, cx| {
+        let col_id = view
+            .state
+            .store
+            .create_collection_returning_id("Shared")
+            .expect("created collection");
+        assert!(view.state.store.update_collection(WorkspaceCollection {
+            id: col_id.clone(),
+            name: "Shared".into(),
+            allow_list: Vec::new(),
+            filters: vec![CollectionFilter {
+                kind: "system".into(),
+                key: "shared".into(),
+                method: "is".into(),
+                value: Some("true".into()),
+            }],
+        }));
+        view.state
+            .navigate_active_pane(DesktopRoute::Collection(col_id));
+        cx.notify();
+    });
+    shell.release();
+    shell.update(|view, _| {
+        assert_eq!(view.state.store.shared_doc_ids(), shared(&["doc-a"]));
+    });
+    assert_eq!(shell.reads(), (initial_members, 2));
+
+    // Subsequent redraws while the `shared` rule stays active do not re-fetch.
+    shell.update(|_, cx| cx.notify());
+    assert_eq!(shell.reads(), (initial_members, 2));
+}
+
+#[test]
 fn a_late_answer_for_another_workspace_never_reaches_the_active_one() {
     let shell = Shell::open(Server::default(), true);
     shell.update(|view, cx| {
