@@ -32,6 +32,8 @@ use crate::{
     DesktopPalette,
     confirm_modal::{ConfirmAction, ConfirmFocus, ConfirmKey, OverlayScroll, confirm_key},
     doc_store::{DesktopDocStore, DocViews},
+    open_mode::{OpenMode, open_route},
+    split_view::DesktopRoute,
     state::DesktopAppState,
     workbench::DesktopShellView,
 };
@@ -366,28 +368,16 @@ impl TrashControls {
         })
     }
 
-    /// Opens a trashed document as a read-only preview: `Cmd/Ctrl` in a new tab, `Shift` in a
-    /// split when the window is wide enough, otherwise in this pane.
-    fn open(&self, id: String) -> impl Fn(&ui::ClickEvent, &mut Window, &mut App) + 'static {
-        let this = self.clone();
-        move |event, window, app| {
-            let modifiers = event.modifiers();
-            let split = modifiers.shift && window.viewport_size().width >= px(640.0);
-            this.shell.update(app, |shell, cx| {
-                let Some(pane_index) = this.location.pane_index(shell) else {
-                    return;
-                };
-                shell.state.split.focus_pane(pane_index);
-                if modifiers.platform || modifiers.control {
-                    shell.state.open_header_doc_in_new_tab(&id);
-                } else if split {
-                    shell.state.open_doc_in_split(&id);
-                } else {
-                    shell.state.open_doc_in_active_pane(&id);
-                }
-                cx.notify();
-            });
-        }
+    /// Opens a trashed document as a read-only preview in `mode`.
+    pub(super) fn open_doc(&self, id: &str, mode: OpenMode, app: &mut App) {
+        self.shell.update(app, |shell, cx| {
+            let Some(pane_index) = self.location.pane_index(shell) else {
+                return;
+            };
+            shell.state.split.focus_pane(pane_index);
+            open_route(shell, &DesktopRoute::Doc(id.to_owned()), mode, cx);
+            cx.notify();
+        });
     }
 
     /// Run `action` on the selection and show the line toast that it returns.
@@ -1131,6 +1121,186 @@ mod tests {
                     && matches_blend(ro_peak, ro_bg, muted_icon_rgb),
                 "{tag}: readonly icon peak {ro_peak:?} (bg={ro_bg:?}) != muted {muted_icon_rgb:?}"
             );
+        }
+    }
+
+    #[test]
+    fn trash_rows_follow_open_mode_modifiers_middle_click_and_select_mode() {
+        use ui::{
+            AppContext as _, Application, Bounds, HeadlessPlatform, Modifiers, MouseButton,
+            MouseDownEvent, MouseUpEvent, PlatformInput, WindowBounds, WindowOptions, point, size,
+        };
+        use ui_tokens::ThemeMode;
+
+        #[derive(Clone, Copy, Debug)]
+        enum Outcome {
+            Active,
+            NewTab,
+            Split,
+            Select,
+        }
+
+        let none = Modifiers::default();
+        let cmd = Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        let ctrl = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let cmd_alt = Modifiers {
+            platform: true,
+            alt: true,
+            ..Default::default()
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+
+        for (width, readonly, button, modifiers, outcome) in [
+            (1280, false, MouseButton::Left, none, Outcome::Active),
+            (1280, false, MouseButton::Left, cmd, Outcome::NewTab),
+            (1280, false, MouseButton::Left, ctrl, Outcome::NewTab),
+            (1280, false, MouseButton::Left, alt, Outcome::Split),
+            (1280, false, MouseButton::Left, cmd_alt, Outcome::Split),
+            (600, false, MouseButton::Left, alt, Outcome::Active),
+            (600, false, MouseButton::Left, cmd_alt, Outcome::Active),
+            (1280, false, MouseButton::Middle, none, Outcome::NewTab),
+            (1280, false, MouseButton::Left, shift, Outcome::Select),
+            (1280, true, MouseButton::Left, shift, Outcome::Active),
+        ] {
+            let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02");
+            assert!(state.trash_doc("doc-sync"));
+            if readonly {
+                state.store.sqlite_backing = Some(crate::sqlite_loader::SqliteLazyBacking::new(
+                    "trash-open-mode.affine",
+                    "trash-open-mode",
+                    0,
+                ));
+            }
+            state.navigate_active_pane(DesktopRoute::Trash);
+
+            let platform = HeadlessPlatform::new(width, 800, 1.0);
+            let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+            let handle = app.update(|cx| {
+                crate::register_desktop_fonts(cx).unwrap();
+                cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            point(px(0.0), px(0.0)),
+                            size(px(width as f32), px(800.0)),
+                        ))),
+                        ..WindowOptions::default()
+                    },
+                    |_, cx| cx.new(|cx| DesktopShellView::new(state, cx)),
+                )
+                .unwrap()
+            });
+            let window = platform.windows().into_iter().next().unwrap();
+            let press = |id: &str, button: MouseButton, modifiers: Modifiers| {
+                window.request_frame();
+                let center = app.update(|cx| {
+                    handle
+                        .update(cx, |_, window, _| {
+                            let b = window.frame_snapshot().elements[id].bounds;
+                            point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0))
+                        })
+                        .unwrap()
+                });
+                window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position: center,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }));
+                window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position: center,
+                    modifiers,
+                    click_count: 1,
+                }));
+                window.request_frame();
+            };
+
+            let tabs_before = app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| shell.state.split.panes[0].tabs.len())
+                    .unwrap()
+            });
+            let case = format!("{width} ro={readonly} {button:?} {modifiers:?} -> {outcome:?}");
+            press("desktop.trash.open.doc-sync", button, modifiers);
+
+            let doc_route = DesktopRoute::Doc("doc-sync".into());
+            app.update(|cx| {
+                handle
+                    .update(cx, |shell, window, _| {
+                        let split = &shell.state.split;
+                        match outcome {
+                            Outcome::Active => {
+                                assert_eq!(split.active().active_route(), &doc_route, "{case}");
+                                assert_eq!(split.panes.len(), 1, "{case}");
+                                assert_eq!(split.panes[0].tabs.len(), tabs_before, "{case}");
+                            }
+                            Outcome::NewTab => {
+                                assert_eq!(
+                                    split.active().active_route(),
+                                    &DesktopRoute::Trash,
+                                    "{case}"
+                                );
+                                assert_eq!(split.panes[0].tabs.len(), tabs_before + 1, "{case}");
+                                assert_eq!(
+                                    &split.panes[0].tabs.last().unwrap().route,
+                                    &doc_route,
+                                    "{case}"
+                                );
+                            }
+                            Outcome::Split => {
+                                assert_eq!(split.panes.len(), 2, "{case}");
+                                assert_eq!(split.panes[1].active_route(), &doc_route, "{case}");
+                            }
+                            Outcome::Select => {
+                                assert_eq!(
+                                    split.active().active_route(),
+                                    &DesktopRoute::Trash,
+                                    "{case}"
+                                );
+                                assert_eq!(split.panes.len(), 1, "{case}");
+                                assert_eq!(split.panes[0].tabs.len(), tabs_before, "{case}");
+                                assert!(
+                                    window
+                                        .frame_snapshot()
+                                        .elements
+                                        .contains_key("desktop.trash.select_all"),
+                                    "{case}"
+                                );
+                            }
+                        }
+                    })
+                    .unwrap();
+            });
+
+            // While in select mode, primary and middle clicks on a row never navigate away.
+            if matches!(outcome, Outcome::Select) {
+                press("desktop.trash.open.doc-sync", MouseButton::Middle, none);
+                press("desktop.trash.open.doc-sync", MouseButton::Left, cmd);
+                app.update(|cx| {
+                    handle
+                        .update(cx, |shell, _, _| {
+                            let split = &shell.state.split;
+                            assert_eq!(split.active().active_route(), &DesktopRoute::Trash);
+                            assert_eq!(split.panes.len(), 1);
+                            assert_eq!(split.panes[0].tabs.len(), tabs_before);
+                        })
+                        .unwrap();
+                });
+            }
         }
     }
 }

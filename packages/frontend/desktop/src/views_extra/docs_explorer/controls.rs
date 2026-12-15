@@ -584,6 +584,19 @@ impl Controls {
         self.trash([id], false)
     }
 
+    /// Starts select mode focused on `self.focus` with only `id` selected.
+    pub(super) fn start_selection(&self, id: &str, window: &mut Window, app: &mut App) {
+        window.focus(&self.focus, app);
+        self.state.update(app, |state, cx| {
+            state.selecting = true;
+            state.selected.clear();
+            state.anchor = None;
+            state.toggle(id);
+            state.popup = None;
+            cx.notify();
+        });
+    }
+
     /// A primary click on a row: toggles the row while selecting, enters selection on
     /// `Shift+Click`, and otherwise opens the document as `link_open_mode` tells.
     pub(super) fn row_click(
@@ -598,21 +611,20 @@ impl Controls {
             let modifiers = event.modifiers();
             let selecting = this.state.read(app).selecting;
             if writable && (selecting || modifiers.shift) {
-                window.focus(&this.focus, app);
-                this.state.update(app, |state, cx| {
-                    if !state.selecting {
-                        state.selecting = true;
-                        state.selected.clear();
-                        state.anchor = None;
-                        state.toggle(&id);
-                    } else if modifiers.shift {
-                        state.select_range(&order, &id);
-                    } else {
-                        state.toggle(&id);
-                    }
-                    state.popup = None;
-                    cx.notify();
-                });
+                if !selecting {
+                    this.start_selection(&id, window, app);
+                } else {
+                    window.focus(&this.focus, app);
+                    this.state.update(app, |state, cx| {
+                        if modifiers.shift {
+                            state.select_range(&order, &id);
+                        } else {
+                            state.toggle(&id);
+                        }
+                        state.popup = None;
+                        cx.notify();
+                    });
+                }
             } else {
                 this.open_doc(&id, link_open_mode(event, window), app);
             }

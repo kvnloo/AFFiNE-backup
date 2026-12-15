@@ -163,16 +163,11 @@ impl TrashConfirm {
         } else {
             &name
         };
-        let (heading, description) = match self.copy {
-            TrashCopy::Header => (
-                Key::ShellWorkbenchDeleteDocTitle,
-                affine_i18n::shell_delete_doc_description(locale, &title),
-            ),
-            TrashCopy::Sidebar => (
-                Key::DesktopSidebarMoveToTrash,
-                affine_i18n::desktop_sidebar_trash_description(locale, &title),
-            ),
+        let heading = match self.copy {
+            TrashCopy::Header => Key::ShellWorkbenchDeleteDocTitle,
+            TrashCopy::Sidebar => Key::ShellWorkbenchMoveToTrash,
         };
+        let description = affine_i18n::shell_delete_doc_description(locale, &title);
         ConfirmModal {
             ids: ConfirmIds {
                 dialog: "desktop.header.dialog",

@@ -1,5 +1,8 @@
 //! How a click opens a route: the modifier and middle button rules that the sidebar rows, the
-//! sidebar entries, and the document lists share (`inferOpenMode` of `0.27.5`).
+//! sidebar entries, the document lists, the Tags and Collections overviews, and the Trash list
+//! share (`inferOpenMode` of `0.27.5`).
+
+use std::fmt::Write as _;
 
 use ui::{ClickEvent, Context, MouseButton, px};
 
@@ -18,6 +21,34 @@ pub(crate) enum OpenMode {
     NewTab,
     SplitView,
     CenterPeek,
+}
+
+/// Percent-encodes one query component for Web Desktop URLs.
+pub(crate) fn percent_encode_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// Builds the Web Desktop URL that opens `route` in a browser tab, or `None` when the page link
+/// query has no representation for `route`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn route_web_tab_url(workspace_id: &str, route: &DesktopRoute) -> Option<String> {
+    let (key, id) = match route {
+        DesktopRoute::Doc(id) => ("doc", id),
+        DesktopRoute::Tag(id) => ("tag", id),
+        DesktopRoute::Collection(id) => ("collection", id),
+        _ => return None,
+    };
+    let workspace = percent_encode_component(workspace_id);
+    let id = percent_encode_component(id);
+    Some(format!("/desktop/?workspace={workspace}&{key}={id}"))
 }
 
 /// The target of a primary click. `Alt`, also with `Cmd/Ctrl`, opens a split view when
@@ -103,25 +134,14 @@ pub(crate) fn open_route(
             // Web Desktop hides the app tab bar and leaves tabs to the browser.
             #[cfg(target_arch = "wasm32")]
             if shell.state.web_chrome {
-                let Some((key, id)) = (match &target {
-                    DesktopRoute::Doc(id) => Some(("doc", id)),
-                    DesktopRoute::Tag(id) => Some(("tag", id)),
-                    DesktopRoute::Collection(id) => Some(("collection", id)),
-                    _ => None,
-                }) else {
+                let Some(url) =
+                    route_web_tab_url(&shell.state.store.active_workspace().id, &target)
+                else {
                     // The page link has no form for the other views.
                     return open_route(shell, route, OpenMode::ActiveView, cx);
                 };
-                let workspace = String::from(js_sys::encode_uri_component(
-                    &shell.state.store.active_workspace().id,
-                ));
-                let id = String::from(js_sys::encode_uri_component(id));
                 shell.save_local_workspaces();
-                crate::wasm_entry::open_document_tab(
-                    &format!("/desktop/?workspace={workspace}&{key}={id}"),
-                    "_blank",
-                    "noopener",
-                );
+                crate::wasm_entry::open_document_tab(&url, "_blank", "noopener");
                 return true;
             }
             if let DesktopRoute::Doc(id) = &target {
@@ -170,4 +190,94 @@ pub(crate) fn open_sidebar_route(
     }
     close_drawer(&mut shell.state.sidebar, window);
     cx.notify();
+}
+
+#[cfg(test)]
+mod tests {
+    use ui::Modifiers;
+
+    use super::*;
+
+    #[test]
+    fn click_open_mode_maps_modifiers_and_split_breakpoint() {
+        let none = Modifiers::default();
+        let cmd = Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        let ctrl = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let cmd_alt = Modifiers {
+            platform: true,
+            alt: true,
+            ..Default::default()
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let cmd_shift = Modifiers {
+            platform: true,
+            shift: true,
+            ..Default::default()
+        };
+        let alt_shift = Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+
+        for (modifiers, split_allowed, allow_peek, expected) in [
+            (none, true, false, Some(OpenMode::ActiveView)),
+            (cmd, true, false, Some(OpenMode::NewTab)),
+            (ctrl, true, false, Some(OpenMode::NewTab)),
+            (alt, true, false, Some(OpenMode::SplitView)),
+            (alt, false, false, Some(OpenMode::ActiveView)),
+            (cmd_alt, true, false, Some(OpenMode::SplitView)),
+            (cmd_alt, false, false, Some(OpenMode::ActiveView)),
+            (shift, true, true, Some(OpenMode::CenterPeek)),
+            (shift, true, false, None),
+            (cmd_shift, true, true, None),
+            (alt_shift, true, true, None),
+        ] {
+            assert_eq!(
+                click_open_mode(modifiers, split_allowed, allow_peek),
+                expected,
+                "{modifiers:?} split={split_allowed} peek={allow_peek}"
+            );
+        }
+    }
+
+    #[test]
+    fn route_web_tab_url_encodes_supported_routes_and_skips_others() {
+        for (route, expected) in [
+            (
+                DesktopRoute::Doc("doc/1".into()),
+                Some("/desktop/?workspace=ws%201&doc=doc%2F1"),
+            ),
+            (
+                DesktopRoute::Tag("tag:a".into()),
+                Some("/desktop/?workspace=ws%201&tag=tag%3Aa"),
+            ),
+            (
+                DesktopRoute::Collection("col+1".into()),
+                Some("/desktop/?workspace=ws%201&collection=col%2B1"),
+            ),
+            (DesktopRoute::AllDocs, None),
+            (DesktopRoute::Trash, None),
+            (DesktopRoute::Journals, None),
+        ] {
+            assert_eq!(
+                route_web_tab_url("ws 1", &route).as_deref(),
+                expected,
+                "{route:?}"
+            );
+        }
+    }
 }

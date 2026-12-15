@@ -2,7 +2,6 @@
 
 use std::{
     cell::{Cell, RefCell},
-    fmt::Write as _,
     rc::Rc,
 };
 
@@ -16,6 +15,9 @@ use ui::{
 };
 
 use crate::{
+    open_mode::{
+        OpenMode, SPLIT_BREAKPOINT, click_open_mode, percent_encode_component, route_web_tab_url,
+    },
     peek_view::PeekSelection,
     split_view::{DesktopRoute, DocViewMode, PaneId},
     state::DesktopAppState,
@@ -23,8 +25,6 @@ use crate::{
 };
 
 use super::DesktopEditorHost;
-
-const SPLIT_MIN_VIEWPORT_WIDTH: f32 = 640.0;
 
 pub(crate) fn configure_open_doc_host(
     view: &mut PlaygroundView,
@@ -34,7 +34,7 @@ pub(crate) fn configure_open_doc_host(
     let in_peek = pane_id.is_none();
     view.set_open_doc_handler(
         move |request: OpenDocRequest, window: &mut Window, app: &mut App| {
-            let split_allowed = f32::from(window.viewport_size().width) >= SPLIT_MIN_VIEWPORT_WIDTH;
+            let split_allowed = window.viewport_size().width >= SPLIT_BREAKPOINT;
             let shell = shell.clone();
             app.defer(move |app| {
                 let _ = shell.update(app, |shell, cx| {
@@ -60,19 +60,6 @@ pub(crate) fn reference_modifiers<E>(
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn percent_encode_component(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
-}
-
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn desktop_new_tab_url(
     workspace_id: &str,
     doc_id: &str,
@@ -80,9 +67,8 @@ pub(crate) fn desktop_new_tab_url(
     block_ids: &[String],
     element_ids: &[String],
 ) -> String {
-    let ws = percent_encode_component(workspace_id);
-    let doc = percent_encode_component(doc_id);
-    let mut url = format!("/desktop/?workspace={ws}&doc={doc}");
+    let mut url = route_web_tab_url(workspace_id, &DesktopRoute::Doc(doc_id.to_owned()))
+        .expect("document route always has a web tab URL");
     if let Some(mode) = mode {
         let mode_str = match mode {
             DocViewMode::Page => "page",
@@ -137,29 +123,11 @@ fn pointer_open_mode(
     if event.button != MouseButton::Left {
         return None;
     }
-    if event.modifiers.alt && !event.modifiers.shift {
-        return split_wide.then_some(ReferenceOpenMode::SplitView);
-    }
-    if (event.modifiers.platform || event.modifiers.control) && !event.modifiers.shift {
-        return Some(ReferenceOpenMode::NewTab);
-    }
-    if !is_reference {
-        return None;
-    }
-    if event.modifiers.shift
-        && !event.modifiers.alt
-        && !event.modifiers.platform
-        && !event.modifiers.control
-    {
-        Some(ReferenceOpenMode::CenterPeek)
-    } else if !event.modifiers.shift
-        && !event.modifiers.alt
-        && !event.modifiers.platform
-        && !event.modifiers.control
-    {
-        Some(ReferenceOpenMode::ActiveView)
-    } else {
-        None
+    match click_open_mode(event.modifiers, true, is_reference)? {
+        OpenMode::SplitView => split_wide.then_some(ReferenceOpenMode::SplitView),
+        OpenMode::NewTab => Some(ReferenceOpenMode::NewTab),
+        OpenMode::CenterPeek => Some(ReferenceOpenMode::CenterPeek),
+        OpenMode::ActiveView => is_reference.then_some(ReferenceOpenMode::ActiveView),
     }
 }
 
@@ -171,7 +139,7 @@ fn open_reference(
     window: &mut Window,
     app: &mut App,
 ) {
-    let split_allowed = f32::from(window.viewport_size().width) >= SPLIT_MIN_VIEWPORT_WIDTH;
+    let split_allowed = window.viewport_size().width >= SPLIT_BREAKPOINT;
     request.open_mode = open_mode;
     let _ = shell.update(app, |shell, cx| {
         shell.open_editor_reference_request(pane_id, request, split_allowed, cx);
@@ -211,7 +179,7 @@ pub(crate) fn reference_pointer_listeners(
                 app.stop_propagation();
                 return;
             }
-            let split_allowed = f32::from(window.viewport_size().width) >= SPLIT_MIN_VIEWPORT_WIDTH;
+            let split_allowed = window.viewport_size().width >= SPLIT_BREAKPOINT;
             let is_reference = hit.inline_offset.is_some();
             if let Some(open_mode) = pointer_open_mode(event, split_allowed, is_reference) {
                 open_reference(&shell, pane_id, hit.request, open_mode, window, app);
@@ -481,5 +449,97 @@ mod tests {
             host.retain_openable_editors(&state, cx);
             assert_eq!(host.today, CivilDate::parse("2026-12-10"));
         });
+    }
+
+    #[test]
+    fn pointer_open_mode_preserves_reference_and_embed_card_semantics() {
+        use ui::Modifiers;
+
+        let click = |button, modifiers| MouseDownEvent {
+            button,
+            modifiers,
+            ..Default::default()
+        };
+        let none = Modifiers::default();
+        let cmd = Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let cmd_alt = Modifiers {
+            platform: true,
+            alt: true,
+            ..Default::default()
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let cmd_shift = Modifiers {
+            platform: true,
+            shift: true,
+            ..Default::default()
+        };
+
+        for (button, modifiers, split_wide, is_reference, expected) in [
+            (MouseButton::Right, none, true, true, None),
+            (MouseButton::Middle, none, true, true, None),
+            (
+                MouseButton::Left,
+                none,
+                true,
+                true,
+                Some(ReferenceOpenMode::ActiveView),
+            ),
+            (MouseButton::Left, none, true, false, None),
+            (
+                MouseButton::Left,
+                cmd,
+                true,
+                true,
+                Some(ReferenceOpenMode::NewTab),
+            ),
+            (
+                MouseButton::Left,
+                cmd,
+                false,
+                false,
+                Some(ReferenceOpenMode::NewTab),
+            ),
+            (
+                MouseButton::Left,
+                alt,
+                true,
+                false,
+                Some(ReferenceOpenMode::SplitView),
+            ),
+            (MouseButton::Left, alt, false, true, None),
+            (
+                MouseButton::Left,
+                cmd_alt,
+                true,
+                true,
+                Some(ReferenceOpenMode::SplitView),
+            ),
+            (MouseButton::Left, cmd_alt, false, false, None),
+            (
+                MouseButton::Left,
+                shift,
+                true,
+                true,
+                Some(ReferenceOpenMode::CenterPeek),
+            ),
+            (MouseButton::Left, shift, true, false, None),
+            (MouseButton::Left, cmd_shift, true, true, None),
+        ] {
+            assert_eq!(
+                pointer_open_mode(&click(button, modifiers), split_wide, is_reference),
+                expected,
+                "{button:?} {modifiers:?} split={split_wide} ref={is_reference}"
+            );
+        }
     }
 }

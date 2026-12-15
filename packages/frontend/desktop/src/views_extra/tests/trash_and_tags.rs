@@ -11,16 +11,11 @@ use crate::{
 
 const TRASHED: &str = "doc-legacy-draft";
 
-fn platform() -> Modifiers {
+fn mod_key(platform: bool, alt: bool, shift: bool) -> Modifiers {
     Modifiers {
-        platform: true,
-        ..Modifiers::default()
-    }
-}
-
-fn shift() -> Modifiers {
-    Modifiers {
-        shift: true,
+        platform,
+        alt,
+        shift,
         ..Modifiers::default()
     }
 }
@@ -56,11 +51,7 @@ impl Shell {
             )
             .expect("desktop window")
         });
-        let window = platform
-            .windows()
-            .into_iter()
-            .next()
-            .expect("headless window");
+        let window = platform.windows().into_iter().next().expect("window");
         window.request_frame();
         Self {
             app,
@@ -120,23 +111,32 @@ impl Shell {
 
 #[test]
 fn trash_row_opens_a_read_only_preview_in_the_pane_split_or_tab_that_its_modifiers_choose() {
-    let open = format!("desktop.trash.open.{TRASHED}");
-    // (width, modifiers, panes after, new app tab)
-    let cases = [
-        (1280, Modifiers::default(), 1, false),
-        (1280, shift(), 2, false),
-        (639, shift(), 1, false),
-        (1280, platform(), 1, true),
-    ];
-    for (width, modifiers, panes, new_tab) in cases {
-        let app = trash_shell(width);
+    let (none, alt) = (Modifiers::default(), mod_key(false, true, false));
+    let cmd = mod_key(true, false, false);
+    for (w, btn, mods, panes, tab) in [
+        (1280, MouseButton::Left, none, 1, false),
+        (1280, MouseButton::Left, alt, 2, false),
+        (639, MouseButton::Left, alt, 1, false),
+        (1280, MouseButton::Left, cmd, 1, true),
+        (1280, MouseButton::Middle, none, 1, true),
+    ] {
+        let app = trash_shell(w);
         let tabs = app.tab_count();
-        assert!(app.contains(&format!("desktop.trash.row.{TRASHED}")));
-        app.press(&open, MouseButton::Left, modifiers);
-        let case = format!("{width} {modifiers:?}");
-        assert_eq!(app.route(), DesktopRoute::Doc(TRASHED.into()), "{case}");
+        let case = format!("{w} {btn:?} {mods:?}");
+        assert!(app.contains("desktop.trash.row.doc-legacy-draft"), "{case}");
+        app.press("desktop.trash.open.doc-legacy-draft", btn, mods);
         assert_eq!(app.pane_count(), panes, "{case}");
-        assert_eq!(app.tab_count(), tabs + usize::from(new_tab), "{case}");
+        assert_eq!(app.tab_count(), tabs + usize::from(tab), "{case}");
+        if tab {
+            assert_eq!(app.route(), DesktopRoute::Trash, "{case}");
+            app.update(|shell, _, cx| {
+                shell.state.split.panes[0].select_tab(tabs);
+                shell.state.split.sync_app_tab();
+                cx.notify();
+            });
+            app.window.request_frame();
+        }
+        assert_eq!(app.route(), DesktopRoute::Doc(TRASHED.into()), "{case}");
         assert!(app.contains("desktop.trash.footer"), "{case}");
         assert_eq!(app.active_editor_readonly(), Some(true), "{case}");
         assert_eq!(app.trashed(TRASHED), Some(true), "{case}");
@@ -183,7 +183,7 @@ fn trash_footer_icon_buttons_fit_inside_narrow_split_panes_and_open_delete_confi
     let open = format!("desktop.trash.open.{TRASHED}");
     for width in [700, 768] {
         let app = trash_shell(width);
-        app.press(&open, MouseButton::Left, shift());
+        app.press(&open, MouseButton::Left, mod_key(false, true, false));
         assert_eq!(app.pane_count(), 2, "{width}");
         assert_eq!(app.route(), DesktopRoute::Doc(TRASHED.into()), "{width}");
 
@@ -316,8 +316,8 @@ fn backlinks_collapse_and_open_in_the_pane_peek_or_tab_that_their_modifiers_choo
     // (modifiers, active route, peek target, new tab)
     let cases = [
         (Modifiers::default(), SOURCE, None, false),
-        (shift(), DOC, Some(SOURCE), false),
-        (platform(), SOURCE, None, true),
+        (mod_key(false, false, true), DOC, Some(SOURCE), false),
+        (mod_key(true, false, false), SOURCE, None, true),
         (
             Modifiers {
                 control: true,
@@ -609,7 +609,8 @@ fn trash_footer_buttons_focus_activate_by_keyboard_and_show_tooltips_inside_narr
         );
     };
 
-    for (width, modifiers, panes) in [(1280, Modifiers::default(), 1), (700, shift(), 2)] {
+    let alt = mod_key(false, true, false);
+    for (width, modifiers, panes) in [(1280, Modifiers::default(), 1), (700, alt, 2)] {
         for click_body in [false, true] {
             for key in ["enter", "space"] {
                 let app = open_preview(width, modifiers, click_body);
@@ -663,7 +664,7 @@ fn trash_footer_buttons_focus_activate_by_keyboard_and_show_tooltips_inside_narr
         let mut state = DesktopAppState::seed_showcase(theme, "2026-12-02");
         state.navigate_active_pane(DesktopRoute::Trash);
         let app = Shell::with_size(700, 800, state);
-        app.press(&open, MouseButton::Left, shift());
+        app.press(&open, MouseButton::Left, mod_key(false, true, false));
         app.key("tab");
         assert!(app.is_highlighted(RESTORE));
         app.key("tab");

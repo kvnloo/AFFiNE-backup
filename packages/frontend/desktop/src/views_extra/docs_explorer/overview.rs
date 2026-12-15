@@ -23,6 +23,7 @@ use crate::{
         ConfirmAction, ConfirmFocus, ConfirmIds, ConfirmKey, ConfirmModal, OverlayScroll,
         confirm_key, float_confirm,
     },
+    open_mode::{OpenMode, is_middle_click, link_open_mode, open_route},
     split_view::{DesktopRoute, DocViewMode},
     views_extra::{
         button, register_explorer_modal,
@@ -425,21 +426,61 @@ fn render_row(
     if selecting {
         item.on_click(controls.change(move |s, _| s.toggle(&id)))
     } else {
-        let route = move || {
-            if collection {
-                DesktopRoute::Collection(id.to_string())
-            } else {
-                DesktopRoute::Tag(id.to_string())
-            }
+        let route = if collection {
+            DesktopRoute::Collection(id.to_string())
+        } else {
+            DesktopRoute::Tag(id.to_string())
         };
-        item.child(row_actions(
-            controls,
-            row,
-            (palette, writable, collection),
-            app,
-        ))
-        .on_click(controls.navigate_with(route, None))
+        let click_controls = controls.clone();
+        let click_route = route.clone();
+        let click_id = id.clone();
+        let aux_controls = controls.clone();
+        let mut item = item
+            .child(row_actions(
+                controls,
+                row,
+                (palette, writable, collection),
+                app,
+            ))
+            .on_click(move |event, window, app| {
+                if writable && event.modifiers().shift {
+                    click_controls.start_selection(&click_id, window, app);
+                } else {
+                    open_overview_route(
+                        &click_controls,
+                        &click_route,
+                        link_open_mode(event, window),
+                        app,
+                    );
+                }
+            });
+        item.interactivity().on_aux_click(move |event, _, app| {
+            if is_middle_click(event) {
+                app.stop_propagation();
+                open_overview_route(&aux_controls, &route, OpenMode::NewTab, app);
+            }
+        });
+        item
     }
+}
+
+fn open_overview_route(controls: &Controls, route: &DesktopRoute, mode: OpenMode, app: &mut App) {
+    controls.shell.update(app, |shell, cx| {
+        let Some(index) = controls.location.pane_index(shell) else {
+            return;
+        };
+        shell.state.split.focus_pane(index);
+        controls.state.update(cx, |state, cx| {
+            if mode == OpenMode::ActiveView {
+                state.leave_selection();
+                state.navigation_list.reset();
+            }
+            state.popup = None;
+            cx.notify();
+        });
+        open_route(shell, route, mode, cx);
+        cx.notify();
+    });
 }
 
 fn row_actions(
@@ -458,7 +499,7 @@ fn row_actions(
         let snap = ui::snap_id!("desktop.explorer.overview.{name}.{id}");
         icon_button((name, ui::hash(id)), icon, palette, enabled).snapshot(snap, Some(ROOT))
     };
-    div()
+    let mut actions = div()
         .id(("desktop.explorer.overview.actions", ui::hash(id)))
         .on_click(|_, _, app| app.stop_propagation())
         .flex()
@@ -490,7 +531,11 @@ fn row_actions(
                 .when(writable || collection, |b| {
                     controls.popup_button(b, Menu::Row(id.clone()), app)
                 }),
-        )
+        );
+    actions
+        .interactivity()
+        .on_aux_click(|_, _, app| app.stop_propagation());
+    actions
 }
 
 #[derive(Clone, Copy)]
@@ -1327,5 +1372,187 @@ mod tests {
             let violations = ui::audit_frame_snapshot(frame);
             assert!(violations.is_empty(), "{violations:?}");
         });
+    }
+
+    #[test]
+    fn overview_rows_follow_open_mode_modifiers_middle_click_and_select_mode() {
+        use ui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+
+        #[derive(Clone, Copy, Debug)]
+        enum Outcome {
+            Active,
+            NewTab,
+            Split,
+            Select,
+        }
+
+        let none = Modifiers::default();
+        let cmd = Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        let ctrl = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let cmd_alt = Modifiers {
+            platform: true,
+            alt: true,
+            ..Default::default()
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+
+        for (nav, is_collection) in [(TAGS, false), (COLLECTIONS, true)] {
+            for (width, readonly, button, modifiers, outcome) in [
+                (1280, false, MouseButton::Left, none, Outcome::Active),
+                (1280, false, MouseButton::Left, cmd, Outcome::NewTab),
+                (1280, false, MouseButton::Left, ctrl, Outcome::NewTab),
+                (1280, false, MouseButton::Left, alt, Outcome::Split),
+                (1280, false, MouseButton::Left, cmd_alt, Outcome::Split),
+                (600, false, MouseButton::Left, alt, Outcome::Active),
+                (600, false, MouseButton::Left, cmd_alt, Outcome::Active),
+                (1280, false, MouseButton::Middle, none, Outcome::NewTab),
+                (1280, false, MouseButton::Left, shift, Outcome::Select),
+                (1280, true, MouseButton::Left, shift, Outcome::Active),
+            ] {
+                let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-05");
+                if readonly {
+                    state.store.sqlite_backing =
+                        Some(crate::sqlite_loader::SqliteLazyBacking::new(
+                            "overview-open-mode.affine",
+                            "overview-open-mode",
+                            0,
+                        ));
+                }
+                let shell = ExplorerShell::open(width, 800, state);
+                shell.click(nav);
+
+                let row_id = "desktop.explorer.group.0";
+                let target_route = shell.update(|view, window, _| {
+                    let title = window.frame_snapshot().elements[row_id]
+                        .text
+                        .clone()
+                        .unwrap();
+                    if is_collection {
+                        let id = view
+                            .state
+                            .store
+                            .collections
+                            .iter()
+                            .find(|c| c.name == title)
+                            .unwrap()
+                            .id
+                            .clone();
+                        DesktopRoute::Collection(id)
+                    } else {
+                        let id = view
+                            .state
+                            .store
+                            .views()
+                            .tags
+                            .iter()
+                            .find(|t| t.definition.name == title)
+                            .unwrap()
+                            .definition
+                            .id
+                            .clone();
+                        DesktopRoute::Tag(id)
+                    }
+                });
+                let tabs_before = shell.update(|view, _, _| view.state.split.panes[0].tabs.len());
+
+                let press = |button: MouseButton, modifiers: Modifiers| {
+                    let center = shell.update(|_, window, _| {
+                        let b = window.frame_snapshot().elements[row_id].bounds;
+                        point(px(b.x + 24.0), px(b.y + b.height / 2.0))
+                    });
+                    shell
+                        .window
+                        .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                            button,
+                            position: center,
+                            modifiers,
+                            click_count: 1,
+                            first_mouse: false,
+                        }));
+                    shell
+                        .window
+                        .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                            button,
+                            position: center,
+                            modifiers,
+                            click_count: 1,
+                        }));
+                    shell.window.request_frame();
+                };
+
+                let case =
+                    format!("{nav} {width} ro={readonly} {button:?} {modifiers:?} -> {outcome:?}");
+                press(button, modifiers);
+
+                shell.update(|view, window, _| {
+                    let split = &view.state.split;
+                    match outcome {
+                        Outcome::Active => {
+                            assert_eq!(split.active().active_route(), &target_route, "{case}");
+                            assert_eq!(split.panes.len(), 1, "{case}");
+                            assert_eq!(split.panes[0].tabs.len(), tabs_before, "{case}");
+                        }
+                        Outcome::NewTab => {
+                            assert_eq!(
+                                split.active().active_route(),
+                                &DesktopRoute::AllDocs,
+                                "{case}"
+                            );
+                            assert_eq!(split.panes[0].tabs.len(), tabs_before + 1, "{case}");
+                            assert_eq!(
+                                &split.panes[0].tabs.last().unwrap().route,
+                                &target_route,
+                                "{case}"
+                            );
+                        }
+                        Outcome::Split => {
+                            assert_eq!(split.panes.len(), 2, "{case}");
+                            assert_eq!(split.panes[1].active_route(), &target_route, "{case}");
+                        }
+                        Outcome::Select => {
+                            assert_eq!(
+                                split.active().active_route(),
+                                &DesktopRoute::AllDocs,
+                                "{case}"
+                            );
+                            assert_eq!(split.panes.len(), 1, "{case}");
+                            assert_eq!(split.panes[0].tabs.len(), tabs_before, "{case}");
+                            assert!(
+                                window
+                                    .frame_snapshot()
+                                    .elements
+                                    .contains_key("desktop.explorer.overview.selection"),
+                                "{case}"
+                            );
+                        }
+                    }
+                });
+
+                // While in select mode, primary and middle clicks on a row never navigate away.
+                if matches!(outcome, Outcome::Select) {
+                    press(MouseButton::Middle, none);
+                    press(MouseButton::Left, cmd);
+                    shell.update(|view, _, _| {
+                        let split = &view.state.split;
+                        assert_eq!(split.active().active_route(), &DesktopRoute::AllDocs);
+                        assert_eq!(split.panes.len(), 1);
+                        assert_eq!(split.panes[0].tabs.len(), tabs_before);
+                    });
+                }
+            }
+        }
     }
 }

@@ -336,7 +336,7 @@ impl Desktop {
     fn open_preview(&self, split: bool) -> Result<()> {
         let position = center(self.element(OPEN)?.bounds);
         let modifiers = Modifiers {
-            shift: split,
+            alt: split,
             ..Default::default()
         };
         self.window

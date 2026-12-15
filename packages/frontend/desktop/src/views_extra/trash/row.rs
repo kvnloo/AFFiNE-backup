@@ -12,6 +12,7 @@ use super::{TrashControls, TrashSelection, action_button};
 use crate::{
     DesktopFlexExt, DesktopPalette,
     doc_store::DesktopDocMeta,
+    open_mode::{OpenMode, is_middle_click, link_open_mode},
     peek_view::tooltip_bubble,
     views_extra::{
         button, display_time,
@@ -104,9 +105,31 @@ pub(super) fn trash_row(
                 )),
         )
         .child(div().min_w_0().truncate().child(title_text));
-    let title = match toggle.filter(|_| state.select_mode) {
+    let title = match toggle.clone().filter(|_| state.select_mode) {
         Some(toggle) => title.on_click(toggle),
-        None => title.on_click(controls.open(doc.id.clone())),
+        None => {
+            let doc_id = doc.id.clone();
+            let open_controls = controls.clone();
+            let shift_toggle = toggle;
+            let aux_id = doc.id.clone();
+            let aux_controls = controls.clone();
+            let mut title = title.on_click(move |event, window, app| {
+                if event.modifiers().shift
+                    && let Some(toggle) = &shift_toggle
+                {
+                    toggle(event, window, app);
+                } else {
+                    open_controls.open_doc(&doc_id, link_open_mode(event, window), app);
+                }
+            });
+            title.interactivity().on_aux_click(move |event, _, app| {
+                if is_middle_click(event) {
+                    app.stop_propagation();
+                    aux_controls.open_doc(&aux_id, OpenMode::NewTab, app);
+                }
+            });
+            title
+        }
     };
     let defined_tags = (!compact && !doc.tags.is_empty())
         .then(|| views.defined_doc_tags(&doc.tags))

@@ -219,7 +219,7 @@ impl Command {
                 Key::ShellWorkbenchRemoveFromFolder,
                 icons::REMOVE_FOLDER.svg.as_bytes(),
             ),
-            Self::Trash => (Key::DesktopSidebarMoveToTrash, TRASH_ICON_SVG),
+            Self::Trash => (Key::ShellWorkbenchMoveToTrash, TRASH_ICON_SVG),
             Self::ChildFolder => (Key::DesktopSidebarCreateSubfolder, FOLDER_ICON_SVG),
             Self::AddFolderDocs => (Key::ShellWorkbenchAddDocs, icons::PAGE.svg.as_bytes()),
             Self::AddOthers => (Key::DesktopSidebarAddOthers, icons::PLUS.svg.as_bytes()),
