@@ -8,6 +8,7 @@ import app.affine.pro.host.AffineSurfaceView
 import app.affine.pro.host.ExportFiles
 import app.affine.pro.host.ShareDiskInbox
 import app.affine.pro.host.ShellAccessibilityNode
+import app.affine.pro.host.ShellAccessibilityText
 import app.affine.pro.host.ShellAccessibilityViews
 import app.affine.pro.host.ShareIntentBridge
 import app.affine.pro.host.ShareReceiverActivity
@@ -390,11 +391,107 @@ private fun imeSyncActionChecks() {
   }
 }
 
+private fun shellAccessibilityTextChecks() {
+  val json = """
+    {
+      "nodes": {
+        "heading": {
+          "role": "heading", "bounds": {"width": 10, "height": 5, "y": 30, "x": 0},
+          "name": "Reply", "id": "heading", "value": "Reply",
+          "state": {"busy": true, "checked": null, "expanded": null}
+        },
+        "field": {
+          "value": "草稿, {\"state\":false}\n第二行\\\/\t\r\b\f\u0041\uD83D\uDE00",
+          "bounds": {"height": 4, "width": 3e0, "x": -0.5, "y": 1},
+          "state": {"busy": true, "expanded": true}, "role": "textField",
+          "metadata": {"value": "ignore", "state": {"disabled": true}},
+          "id": "field", "name": "Prompt", "children": []
+        },
+        "button": {
+          "id": "button", "role": "button", "name": "Appearance", "value": "Light",
+          "state": {"checked": false, "busy": false, "expanded": false, "selected": true},
+          "bounds": {"x": 1, "y": 20, "width": 3, "height": 4}
+        },
+        "empty": {
+          "id": "empty", "role": "textField", "name": "Search", "value": "",
+          "bounds": {"x": 2, "y": 20, "width": 3, "height": 4}
+        },
+        "cleared": {
+          "id": "cleared", "role": "textField", "name": "Search", "value": null,
+          "bounds": {"x": 3, "y": 20, "width": 3, "height": 4}
+        },
+        "legacy": {
+          "id": "legacy", "role": "button", "name": "Back",
+          "bounds": {"x": 4, "y": 20, "width": 3, "height": 4},
+          "state": {"checked": true, "disabled": true}
+        },
+        "hidden": {
+          "id": "hidden", "role": "button", "name": "Hidden",
+          "bounds": {"x": 0, "y": 0, "width": 0, "height": 0}
+        }
+      },
+      "rootId": "heading"
+    }
+  """.trimIndent()
+  val draft = "草稿, {\"state\":false}\n第二行\\/\t\r\b\u000cA😀"
+  val expectedNodes = listOf(
+    ShellAccessibilityNode("field", "textField", "Prompt", -0.5f, 1f, 3f, 4f,
+      value = draft, expanded = true, busy = true),
+    ShellAccessibilityNode("button", "button", "Appearance", 1f, 20f, 3f, 4f,
+      selected = true, checked = false, value = "Light", expanded = false),
+    ShellAccessibilityNode("empty", "textField", "Search", 2f, 20f, 3f, 4f,
+      value = ""),
+    ShellAccessibilityNode("cleared", "textField", "Search", 3f, 20f, 3f, 4f),
+    ShellAccessibilityNode("legacy", "button", "Back", 4f, 20f, 3f, 4f,
+      disabled = true, checked = true),
+    ShellAccessibilityNode("heading", "heading", "Reply", 0f, 30f, 10f, 5f,
+      value = "Reply", busy = true),
+  )
+  val nodes = ShellAccessibilityNode.parse(json)
+  checkEq(nodes, expectedNodes, "shell accessibility parses fields in screen order")
+  val (field, button, empty, cleared, legacy) = nodes
+  val heading = nodes.last()
+  val cases = listOf(
+    Triple(24, field, ShellAccessibilityText("$draft, Prompt", null, null, false, true, "Expanded, Busy")),
+    Triple(26, field, ShellAccessibilityText(draft, null, "Prompt", false, true, "Expanded, Busy")),
+    Triple(24, empty, ShellAccessibilityText("Search", null, null, false, true, null)),
+    Triple(26, empty, ShellAccessibilityText("Search", null, "Search", true, true, null)),
+    Triple(24, cleared, ShellAccessibilityText("Search", "Search", null, false, true, null)),
+    Triple(26, cleared, ShellAccessibilityText("Search", "Search", null, false, true, null)),
+    Triple(26, field.copy(disabled = true), ShellAccessibilityText(draft, null, "Prompt", false, false, "Expanded, Busy")),
+    Triple(26, button, ShellAccessibilityText("Appearance", "Appearance", null, false, false, "Light, Collapsed, Not checked")),
+    Triple(26, legacy, ShellAccessibilityText("Back", "Back", null, false, false, null)),
+    Triple(26, heading, ShellAccessibilityText("Reply", "Reply", null, false, false, "Busy")),
+  )
+  for ((sdk, node, expected) in cases) {
+    checkEq(node.accessibilityText(sdk), expected, "shell accessibility speech for ${node.id} on API $sdk")
+  }
+  checkEq(nodes.filter { it.clickable }.map { it.id }, listOf("field", "button", "empty", "cleared"),
+    "shell accessibility preserves clickability for busy and disabled nodes")
+  val checkedBusy = nodes.single { it.id == "legacy" }.copy(busy = true)
+  checkEq(checkedBusy.accessibilityText(26).stateDescription, "Busy, Checked", "busy preserves checked speech")
+  val noNodes = """{"id":"field","role":"textField","name":"Prompt","bounds":{"x":0,"y":0,"width":1,"height":1}}"""
+  val rejected = listOf(
+    "no nodes map" to noNodes,
+    "truncated snapshot" to json.dropLast(1),
+    "depth 65" to """{"extra":${"[".repeat(65)}null${"]".repeat(65)},"nodes":{"field":$noNodes}}""",
+    "truncated literal" to json.replace("\"busy\": true", "\"busy\": tru"),
+    "trailing comma" to json.dropLast(1) + ",}",
+    "invalid escape" to json.replace("草稿", "\\x"),
+    "array root" to "[$json]",
+    "trailing data" to "$json null",
+  )
+  for ((label, invalid) in rejected) {
+    checkEq(ShellAccessibilityNode.parse(invalid), emptyList<ShellAccessibilityNode>(), "shell accessibility rejects $label")
+  }
+}
+
 fun main() {
   imeSyncActionChecks()
   documentSelectionHandleGeometryChecks()
   documentSelectionDragCrossoverAndCancelChecks()
   checkExportTTLAndPathWhitelist()
+  shellAccessibilityTextChecks()
   // 1. Empty editor: commitText("AB", 1) persists and is readable via getTextBeforeCursor(2, 0).
   withHost { ic, ime ->
     checkEq(ic.commitText("AB", 1), true, "seq1 commitText")
@@ -3983,7 +4080,7 @@ fun main() {
         "seq33 preserves the active tab state from Rust")
       for ((rawChecked, checked) in listOf("true" to true, "false" to false, "null" to null)) {
         val node = ShellAccessibilityNode.parse(
-          """{"id":"cell","role":"document","name":"Done","state":{"disabled":false,"selected":false,"checked":$rawChecked},"bounds":{"x":1,"y":2,"width":3,"height":4}}""",
+          """{"nodes":{"cell":{"id":"cell","role":"document","name":"Done","state":{"disabled":false,"selected":false,"checked":$rawChecked},"bounds":{"x":1,"y":2,"width":3,"height":4}}}}""",
         ).single()
         checkEq(node.checked, checked, "seq33 preserves checkbox state $rawChecked")
         checkEq(node.selected, false, "seq33 leaves the cell unselected")
@@ -4072,8 +4169,41 @@ fun main() {
       checkEq(NativeBridge.nativeTakeSoftwareKeyboardRequest(shell), true, "seq33 Search focus requests the IME once")
       checkEq(NativeBridge.nativeWantsSoftwareKeyboard(shell), true, "seq33 focused Search wants the IME")
       checkEq(ime.readText(), "", "seq33 Search launches with an empty query")
+      var accessibilityEnabled = false
+      var countReads = 0
+      var jsonReads = 0
+      val searchViews = ShellAccessibilityViews(
+        accessibilityEnabled = { accessibilityEnabled },
+        readPublishCount = { handle ->
+          countReads++
+          NativeBridge.nativeShellAccessibilityPublishCount(handle)
+        },
+        readJson = { handle ->
+          jsonReads++
+          NativeBridge.nativeShellAccessibilityJson(handle)
+        },
+      )
+      checkEq(searchViews.refresh(shell), false, "seq33 accessibility disabled skips refresh")
+      checkEq(countReads to jsonReads, 0 to 0, "seq33 accessibility disabled does not read JNI")
+      accessibilityEnabled = true
+      checkEq(searchViews.refresh(shell), true, "seq33 first root access reads the Search tree")
+      val searchVirtualId = checkNotNull(searchViews.virtualId("mobile.search.input"))
+      checkEq(searchViews.node(searchVirtualId)?.value, "", "seq33 Search virtual node starts empty")
+      checkEq(searchViews.refresh(shell), false, "seq33 unchanged publication skips refresh")
+      checkEq(countReads to jsonReads, 2 to 1, "seq33 unchanged publication does not read JSON")
       checkEq(ic.commitText("同步", 1), true, "seq33 Search commitText")
       checkEq(ime.readText(), "同步", "seq33 Search query holds the committed text")
+      NativeBridge.nativeOnFrameTick(shell, 80_000_000L)
+      checkEq(searchViews.refresh(shell), true, "seq33 frame refresh sees the new publication")
+      val search = checkNotNull(searchViews.node(searchVirtualId))
+      checkEq(search.value, "同步", "seq33 same virtual node exposes live Search without a root query")
+      checkEq(search.expanded to search.busy, null to false, "seq33 JNI Search has no expanded or busy state")
+      val searchText = search.accessibilityText(26)
+      checkEq(searchText.text to searchText.hint,
+        "同步" to search.name, "seq33 Android exposes Search content and label separately")
+      accessibilityEnabled = false
+      checkEq(searchViews.refresh(shell), false, "seq33 stopped service skips refresh")
+      checkEq(countReads to jsonReads, 3 to 2, "seq33 stopped service leaves JNI read counts unchanged")
       var steps = 0
       while (NativeBridge.nativeHandleBack(shell)) {
         steps += 1

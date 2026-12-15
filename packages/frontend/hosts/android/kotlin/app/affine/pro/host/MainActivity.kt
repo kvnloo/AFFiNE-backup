@@ -440,6 +440,7 @@ object NativeBridge {
   ): Long
   external fun nativeShellRoute(handle: Long): Int
   external fun nativeShellAccessibilityJson(handle: Long): String?
+  external fun nativeShellAccessibilityPublishCount(handle: Long): Long
   external fun nativeShellPerformAccessibilityAction(handle: Long, nodeId: String, focus: Boolean): Int
   external fun nativeShellMountWorkspaces(
     handle: Long,
@@ -2731,6 +2732,8 @@ internal class AffineSurfaceView(
       context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
     },
     sendEvent = ::sendVirtualViewEvent,
+    readPublishCount = NativeBridge::nativeShellAccessibilityPublishCount,
+    readJson = NativeBridge::nativeShellAccessibilityJson,
   )
 
   private val shellAccessibilityProvider = object : AccessibilityNodeProvider() {
@@ -2739,9 +2742,7 @@ internal class AffineSurfaceView(
       if (virtualViewId == HOST_VIEW_ID) {
         val info = AccessibilityNodeInfo.obtain(host)
         onInitializeAccessibilityNodeInfo(info)
-        val handle = handleProvider()
-        val json = if (handle == 0L) null else NativeBridge.nativeShellAccessibilityJson(handle)
-        accessibilityViews.update(json?.let(ShellAccessibilityNode::parse).orEmpty())
+        accessibilityViews.refresh(handleProvider())
         accessibilityViews.virtualIds().forEach { info.addChild(host, it) }
         return info
       }
@@ -2762,8 +2763,25 @@ internal class AffineSurfaceView(
       info.setParent(host)
       info.packageName = context.packageName
       info.className = node.className
-      info.text = node.name
-      info.contentDescription = node.name
+      val sdk = Build.VERSION.SDK_INT
+      val speech = node.accessibilityText(sdk)
+      info.text = speech.text
+      info.contentDescription = speech.contentDescription
+      info.isEditable = speech.isEditable
+      if (sdk >= 26) {
+        info.hintText = speech.hint
+        info.isShowingHintText = speech.isShowingHintText
+      }
+      speech.stateDescription?.let { description ->
+        if (sdk >= 30) {
+          info.stateDescription = description
+        } else {
+          info.extras.putCharSequence(
+            "androidx.view.accessibility.AccessibilityNodeInfoCompat.STATE_DESCRIPTION_KEY",
+            description,
+          )
+        }
+      }
       info.isEnabled = !node.disabled
       info.isSelected = node.selected
       node.checked?.let { checked ->
@@ -2826,7 +2844,6 @@ internal class AffineSurfaceView(
       }
       onTouchDispatched()
       accessibilityViews.announce(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED)
-      sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
       return true
     }
   }
@@ -2836,8 +2853,21 @@ internal class AffineSurfaceView(
     @Suppress("DEPRECATION")
     val event = AccessibilityEvent.obtain(eventType)
     event.packageName = context.packageName
-    event.setSource(this, virtualViewId)
+    if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+      event.setSource(this)
+      event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+    } else {
+      event.setSource(this, virtualViewId)
+    }
     parentView.requestSendAccessibilityEvent(this, event)
+  }
+
+  internal fun syncShellAccessibility() {
+    if (accessibilityViews.refresh(handleProvider())) {
+      accessibilityViews.announce(
+        AccessibilityNodeProvider.HOST_VIEW_ID, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+      )
+    }
   }
 
   override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = shellAccessibilityProvider
@@ -3935,6 +3965,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCall
     frameCallbackPosted = false
     if (!frameLoopActive || !surfaceReady || nativeHandle == 0L) return
     NativeBridge.nativeOnFrameTick(nativeHandle, frameTimeNanos)
+    surfaceView.syncShellAccessibility()
     syncBackCallback()
     when (NativeBridge.nativeTakeShellHaptic(nativeHandle)) {
       1 -> surfaceView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
@@ -4464,14 +4495,34 @@ class MainActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCall
 internal class ShellAccessibilityViews(
   private val accessibilityEnabled: () -> Boolean = { true },
   private val sendEvent: (virtualViewId: Int, eventType: Int) -> Unit = { _, _ -> },
+  private val readPublishCount: (Long) -> Long = { 0L },
+  private val readJson: (Long) -> String? = { null },
 ) {
   private val virtualIdsByNodeId = HashMap<String, Int>()
   private var nextVirtualId = 1
   private var nodes: Map<Int, ShellAccessibilityNode> = emptyMap()
+  private var lastHandle = 0L
+  private var lastPublishCount = 0L
 
   /** Virtual view ID that holds accessibility focus, or `View.NO_ID`. */
   var focusedVirtualId: Int = View.NO_ID
     private set
+
+  /** Refresh the virtual views after the shell publishes a new tree. */
+  fun refresh(handle: Long): Boolean {
+    if (!accessibilityEnabled()) return false
+    val publishCount = if (handle == 0L) 0L else readPublishCount(handle)
+    if (publishCount == 0L && lastPublishCount == 0L) return false
+    if (handle == lastHandle && publishCount == lastPublishCount) return false
+    val published = if (publishCount == 0L) emptyList() else {
+      val json = readJson(handle) ?: return false
+      ShellAccessibilityNode.parse(json)
+    }
+    update(published)
+    lastHandle = handle
+    lastPublishCount = publishCount
+    return true
+  }
 
   /** Replace the published nodes; focus on a node that left clears. */
   fun update(published: List<ShellAccessibilityNode>) {
@@ -4540,6 +4591,9 @@ internal data class ShellAccessibilityNode(
   val disabled: Boolean = false,
   val selected: Boolean = false,
   val checked: Boolean? = null,
+  val value: String? = null,
+  val expanded: Boolean? = null,
+  val busy: Boolean = false,
 ) {
   val clickable: Boolean
     get() = !disabled && role in CLICKABLE_ROLES
@@ -4552,63 +4606,182 @@ internal data class ShellAccessibilityNode(
       else -> "android.view.View"
     }
 
+  fun accessibilityText(sdk: Int): ShellAccessibilityText {
+    val fieldValue = value.takeIf { role == "textField" }
+    val hint = name.takeIf { sdk >= 26 && fieldValue != null }
+    val text = when {
+      fieldValue.isNullOrEmpty() -> name
+      sdk >= 26 -> fieldValue
+      else -> "$fieldValue, $name"
+    }
+    val states = listOfNotNull(
+      value?.takeIf { role != "textField" && it.isNotEmpty() && it != name },
+      expanded?.let { if (it) "Expanded" else "Collapsed" },
+      "Busy".takeIf { busy },
+    )
+    val stateDescription = if (states.isEmpty()) null else {
+      // TalkBack uses a custom state description in place of its check state speech.
+      val checkState = checked?.let { if (it) "Checked" else "Not checked" }
+      (states + listOfNotNull(checkState)).distinct().joinToString(", ")
+    }
+    return ShellAccessibilityText(
+      text = text,
+      contentDescription = name.takeIf { fieldValue == null },
+      hint = hint,
+      isShowingHintText = hint != null && fieldValue.isNullOrEmpty(),
+      isEditable = role == "textField" && !disabled,
+      stateDescription = stateDescription,
+    )
+  }
+
   companion object {
     private val CLICKABLE_ROLES = setOf("button", "link", "listItem", "tab", "textField")
-    private const val STRING = "\"((?:[^\"\\\\]|\\\\.)*)\""
-    private const val NUMBER = "(-?[0-9.eE+-]+)"
-    private val NODE = Regex(
-      "\"id\":$STRING,\"role\":\"(\\w+)\",\"name\":$STRING.*?" +
-        "\"state\":\\{\"disabled\":(true|false),\"selected\":(true|false),\"checked\":(true|false|null).*?" +
-        "\"bounds\":\\{\"x\":$NUMBER,\"y\":$NUMBER,\"width\":$NUMBER,\"height\":$NUMBER\\}",
-    )
 
-    /** Visible nodes of the shell's `AccessibilityTree` JSON, top to bottom. */
-    fun parse(json: String): List<ShellAccessibilityNode> =
-      NODE.findAll(json)
-        .map { m ->
-          val v = m.groupValues
-          ShellAccessibilityNode(
-            unescape(v[1]),
-            v[2],
-            unescape(v[3]),
-            v[7].toFloat(),
-            v[8].toFloat(),
-            v[9].toFloat(),
-            v[10].toFloat(),
-            disabled = v[4] == "true",
-            selected = v[5] == "true",
-            checked = v[6].toBooleanStrictOrNull(),
-          )
-        }
-        .filter { it.width > 0f && it.height > 0f && it.name.isNotEmpty() }
-        .sortedWith(compareBy({ it.y }, { it.x }))
-        .toList()
+    /** Visible nodes of the shell accessibility tree, in screen order. */
+    fun parse(json: String): List<ShellAccessibilityNode> {
+      val root = try {
+        ShellAccessibilityJson(json).read()
+      } catch (_: IllegalArgumentException) {
+        return emptyList()
+      }
+      val nodes = (root["nodes"] as? Map<*, *>)?.values ?: return emptyList()
+      return nodes.mapNotNull { raw ->
+        val node = raw as? Map<*, *> ?: return@mapNotNull null
+        val id = node["id"] as? String ?: return@mapNotNull null
+        val role = node["role"] as? String ?: return@mapNotNull null
+        val name = node["name"] as? String ?: return@mapNotNull null
+        val bounds = node["bounds"] as? Map<*, *> ?: return@mapNotNull null
+        val x = bounds["x"] as? Float ?: return@mapNotNull null
+        val y = bounds["y"] as? Float ?: return@mapNotNull null
+        val width = bounds["width"] as? Float ?: return@mapNotNull null
+        val height = bounds["height"] as? Float ?: return@mapNotNull null
+        if (name.isEmpty() || !x.isFinite() || !y.isFinite() ||
+          !width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f
+        ) return@mapNotNull null
+        val state = node["state"] as? Map<*, *>
+        ShellAccessibilityNode(
+          id, role, name, x, y, width, height,
+          disabled = state?.get("disabled") == true,
+          selected = state?.get("selected") == true,
+          checked = state?.get("checked") as? Boolean,
+          value = node["value"] as? String,
+          expanded = state?.get("expanded") as? Boolean,
+          busy = state?.get("busy") == true,
+        )
+      }.sortedWith(compareBy({ it.y }, { it.x }))
+    }
+  }
+}
 
-    private fun unescape(text: String): String {
-      if (!text.contains('\\')) return text
-      val out = StringBuilder(text.length)
-      var i = 0
-      while (i < text.length) {
-        val c = text[i]
-        if (c == '\\' && i + 1 < text.length) {
-          val next = text[i + 1]
-          when (next) {
-            'n' -> out.append('\n')
-            't' -> out.append('\t')
-            'u' -> if (i + 5 < text.length) {
-              out.append(text.substring(i + 2, i + 6).toInt(16).toChar())
-              i += 4
-            }
-            else -> out.append(next)
-          }
-          i += 2
-        } else {
-          out.append(c)
-          i += 1
+internal data class ShellAccessibilityText(
+  val text: String,
+  val contentDescription: String?,
+  val hint: String?,
+  val isShowingHintText: Boolean,
+  val isEditable: Boolean,
+  val stateDescription: String?,
+)
+
+/** Read the shell JSON in the app and in the JVM parity check. */
+private class ShellAccessibilityJson(private val input: String) {
+  private var offset = 0
+
+  fun read(): Map<*, *> {
+    val root = value(0)
+    space()
+    require(offset == input.length && root is Map<*, *>)
+    return root
+  }
+
+  private fun value(depth: Int): Any? {
+    require(depth < 64)
+    space()
+    return when (input.getOrNull(offset)) {
+      '{' -> buildMap {
+        offset++
+        if (!take('}')) {
+          do {
+            require(take('"'))
+            val key = string()
+            require(take(':'))
+            put(key, value(depth + 1))
+          } while (take(','))
+          require(take('}'))
         }
       }
-      return out.toString()
+      '[' -> buildList {
+        offset++
+        if (!take(']')) {
+          do {
+            add(value(depth + 1))
+          } while (take(','))
+          require(take(']'))
+        }
+      }
+      '"' -> {
+        offset++
+        string()
+      }
+      't' -> literal("true", true)
+      'f' -> literal("false", false)
+      'n' -> literal("null", null)
+      else -> {
+        val number = requireNotNull(NUMBER.matchAt(input, offset))
+        offset += number.value.length
+        number.value.toFloat()
+      }
     }
+  }
+
+  private fun string(): String = buildString {
+    while (offset < input.length) {
+      val ch = input[offset++]
+      if (ch == '"') return@buildString
+      require(ch >= ' ')
+      if (ch != '\\') {
+        append(ch)
+        continue
+      }
+      append(when (input.getOrNull(offset++)) {
+        '"', '\\', '/' -> input[offset - 1]
+        'b' -> '\b'
+        'f' -> '\u000c'
+        'n' -> '\n'
+        'r' -> '\r'
+        't' -> '\t'
+        'u' -> {
+          require(offset + 4 <= input.length)
+          val hex = input.substring(offset, offset + 4)
+          require(hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
+          offset += 4
+          hex.toInt(16).toChar()
+        }
+        else -> throw IllegalArgumentException()
+      })
+    }
+    throw IllegalArgumentException()
+  }
+
+  private fun literal(token: String, value: Boolean?): Boolean? {
+    require(input.startsWith(token, offset))
+    offset += token.length
+    return value
+  }
+
+  private fun take(ch: Char): Boolean {
+    space()
+    if (input.getOrNull(offset) != ch) return false
+    offset++
+    return true
+  }
+
+  private fun space() {
+    while (input.getOrNull(offset) in JSON_WHITESPACE) offset++
+  }
+
+  companion object {
+    private val JSON_WHITESPACE = setOf(' ', '\t', '\r', '\n')
+    private val NUMBER = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
   }
 }
 

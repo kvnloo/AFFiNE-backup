@@ -38,6 +38,22 @@ It combines a hand-written JNI Rust crate with a minimal Kotlin `SurfaceView` ac
   Block `window.indexedDB.open` and `window.indexedDB.deleteDatabase` in every probe script.
 - Keep every `.rs` file at or below 800 non-test lines, and free of non-test `super::super::`. Use the host clock for cloud refresh times.
 
+## Shell accessibility
+
+- Read shell accessibility values and states from their JSON fields. Keep the parser usable with the JVM parity check.
+  Use the state description for other values and for expanded, collapsed, or busy states.
+
+- A text field with a value uses no content description. Use its name as the hint from API 26.
+  On API 24 and 25, add the name after a nonempty value.
+  Use the name as the text when the value is empty. Mark enabled text fields as editable.
+
+- Keep the checked flag and include its text in a custom state description.
+  Use the AndroidX state description extra before API 30.
+
+- Check the shell publish count on each frame while an accessibility service runs.
+  Update the virtual views when the count changes. Send a subtree content change event after the update.
+  The first root query can also get the tree.
+
 ## Verification
 
 Always clear inherited root rustflags:

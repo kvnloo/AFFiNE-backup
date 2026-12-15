@@ -152,6 +152,21 @@ pub unsafe extern "C" fn Java_app_affine_pro_host_NativeBridge_nativeShellAccess
     }
 }
 
+/// Returns the number of changed accessibility trees the shell published.
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_app_affine_pro_host_NativeBridge_nativeShellAccessibilityPublishCount(
+    _env: JniEnvPtr,
+    _class: JClass,
+    handle: JLong,
+) -> JLong {
+    with_editor_mut(handle, |ed| {
+        ed.shell
+            .as_ref()
+            .map_or(0, |shell| shell.a11y.publish_count() as JLong)
+    })
+    .unwrap_or(0)
+}
+
 /// Focus or activate a shell control by its accessibility ID. Returns 1 on success, 0 if the
 /// action was refused, or -1 if the host owns the control.
 ///
