@@ -712,8 +712,8 @@ impl ui::Render for PlaygroundView {
         if self.edgeless.capture_keep_ids.is_none() {
             if let Some((_, layout, _)) = self.active_overlay_target() {
                 popovers.extend(self.database_snapshot_elements(window));
-                popovers.extend(self.database_popover_elements(&layout, window, cx));
                 popovers.extend(self.database_dnd_overlay_elements(window, cx));
+                popovers.extend(self.database_popover_elements(&layout, window, cx));
             }
             if self.mode == PlaygroundMode::Edgeless {
                 self.sync_hover_link_popup(self.now_ms(cx));

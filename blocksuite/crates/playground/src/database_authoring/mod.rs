@@ -56,6 +56,8 @@ mod tests_keyboard_reveal;
 #[cfg(test)]
 mod tests_popover_snapshot_ids;
 #[cfg(test)]
+mod tests_popover_zorder;
+#[cfg(test)]
 mod tests_record_peek_edit;
 #[cfg(test)]
 mod tests_row_context_menu;
