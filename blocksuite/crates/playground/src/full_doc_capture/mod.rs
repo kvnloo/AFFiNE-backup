@@ -15,6 +15,7 @@ pub enum CaptureError {
     CaptureLimitExceeded,
     Unsupported,
     DragInProgress,
+    ImagesStillLoading,
     Render(anyhow::Error),
     Encode(image::ImageError),
 }
@@ -27,6 +28,7 @@ impl std::fmt::Display for CaptureError {
             Self::CaptureLimitExceeded => f.write_str("Capture exceeds 64 million pixels."),
             Self::Unsupported => f.write_str("This host cannot render a document capture."),
             Self::DragInProgress => f.write_str("End the drag before you capture the document."),
+            Self::ImagesStillLoading => f.write_str("Images are still loading."),
             Self::Render(error) => write!(f, "Cannot render the document. {error}"),
             Self::Encode(error) => write!(f, "Cannot encode the document. {error}"),
         }

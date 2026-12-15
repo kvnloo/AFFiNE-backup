@@ -275,9 +275,21 @@ impl MobileShellView {
             .as_ref()
             .filter(|connection| connection.is_workspace(workspace))
             .map(|connection| connection.host.clone());
+        let png_preflight = (format == ExportFormat::Png)
+            .then(|| editor.update(cx, |view, _| view.prepare_full_document_capture_images()));
+        let weak_editor = editor.downgrade();
+        drop(editor);
         let source_window = self.native_export.window;
         let background = cx.background_executor().clone();
         cx.spawn(async move |view, cx| {
+            let png_stamp = match png_preflight {
+                Some((stamp, Some(waiter))) => {
+                    let _ = waiter.await;
+                    Some(stamp)
+                }
+                Some((stamp, None)) => Some(stamp),
+                None => None,
+            };
             if !view
                 .update(cx, |shell, _| shell.native_export_is_current(generation))
                 .unwrap_or(false)
@@ -285,20 +297,52 @@ impl MobileShellView {
                 return;
             }
             let result = if format == ExportFormat::Png {
-                source_window
-                    .ok_or(ExportError::CaptureUnavailable)
-                    .and_then(|window| {
-                        cx.update_window(window, |_, window, app| {
-                            playground::PlaygroundView::capture_full_document_png_with_scale(
-                                &editor,
-                                window,
-                                window.scale_factor(),
-                                app,
-                            )
-                        })
-                        .map_err(|_| ExportError::CaptureUnavailable)?
-                        .map_err(ExportError::from)
-                    })
+                let Some(stamp) = png_stamp else {
+                    return;
+                };
+                let Some(window) = source_window else {
+                    let _ = view.update(cx, |shell, cx| {
+                        if shell.native_export_is_current(generation) {
+                            shell.state.export.reset();
+                            shell.state.export.message = Some(ExportError::CaptureUnavailable);
+                            cx.notify();
+                        }
+                    });
+                    return;
+                };
+                let captured = cx.update_window(window, |_, window, app| {
+                    let still_current = view
+                        .upgrade()
+                        .is_some_and(|shell| shell.read(app).native_export_is_current(generation));
+                    let Some(editor) = weak_editor.upgrade() else {
+                        return None;
+                    };
+                    if !still_current || !editor.read(app).matches_capture_stamp(&stamp) {
+                        return None;
+                    }
+                    Some(
+                        playground::PlaygroundView::capture_full_document_png_with_scale(
+                            &editor,
+                            window,
+                            window.scale_factor(),
+                            app,
+                        )
+                        .map_err(ExportError::from),
+                    )
+                });
+                match captured {
+                    Ok(Some(res)) => res,
+                    Ok(None) => {
+                        let _ = view.update(cx, |shell, cx| {
+                            if shell.native_export_is_current(generation) {
+                                shell.state.export.reset();
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                    Err(_) => Err(ExportError::CaptureUnavailable),
+                }
             } else {
                 background
                     .spawn(async move {

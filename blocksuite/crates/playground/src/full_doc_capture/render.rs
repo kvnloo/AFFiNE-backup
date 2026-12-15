@@ -356,6 +356,9 @@ fn prepare_capture(
     {
         return Err(CaptureError::DragInProgress);
     }
+    if view_state.has_unready_local_images(None) {
+        return Err(CaptureError::ImagesStillLoading);
+    }
     Content::prepare(view_state, source, scale_factor)
 }
 

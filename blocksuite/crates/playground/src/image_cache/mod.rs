@@ -1,16 +1,31 @@
-//! Bounded Undo LRU image store, cross-frame deferred GPU atlas reclamation, and delivery of
-//! image and attachment bytes to the host as file downloads.
+//! Bounded Undo LRU image store, cross-frame deferred GPU atlas reclamation, native background
+//! decode coordination, and delivery of image/attachment bytes as downloads.
 
+#[cfg(not(target_family = "wasm"))]
+mod decode;
+mod download;
+
+#[cfg(not(target_family = "wasm"))]
+pub use decode::CapturePreflightStamp;
+#[cfg(all(test, not(target_family = "wasm")))]
+pub(crate) use decode::TestDecodeHooks;
+pub use download::{BlobDownloadFn, DownloadOrigin, DownloadedBlob};
+
+#[cfg(not(target_family = "wasm"))]
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     ops::Deref,
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
-use blocksuite_editor::i18n::Key;
-use blocksuite_playground_doc::read::BlockContent;
 use ui::{Context, ImageId, RenderImage, Window};
 
+#[cfg(not(target_family = "wasm"))]
+use self::decode::{CompletedDecode, NativeDecodeRuntime, PreflightWaiter};
 use crate::{
     PlaygroundView,
     block_flow::{ImageHeader, ImageSlot, image_slot_fingerprint},
@@ -36,75 +51,20 @@ pub(crate) fn render_image_pixel_bytes(image: &RenderImage) -> usize {
         .sum()
 }
 
-/// Media or attachment bytes that the host receives when the user downloads a block.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DownloadedBlob {
-    pub source_id: String,
-    pub filename: String,
-    pub mime_type: String,
-    pub bytes: Vec<u8>,
+struct ActiveDecode {
+    token: u64,
+    bytes: Arc<Vec<u8>>,
+    #[cfg(not(target_family = "wasm"))]
+    cancelled: Arc<AtomicBool>,
 }
 
-/// Return true only after the host saves the file. Cancellation and errors return false.
-pub type BlobDownloadFn =
-    Box<dyn FnMut(DownloadedBlob, DownloadOrigin, &mut ui::App) -> ui::Task<bool>>;
-
-/// One visit to a page in a visible editor.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct DownloadOrigin {
-    page: u64,
-    visibility: u64,
+fn same_blob_bytes(a: &Arc<Vec<u8>>, b: &Arc<Vec<u8>>) -> bool {
+    Arc::ptr_eq(a, b) || (a.len() == b.len() && a.as_slice() == b.as_slice())
 }
 
-fn image_ext_and_mime(bytes: &[u8]) -> (&'static str, &'static str) {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        ("png", "image/png")
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        ("jpg", "image/jpeg")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        ("gif", "image/gif")
-    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
-        ("webp", "image/webp")
-    } else if bytes.starts_with(b"BM") {
-        ("bmp", "image/bmp")
-    } else {
-        ("bin", "application/octet-stream")
-    }
-}
-
-/// Save the blob through a browser `<a download>` click.
-#[cfg(target_family = "wasm")]
-fn web_download(blob: &DownloadedBlob) -> bool {
-    use wasm_bindgen::JsCast;
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
-        return false;
-    };
-    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(blob.bytes.as_slice()).into());
-    let bag = web_sys::BlobPropertyBag::new();
-    bag.set_type(&blob.mime_type);
-    let Ok(file) = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &bag) else {
-        return false;
-    };
-    let Ok(url) = web_sys::Url::create_object_url_with_blob(&file) else {
-        return false;
-    };
-    let clicked = document
-        .create_element("a")
-        .ok()
-        .and_then(|el| el.dyn_into::<web_sys::HtmlAnchorElement>().ok())
-        .map(|anchor| {
-            anchor.set_href(&url);
-            anchor.set_download(&blob.filename);
-            anchor.click();
-        })
-        .is_some();
-    let _ = web_sys::Url::revoke_object_url(&url);
-    clicked
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn web_download(_: &DownloadedBlob) -> bool {
-    false
+fn same_settled_bytes(weak: &Weak<Vec<u8>>, bytes: &Arc<Vec<u8>>) -> bool {
+    weak.upgrade()
+        .is_some_and(|existing| same_blob_bytes(&existing, bytes))
 }
 
 /// Encapsulated decoded-image store for [`crate::PlaygroundView`].
@@ -123,13 +83,31 @@ pub(crate) struct ImageStore {
     rev: u64,
     dirty_sources: Option<BTreeSet<String>>,
     pending_dropped: HashMap<ImageId, Arc<RenderImage>>,
-    download_sink: Option<BlobDownloadFn>,
-    download_visibility: u64,
-    /// Number of the browser decode that each source waits for; a newer slot drops its result.
-    decodes_in_flight: HashMap<String, u64>,
-    #[cfg(target_family = "wasm")]
+    pub(super) download_sink: Option<BlobDownloadFn>,
+    pub(super) download_visibility: u64,
+    /// Document/page scope incremented on `clear` so stale completions never write into a new page.
+    scope_gen: u64,
+    /// Active decode request per source; a newer slot or scope drops stale results.
+    active_decodes: HashMap<String, ActiveDecode>,
+    /// Weak reference to the encoded bytes of the settled slot (zero extra strong refcount).
+    ready_bytes: HashMap<String, Weak<Vec<u8>>>,
     decode_counter: u64,
+    #[cfg(target_family = "wasm")]
     queued_decodes: Vec<(String, Arc<Vec<u8>>, u64)>,
+    #[cfg(not(target_family = "wasm"))]
+    native: Option<NativeDecodeRuntime>,
+    #[cfg(not(target_family = "wasm"))]
+    preflight_waiters: Vec<PreflightWaiter>,
+    #[cfg(not(target_family = "wasm"))]
+    copy_as_image_request_seq: u64,
+    #[cfg(not(target_family = "wasm"))]
+    visual_capture_request_seq: u64,
+}
+
+impl Drop for ImageStore {
+    fn drop(&mut self) {
+        self.cancel_all_active_decodes();
+    }
 }
 
 impl Deref for ImageStore {
@@ -141,8 +119,190 @@ impl Deref for ImageStore {
 }
 
 impl ImageStore {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn for_view(
+        form_factor: crate::FormFactor,
+        cx: &mut Context<PlaygroundView>,
+    ) -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let mut store = Self::default();
+            store.native = Some(NativeDecodeRuntime::new(form_factor, cx));
+            store
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (form_factor, cx);
+            Self::default()
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn next_copy_as_image_request_seq(&mut self) -> u64 {
+        self.copy_as_image_request_seq = self.copy_as_image_request_seq.wrapping_add(1);
+        self.copy_as_image_request_seq
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn copy_as_image_request_seq(&self) -> u64 {
+        self.copy_as_image_request_seq
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn next_visual_capture_request_seq(&mut self) -> u64 {
+        self.visual_capture_request_seq = self.visual_capture_request_seq.wrapping_add(1);
+        self.visual_capture_request_seq
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn visual_capture_request_seq(&self) -> u64 {
+        self.visual_capture_request_seq
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn set_form_factor(&mut self, form_factor: crate::FormFactor) {
+        if let Some(native) = self.native.as_mut() {
+            native.set_form_factor(form_factor);
+        }
+    }
+
+    #[cfg(all(test, not(target_family = "wasm")))]
+    pub(crate) fn set_test_decode_hooks(&mut self, hooks: Option<Arc<TestDecodeHooks>>) {
+        if let Some(native) = self.native.as_mut() {
+            native.set_test_hooks(hooks);
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn active_decode_token(&self, source_id: &str) -> Option<u64> {
+        self.active_decodes
+            .get(source_id)
+            .map(|active| active.token)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn has_pending_local_decode(&self, source_id: &str) -> bool {
+        self.active_decodes.contains_key(source_id)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn matches_active_decode(&self, scope: u64, source_id: &str, token: u64) -> bool {
+        scope == self.scope_gen
+            && self
+                .active_decodes
+                .get(source_id)
+                .is_some_and(|active| active.token == token)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn take_completed_native_decodes(&self) -> Vec<CompletedDecode> {
+        self.native
+            .as_ref()
+            .map(|native| native.take_completed())
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn register_preflight_waiter(
+        &mut self,
+        pending: BTreeMap<String, u64>,
+    ) -> tokio::sync::oneshot::Receiver<()> {
+        let (waiter, rx) = PreflightWaiter::new(self.scope_gen, pending);
+        self.preflight_waiters.push(waiter);
+        rx
+    }
+
+    fn cancel_active_decode_without_purge(&mut self, source_id: &str) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(active) = self.active_decodes.remove(source_id) {
+            active.cancelled.store(true, Ordering::Release);
+            self.preflight_waiters
+                .retain_mut(|waiter| !waiter.notify_cancelled(source_id));
+            return true;
+        }
+        #[cfg(target_family = "wasm")]
+        if self.active_decodes.remove(source_id).is_some() {
+            self.queued_decodes
+                .retain(|(queued, ..)| queued != source_id);
+            return true;
+        }
+        false
+    }
+
+    fn cancel_active_decode(&mut self, source_id: &str) {
+        if self.cancel_active_decode_without_purge(source_id) {
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(native) = self.native.as_ref() {
+                native.purge_cancelled();
+            }
+        }
+    }
+
+    fn cancel_all_active_decodes(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let had_active = !self.active_decodes.is_empty();
+            for (_, active) in self.active_decodes.drain() {
+                active.cancelled.store(true, Ordering::Release);
+            }
+            if had_active && let Some(native) = self.native.as_ref() {
+                native.purge_cancelled();
+            }
+            for mut waiter in self.preflight_waiters.drain(..) {
+                waiter.wake();
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.active_decodes.clear();
+            self.queued_decodes.clear();
+        }
+    }
+
+    fn insert_slot(
+        &mut self,
+        source_id: String,
+        slot: ImageSlot,
+        settled_bytes: Option<Weak<Vec<u8>>>,
+        keep_active: bool,
+    ) -> bool {
+        self.missing_bytes.remove(&source_id);
+        if !keep_active {
+            self.cancel_active_decode(&source_id);
+        }
+        match settled_bytes {
+            Some(weak) => {
+                self.ready_bytes.insert(source_id.clone(), weak);
+            }
+            None => {
+                self.ready_bytes.remove(&source_id);
+            }
+        }
+        self.gen_counter = self.gen_counter.wrapping_add(1);
+        self.access_gen.insert(source_id.clone(), self.gen_counter);
+        let old_fp = image_slot_fingerprint(&self.slots, &source_id);
+        let new_fp = slot.fingerprint();
+        let changed = old_fp != new_fp;
+        let new_id = match &slot {
+            ImageSlot::Ready(img) => Some(img.id),
+            _ => None,
+        };
+        if let Some(ImageSlot::Ready(old)) = self.slots.insert(source_id.clone(), slot)
+            && Some(old.id) != new_id
+        {
+            self.queue_retired(old);
+        }
+        if changed {
+            self.rev = self.rev.wrapping_add(1);
+            if let Some(dirty) = &mut self.dirty_sources {
+                dirty.insert(source_id);
+            }
+        }
+        changed
     }
 
     /// Whether a download reaches the user: the Web saves files itself, and a native host
@@ -176,31 +336,7 @@ impl ImageStore {
     /// Insert or replace an image slot, queueing any superseded decoded [`RenderImage`]
     /// for cross-frame GPU atlas reclamation. Returns `true` when the visual slot changed.
     pub(crate) fn insert(&mut self, source_id: String, slot: ImageSlot) -> bool {
-        self.missing_bytes.remove(&source_id);
-        self.decodes_in_flight.remove(&source_id);
-        self.queued_decodes
-            .retain(|(queued, ..)| queued != &source_id);
-        self.gen_counter = self.gen_counter.wrapping_add(1);
-        self.access_gen.insert(source_id.clone(), self.gen_counter);
-        let old_fp = image_slot_fingerprint(&self.slots, &source_id);
-        let new_fp = slot.fingerprint();
-        let changed = old_fp != new_fp;
-        let new_id = match &slot {
-            ImageSlot::Ready(img) => Some(img.id),
-            _ => None,
-        };
-        if let Some(ImageSlot::Ready(old)) = self.slots.insert(source_id.clone(), slot)
-            && Some(old.id) != new_id
-        {
-            self.queue_retired(old);
-        }
-        if changed {
-            self.rev = self.rev.wrapping_add(1);
-            if let Some(dirty) = &mut self.dirty_sources {
-                dirty.insert(source_id);
-            }
-        }
-        changed
+        self.insert_slot(source_id, slot, None, false)
     }
 
     /// Mark a source with no bytes yet, so an arrival can replace its error placeholder.
@@ -217,42 +353,134 @@ impl ImageStore {
         !self.slots.contains_key(source_id) || self.missing_bytes.contains(source_id)
     }
 
-    /// Decode the pixels into the slot. Natively the decode runs now. On the Web the slot shows
-    /// `Loading` until the browser decodes the pixels.
-    /// Returns `true` when the slot changed or a decode waits for the next draw.
-    pub(crate) fn decode_into_slot(&mut self, source_id: String, bytes: &Arc<Vec<u8>>) -> bool {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let slot = crate::block_flow::decode_image(bytes)
-                .map_or(ImageSlot::Unavailable, ImageSlot::Ready);
-            self.insert(source_id, slot)
-        }
+    fn dispatch_decode(
+        &mut self,
+        source_id: String,
+        bytes: &Arc<Vec<u8>>,
+        preserve_ready: bool,
+    ) -> bool {
+        let loading_slot = match crate::block_flow::probe_image_header_status(bytes) {
+            crate::block_flow::ImageHeaderProbe::Header(header) => {
+                ImageSlot::Loading(Some((header.width, header.height)))
+            }
+            crate::block_flow::ImageHeaderProbe::OverBudget(_) => ImageSlot::Loading(None),
+            crate::block_flow::ImageHeaderProbe::Invalid => {
+                return self.insert_slot(source_id, ImageSlot::Unavailable, None, false);
+            }
+        };
+        self.cancel_active_decode(&source_id);
+        self.ready_bytes.remove(&source_id);
+        let slot_changed =
+            if preserve_ready && matches!(self.slots.get(&source_id), Some(ImageSlot::Ready(_))) {
+                false
+            } else {
+                self.insert_slot(source_id.clone(), loading_slot, None, true)
+            };
+        self.decode_counter = self.decode_counter.wrapping_add(1);
+        let token = self.decode_counter;
         #[cfg(target_family = "wasm")]
         {
-            use crate::block_flow::{ImageHeaderProbe, probe_image_header_status};
-
-            let size = match probe_image_header_status(bytes) {
-                ImageHeaderProbe::Header(header) => Some((header.width, header.height)),
-                ImageHeaderProbe::OverBudget(_) => None,
-                ImageHeaderProbe::Invalid => return self.insert(source_id, ImageSlot::Unavailable),
-            };
-            self.insert(source_id.clone(), ImageSlot::Loading(size));
-            self.decode_counter += 1;
-            self.decodes_in_flight
-                .insert(source_id.clone(), self.decode_counter);
+            self.active_decodes.insert(
+                source_id.clone(),
+                ActiveDecode {
+                    token,
+                    bytes: Arc::clone(bytes),
+                },
+            );
             self.queued_decodes
-                .push((source_id, bytes.clone(), self.decode_counter));
+                .push((source_id, Arc::clone(bytes), token));
+            let _ = slot_changed;
             true
         }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            self.active_decodes.insert(
+                source_id.clone(),
+                ActiveDecode {
+                    token,
+                    bytes: Arc::clone(bytes),
+                    cancelled: Arc::clone(&cancelled),
+                },
+            );
+            if let Some(native) = self.native.as_ref() {
+                native.enqueue(
+                    self.scope_gen,
+                    source_id,
+                    token,
+                    Arc::clone(bytes),
+                    cancelled,
+                );
+            }
+            slot_changed
+        }
+    }
+
+    /// Decode `bytes` into the slot of `source_id`. Identical bytes that are already in flight
+    /// or settled are skipped. Invalid signatures fail immediately. Natively, valid bytes enter
+    /// `Loading` with their probed header size and dispatch to the background executor right away.
+    /// On the Web, they queue for [`PlaygroundView::start_queued_image_decodes`].
+    pub(crate) fn decode_into_slot(&mut self, source_id: String, bytes: &Arc<Vec<u8>>) -> bool {
+        if self
+            .active_decodes
+            .get(&source_id)
+            .is_some_and(|active| same_blob_bytes(&active.bytes, bytes))
+        {
+            return false;
+        }
+        if !self.missing_bytes.contains(&source_id)
+            && matches!(
+                self.slots.get(&source_id),
+                Some(ImageSlot::Ready(_) | ImageSlot::Unavailable)
+            )
+            && self
+                .ready_bytes
+                .get(&source_id)
+                .is_some_and(|existing| same_settled_bytes(existing, bytes))
+        {
+            return false;
+        }
+        self.dispatch_decode(source_id, bytes, false)
+    }
+
+    /// Explicitly re-decode `bytes` for `source_id`, keeping an existing `Ready` image visible
+    /// until the fresh decode completes so Reload avoids flashing back to a placeholder.
+    pub(crate) fn reload_from_bytes(&mut self, source_id: String, bytes: &Arc<Vec<u8>>) -> bool {
+        self.dispatch_decode(source_id, bytes, true)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn finish_decode(
+        &mut self,
+        scope: u64,
+        source_id: String,
+        token: u64,
+        image: Option<Arc<RenderImage>>,
+    ) -> bool {
+        if !self.matches_active_decode(scope, &source_id, token) {
+            return false;
+        }
+        let Some(active) = self.active_decodes.remove(&source_id) else {
+            return false;
+        };
+        let slot = image.map_or(ImageSlot::Unavailable, ImageSlot::Ready);
+        let changed = self.insert_slot(
+            source_id.clone(),
+            slot,
+            Some(Arc::downgrade(&active.bytes)),
+            true,
+        );
+        self.preflight_waiters
+            .retain_mut(|waiter| !waiter.notify_terminal(scope, &source_id, token));
+        changed
     }
 
     /// Remove one image slot by `source_id`, queueing any decoded [`RenderImage`] for GPU reclamation.
     pub(crate) fn remove(&mut self, source_id: &str) {
         self.missing_bytes.remove(source_id);
-        self.decodes_in_flight.remove(source_id);
+        self.cancel_active_decode(source_id);
+        self.ready_bytes.remove(source_id);
         self.access_gen.remove(source_id);
-        self.queued_decodes
-            .retain(|(queued, ..)| queued != source_id);
         let old_fp = image_slot_fingerprint(&self.slots, source_id);
         if let Some(ImageSlot::Ready(old)) = self.slots.remove(source_id) {
             self.queue_retired(old);
@@ -268,6 +496,7 @@ impl ImageStore {
     /// Clear all slots on document switch and queue every decoded image for GPU reclamation.
     pub(crate) fn clear(&mut self) {
         let had_entries = !self.slots.is_empty();
+        self.scope_gen = self.scope_gen.wrapping_add(1);
         let retired: Vec<Arc<RenderImage>> = self
             .slots
             .drain()
@@ -281,8 +510,8 @@ impl ImageStore {
         }
         self.missing_bytes.clear();
         self.access_gen.clear();
-        self.decodes_in_flight.clear();
-        self.queued_decodes.clear();
+        self.ready_bytes.clear();
+        self.cancel_all_active_decodes();
         self.discard_dirty_tracking();
         if had_entries {
             self.rev = self.rev.wrapping_add(1);
@@ -332,14 +561,28 @@ impl ImageStore {
             }
         }
 
+        let mut cancelled_any = false;
         for source_id in unreferenced_placeholders {
             self.slots.remove(&source_id);
             self.access_gen.remove(&source_id);
-            self.decodes_in_flight.remove(&source_id);
+            self.ready_bytes.remove(&source_id);
+            cancelled_any |= self.cancel_active_decode_without_purge(&source_id);
         }
-        let in_flight = &self.decodes_in_flight;
-        self.queued_decodes
-            .retain(|(source_id, _, number)| in_flight.get(source_id) == Some(number));
+        let unreferenced_active: Vec<String> = self
+            .active_decodes
+            .keys()
+            .filter(|source_id| !referenced.contains(*source_id))
+            .cloned()
+            .collect();
+        for source_id in unreferenced_active {
+            cancelled_any |= self.cancel_active_decode_without_purge(&source_id);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if cancelled_any && let Some(native) = self.native.as_ref() {
+            native.purge_cancelled();
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = cancelled_any;
 
         // Most-recently-used first; tie-break deterministically by source_id.
         unreferenced_ready.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -356,6 +599,7 @@ impl ImageStore {
                 if let Some(ImageSlot::Ready(img)) = self.slots.remove(&source_id) {
                     self.queue_retired(img);
                 }
+                self.ready_bytes.remove(&source_id);
                 self.access_gen.remove(&source_id);
             }
         }
@@ -423,20 +667,37 @@ impl ImageStore {
 }
 
 impl PlaygroundView {
-    /// Start the browser decodes that [`ImageStore::decode_into_slot`] queued. A decode that
-    /// fills its slot keeps the reading anchor and draws the view again.
+    /// Start the browser decodes that [`ImageStore::decode_into_slot`] queued. Native decodes
+    /// dispatch immediately on enqueue rather than waiting for `render`.
     pub(crate) fn start_queued_image_decodes(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
         for (source_id, bytes, number) in std::mem::take(&mut self.images.queued_decodes) {
-            if self.images.decodes_in_flight.get(&source_id) != Some(&number) {
+            if !self
+                .images
+                .active_decodes
+                .get(&source_id)
+                .is_some_and(|active| active.token == number)
+            {
                 continue;
             }
             cx.spawn(async move |view, cx| {
                 let image = crate::block_flow::decode_image_async(bytes).await;
                 view.update(cx, |view, cx| {
-                    if view.images.decodes_in_flight.get(&source_id) == Some(&number) {
+                    if view
+                        .images
+                        .active_decodes
+                        .get(&source_id)
+                        .is_some_and(|active| active.token == number)
+                        && let Some(active) = view.images.active_decodes.remove(&source_id)
+                    {
                         view.capture_reading_anchor();
                         let slot = image.map_or(ImageSlot::Unavailable, ImageSlot::Ready);
-                        view.images.insert(source_id, slot);
+                        view.images.insert_slot(
+                            source_id,
+                            slot,
+                            Some(Arc::downgrade(&active.bytes)),
+                            true,
+                        );
                         cx.notify();
                     }
                 })
@@ -444,134 +705,8 @@ impl PlaygroundView {
             })
             .detach();
         }
-    }
-
-    /// Register the host callback that saves downloaded media or attachment bytes; `None` hides
-    /// `Download` on hosts without a browser.
-    pub fn set_on_blob_download(&mut self, callback: Option<BlobDownloadFn>) {
-        self.images.download_sink = callback;
-    }
-
-    /// Invalidate pending messages when the host hides the editor. The file writes continue.
-    pub fn invalidate_download_feedback(&mut self) {
-        self.images.download_visibility = self.images.download_visibility.wrapping_add(1);
-    }
-
-    pub fn download_origin(&self) -> DownloadOrigin {
-        DownloadOrigin {
-            page: self.page_generation(),
-            visibility: self.images.download_visibility,
-        }
-    }
-
-    /// Whether `source_id` has non-empty bytes cached in the document blob store.
-    pub(crate) fn has_blob_bytes(&self, source_id: &str) -> bool {
-        !source_id.is_empty()
-            && self
-                .state
-                .blobs
-                .get(source_id)
-                .is_some_and(|bytes| !bytes.is_empty())
-    }
-
-    /// Whether a block referencing `source_id` can deliver a download right now.
-    pub(crate) fn can_download_blob(&self, source_id: &str) -> bool {
-        self.images.can_deliver_downloads() && self.has_blob_bytes(source_id)
-    }
-
-    /// Download the bytes of an `affine:image` or `affine:attachment` block through the single
-    /// host/Web download channel. Checks channel availability before copying blob bytes and shows
-    /// confirmation after the host saves the file or the browser starts the download.
-    pub(crate) fn download_media_block(&mut self, block_id: &str, cx: &mut Context<Self>) -> bool {
-        if !self.images.can_deliver_downloads() {
-            return false;
-        }
-        let Some((source_id, raw_name, mime_opt, is_image)) = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.block(block_id))
-            .and_then(|n| match &n.content {
-                BlockContent::Image {
-                    source_id, caption, ..
-                } if !source_id.is_empty() => {
-                    Some((source_id.clone(), caption.trim().to_string(), None, true))
-                }
-                BlockContent::Attachment {
-                    source_id,
-                    name,
-                    mime_type,
-                    ..
-                } if !source_id.is_empty() => Some((
-                    source_id.clone(),
-                    name.trim().to_string(),
-                    (!mime_type.trim().is_empty()).then(|| mime_type.trim().to_string()),
-                    false,
-                )),
-                _ => None,
-            })
-        else {
-            return false;
-        };
-        let Some(bytes) = self
-            .state
-            .blobs
-            .get(&source_id)
-            .filter(|b| !b.is_empty())
-            .map(|b| b.as_slice().to_vec())
-        else {
-            return false;
-        };
-        let (ext, inferred_mime) = image_ext_and_mime(&bytes);
-        let mime_type = mime_opt.unwrap_or_else(|| inferred_mime.to_string());
-        let clean = raw_name.replace(['/', '\\'], "_");
-        let filename = if is_image {
-            if clean.is_empty() {
-                format!("image.{ext}")
-            } else if clean
-                .rsplit_once('.')
-                .is_some_and(|(_, existing)| existing.eq_ignore_ascii_case(ext))
-            {
-                clean
-            } else {
-                format!("{clean}.{ext}")
-            }
-        } else if clean.is_empty() {
-            format!("{source_id}.{ext}")
-        } else {
-            clean
-        };
-        let blob = DownloadedBlob {
-            source_id,
-            filename,
-            mime_type,
-            bytes,
-        };
-        let toast = if is_image {
-            Key::EditorDownloadToastImage
-        } else {
-            Key::EditorDownloadToastFile
-        };
-        let origin = self.download_origin();
-        if let Some(save) = self.images.download_sink.as_mut() {
-            let saved = save(blob, origin, cx);
-            cx.spawn(async move |view, cx| {
-                if saved.await {
-                    let _ = view.update(cx, |view, cx| {
-                        if view.download_origin() == origin {
-                            view.show_timed_context_toast(toast.t(view.locale), cx);
-                            cx.notify();
-                        }
-                    });
-                }
-            })
-            .detach();
-        } else if web_download(&blob) {
-            self.show_timed_context_toast(toast.t(self.locale), cx);
-            cx.notify();
-        } else {
-            return false;
-        }
-        true
+        #[cfg(not(target_family = "wasm"))]
+        let _ = cx;
     }
 }
 
@@ -862,40 +997,58 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_replaced_slot_drops_its_queued_image_decode() {
-        let mut store = ImageStore::new();
-        for (number, source) in [(1, "replaced"), (2, "kept")] {
-            store.insert(source.into(), ImageSlot::Loading(None));
-            store.decodes_in_flight.insert(source.into(), number);
-            store
-                .queued_decodes
-                .push((source.into(), Arc::new(Vec::new()), number));
-        }
-        store.insert("replaced".into(), ImageSlot::Unavailable);
-        assert!(!store.decodes_in_flight.contains_key("replaced"));
-        assert_eq!(store.queued_decodes.len(), 1);
-        assert_eq!(store.queued_decodes[0].0, "kept");
-    }
-
-    #[test]
     fn reconcile_drops_the_slot_and_the_queued_decode_of_unreferenced_sources() {
         let mut store = ImageStore::new();
         let bytes = Arc::new(Vec::new());
+        #[cfg(not(target_family = "wasm"))]
+        let mut flags = Vec::new();
         for (number, source_id) in [(1, "kept"), (2, "gone")] {
             store.insert(source_id.into(), ImageSlot::Loading(None));
-            store.decodes_in_flight.insert(source_id.into(), number);
-            store
-                .queued_decodes
-                .push((source_id.into(), bytes.clone(), number));
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let cancelled = Arc::new(AtomicBool::new(false));
+                flags.push((source_id, Arc::clone(&cancelled)));
+                store.active_decodes.insert(
+                    source_id.into(),
+                    ActiveDecode {
+                        token: number,
+                        bytes: bytes.clone(),
+                        cancelled,
+                    },
+                );
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                store.active_decodes.insert(
+                    source_id.into(),
+                    ActiveDecode {
+                        token: number,
+                        bytes: bytes.clone(),
+                    },
+                );
+                store
+                    .queued_decodes
+                    .push((source_id.into(), bytes.clone(), number));
+            }
         }
         store.reconcile(&BTreeSet::from(["kept".to_string()]));
         assert!(store.contains_key("kept"));
         assert!(!store.contains_key("gone"));
-        let queued: Vec<&str> = store
-            .queued_decodes
-            .iter()
-            .map(|(source_id, ..)| source_id.as_str())
-            .collect();
-        assert_eq!(queued, ["kept"]);
+        assert!(store.active_decodes.contains_key("kept"));
+        assert!(!store.active_decodes.contains_key("gone"));
+        #[cfg(not(target_family = "wasm"))]
+        {
+            assert!(!flags[0].1.load(Ordering::Acquire));
+            assert!(flags[1].1.load(Ordering::Acquire));
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let queued: Vec<&str> = store
+                .queued_decodes
+                .iter()
+                .map(|(source_id, ..)| source_id.as_str())
+                .collect();
+            assert_eq!(queued, ["kept"]);
+        }
     }
 }

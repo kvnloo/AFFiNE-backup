@@ -614,6 +614,8 @@ impl PlaygroundView {
         let changed =
             self.form_factor != caps.form_factor || self.pointer_kind != caps.pointer_kind;
         self.form_factor = caps.form_factor;
+        #[cfg(not(target_family = "wasm"))]
+        self.images.set_form_factor(caps.form_factor);
         self.pointer_kind = caps.pointer_kind;
         self.page_readonly = self.page_readonly || caps.page_readonly;
         self.set_edgeless_readonly(caps.edgeless_readonly, window, cx);

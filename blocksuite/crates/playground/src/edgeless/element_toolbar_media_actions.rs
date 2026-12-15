@@ -469,20 +469,22 @@ impl PlaygroundView {
             _ => None,
         };
         if let Some(sid) = source_id {
-            self.images.remove(&sid);
             self.blob_fetches.remove(&sid);
-            if let Some(bytes) = self.state.blobs.get(&sid) {
-                self.images.decode_into_slot(sid, bytes);
-            } else if let Some(room) = &self.room {
-                self.blob_fetches.insert(
-                    sid.clone(),
-                    BlobFetchState {
-                        in_flight: true,
-                        ..BlobFetchState::default()
-                    },
-                );
-                self.images.insert(sid.clone(), ImageSlot::Loading(None));
-                room.link.send(RoomCommand::FetchBlob(sid));
+            if let Some(bytes) = self.state.blobs.get(&sid).cloned() {
+                self.images.reload_from_bytes(sid, &bytes);
+            } else {
+                self.images.remove(&sid);
+                if let Some(room) = &self.room {
+                    self.blob_fetches.insert(
+                        sid.clone(),
+                        BlobFetchState {
+                            in_flight: true,
+                            ..BlobFetchState::default()
+                        },
+                    );
+                    self.images.insert(sid.clone(), ImageSlot::Loading(None));
+                    room.link.send(RoomCommand::FetchBlob(sid));
+                }
             }
         }
         self.env_rev = self.env_rev.wrapping_add(1);

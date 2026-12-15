@@ -326,11 +326,52 @@ impl PlaygroundView {
         }
         #[cfg(not(target_family = "wasm"))]
         {
+            let request_seq = self.images.next_copy_as_image_request_seq();
+            let origin = self.download_origin();
+            let saved_selection = self.edgeless.authoring.selection.clone();
+            let keep_ids = self
+                .snapshot
+                .as_ref()
+                .map(|snapshot| resolve_target_and_descendants(snapshot, &saved_selection).1);
+            let (stamp, waiter) = self.prepare_local_images_for_capture(keep_ids.as_ref());
             cx.notify();
-            let view = cx.entity();
-            window.defer(cx, move |window, cx| {
-                Self::finish_copy_as_image_readback(view, window, cx);
-            });
+            let weak_view = cx.weak_entity();
+            if let Some(waiter) = waiter {
+                window
+                    .spawn(cx, async move |cx| {
+                        let _ = waiter.await;
+                        let _ = cx.update(|window, cx| {
+                            let Some(view) = weak_view.upgrade() else {
+                                return;
+                            };
+                            Self::finish_copy_as_image_readback(
+                                view,
+                                request_seq,
+                                origin,
+                                saved_selection,
+                                stamp,
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .detach();
+            } else {
+                window.defer(cx, move |window, cx| {
+                    let Some(view) = weak_view.upgrade() else {
+                        return;
+                    };
+                    Self::finish_copy_as_image_readback(
+                        view,
+                        request_seq,
+                        origin,
+                        saved_selection,
+                        stamp,
+                        window,
+                        cx,
+                    );
+                });
+            }
         }
     }
 
@@ -387,8 +428,24 @@ impl PlaygroundView {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn finish_copy_as_image_readback(view: Entity<Self>, window: &mut Window, cx: &mut App) {
+    #[allow(clippy::too_many_arguments)]
+    fn finish_copy_as_image_readback(
+        view: Entity<Self>,
+        request_seq: u64,
+        origin: crate::DownloadOrigin,
+        saved_selection: BTreeSet<String>,
+        stamp: crate::CapturePreflightStamp,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let setup = view.update(cx, |this, cx| {
+            if this.images.copy_as_image_request_seq() != request_seq
+                || this.download_origin() != origin
+                || this.edgeless.authoring.selection != saved_selection
+                || !this.matches_capture_stamp(&stamp)
+            {
+                return None;
+            }
             let Some(plan) = this.build_copy_as_image_plan(window) else {
                 if !this.edgeless.authoring.selection.is_empty() {
                     this.show_timed_context_toast(COPY_FAILED_TOAST.t(this.locale), cx);
@@ -396,6 +453,9 @@ impl PlaygroundView {
                 }
                 return None;
             };
+            if this.has_unready_local_images(Some(&plan.keep_ids)) {
+                return None;
+            }
             let saved_camera = this.edgeless.camera;
             let saved_camera_initialized = this.edgeless.camera_initialized;
             let saved_transition = this.edgeless_camera_transition.take();

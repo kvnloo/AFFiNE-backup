@@ -167,7 +167,7 @@ fn note_display_in_page_round_trip_toggle_and_undo() {
 
 #[test]
 fn media_open_embed_doc_info_reload_download_toggle_and_canvas_block_duplicate() {
-    let (_platform, app, win, hw) = start_edgeless_toolbar_view();
+    let (platform, app, win, hw) = start_edgeless_toolbar_view();
     let png_bytes: Vec<u8> = {
         let mut buf = Vec::new();
         let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([0x22, 0x66, 0xCC, 0xFF]));
@@ -331,6 +331,12 @@ fn media_open_embed_doc_info_reload_download_toggle_and_canvas_block_duplicate()
                 crate::block_flow::ImageSlot::Unavailable,
             );
             v.apply_edgeless_element_action(EdgelessElementAction::MediaReload, cx);
+        })
+    })
+    .unwrap();
+    platform.run_until_parked();
+    app.update(|cx| {
+        win.update(cx, |v, _, cx| {
             assert!(matches!(
                 v.images.get("img-blob-1"),
                 Some(crate::block_flow::ImageSlot::Ready(_))

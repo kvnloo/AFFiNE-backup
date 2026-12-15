@@ -252,7 +252,7 @@ fn touch_image_toolbar_and_corner_handle_resize_plus_banner_and_bmp() {
 
     // 2. Ultra-wide `500x5` banner preserves exact `100:1` aspect (`500x5 -> 400x4`), missing-blob
     //    `TurnIntoCardView` is a safe no-op, and BMP blob sniffs `"image/bmp"` + `"image.bmp"`.
-    let (_d_plat, d_app, d_win, d_hw) = open_showcase_view();
+    let (d_platform, d_app, d_win, d_hw) = open_showcase_view();
     d_hw.request_frame();
     d_app.update(|cx| {
         d_win
@@ -273,6 +273,7 @@ fn touch_image_toolbar_and_corner_handle_resize_plus_banner_and_bmp() {
             })
             .unwrap();
     });
+    d_platform.run_until_parked();
     d_hw.request_frame();
     d_app.update(|cx| {
         d_win

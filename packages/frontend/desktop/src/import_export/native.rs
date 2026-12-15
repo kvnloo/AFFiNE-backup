@@ -91,6 +91,70 @@ pub(crate) fn deliver(
     save(format, file, |_| true, on_outcome, window, cx);
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_visual_capture(
+    format: ExportFormat,
+    name: String,
+    editor: Entity<PlaygroundView>,
+    request_seq: u64,
+    stamp: playground::CapturePreflightStamp,
+    can_export: impl Fn(&App) -> bool + 'static,
+    on_outcome: impl FnOnce(bool, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if !can_export(cx)
+        || editor.read(cx).visual_capture_request_seq() != request_seq
+        || !editor.read(cx).matches_capture_stamp(&stamp)
+    {
+        return;
+    }
+    match format {
+        ExportFormat::Png => match capture_png(&editor, window, cx) {
+            Ok(bytes) => save(
+                format,
+                ExportFile { name, bytes },
+                can_export,
+                on_outcome,
+                window,
+                cx,
+            ),
+            Err(_) => on_outcome(false, cx),
+        },
+        ExportFormat::Pdf => {
+            let capture = match PlaygroundView::capture_full_document_rgba(&editor, window, cx) {
+                Ok(capture) => capture,
+                Err(_) => return on_outcome(false, cx),
+            };
+            let executor = cx.background_executor().clone();
+            window
+                .spawn(cx, async move |cx| {
+                    let result = executor
+                        .spawn(async move { pdf::encode(capture.rgba()) })
+                        .await;
+                    let _ = cx.update(|window, cx| {
+                        if !can_export(cx) {
+                            return;
+                        }
+                        match result {
+                            Ok(bytes) => save(
+                                format,
+                                ExportFile { name, bytes },
+                                can_export,
+                                on_outcome,
+                                window,
+                                cx,
+                            ),
+                            Err(_) => on_outcome(false, cx),
+                        }
+                    });
+                })
+                .detach();
+        }
+        _ => on_outcome(false, cx),
+    }
+}
+
 pub(crate) fn deliver_visual(
     format: ExportFormat,
     title: &str,
@@ -106,57 +170,54 @@ pub(crate) fn deliver_visual(
         "pdf"
     };
     let name = format!("{}.{extension}", file_stem(title));
-    // Capture after the menu action releases the shell and restores focus.
-    window.defer(cx, move |window, cx| {
-        if !can_export(cx) {
-            return;
-        }
-        match format {
-            ExportFormat::Png => match capture_png(&editor, window, cx) {
-                Ok(bytes) => save(
-                    format,
-                    ExportFile { name, bytes },
-                    can_export,
-                    on_outcome,
-                    window,
-                    cx,
-                ),
-                Err(_) => on_outcome(false, cx),
-            },
-            ExportFormat::Pdf => {
-                let capture = match PlaygroundView::capture_full_document_rgba(&editor, window, cx)
-                {
-                    Ok(capture) => capture,
-                    Err(_) => return on_outcome(false, cx),
-                };
-                let executor = cx.background_executor().clone();
-                window
-                    .spawn(cx, async move |cx| {
-                        let result = executor
-                            .spawn(async move { pdf::encode(capture.rgba()) })
-                            .await;
-                        let _ = cx.update(|window, cx| {
-                            if !can_export(cx) {
-                                return;
-                            }
-                            match result {
-                                Ok(bytes) => save(
-                                    format,
-                                    ExportFile { name, bytes },
-                                    can_export,
-                                    on_outcome,
-                                    window,
-                                    cx,
-                                ),
-                                Err(_) => on_outcome(false, cx),
-                            }
-                        });
-                    })
-                    .detach();
-            }
-            _ => on_outcome(false, cx),
-        }
+    let (request_seq, stamp, waiter) = editor.update(cx, |view, _| {
+        let request_seq = view.next_visual_capture_request_seq();
+        let (stamp, waiter) = view.prepare_full_document_capture_images();
+        (request_seq, stamp, waiter)
     });
+    let weak_editor = editor.downgrade();
+    drop(editor);
+    if let Some(waiter) = waiter {
+        window
+            .spawn(cx, async move |cx| {
+                let _ = waiter.await;
+                let _ = cx.update(|window, cx| {
+                    let Some(editor) = weak_editor.upgrade() else {
+                        return;
+                    };
+                    run_visual_capture(
+                        format,
+                        name,
+                        editor,
+                        request_seq,
+                        stamp,
+                        can_export,
+                        on_outcome,
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .detach();
+    } else {
+        // Capture after the menu action releases the shell and restores focus.
+        window.defer(cx, move |window, cx| {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            run_visual_capture(
+                format,
+                name,
+                editor,
+                request_seq,
+                stamp,
+                can_export,
+                on_outcome,
+                window,
+                cx,
+            );
+        });
+    }
 }
 
 /// Capture the document as PNG at the pixel density of `window`.

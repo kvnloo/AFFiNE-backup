@@ -528,6 +528,7 @@ fn keyboard_toolbar_0275_local_dates_image_picker_bookmark_prompt_and_table_gate
         bytes: png_bytes,
         caption: "Picked photo".into(),
     });
+    session.platform.run_until_parked();
     assert_eq!(session.block_count("showcase-note"), base_count + 1);
     let inserted_img = session.view(|v| {
         v.page_snapshot()

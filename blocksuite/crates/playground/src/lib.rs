@@ -70,6 +70,8 @@ pub use block_flow::ensure_native_preview_providers_installed;
 pub use blocksuite_playground_doc::session::HistoryGroupId;
 pub use doc_panel::{DocPanelTab, DocStats, TocHeading, compute_doc_stats, extract_toc_headings};
 pub use editor_session::{EditRejected, PageEdit};
+#[cfg(not(target_family = "wasm"))]
+pub use image_cache::CapturePreflightStamp;
 pub use image_cache::{BlobDownloadFn, DownloadOrigin, DownloadedBlob};
 pub use options::{PlaygroundMode, PlaygroundOptions};
 #[cfg(any(not(target_arch = "wasm32"), feature = "standalone-web"))]
@@ -410,7 +412,7 @@ impl PlaygroundView {
             custom_doc_directory: None,
             preflight_renamed_title: None,
             pending_sync_since_sv: BTreeMap::new(),
-            images: image_cache::ImageStore::new(),
+            images: image_cache::ImageStore::for_view(options.form_factor, cx),
             pdf_previews: HashMap::new(),
             pdf_preview_keys: HashMap::new(),
             failed_pdf_blobs: BTreeSet::new(),
@@ -1628,6 +1630,11 @@ pub(crate) mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let session = open(1280, 800, PlaygroundOptions::default());
+        session.platform.run_until_parked();
+        session.view(|view, _| {
+            view.layout = None;
+            view.flow = BlockFlow::new();
+        });
         session.frame();
         let first = session.view(|view, _| view.flow_layout().expect("layout"));
         assert_eq!(first.stats.laid_out, first.blocks.len());

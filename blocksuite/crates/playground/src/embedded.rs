@@ -573,6 +573,7 @@ mod tests {
     }
 
     struct EmbeddedTestHarness {
+        platform: std::rc::Rc<HeadlessPlatform>,
         app: ui::ApplicationHandle,
         hw: ui::HeadlessWindow,
         editor: Entity<PlaygroundView>,
@@ -636,6 +637,7 @@ mod tests {
             hw.request_frame();
             hw.request_frame();
             Self {
+                platform,
                 app,
                 hw,
                 editor,
@@ -1467,6 +1469,7 @@ mod tests {
                     );
                 });
             });
+            h.platform.run_until_parked();
             h.hw.request_frame();
 
             let after_one = h.app.update(|cx| h.editor.read(cx).flow_layout().unwrap());
@@ -1505,6 +1508,7 @@ mod tests {
                     );
                 });
             });
+            h.platform.run_until_parked();
             h.hw.request_frame();
             let after_dup = h.app.update(|cx| h.editor.read(cx).flow_layout().unwrap());
             assert!(
@@ -1532,6 +1536,7 @@ mod tests {
                     );
                 });
             });
+            full_h.platform.run_until_parked();
             full_h.hw.request_frame();
             let full_layout = full_h
                 .app
@@ -1657,6 +1662,7 @@ mod tests {
                 );
             });
         });
+        h.platform.run_until_parked();
         h.hw.request_frame();
         let after_first = h.app.update(|cx| h.editor.read(cx).flow_layout().unwrap());
         assert_eq!(after_first.stats.laid_out, 2);
@@ -1677,6 +1683,7 @@ mod tests {
                 );
             });
         });
+        h.platform.run_until_parked();
         h.hw.request_frame();
         let after_replace = h.app.update(|cx| h.editor.read(cx).flow_layout().unwrap());
         assert_eq!(after_replace.stats.laid_out, 2);
@@ -1744,6 +1751,7 @@ mod tests {
                 );
             });
         });
+        h.platform.run_until_parked();
         h.hw.request_frame();
         let after_restore = h.app.update(|cx| h.editor.read(cx).flow_layout().unwrap());
         assert_eq!(after_restore.stats.laid_out, 2);
@@ -1856,6 +1864,7 @@ mod tests {
                 v.set_embedded_image_blobs([("ed-blob-1".to_string(), Poll::Ready(Some(png)))], cx);
             });
         });
+        eh.platform.run_until_parked();
         eh.hw.request_frame();
         eh.app.update(|cx| {
             let v = eh.editor.read(cx);
@@ -1986,6 +1995,7 @@ mod tests {
                 );
             });
         });
+        ph.platform.run_until_parked();
         ph.hw.request_frame();
         let after_sync = ph
             .app
@@ -2258,6 +2268,7 @@ mod tests {
                 );
             });
         });
+        h.platform.run_until_parked();
         h.hw.request_frame();
         let before = h.app.update(|cx| {
             let v = h.editor.read(cx);
