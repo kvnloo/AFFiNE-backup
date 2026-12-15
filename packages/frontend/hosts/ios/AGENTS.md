@@ -25,7 +25,11 @@ It bridges `UIKit`, `CAMetalLayer`, ProMotion `CADisplayLink`, `UITextInput`, sy
 
 ## Shell accessibility
 
-`ShellAccessibilityBridge` exposes the painted shell tree as virtual elements on `MetalHostView`. It uses shell bounds in points and keeps elements by node ID. It reads tree JSON only while VoiceOver or Switch Control is on. A new tree revision or viewport triggers a read. Layout changes follow changes to the visible element list.
+`ShellAccessibilityBridge` exposes the painted shell tree as virtual elements on `MetalHostView`. It uses shell bounds in points and keeps elements by node ID. It reads tree JSON only while VoiceOver or Switch Control is on. A change to the tree revision, viewport, or layout direction triggers a read.
+
+The bridge sorts clipped bounds from top to bottom. Within each row, the bridge uses the controller view layout direction. It posts a layout change when the element order changes or the focused bounds move by at least one point.
+
+VoiceOver and Switch Control use the shell scroll input. The bridge draws a frame and posts one page scroll notification when the scroll position changes. Accessibility Escape uses the shell back action. The bridge draws a frame after a successful back action and posts a screen or layout change.
 
 The bridge leaves `UITextInput` and `UITextInteraction` on the canvas.
 

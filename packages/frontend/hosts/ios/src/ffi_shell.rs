@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-//! C-ABI entry points of the mobile shell's workspaces, links, and tree revision.
+//! C-ABI entry points of the mobile shell.
 
 use std::{
     ffi::{CString, c_char},
@@ -8,12 +8,70 @@ use std::{
 };
 
 use affine_store::share_ingest::ShareIngestRequest;
+use ui::{Modifiers, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase, point, px};
 
 use super::{
     editor_runtime::IosEditorRuntime,
     ffi::{AffineIosHost, c_str_opt},
     first_workspace::prepare_first_workspace,
 };
+
+/// Send a vertical scroll to the shell at the given point in the canvas.
+/// Return 0 for invalid input, 1 for dispatch, or 2 with the new Page scroll offset.
+///
+/// # Safety
+/// `host` must be a live host or null. `out_offset_y` must be writable or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn affine_ios_host_shell_accessibility_scroll(
+    host: *mut AffineIosHost,
+    x: f32,
+    y: f32,
+    delta_y: f32,
+    out_offset_y: *mut f32,
+) -> i32 {
+    if !x.is_finite() || !y.is_finite() || !delta_y.is_finite() || delta_y == 0.0 {
+        return 0;
+    }
+    let Some(host) = (unsafe { host.as_mut() }) else {
+        return 0;
+    };
+    let new_page_offset = {
+        let mut editor = host.editor.borrow_mut();
+        let Some(editor) = editor
+            .as_mut()
+            .filter(|editor| editor.root.shell().is_some())
+        else {
+            return 0;
+        };
+        let page_offset = || {
+            editor.app.update(|cx| {
+                let page = editor.root.editor(cx)?;
+                Some(page.read(cx).scroll_offset())
+            })
+        };
+        let before = page_offset();
+        editor
+            .window
+            .dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                position: point(px(x), px(y)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(delta_y))),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+                source: ui::ScrollSource::Pointer,
+            }));
+        page_offset().filter(|&after| before.is_some_and(|before| before != after))
+    };
+    super::ffi_editor::flush_text_input_changes(host);
+    host.state.request_frame();
+    if let Some(offset) = new_page_offset {
+        if let Some(out_offset_y) = unsafe { out_offset_y.as_mut() } {
+            *out_offset_y = offset;
+        }
+        2
+    } else {
+        1
+    }
+}
 
 /// Replaces the launch placeholder with the allowlisted local workspaces `space_ids_json` (a JSON array
 /// of workspace IDs) under `<base_dir>/workspaces/workspace/local/`, and mounts the one that
@@ -362,4 +420,50 @@ pub unsafe extern "C" fn affine_ios_host_shell_accessibility_publish_count(
         .borrow()
         .as_ref()
         .map_or(0, IosEditorRuntime::shell_accessibility_publish_count)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ptr::null_mut;
+
+    use super::affine_ios_host_shell_accessibility_scroll;
+    use crate::{
+        ffi::{affine_ios_host_create, affine_ios_host_destroy},
+        ffi_editor::create_shell,
+    };
+
+    #[test]
+    fn accessibility_scroll_rejects_invalid_inputs_without_writing_offset() {
+        let bare = affine_ios_host_create(null_mut(), 390.0, 844.0, 1.0);
+        let shell = unsafe {
+            create_shell(
+                null_mut(),
+                390.0,
+                844.0,
+                1.0,
+                c"en".as_ptr(),
+                0,
+                0,
+                false,
+                None,
+            )
+        };
+        for (host, x, delta) in [
+            (null_mut(), 100.0, -100.0),
+            (bare, 100.0, -100.0),
+            (shell, f32::NAN, -100.0),
+            (shell, 100.0, 0.0),
+        ] {
+            let mut offset = -1.0;
+            let result = unsafe {
+                affine_ios_host_shell_accessibility_scroll(host, x, 100.0, delta, &mut offset)
+            };
+            assert_eq!(result, 0);
+            assert_eq!(offset, -1.0);
+        }
+        unsafe {
+            affine_ios_host_destroy(shell);
+            affine_ios_host_destroy(bare);
+        }
+    }
 }

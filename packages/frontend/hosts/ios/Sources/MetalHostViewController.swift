@@ -458,6 +458,7 @@ final class MetalHostView: UIView, UITextInput {
   lazy var tokenizer: UITextInputTokenizer = AffineDocTextTokenizer(hostView: self)
 
   var hostHandle: OpaquePointer?
+  weak var shellAccessibilityBridge: ShellAccessibilityBridge?
   var onSelectedRangeChanged: ((NSRange) -> Void)?
   var onSystemSelectionApplied: (() -> Void)?
   var onInteractionWake: (() -> Void)?
@@ -1679,6 +1680,14 @@ final class MetalHostView: UIView, UITextInput {
     UInt64(max(0.0, (timestamp * 1000.0).rounded()))
   }
 
+  override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+    shellAccessibilityBridge?.scroll(direction) ?? false
+  }
+
+  override func accessibilityPerformEscape() -> Bool {
+    shellAccessibilityBridge?.escape() ?? false
+  }
+
   func dispatchAccessibilityTap(at point: CGPoint) -> Bool {
     guard let handle = hostHandle, window != nil, bounds.contains(point) else { return false }
     let id = nextTouchId
@@ -2130,6 +2139,7 @@ final class MetalHostViewController:
     switch root {
     case .shell:
       shellAccessibilityBridge = ShellAccessibilityBridge(controller: self)
+      hostView.shellAccessibilityBridge = shellAccessibilityBridge
       let language = Locale.preferredLanguages.first ?? "en"
       edgeBack.install(on: view, content: hostView, languageTag: language)
       handle = language.withCString { tag in
@@ -2466,13 +2476,16 @@ final class MetalHostViewController:
   }
 
   @discardableResult
-  func renderFrameNow(timestamp: Double = CACurrentMediaTime()) -> UInt32 {
+  func renderFrameNow(
+    timestamp: Double = CACurrentMediaTime(),
+    accessibilityNotification: AccessibilityRefreshNotification = .automatic
+  ) -> UInt32 {
     guard let handle = hostHandle else { return 0 }
     let clearRgba = affine_ios_host_render_frame(handle, timestamp)
     if clearRgba != 0 {
       applyClearColor(clearRgba)
     }
-    shellAccessibilityBridge?.refresh()
+    shellAccessibilityBridge?.refresh(notification: accessibilityNotification)
     return clearRgba
   }
 

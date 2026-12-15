@@ -2178,7 +2178,10 @@ struct IosHostS3SmokeTest {
     let host = controller.hostPointer!
     let canvas = controller.textHostView
     let bridge = controller.shellAccessibilityBridge!
-    bridge.accessibilityEnabled = { false }
+    bridge.voiceOverRunning = { false }
+    bridge.switchControlRunning = { false }
+    var posted: [(UIAccessibility.Notification, Any?)] = []
+    bridge.postNotification = { posted.append(($0, $1)) }
     controller.renderFrameNow()
     requireS3(shellNodeCenter(host, "mobile.home.doc.") != nil,
       "Accessibility smoke fixture must mount its local workspace")
@@ -2227,13 +2230,13 @@ struct IosHostS3SmokeTest {
     }
 
     let notifications = NotificationCenter.default
-    bridge.accessibilityEnabled = { true }
+    bridge.voiceOverRunning = { true }
     notifications.post(name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
     requireS3(!elements().isEmpty, "VoiceOver status must publish elements without a new frame")
-    bridge.accessibilityEnabled = { false }
+    bridge.voiceOverRunning = { false }
     notifications.post(name: UIAccessibility.switchControlStatusDidChangeNotification, object: nil)
     requireS3(canvas.accessibilityElements == nil, "Switch Control status must clear the elements")
-    bridge.accessibilityEnabled = { true }
+    bridge.switchControlRunning = { true }
     notifications.post(name: UIAccessibility.switchControlStatusDidChangeNotification, object: nil)
     recordTree("Home")
     requireS3(element("mobile.tab.home").accessibilityTraits.contains(.selected)
@@ -2251,7 +2254,6 @@ struct IosHostS3SmokeTest {
     controller.renderFrameNow()
     requireS3(affine_ios_host_shell_route(host) == 6, "Accessibility activation must open Settings")
     recordTree("Settings")
-
     let appearance = element("mobile.settings.row.appearance")
     let before = appearance.accessibilityValue
     appearance.accessibilityElementDidBecomeFocused()
@@ -2275,10 +2277,41 @@ struct IosHostS3SmokeTest {
     requireS3(affine_ios_host_shell_route(host) == 1, "A refused action must leave Home in place")
     smokeLog("Accessibility Activate Settings Back=true, stale Appearance=false")
 
+    requireS3(element("mobile.home.settings_btn").accessibilityActivate(), "Settings must reopen")
+    controller.renderFrameNow()
+    requireS3(affine_ios_host_shell_route(host) == 6, "Settings must be open before Escape")
+    posted.removeAll()
+    requireS3(canvas.accessibilityPerformEscape() && affine_ios_host_shell_route(host) == 1,
+      "Switch Control Escape must return from Settings to Home")
+    requireS3(posted.map { $0.0 } == [.screenChanged]
+      && element("mobile.home.settings_btn").accessibilityTraits.contains(.button),
+      "Escape must publish Home before it announces the screen change")
+    requireS3(!canvas.accessibilityPerformEscape() && posted.count == 1,
+      "Escape at Home must yield to UIKit without a notification")
+    bridge.voiceOverRunning = { true }
+    bridge.switchControlRunning = { false }
+
     requireS3(element("mobile.home.doc.").accessibilityActivate(), "A Home document must open")
     controller.renderFrameNow()
     requireS3(affine_ios_host_shell_route(host) == 5, "Document activation must open the Page route")
     recordTree("Page")
+    let pageIDs = elements().compactMap(\.accessibilityIdentifier)
+    let topIDs = ["mobile.page.back_btn", "mobile.page.readonly_toggle", "mobile.page.more_btn", "mobile.page.title"]
+    let topIndices = topIDs.compactMap { pageIDs.firstIndex(of: $0) }
+    let firstBlock = pageIDs.firstIndex { $0.hasPrefix("mobile.page.block.") }
+    let tabs = pageIDs.filter { $0.hasPrefix("mobile.tab.") }
+    requireS3(topIndices.count == topIDs.count && topIndices == topIndices.sorted()
+      && (firstBlock ?? -1) > (topIndices.last ?? Int.max),
+      "Page must read Back, the header controls, and the title before the document blocks")
+    requireS3(!tabs.isEmpty && pageIDs.suffix(tabs.count).elementsEqual(tabs),
+      "Page must read bottom tabs after its document content")
+    let originalDirection = controller.view.semanticContentAttribute
+    controller.view.semanticContentAttribute = .forceRightToLeft
+    bridge.refresh()
+    let rtlTabs = elements().compactMap(\.accessibilityIdentifier).filter { $0.hasPrefix("mobile.tab.") }
+    requireS3(rtlTabs.elementsEqual(tabs.reversed()), "RTL must reverse the order within the tab row")
+    controller.view.semanticContentAttribute = originalDirection
+    bridge.refresh()
     requireS3(element("mobile.page.title").accessibilityTraits.contains(.header),
       "The document title must have the header trait")
     let readonly = element("mobile.page.readonly_toggle")
@@ -2294,6 +2327,54 @@ struct IosHostS3SmokeTest {
     canvas.insertText("VoiceOver 世界")
     requireS3(shellText(host).contains("VoiceOver 世界"), "UITextInput must edit while services run")
     requireS3(canvas.selectedTextRange != nil, "UITextInput must retain the caret")
+
+    for _ in 1...60 {
+      canvas.insertText("\n")
+      canvas.insertText("VoiceOver scroll row")
+    }
+    controller.renderFrameNow()
+    let center = CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
+    requireS3(affine_ios_host_shell_accessibility_scroll(host, Float(center.x), Float(center.y), 10_000, nil) > 0,
+      "The scroll fixture must accept input through the shell")
+    controller.renderFrameNow()
+    let startIDs = elements().compactMap(\.accessibilityIdentifier)
+    posted.removeAll()
+    requireS3(!canvas.accessibilityScroll(.up) && posted.isEmpty,
+      "The top of the document must refuse an up scroll without a page notification")
+    var announcements: [String] = []
+    for _ in 0..<2 {
+      posted.removeAll()
+      requireS3(canvas.accessibilityScroll(.down), "VoiceOver must scroll down a long Page")
+      requireS3(posted.map { $0.0 } == [.pageScrolled], "Scroll must post only a page notification")
+      let announcement = posted.last?.1 as? String ?? ""
+      requireS3(!announcement.isEmpty, "A successful scroll must announce its position")
+      announcements.append(announcement)
+    }
+    requireS3(elements().compactMap(\.accessibilityIdentifier) != startIDs,
+      "Scroll must publish the visible Page blocks before it returns")
+    requireS3(announcements[0] != announcements[1],
+      "Successive scrolls over identical paragraphs must announce different positions")
+
+    guard let focused = elements().first(where: {
+      $0.accessibilityIdentifier?.hasPrefix("mobile.page.block.") == true
+        && abs($0.accessibilityFrameInContainerSpace.midY - center.y) < 100
+    }) else {
+      requireS3(false, "The scrolled Page must expose a body block near the viewport center")
+      return
+    }
+    focused.accessibilityElementDidBecomeFocused()
+    controller.renderFrameNow()
+    let beforeMove = focused.accessibilityFrameInContainerSpace
+    posted.removeAll()
+    requireS3(affine_ios_host_shell_accessibility_scroll(host, Float(center.x), Float(center.y), 4, nil) == 2,
+      "The shell must accept a small scroll after focus")
+    controller.renderFrameNow()
+    requireS3(focused.accessibilityFrameInContainerSpace != beforeMove
+      && posted.map { $0.0 } == [.layoutChanged] && posted.last?.1 == nil,
+      "A focused block must update its frame and receive a layout change")
+    controller.renderFrameNow()
+    requireS3(posted.count == 1, "An unchanged frame must not announce another layout change")
+
     let wasReadonly = affine_ios_host_is_surface_readonly(host)
     canvas.removeFromSuperview()
     requireS3(canvas.window == nil && canvas.accessibilityElements == nil,
@@ -2301,7 +2382,7 @@ struct IosHostS3SmokeTest {
     requireS3(!readonly.accessibilityActivate() && affine_ios_host_is_surface_readonly(host) == wasReadonly
       && affine_ios_host_shell_route(host) == 5,
       "A retained active control must leave the Page and its state unchanged after detach")
-    smokeLog("PASS: iOS shell accessibility tree, action ownership, element reuse, and UITextInput")
+    smokeLog("PASS: iOS shell accessibility order, focus geometry, scroll, escape, actions, and UITextInput")
   }
 
   /// 8. Mobile shell root: launch on the 4-TabBar `Home`, open a document into the `Page` route,

@@ -240,6 +240,10 @@ char *affine_ios_host_shell_accessibility_json(const AffineIosHost *host);
 /* Number of distinct accessibility trees published. Zero before publication. */
 uint64_t affine_ios_host_shell_accessibility_publish_count(const AffineIosHost *host);
 
+/* Scroll in canvas points. Return 0 if rejected, 1 if dispatched, or 2 with the new Page offset. */
+int32_t affine_ios_host_shell_accessibility_scroll(AffineIosHost *host, float x, float y, float delta_y,
+                                                   float *out_offset_y);
+
 /* Focus or activate by node ID. Return 1 if handled, 0 if refused, or -1 if host-owned. */
 int32_t affine_ios_host_shell_perform_accessibility_action(AffineIosHost *host,
                                                          const char *node_id, bool focus);
