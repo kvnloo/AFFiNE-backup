@@ -12,8 +12,8 @@ use super::shaping::{
     is_wide_cjk, visual_ranges,
 };
 use super::{
-    CaretPosition, InlineDecoration, RichParagraph, RichParagraphStyle, RichSpan, TextBiIndex,
-    WrapAffinity,
+    CaretPosition, InlineDecoration, PreparedRichParagraph, RichParagraph, RichParagraphStyle,
+    RichSpan, TextBiIndex, WrapAffinity,
 };
 
 #[derive(Debug)]
@@ -100,6 +100,7 @@ pub struct LaidOutRichParagraph {
     pub(super) style: RichParagraphStyle,
     size: Size<Pixels>,
     line_height: Pixels,
+    pub(crate) wrap_key: Option<(u64, u32, TextAlign)>,
 }
 
 #[derive(Default)]
@@ -107,6 +108,7 @@ struct WrapState {
     breaks: Option<Vec<usize>>,
     buf: Vec<usize>,
     prev_fitted: Option<usize>,
+    stable_window: bool,
 }
 
 type Frags<'a> = Vec<StyledFragment<'a>>;
@@ -419,7 +421,7 @@ impl<'a> ParagraphLayout<'a> {
                 }
             }
         };
-        if self.shaper.paragraph.display.is_none() {
+        if !ws.stable_window && self.shaper.paragraph.display.is_none() {
             ws.prev_fitted = Some(span);
         }
         res
@@ -495,6 +497,24 @@ impl<'a> ParagraphLayout<'a> {
     }
 }
 
+type WrapHistory<'a> = (
+    u64,
+    &'a str,
+    Option<(&'a LaidOutRichParagraph, Range<usize>)>,
+);
+
+impl PreparedRichParagraph {
+    pub(crate) fn layout_after_edit(
+        &self,
+        ts: &WindowTextSystem,
+        style: &RichParagraphStyle,
+        width: f32,
+        history: WrapHistory<'_>,
+    ) -> LaidOutRichParagraph {
+        self.0.layout_counted(ts, style, width, Some(history)).0
+    }
+}
+
 impl RichParagraph {
     /// Byte offsets into `source` where a line may end. A reference breaks like an inline
     /// object (UAX #14 class CB) rather than like the space that stands for it in the
@@ -527,7 +547,7 @@ impl RichParagraph {
         style: &RichParagraphStyle,
         max_width: f32,
     ) -> LaidOutRichParagraph {
-        self.layout_counted(ts, style, max_width).0
+        self.layout_counted(ts, style, max_width, None).0
     }
 
     fn layout_counted(
@@ -535,7 +555,24 @@ impl RichParagraph {
         ts: &WindowTextSystem,
         style: &RichParagraphStyle,
         max_width: f32,
+        history: Option<WrapHistory<'_>>,
     ) -> (LaidOutRichParagraph, usize) {
+        let eligible = |plain| {
+            self.index.is_ascii()
+                && self.source == plain
+                && self.source.bytes().all(|b| (b' '..=b'~').contains(&b))
+                && style.letter_spacing == 0.0
+                && !style.gfx_per_delta_rtl
+                && matches!(self.spans.as_slice(), [span] if !span.chip && span.marks == Default::default())
+        };
+        let key = |environment| (environment, max_width.to_bits(), style.align);
+        let previous =
+            history.as_ref().and_then(|(env, plain, edit)| {
+                let (old, edit) = edit.as_ref()?;
+                let len = old.lines.last()?.source_utf16.end as usize;
+                (old.wrap_key == Some(key(*env)) && edit.start < len && eligible(*plain))
+                    .then_some((old.lines.iter(), edit, len))
+            });
         let line_height = px(style.line_height.max(1.));
         let baseline = style.baseline_offset.map(px).unwrap_or_else(|| {
             let mut font = ui::font(style.font_family.clone());
@@ -554,9 +591,14 @@ impl RichParagraph {
             line_height,
             baseline,
         };
-        let mut ws = WrapState::default();
+        let prior_valid = previous.is_some();
+        let mut ws = WrapState {
+            stable_window: prior_valid,
+            ..WrapState::default()
+        };
         let (mut lines, mut decorations) = (Vec::new(), Vec::new());
         let (mut width, mut top, mut start) = (Pixels::ZERO, Pixels::ZERO, 0usize);
+        let (mut prior, mut synced_end) = (previous, None);
         let mut layout_hard_segment = |end: usize| {
             let mut push = |a, b, frags| {
                 let line = layout.line_from_fragments(a, b, top, frags, &mut decorations);
@@ -568,7 +610,41 @@ impl RichParagraph {
                 push(start, end, Vec::new());
             }
             while start < end {
-                let (next, fitted) = layout.fit_wrapped_line(start, end, &mut ws);
+                let mut fitted_hint = None;
+                if let Some((mut old_lines, edit, old_len)) = prior.take()
+                    && let Some(line) = old_lines.next()
+                    && line.source_utf16.end <= old_len as u64
+                {
+                    let old_start = line.source_utf16.start as usize;
+                    let old_end = line.source_utf16.end as usize;
+                    let breaks = ws.breaks.get_or_insert_with(|| self.break_opportunities());
+                    let shift = |offset| end.saturating_sub(old_len - offset);
+                    let hint = if old_end < edit.start {
+                        old_end
+                    } else {
+                        shift(old_end)
+                    };
+                    let same_suffix = synced_end == Some(old_start)
+                        && old_start >= edit.end
+                        && start == shift(old_start);
+                    if hint > start
+                        && let Ok(i) = breaks.binary_search(&hint)
+                        && let ProbeResult::Fits(fitted) = layout.probe(start, hint)
+                        && (same_suffix
+                            || hint == end
+                            || breaks.get(i + 1).is_some_and(|&b| {
+                                (hint == old_end && b < edit.start)
+                                    || matches!(layout.probe(start, b), ProbeResult::Overflow(..))
+                            }))
+                    {
+                        fitted_hint = Some((hint, Some(fitted)));
+                        synced_end =
+                            (old_end >= edit.end && hint == shift(old_end)).then_some(old_end);
+                        prior = Some((old_lines, edit, old_len));
+                    }
+                }
+                let (next, fitted) =
+                    fitted_hint.unwrap_or_else(|| layout.fit_wrapped_line(start, end, &mut ws));
                 let frags =
                     fitted.unwrap_or_else(|| layout.shaper.fragments(start, next).collect());
                 push(start, next, frags);
@@ -576,7 +652,6 @@ impl RichParagraph {
             }
             start = end + 1;
         };
-        let grapheme_count = self.index.grapheme_count();
         let ascii_br = |b: u8| matches!(b, b'\n' | b'\r' | 0x0b | 0x0c);
         if self.index.is_ascii() {
             for (i, b) in self.source.bytes().enumerate() {
@@ -589,23 +664,19 @@ impl RichParagraph {
             .bytes()
             .any(|b| ascii_br(b) || b == 0xc2 || b == 0xe2)
         {
-            for i in 0..grapheme_count {
+            for i in 0..self.index.grapheme_count() {
                 let r = self.index.grapheme_byte(i)..self.index.grapheme_byte(i + 1);
-                if matches!(
-                    &self.source[r],
-                    "\n" | "\r"
-                        | "\r\n"
-                        | "\u{000b}"
-                        | "\u{000c}"
-                        | "\u{0085}"
-                        | "\u{2028}"
-                        | "\u{2029}"
-                ) {
-                    layout_hard_segment(i);
+                match &self.source[r] {
+                    "\n" | "\r" | "\r\n" | "\u{000b}" | "\u{000c}" | "\u{0085}" | "\u{2028}"
+                    | "\u{2029}" => layout_hard_segment(i),
+                    _ => {}
                 }
             }
         }
-        layout_hard_segment(grapheme_count);
+        layout_hard_segment(self.index.grapheme_count());
+        let wrap_key = history
+            .filter(|(_, plain, _)| lines.len() > 1 && (prior_valid || eligible(*plain)))
+            .map(|(env, _, _)| key(env));
         let shape_calls = layout.shaper.shape_calls();
         (
             LaidOutRichParagraph {
@@ -614,6 +685,7 @@ impl RichParagraph {
                 style: style.clone(),
                 size: size(width, top),
                 line_height,
+                wrap_key,
             },
             shape_calls,
         )
@@ -731,7 +803,7 @@ mod tests {
     use super::super::{DecorationKind, PAGE_PREFIX, span_color};
     use super::*;
     use crate::theme::ThemeMode;
-    use ui::{Application, FontWeight, HeadlessPlatform, Platform as _, TextRun};
+    use ui::{AppContext as _, Application, FontWeight, HeadlessPlatform, Platform as _, TextRun};
     use y_octo::{Any, TextAttributes, TextDeltaOp, TextInsert};
 
     fn insert(text: &str, format: Option<TextAttributes>) -> TextDeltaOp {
@@ -1533,6 +1605,7 @@ mod tests {
                 style: style.clone(),
                 size: size(width, top),
                 line_height,
+                wrap_key: None,
             },
             shape_calls,
         )
@@ -1581,6 +1654,20 @@ mod tests {
                 "{label}: line {idx} fragment count"
             );
             for (fi, (af, ef)) in a.fragments.iter().zip(&e.fragments).enumerate() {
+                assert_eq!(
+                    af.shaped.runs.len(),
+                    ef.shaped.runs.len(),
+                    "{label}: run count"
+                );
+                for (ar, er) in af.shaped.runs.iter().zip(&ef.shaped.runs) {
+                    assert_eq!(ar.glyphs.len(), er.glyphs.len(), "{label}: glyph count");
+                    for (ag, eg) in ar.glyphs.iter().zip(&er.glyphs) {
+                        let bits = |g: &ui::ShapedGlyph| {
+                            (g.id, g.index, g.position.map(|p| f32::from(p).to_bits()))
+                        };
+                        assert_eq!(bits(ag), bits(eg), "{label}: line {idx} frag {fi} glyph");
+                    }
+                }
                 assert_eq!(af.bytes, ef.bytes, "{label}: line {idx} frag {fi} bytes");
                 assert_eq!(af.is_chip, ef.is_chip, "{label}: line {idx} frag {fi} chip");
                 assert_eq!(
@@ -2034,6 +2121,7 @@ mod tests {
                     style: base_style.clone(),
                     size: size(width, top),
                     line_height,
+                    wrap_key: None,
                 }
             };
             for i in 1..=60 {
@@ -2074,7 +2162,7 @@ mod tests {
             )])
             .unwrap();
             let (ts_new, _) = make_ts();
-            let (new_layout, new_shapes) = single.layout_counted(&ts_new, &style, 752.0);
+            let (new_layout, new_shapes) = single.layout_counted(&ts_new, &style, 752.0, None);
             let (ts_old, _) = make_ts();
             let (old_layout, old_shapes) = legacy_layout_counted(&single, &ts_old, &style, 752.0);
             assert_eq!(new_layout.lines().len(), 1);
@@ -2108,7 +2196,7 @@ mod tests {
             for (name, text, max_width, max_shapes_per_line) in multiline_cases {
                 let para = RichParagraph::from_delta(vec![insert(&text, None)]).unwrap();
                 let (ts_new, plat_new) = make_ts();
-                let (new_layout, new_shapes) = para.layout_counted(&ts_new, &style, max_width);
+                let (new_layout, new_shapes) = para.layout_counted(&ts_new, &style, max_width, None);
                 let new_plat = plat_new.load(std::sync::atomic::Ordering::Relaxed);
 
                 let (ts_old, plat_old) = make_ts();
@@ -2134,6 +2222,241 @@ mod tests {
                     "{name}: expected >50% platform layout_line reduction: new={new_plat}, old={old_plat}"
                 );
             }
+        });
+    }
+
+    #[test]
+    fn paragraph_edits_preserve_layout_bits_and_reduce_cold_shaping() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let platform = HeadlessPlatform::new(640, 160, 1.);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let platform = HeadlessPlatform::new_with_text_system(
+            640,
+            160,
+            1.,
+            Arc::new(CountingTextSystem {
+                inner: platform.text_system(),
+                layout_calls: calls.clone(),
+            }),
+        );
+        let app = Application::with_platform(platform.clone())
+            .run_embedded(|cx| crate::register_bundled_fonts(cx).unwrap());
+        let style = RichParagraphStyle::default();
+        let cases = [
+            (
+                "M1-type",
+                "Pure Rust mobile shell with logical RTL geometry, 4-tier breadcrumb collapse, and deterministic frame replay.",
+                109,
+                342.0,
+            ),
+            (
+                "D1-small",
+                "Side-by-side Page and Edgeless panes share the same live CRDT PageDocSession and WorkspaceDirectory without duplicating state.",
+                126,
+                560.0,
+            ),
+        ];
+        for (name, initial, len, width) in cases {
+            assert_eq!(initial.len(), len);
+            for at_end in [false, true] {
+                let [fresh, editing] = app.update(|cx| {
+                    std::array::from_fn(|_| {
+                        cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                            cx.new(|_| ui::EmptyView)
+                        })
+                        .unwrap()
+                    })
+                });
+                let mut text = initial.to_owned();
+                let mut offset = if at_end { text.len() } else { 0 };
+                let mut cold_fresh = Vec::new();
+                let mut cold_editing = Vec::new();
+                let mut prev = None;
+                for key in 0..=36 {
+                    if key > 0 {
+                        text.insert(offset, if key % 2 == 1 { 'x' } else { 'y' });
+                    }
+                    let paragraph = RichParagraph::from_delta(vec![insert(&text, None)]).unwrap();
+                    let (reference, actual) = app.update(|cx| {
+                        let mut count =
+                            |handle: ui::WindowHandle<ui::EmptyView>,
+                             history,
+                             cold: &mut Vec<_>| {
+                                let before = calls.load(Ordering::Relaxed);
+                                let output = handle
+                                    .update(cx, |_, window, _| {
+                                        let (output, _) = paragraph.layout_counted(
+                                            window.text_system(),
+                                            &style,
+                                            width,
+                                            history,
+                                        );
+                                        window.refresh();
+                                        output
+                                    })
+                                    .unwrap();
+                                if key > 0 {
+                                    cold.push(calls.load(Ordering::Relaxed) - before);
+                                }
+                                output
+                            };
+                        let reference = count(fresh, None, &mut cold_fresh);
+                        let history = Some((
+                            1,
+                            text.as_str(),
+                            prev.as_ref().map(|layout| (layout, offset..offset)),
+                        ));
+                        (reference, count(editing, history, &mut cold_editing))
+                    });
+                    assert!(reference.lines().len() > 1, "{name}");
+                    assert_layouts_bit_identical(
+                        &format!("{name}, end={at_end}, key {key}"),
+                        &paragraph,
+                        &actual,
+                        &reference,
+                    );
+                    prev = Some(actual);
+                    if key > 0 {
+                        offset += 1;
+                    }
+                    for window in platform.windows() {
+                        window.request_frame();
+                    }
+                }
+                let fresh_total: usize = cold_fresh.iter().sum();
+                let editing_total: usize = cold_editing.iter().sum();
+                let same_cold_shapes = cold_editing == cold_fresh;
+                cold_editing.sort_unstable();
+                let median = cold_editing[cold_editing.len() / 2];
+                eprintln!(
+                    "{name}, end={at_end}: {fresh_total} to {editing_total} cold shapes, median {median}"
+                );
+                assert!(
+                    median <= 2
+                        && if at_end {
+                            same_cold_shapes
+                        } else {
+                            editing_total * 5 <= fresh_total * 4
+                        },
+                    "{name}, end={at_end}: {fresh_total} to {editing_total} cold shapes, median {median}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn block_flow_paragraph_edits_match_fresh_layout_and_glyphs() {
+        use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+        use blocksuite_playground_doc::{
+            read::BlockContent,
+            schema::{BlockSpec, ParagraphType},
+            session::PageDocSession,
+        };
+
+        use crate::block_flow::{BlockFlow, FlowInput, FlowTextLayout, FormFactor};
+
+        let platform = HeadlessPlatform::new(360, 240, 1.);
+        let app = Application::with_platform(platform)
+            .run_embedded(|cx| crate::register_bundled_fonts(cx).unwrap());
+        let mut doc = PageDocSession::new("wrap", 1).unwrap();
+        doc.add_block(
+            "page",
+            BlockSpec::Page {
+                title: "Wrap".into(),
+            },
+            None,
+            None,
+            0,
+        )
+        .unwrap();
+        doc.add_block(
+            "note",
+            BlockSpec::Note { xywh: None },
+            Some("page"),
+            None,
+            1,
+        )
+        .unwrap();
+        doc.add_block(
+            "text",
+            BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::Text,
+                text: "A short line".into(),
+            },
+            Some("note"),
+            None,
+            2,
+        )
+        .unwrap();
+
+        app.update(|cx| {
+            let handle = cx.open_window(ui::WindowOptions::default(), |_, cx| cx.new(|_| ui::EmptyView)).unwrap();
+            handle.update(cx, |_, window, _| {
+                let titles = BTreeMap::new();
+                let images = HashMap::new();
+                let mut flow = BlockFlow::new();
+                let dirty = BTreeSet::from(["text".into()]);
+                let long = " with several small words that wrap across the page and leave words on later rows.";
+                let mut text = "A short line".to_owned();
+                let mut previous = None;
+                for (key, (range, insert, multiline)) in [
+                    (0..0, "", false),
+                    (12..12, long, true),
+                    (0..0, "First ", true),
+                    (58..65, "other small", true),
+                    (usize::MAX..usize::MAX, " More words.", true),
+                    (0..usize::MAX, "One line.", false),
+                ].into_iter().enumerate() {
+                    if key > 0 {
+                        let range = range.start.min(text.len())..range.end.min(text.len());
+                        doc.splice_editable_text("text", &[(range.clone(), insert)], key as u64 + 2).unwrap();
+                        text.replace_range(range, insert);
+                    }
+                    let snapshot = doc.read_page_snapshot().unwrap();
+                    let input = FlowInput {
+                        typography: None,
+                        snapshot: &snapshot,
+                        width: 200.0,
+                        theme: crate::theme::PlaygroundTheme::Light,
+                        page_titles: &titles,
+                        images: &images,
+                        pdf_previews: None,
+                        doc_directory: None,
+                        equation_draft: None,
+                        env_rev: 0,
+                        direction: ui::Direction::Ltr,
+                        locale: ui_i18n::Locale::En,
+                        form_factor: FormFactor::Desktop,
+                        default_code_line_numbers: None,
+                        utc_offset_minutes: 0,
+                        utc_offset_at: None,
+                    };
+                    let actual = if let Some(mut old) = previous.take() {
+                        if flow.relayout_in_place(&mut old, &input, window, &dirty, true, None).is_ok() { old }
+                        else { flow.layout_changed(&input, window, Some(&dirty)) }
+                    } else {
+                        flow.layout(&input, window)
+                    };
+                    let expected = BlockFlow::new().layout(&input, window);
+                    let extract = |layout: &crate::block_flow::FlowLayout| {
+                        let FlowTextLayout::Rich(layout) =
+                            &layout.block("text").unwrap().body.text.as_ref().unwrap().layout
+                        else { panic!("expected a rich paragraph") };
+                        layout.clone()
+                    };
+                    let shaped = extract(&actual);
+                    assert_eq!(shaped.lines().len() > 1, multiline, "edit {key}");
+                    if key == 1 { assert!(shaped.wrap_key.is_some()); }
+                    let BlockContent::Paragraph { text: snapshot_text, .. } = &snapshot.block("text").unwrap().content
+                    else { panic!("expected a paragraph block") };
+                    assert_eq!(snapshot_text.plain, text);
+                    let para = RichParagraph::from_delta(snapshot_text.delta.clone()).unwrap();
+                    assert_layouts_bit_identical(&format!("block edit {key}"), &para, &shaped, &extract(&expected));
+                    previous = Some(actual);
+                }
+            }).unwrap();
         });
     }
 

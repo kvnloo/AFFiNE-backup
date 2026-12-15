@@ -101,7 +101,23 @@ impl FlowPass<'_> {
         let env_fp = env.fingerprint_for(&node.content);
         let list_depth = usize::from(list_depth);
         let fp = self.node_fingerprint_hash_with_env(node, width, list_depth, align, env_fp);
-        self.body_with_hash(&node.id, fp, |pass| {
+        self.body_with_previous(&node.id, fp, |pass, previous| {
+            if let blocksuite_playground_doc::read::BlockContent::Paragraph { kind, text, .. } =
+                &node.content
+                && *kind == blocksuite_playground_doc::schema::ParagraphType::Text
+                && pass.direction == ui::Direction::Ltr
+                && pass.text_preedit.is_none()
+                && pass.input.equation_draft.is_none()
+            {
+                return pass.paragraph_body_with_history(
+                    *kind,
+                    text,
+                    pass.folded(node),
+                    width,
+                    align,
+                    Some((env_fp, previous)),
+                );
+            }
             pass.block_body(node, width, list_depth, align, env.phone_calendar_can_add)
         })
     }
@@ -112,44 +128,48 @@ impl FlowPass<'_> {
         fingerprint: u64,
         build: impl FnOnce(&mut Self) -> BlockBody,
     ) -> Rc<BlockBody> {
-        if self.dirty.is_some() {
-            if let Some((prev_fp, prev_body)) = self.previous.get(key)
-                && *prev_fp == fingerprint
-            {
-                self.stats.reused += 1;
-                return prev_body.clone();
-            }
-            self.stats.laid_out += 1;
-            let body = Rc::new(build(self));
-            if let Some(slot) = self.previous.get_mut(key) {
-                *slot = (fingerprint, body.clone());
-            } else {
-                self.previous
-                    .insert(key.to_string(), (fingerprint, body.clone()));
-            }
-            return body;
-        }
+        self.body_with_previous(key, fingerprint, |pass, _| build(pass))
+    }
 
-        let owned_key =
-            if let Some((owned_key, (prev_fp, prev_body))) = self.previous.remove_entry(key) {
-                if prev_fp == fingerprint {
-                    self.stats.reused += 1;
-                    self.next
-                        .insert(owned_key, (fingerprint, prev_body.clone()));
-                    return prev_body;
-                }
-                owned_key
-            } else if let Some((prev_fp, prev_body)) = self.next.get(key)
-                && *prev_fp == fingerprint
-            {
+    fn body_with_previous(
+        &mut self,
+        key: &str,
+        fingerprint: u64,
+        build: impl FnOnce(&mut Self, Option<&BlockBody>) -> BlockBody,
+    ) -> Rc<BlockBody> {
+        let incremental = self.dirty.is_some();
+        let (owned_key, previous) = match self.previous.remove_entry(key) {
+            Some((owned_key, (prev_fp, body))) if prev_fp == fingerprint => {
                 self.stats.reused += 1;
-                return prev_body.clone();
-            } else {
-                key.to_string()
-            };
+                let target = if incremental {
+                    &mut self.previous
+                } else {
+                    &mut self.next
+                };
+                target.insert(owned_key, (fingerprint, body.clone()));
+                return body;
+            }
+            Some((owned_key, (_, body))) => (owned_key, Some(body)),
+            None => {
+                if !incremental
+                    && let Some((prev_fp, body)) = self.next.get(key)
+                    && *prev_fp == fingerprint
+                {
+                    self.stats.reused += 1;
+                    return body.clone();
+                }
+                (key.to_string(), None)
+            }
+        };
         self.stats.laid_out += 1;
-        let body = Rc::new(build(self));
-        self.next.insert(owned_key, (fingerprint, body.clone()));
+        let previous = incremental.then_some(previous.as_deref()).flatten();
+        let body = Rc::new(build(self, previous));
+        let target = if incremental {
+            &mut self.previous
+        } else {
+            &mut self.next
+        };
+        target.insert(owned_key, (fingerprint, body.clone()));
         body
     }
 }
