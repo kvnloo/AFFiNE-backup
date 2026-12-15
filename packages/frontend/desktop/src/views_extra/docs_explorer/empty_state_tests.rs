@@ -18,9 +18,29 @@ struct EmptyCase {
 }
 
 fn assert_empty_case(shell: &ExplorerShell, case: &EmptyCase) {
+    let ids = [case.illustration_id, case.title_id, case.description_id];
+    let first_bounds = ids.map(|id| shell.bounds(id));
+    shell.platform.run_until_parked();
+    shell.window.request_frame();
     shell.update(|_, window, _| {
         let frame = window.frame_snapshot();
         let img = &frame.elements[case.illustration_id];
+        assert_eq!(ids.map(|id| frame.elements[id].bounds), first_bounds);
+        assert!(
+            window
+                .rendered_scene()
+                .polychrome_sprites
+                .iter()
+                .any(|sprite| {
+                    let bounds = sprite.bounds;
+                    (bounds.origin.x.0 - img.bounds.x).abs() <= 1.0
+                        && (bounds.origin.y.0 - img.bounds.y).abs() <= 1.0
+                        && (bounds.size.width.0 - img.bounds.width).abs() <= 1.0
+                        && (bounds.size.height.0 - img.bounds.height).abs() <= 1.0
+                }),
+            "{}: illustration is missing from the rendered frame",
+            case.name
+        );
         assert_eq!(img.bounds.width, 300.0, "{}", case.name);
         assert!(
             (img.bounds.height - case.expected_height).abs() <= 0.5,

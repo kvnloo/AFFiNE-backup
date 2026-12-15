@@ -1,7 +1,7 @@
 //! On-demand raster empty-state illustration cache and view helper.
 //!
-//! Native targets decode the tracked PNGs from `ui_tokens::illustrations::bundled_illustration_bytes`
-//! on first render. Web targets fetch the hashed asset URL through the host manifest and decode it
+//! Native targets decode bundled PNGs on the background executor as needed.
+//! Web targets fetch the hashed asset URL through the host manifest and decode it
 //! through the browser image decoder. Both paths share `ui_kit::raster_cache::DecodedImageCache`
 //! without altering its backoff or failure semantics.
 
@@ -154,7 +154,7 @@ impl IllustrationCache {
         let asset = illustration_asset(id, theme);
         let scope = SharedString::from(SCOPE);
         let key = SharedString::from(asset.key);
-        let directive = self.cache.begin_fetch(scope.clone(), key.clone(), now_ms);
+        let directive = self.cache.begin_fetch(scope, key, now_ms);
         self.cache.drain_dropped(Some(window), app);
         match directive {
             FetchDirective::Hit(image) => {
@@ -173,24 +173,9 @@ impl IllustrationCache {
             FetchDirective::Start(generation) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let _ = shell;
                     let bytes = ui_tokens::illustrations::bundled_illustration_bytes(id, theme);
-                    let decoded = decode_native_png(bytes).map(|img| (img, bytes.len()));
-                    if let Some(rejected) = self
-                        .cache
-                        .complete_fetch(scope, key, generation, now_ms, decoded)
-                    {
-                        app.drop_image(rejected, Some(window));
-                    }
-                    self.cache.drain_dropped(Some(window), app);
-                    match self.cache.begin_fetch(
-                        SharedString::from(SCOPE),
-                        SharedString::from(asset.key),
-                        now_ms,
-                    ) {
-                        FetchDirective::Hit(image) => Some(image),
-                        _ => None,
-                    }
+                    spawn_native_decode(bytes, asset.key, generation, shell, app);
+                    None
                 }
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -307,6 +292,41 @@ impl IllustrationCache {
         });
         self.wakeup_task = Some((next_retry_ms, task));
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_native_decode(
+    bytes: &'static [u8],
+    key: &'static str,
+    generation: u64,
+    shell: &Entity<DesktopShellView>,
+    app: &App,
+) {
+    let decode = app
+        .background_executor()
+        .spawn(async move { decode_native_png(bytes).map(|image| (image, bytes.len())) });
+    let weak = shell.downgrade();
+    app.spawn(async move |cx| {
+        let result = decode.await;
+        let decoded = result.is_ok();
+        let _ = weak.update(cx, |shell, cx| {
+            let mut illustrations = shell.illustrations.borrow_mut();
+            let rejected = illustrations.cache.complete_fetch(
+                SharedString::from(SCOPE),
+                SharedString::from(key),
+                generation,
+                shell_clock_ms(shell),
+                result,
+            );
+            illustrations.cache.drain_dropped(None, cx);
+            if let Some(rejected) = rejected {
+                cx.drop_image(rejected, None);
+            } else if decoded {
+                cx.notify();
+            }
+        });
+    })
+    .detach();
 }
 
 /// Configuration for a shared `0.27.5` `EmptyLayout` empty-state view.
@@ -599,6 +619,113 @@ mod wasm_fetch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_decode_deduplicates_and_only_notifies_for_current_images() {
+        use std::{cell::Cell, rc::Rc};
+
+        use crate::{DesktopAppState, editor_host::tests::open_test_shell};
+
+        let theme = ThemeMode::Light;
+        let id = IllustrationId::CollectionList;
+        let scope = SharedString::from(SCOPE);
+        let asset = illustration_asset(id, theme);
+        let key = SharedString::from(asset.key);
+        let state = DesktopAppState::seed_showcase(theme, "2026-12-05");
+        let (platform, app, window, _) = open_test_shell(state, 1280, 800);
+        platform.run_until_parked();
+
+        let notifications = Rc::new(Cell::new(0));
+        let count = notifications.clone();
+        let _observer = app
+            .update(|app| {
+                window.update(app, |_, _, cx| {
+                    let entity = cx.entity();
+                    App::observe(cx, &entity, move |_, _| count.set(count.get() + 1))
+                })
+            })
+            .unwrap();
+
+        for (clear_scope, invalid_png, expected_notifications) in
+            [(true, false, 0), (false, true, 0), (false, false, 1)]
+        {
+            app.update(|app| {
+                window.update(app, |shell, window, cx| {
+                    let now_ms = shell_clock_ms(shell);
+                    let entity = cx.entity();
+                    let mut illustrations = shell.illustrations.borrow_mut();
+                    illustrations.clear(cx);
+
+                    if invalid_png {
+                        let FetchDirective::Start(generation) =
+                            illustrations
+                                .cache
+                                .begin_fetch(scope.clone(), key.clone(), now_ms)
+                        else {
+                            panic!("the cleared cache must start a request");
+                        };
+                        spawn_native_decode(b"invalid PNG", asset.key, generation, &entity, cx);
+                    } else {
+                        assert!(
+                            illustrations
+                                .resolve(id, theme, now_ms, &entity, window, cx)
+                                .is_none()
+                        );
+                    }
+                    assert!(matches!(
+                        illustrations
+                            .cache
+                            .begin_fetch(scope.clone(), key.clone(), now_ms),
+                        FetchDirective::InFlight
+                    ));
+                    assert!(
+                        illustrations
+                            .resolve(id, theme, now_ms, &entity, window, cx)
+                            .is_none()
+                    );
+                    if clear_scope {
+                        illustrations.cache.clear_scope(&scope);
+                    }
+                })
+            })
+            .unwrap();
+            assert_eq!(notifications.get(), 0);
+
+            platform.run_until_parked();
+            assert_eq!(notifications.replace(0), expected_notifications);
+            app.update(|app| {
+                window.update(app, |shell, _, _| {
+                    let now_ms = shell_clock_ms(shell);
+                    let mut illustrations = shell.illustrations.borrow_mut();
+                    let directive =
+                        illustrations
+                            .cache
+                            .begin_fetch(scope.clone(), key.clone(), now_ms);
+                    match (clear_scope, invalid_png, directive) {
+                        (true, false, FetchDirective::Start(_)) => {}
+                        (false, true, FetchDirective::BackoffUntil(retry_ms)) => {
+                            assert_eq!(retry_ms, now_ms + 300_000.0);
+                            assert!(matches!(
+                                illustrations.cache.begin_fetch(
+                                    scope.clone(),
+                                    key.clone(),
+                                    retry_ms
+                                ),
+                                FetchDirective::Start(_)
+                            ));
+                        }
+                        (false, false, FetchDirective::Hit(image)) => {
+                            assert_eq!(image.size(0).width.0 as u32, asset.pixel_width);
+                            assert_eq!(image.size(0).height.0 as u32, asset.pixel_height);
+                        }
+                        (_, _, directive) => panic!("unexpected cache state: {directive:?}"),
+                    }
+                })
+            })
+            .unwrap();
+        }
+    }
 
     #[cfg(not(target_family = "wasm"))]
     #[test]

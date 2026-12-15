@@ -77,7 +77,15 @@ impl ShotTarget<'_> {
             .update(|cx| self.window.update(cx, |_, window, cx| f(window, cx)))
     }
 
-    fn frame(&self) {
+    /// Draw a frame and settle work that its render schedules at the current clock time.
+    pub fn frame(&self) {
+        for _ in 0..4 {
+            self.headless_win.request_frame();
+            if !self.platform.scheduler().tick() {
+                return;
+            }
+            self.platform.run_until_parked();
+        }
         self.headless_win.request_frame();
         self.platform.run_until_parked();
     }
@@ -1575,6 +1583,55 @@ mod tests {
             assert_eq!(renders.get() - before, frames, "{json}");
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[derive(Default)]
+    struct PaintAfterClick {
+        requested: bool,
+        color: Option<u32>,
+    }
+
+    impl Render for PaintAfterClick {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            if std::mem::take(&mut self.requested) {
+                let paint = cx.background_executor().spawn(async { 0x00ff00 });
+                cx.spawn(async move |view, cx| {
+                    let color = paint.await;
+                    let _ = view.update(cx, |view, cx| {
+                        view.color = Some(color);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            div()
+                .id("paint-after-click")
+                .size_full()
+                .bg(ui::rgb(self.color.unwrap_or(0xff0000)))
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.requested = true;
+                    cx.notify();
+                }))
+        }
+    }
+
+    #[test]
+    fn shot_after_click_includes_paint_from_background_task() {
+        let session = open_test_window(|_, _| PaintAfterClick::default());
+        let dir =
+            std::env::temp_dir().join(format!("ui-harness-async-shot-{}", std::process::id()));
+        run_json(
+            &session,
+            r#"[
+                {"op": "click_xy", "x": 30, "y": 30},
+                {"op": "shot", "out": "paint.png"}
+            ]"#,
+            &dir,
+        )
+        .unwrap();
+        let shot = image::open(dir.join("paint.png")).unwrap().into_rgba8();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(shot.get_pixel(60, 60).0, [0, 255, 0, 255]);
     }
 
     #[test]

@@ -192,7 +192,7 @@ pub(super) struct ExplorerShell {
     app: ApplicationHandle,
     handle: WindowHandle<DesktopShellView>,
     pub(super) window: HeadlessWindow,
-    platform: std::rc::Rc<HeadlessPlatform>,
+    pub(super) platform: std::rc::Rc<HeadlessPlatform>,
 }
 
 impl ExplorerShell {

@@ -39,6 +39,7 @@ use ui::{
     Platform as _, PlatformTextSystem, WindowBounds, WindowHandle, WindowOptions,
     audit_frame_snapshot, point, prelude::*, px, size,
 };
+use ui_harness::ShotHost as _;
 use ui_tokens::ThemeMode;
 
 struct DesktopSession {
@@ -132,7 +133,7 @@ impl DesktopSession {
     }
 
     fn frame(&self) -> Result<FrameSnapshot> {
-        self.headless_win.request_frame();
+        self.shot_target().frame();
         self.app.update(|cx| {
             self.window_handle
                 .update(cx, |_, window, _| window.frame_snapshot().clone())
@@ -140,7 +141,7 @@ impl DesktopSession {
     }
 
     fn render_png(&self, out_path: &PathBuf) -> Result<usize> {
-        self.headless_win.request_frame();
+        self.shot_target().frame();
         let (image, glyph_count) = self.app.update(|cx| {
             self.window_handle.update(cx, |_, window, _| {
                 let glyphs = window.rendered_scene().monochrome_sprites.len();

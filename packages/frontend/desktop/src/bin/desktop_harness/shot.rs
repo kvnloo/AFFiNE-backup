@@ -178,3 +178,67 @@ pub(super) fn run_shot(args: &[String]) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use ui_harness::{ShotStep, run_steps};
+
+    use super::*;
+
+    #[test]
+    fn shot_renders_cold_collections_and_tags_illustrations() -> Result<()> {
+        let state = DesktopAppState::seed_showcase(ThemeMode::Light, SHOT_TODAY);
+        let session = start_session(1280, 800, 1.0, state)?;
+        let dir = std::env::temp_dir().join(format!(
+            "affine-desktop-empty-state-shot-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir)?;
+        let capture = || -> Result<()> {
+            let steps: Vec<ShotStep> = serde_json::from_value(json!([
+                {"op": "click_id", "id": "desktop.sidebar.workspace_switcher"},
+                {"op": "click_id", "id": "desktop.sidebar.create_workspace"},
+                {"op": "click_id", "id": "desktop.create_workspace_modal.name_input"},
+                {"op": "type_text", "text": "Empty workspace"},
+                {"op": "click_id", "id": "desktop.create_workspace_modal.create"}
+            ]))?;
+            let target = session.shot_target();
+            run_steps(&target, &steps, &dir)?;
+
+            for route in ["collections", "tags"] {
+                let steps: Vec<ShotStep> = serde_json::from_value(json!([
+                    {"op": "click_id", "id": format!("desktop.explorer.nav.{route}")},
+                    {"op": "shot", "out": format!("{route}.png")}
+                ]))?;
+                run_steps(&target, &steps, &dir)?;
+                session.app.update(|cx| {
+                    session.window_handle.update(cx, |_, window, _| {
+                        let frame = window.frame_snapshot();
+                        let image =
+                            frame.elements["desktop.explorer.overview.empty_illustration"].bounds;
+                        anyhow::ensure!(
+                            window
+                                .rendered_scene()
+                                .polychrome_sprites
+                                .iter()
+                                .any(|sprite| {
+                                    let bounds = sprite.bounds;
+                                    (bounds.origin.x.0 - image.x).abs() <= 1.0
+                                        && (bounds.origin.y.0 - image.y).abs() <= 1.0
+                                        && (bounds.size.width.0 - image.width).abs() <= 1.0
+                                        && (bounds.size.height.0 - image.height).abs() <= 1.0
+                                }),
+                            "{route}: the shot must contain the illustration"
+                        );
+                        Ok(())
+                    })
+                })??;
+            }
+            Ok(())
+        };
+        let result = capture();
+        std::fs::remove_dir_all(dir)?;
+        result
+    }
+}
