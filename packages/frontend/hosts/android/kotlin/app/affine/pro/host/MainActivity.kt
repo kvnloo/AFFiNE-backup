@@ -2736,6 +2736,14 @@ internal class AffineSurfaceView(
     readJson = NativeBridge::nativeShellAccessibilityJson,
   )
 
+  private val accessibilityContentThrottle = ShellAccessibilityContentThrottle(
+    emitContentChanged = {
+      accessibilityViews.announce(
+        AccessibilityNodeProvider.HOST_VIEW_ID, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+      )
+    },
+  )
+
   private val shellAccessibilityProvider = object : AccessibilityNodeProvider() {
     override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
       val host = this@AffineSurfaceView
@@ -2863,11 +2871,17 @@ internal class AffineSurfaceView(
   }
 
   internal fun syncShellAccessibility() {
-    if (accessibilityViews.refresh(handleProvider())) {
-      accessibilityViews.announce(
-        AccessibilityNodeProvider.HOST_VIEW_ID, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-      )
-    }
+    val changed = accessibilityViews.refresh(handleProvider())
+    accessibilityContentThrottle.onSync(changed)
+  }
+
+  internal fun cancelAccessibilitySync() {
+    accessibilityContentThrottle.cancel()
+  }
+
+  override fun onDetachedFromWindow() {
+    cancelAccessibilitySync()
+    super.onDetachedFromWindow()
   }
 
   override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = shellAccessibilityProvider
@@ -3944,6 +3958,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCall
 
   override fun onDestroy() {
     bootstrap.onDestroy()
+    if (::surfaceView.isInitialized) surfaceView.cancelAccessibilitySync()
     if (::documentHandleView.isInitialized) documentHandleView.clear()
     cloudBridge?.close()
     cloudBridge = null

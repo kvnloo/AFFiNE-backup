@@ -7,6 +7,7 @@ import app.affine.pro.host.imeSyncAction
 import app.affine.pro.host.AffineSurfaceView
 import app.affine.pro.host.ExportFiles
 import app.affine.pro.host.ShareDiskInbox
+import app.affine.pro.host.ShellAccessibilityContentThrottle
 import app.affine.pro.host.ShellAccessibilityNode
 import app.affine.pro.host.ShellAccessibilityText
 import app.affine.pro.host.ShellAccessibilityViews
@@ -4780,5 +4781,90 @@ fun main() {
   maskedWebSocketFrameChecks()
   boundedCloudHttpChecks()
   cloudEventDispatchChecks()
+  shellAccessibilityContentThrottleChecks()
   println("Kotlin JNI Android host parity check passed (33/33 sequences and cloud transport checks)")
+}
+
+private fun shellAccessibilityContentThrottleChecks() {
+  var nowNanos = 1_000_000_000L
+  var clockCalls = 0
+  val emits = mutableListOf<Long>()
+  var scheduledTask: Runnable? = null
+  var scheduledDelayMs: Long? = null
+  var scheduleCount = 0
+  var cancelCount = 0
+
+  val throttle = ShellAccessibilityContentThrottle(
+    windowNanos = 100_000_000L,
+    clockNanos = {
+      clockCalls += 1
+      nowNanos
+    },
+    scheduleTrailing = { delayMs, task ->
+      scheduleCount += 1
+      scheduledDelayMs = delayMs
+      scheduledTask = task
+    },
+    cancelTrailing = { task ->
+      cancelCount += 1
+      if (scheduledTask === task) {
+        scheduledTask = null
+        scheduledDelayMs = null
+      }
+    },
+    emitContentChanged = { emits += nowNanos },
+  )
+
+  // 0. Idle frame with no pending change never reads the clock.
+  throttle.onSync(treeChanged = false)
+  checkEq(clockCalls, 0, "throttle idle sync skips clock read")
+  checkEq(emits.size, 0, "throttle idle sync emits nothing")
+
+  // 1. Leading edge emits immediately with no trailing callback.
+  throttle.onSync(treeChanged = true)
+  checkEq(emits, listOf(1_000_000_000L), "throttle leading edge emits immediately")
+  checkEq(scheduleCount, 0, "throttle leading edge schedules no trailing task")
+
+  // 2. Updates within 40 ms coalesce into a single deduplicated trailing callback.
+  nowNanos = 1_016_000_000L
+  throttle.onSync(treeChanged = true)
+  checkEq(emits.size, 1, "throttle suppresses emit at +16ms")
+  checkEq(scheduleCount to scheduledDelayMs, 1 to 84L, "throttle schedules 84ms trailing flush")
+  nowNanos = 1_032_000_000L
+  throttle.onSync(treeChanged = true)
+  nowNanos = 1_040_000_000L
+  throttle.onSync(treeChanged = true)
+  checkEq(emits.size, 1, "throttle suppresses repeated updates within 40ms")
+  checkEq(scheduleCount, 1, "throttle deduplicates trailing schedule within window")
+
+  // 3. A doFrame arriving at +100ms flushes pending change even if treeChanged=false, cancelling trailing.
+  val staleTask = checkNotNull(scheduledTask)
+  nowNanos = 1_100_000_000L
+  throttle.onSync(treeChanged = false)
+  checkEq(emits, listOf(1_000_000_000L, 1_100_000_000L), "throttle flushes pending change on doFrame at 100ms")
+  checkEq(cancelCount to scheduledTask, 1 to null, "throttle cancels trailing task when doFrame flushes")
+  staleTask.run()
+  checkEq(emits.size, 2, "cancelled trailing task does not emit")
+
+  // 4. Early trailing callback at +99.5ms reschedules once for 1ms without premature emit, then flushes.
+  nowNanos = 1_120_000_000L
+  throttle.onSync(treeChanged = true)
+  checkEq(scheduleCount to scheduledDelayMs, 2 to 80L, "throttle schedules 80ms trailing flush after +20ms")
+  nowNanos = 1_199_500_000L
+  checkNotNull(scheduledTask).run()
+  checkEq(emits.size, 2, "early trailing callback at +99.5ms does not emit prematurely")
+  checkEq(scheduleCount to scheduledDelayMs, 3 to 1L, "early trailing callback reschedules 1ms")
+  nowNanos = 1_200_500_000L
+  checkNotNull(scheduledTask).run()
+  checkEq(emits, listOf(1_000_000_000L, 1_100_000_000L, 1_200_500_000L), "throttle trailing task flushes once after window")
+
+  // 5. cancel() on detach/destroy drops pending state and prevents trailing emission.
+  nowNanos = 1_210_500_000L
+  throttle.onSync(treeChanged = true)
+  val detachedTask = checkNotNull(scheduledTask)
+  throttle.cancel()
+  checkEq(cancelCount to scheduledTask, 2 to null, "throttle cancel clears scheduled trailing task")
+  nowNanos = 1_310_500_000L
+  detachedTask.run()
+  checkEq(emits.size, 3, "cancelled throttle never emits on trailing task after detach")
 }

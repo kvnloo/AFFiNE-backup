@@ -51,7 +51,7 @@ It combines a hand-written JNI Rust crate with a minimal Kotlin `SurfaceView` ac
   Use the AndroidX state description extra before API 30.
 
 - Check the shell publish count on each frame while an accessibility service runs.
-  Update the virtual views when the count changes. Send a subtree content change event after the update.
+  Update the virtual views when the count changes. Throttle subtree content change events to 100 ms (`ShellAccessibilityContentThrottle`) with leading-edge emit and a single trailing flush, and cancel pending flushes on detach/destroy.
   The first root query can also get the tree.
 
 ## Verification
@@ -74,6 +74,7 @@ kotlinc -classpath "$ANDROID_JAR" -d /tmp/affine-android-kotlin \
   hosts/android/kotlin/app/affine/pro/host/AuthDataStore.kt \
   hosts/android/kotlin/app/affine/pro/host/ShareIntentBridge.kt \
   hosts/android/kotlin/app/affine/pro/host/ShareReceiverActivity.kt \
+  hosts/android/kotlin/app/affine/pro/host/ShellAccessibilityContentThrottle.kt \
   hosts/android/tests/ImeHostParityCheck.kt
 kotlin -J-Djava.library.path="$PWD/target/debug" -cp "/tmp/affine-android-kotlin:$ANDROID_JAR" ImeHostParityCheckKt
 ```

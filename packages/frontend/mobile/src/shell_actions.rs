@@ -659,8 +659,18 @@ impl MobileShellView {
             {
                 let ws_id = self.state.active_workspace_id().to_string();
                 let doc_id = self.state.page_doc_id()?.to_string();
-                let Some(crate::state::DocAction::DefaultMode(mode)) =
-                    self.state.doc_actions(&doc_id).first().copied()
+                let Some(mode) = self
+                    .state
+                    .doc_actions(&doc_id)
+                    .into_iter()
+                    .find_map(|action| match action {
+                        crate::state::DocAction::DefaultMode(mode) => Some(mode),
+                        _ => None,
+                    })
+                    .filter(|&mode| {
+                        self.state
+                            .doc_action_enabled(&doc_id, crate::state::DocAction::DefaultMode(mode))
+                    })
                 else {
                     return Some(false);
                 };
@@ -747,5 +757,90 @@ impl MobileShellView {
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use affine_client::{HostKind, WorkspaceSession};
+    use ui::{AppContext, Application, HeadlessPlatform, WindowOptions};
+    use ui_tokens::ThemeMode;
+
+    use crate::a11y::MobileA11yAction;
+    use crate::showcase::seed_showcase_state;
+    use crate::state::{DocAction, DocMode, MobileSheet};
+    use crate::views::MobileShellView;
+    use crate::{Locale, MobileWorkspaceBridge};
+
+    #[test]
+    fn bridged_default_mode_action_finds_entry_when_not_first() {
+        let mut session = WorkspaceSession::new(
+            "default-mode-test",
+            "tester",
+            410,
+            HostKind::Native,
+            "local",
+            "https://app.affine.pro",
+            100,
+        )
+        .unwrap();
+        let (created, _) = session
+            .create_document(
+                "2025-11-24",
+                affine_client::EditorDocMode::Page,
+                Some("doc-journal"),
+                101,
+            )
+            .unwrap();
+        let doc_id = created.id.0;
+        session
+            .set_doc_journal_date(&doc_id, Some("2025-11-24"), 102)
+            .unwrap();
+
+        let mut bridge = MobileWorkspaceBridge::new(session);
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2025-11-24");
+        crate::show_session_workspace(&mut state, bridge.session());
+        bridge.open_document(&mut state, &doc_id, 103).unwrap();
+        assert_eq!(
+            state.doc_actions(&doc_id).first(),
+            Some(&DocAction::JournalActivity)
+        );
+        state.open_sheet(MobileSheet::DocActions, 0.0);
+
+        let platform = HeadlessPlatform::new(390, 844, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|_| {});
+        let shell = app.update(|cx| {
+            crate::register_mobile_fonts(cx).expect("register mobile fonts");
+            cx.open_window(WindowOptions::default(), |_, cx| {
+                cx.new(|cx| {
+                    let mut shell = MobileShellView::new(state, cx);
+                    shell.attach_workspace_bridge(bridge, 104).unwrap();
+                    shell
+                })
+            })
+            .expect("open mobile test window")
+        });
+
+        let (handled, sheet_after, mode_after) = app.update(|cx| {
+            shell
+                .update(cx, |shell, _, _| {
+                    let handled = shell.perform_bridged_a11y_action(
+                        "mobile.sheet.doc_action.default_mode",
+                        MobileA11yAction::Activate,
+                        110.0,
+                    );
+                    let mode_after = shell
+                        .state
+                        .active_workspace()
+                        .doc(&doc_id)
+                        .map(|doc| doc.primary_mode);
+                    (handled, shell.state.active_sheet, mode_after)
+                })
+                .expect("update mobile shell")
+        });
+
+        assert_eq!(handled, Some(true));
+        assert_eq!(sheet_after, MobileSheet::None);
+        assert_eq!(mode_after, Some(DocMode::Edgeless));
     }
 }
