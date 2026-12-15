@@ -109,6 +109,7 @@ impl RowPresentation<'_, '_> {
                     .child(label);
                 add_target_action(
                     shell,
+                    self.readonly,
                     el,
                     TreeTarget::Section(section),
                     palette.hover_overlay,
@@ -194,6 +195,7 @@ impl RowPresentation<'_, '_> {
                         add_button_el(22.0, icon, palette).snapshot(add_snap_id, Some(parent_id));
                     el.child(div().flex_1()).child(add_target_action(
                         self.cx.entity(),
+                        self.readonly,
                         button,
                         TreeTarget::Section(section),
                         palette.hover_overlay,

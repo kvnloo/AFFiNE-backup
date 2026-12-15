@@ -15,11 +15,14 @@ pub(crate) mod page_footer;
 pub(crate) mod page_header;
 pub(crate) mod preferences;
 mod registry;
+mod retained;
 mod search_input;
 mod topbar;
 
 #[cfg(test)]
 mod peek_lifecycle_tests;
+#[cfg(test)]
+mod sidebar_retention_tests;
 
 pub(crate) use local_workspace::StoredBlobs;
 pub use local_workspace::{LocalDocStore, LocalWorkspaces, StoredDocs, StoredWorkspaces};
@@ -88,6 +91,7 @@ pub struct DesktopShellView {
     pub(crate) editor_host: DesktopEditorHost,
     pending_block: Option<PendingBlockLink>,
     pub(crate) sidebar_rows: SidebarRowIndex,
+    pub(crate) retained_sidebars: retained::RetainedSidebars,
     pub(crate) dnd: crate::dnd::DndState,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) quick_search_focus: FocusHandle,
@@ -151,8 +155,10 @@ impl DesktopShellView {
         let clock = cx.background_executor().clone();
         let started = clock.now();
         let locale = state.locale();
+        let weak_shell = cx.weak_entity();
+        let retained_sidebars = retained::RetainedSidebars::new(weak_shell.clone(), cx);
         let contributions =
-            crate::contributions::Contributions::new(state.theme, locale, cx.weak_entity(), cx);
+            crate::contributions::Contributions::new(state.theme, locale, weak_shell, cx);
         Self {
             state,
             cloud: Default::default(),
@@ -170,6 +176,7 @@ impl DesktopShellView {
             editor_host: DesktopEditorHost::new(),
             pending_block: None,
             sidebar_rows: SidebarRowIndex::default(),
+            retained_sidebars,
             dnd: crate::dnd::DndState::new(cx),
             #[cfg(not(target_family = "wasm"))]
             connection: None,
@@ -232,6 +239,10 @@ impl DesktopShellView {
     /// Flattened sidebar tree rows and the window the last frame mounted.
     pub fn sidebar_rows(&self) -> &SidebarRowIndex {
         &self.sidebar_rows
+    }
+
+    pub(crate) fn is_resizing_panels(&self) -> bool {
+        self.resize.is_some()
     }
 
     /// Select `block_ids` of `doc_id` in `workspace_id`, or with `edgeless` also its
@@ -657,6 +668,7 @@ impl Render for DesktopShellView {
             doc_id,
             (body_h, native_tabs_h),
             palette,
+            window,
             cx,
         );
         if !folded {
@@ -759,41 +771,6 @@ impl Render for DesktopShellView {
         self.editor_host.sync_html_embeds(panes_shielded, cx);
 
         root
-    }
-}
-
-impl DesktopShellView {
-    pub(crate) fn tab_input_needs_protection(&self, app: &ui::App) -> bool {
-        if self.collection_prompt.is_some()
-            || self.state.sidebar.has_link_picker_modal()
-            || self.state.quick_search.open
-        {
-            return !self.state.quick_search.open || self.search_input.composing();
-        }
-        match self.state.modal {
-            Some(DesktopModal::Admin | DesktopModal::CreateWorkspace) => true,
-            Some(DesktopModal::Settings) => self
-                .settings_tab_inputs
-                .as_ref()
-                .is_some_and(|inputs| inputs.protects_tab_change(app)),
-            None => false,
-        }
-    }
-
-    /// Show Settings and move the shell's focus into the dialog.
-    pub fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings(window, cx);
-    }
-
-    /// Show the About page of Settings from the application menu.
-    pub fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_start_page = Some(SettingsStartPage::About);
-        self.open_settings(window, cx);
-    }
-
-    pub(crate) fn open_account_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_start_page = Some(SettingsStartPage::Account);
-        self.open_settings(window, cx);
     }
 }
 

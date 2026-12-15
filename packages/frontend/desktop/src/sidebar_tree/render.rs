@@ -51,7 +51,7 @@ pub(crate) fn render_tree_rows(
     dnd: &DndState,
     active_route: &DesktopRoute,
     (locale, learn_more, invite_members, today_date): (Locale, &'static str, &'static str, &str),
-    invite: bool,
+    (readonly, invite): (bool, bool),
     viewport_height: f32,
     palette: DesktopPalette,
     cx: &mut Context<DesktopShellView>,
@@ -91,7 +91,7 @@ pub(crate) fn render_tree_rows(
             store,
             &views,
             active_route,
-            (locale, learn_more, today_date),
+            (readonly, locale, learn_more, today_date),
             palette,
             cx,
         );

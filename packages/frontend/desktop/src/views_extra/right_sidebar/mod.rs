@@ -13,6 +13,7 @@ mod outline;
 mod outline_notes;
 mod properties;
 mod reorder;
+mod retained;
 #[cfg(test)]
 mod tests;
 
@@ -20,17 +21,22 @@ use std::{cell::Cell, rc::Rc};
 
 use affine_i18n::Key;
 use frame_title_input::FrameTitleInput;
+pub(crate) use outline::{OutlineHeaderState, OutlineScrollMap};
 pub(crate) use properties::{
     PageHeaderBacklinks, PageHeaderMenuScroll, PropertyValueField, render_doc_info_body,
     render_page_header_database_backlinks, render_page_header_date_value,
     render_page_header_journal_calendar, render_page_header_property_editor,
 };
 use reorder::{ReorderList, frame_order_updates, write_frame_order};
+pub(crate) use retained::{
+    OutlineProjectionCache, RightSidebarProjectionKey, RightSidebarView,
+    mount_retained_doc_inspector,
+};
 
 use ui::{
-    Anchor, AnyView, App, AppContext as _, Bounds, Context, Div, Entity, FontWeight, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Stateful,
-    StatefulInteractiveElement, Styled, Window, anchored, canvas, div, point, px, svg,
+    Anchor, AnyElement, AnyView, AppContext as _, Bounds, Context, Div, FontWeight, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Stateful, StatefulInteractiveElement,
+    Styled, WeakEntity, Window, anchored, canvas, div, point, px, svg,
 };
 use ui_tokens::{
     FONT_SANS, ThemeMode,
@@ -125,12 +131,11 @@ pub(super) fn effective_tab(
     }
 }
 
-fn tab_meta(
+pub(super) fn tab_meta_from_shell(
     tab: DocInspectorTab,
-    shell: &Entity<DesktopShellView>,
-    app: &App,
+    shell: &DesktopShellView,
+    locale: ui_i18n::Locale,
 ) -> (&'static str, &'static str, &'static [u8]) {
-    let locale = shell.read(app).state.locale();
     match tab {
         DocInspectorTab::Info => (
             "desktop.inspector.tab.info",
@@ -157,13 +162,11 @@ fn tab_meta(
             Key::DesktopMenuFrame.t(locale),
             FRAME.svg.as_bytes(),
         ),
-        DocInspectorTab::Contributed(id) => shell
-            .read(app)
-            .contributions
-            .tab(id)
-            .map_or((id, id, &[]), |tab| {
+        DocInspectorTab::Contributed(id) => {
+            shell.contributions.tab(id).map_or((id, id, &[]), |tab| {
                 (id, tab.label(locale), tab.icon.svg.as_bytes())
-            }),
+            })
+        }
     }
 }
 
@@ -173,195 +176,254 @@ pub(crate) fn render_doc_inspector(
     shell: &mut DesktopShellView,
     palette: DesktopPalette,
     cx: &mut Context<DesktopShellView>,
-) -> impl IntoElement {
-    let workspace_id = shell.state.store.active_workspace().id.clone();
-    let scope = doc_id.map(|doc| shell.doc_scope(doc));
-    let epoch = scope.as_ref().and_then(|scope| shell.scope_epoch(scope));
-    let contributed = shell.contributions.sidebar_view(tab, scope, epoch, cx);
-    ui::ViewElement::new(RightSidebar {
-        tab,
-        doc_id: doc_id.map(ToOwned::to_owned),
-        workspace_id,
-        palette,
-        shell: cx.entity(),
-        contributed,
-    })
+) -> impl IntoElement + use<> {
+    build_right_sidebar_element(tab, doc_id, shell, palette, cx)
 }
 
-struct RightSidebar {
-    tab: DocInspectorTab,
-    doc_id: Option<String>,
-    workspace_id: String,
+fn build_right_sidebar_shell(
+    tabs: &[(DocInspectorTab, (&'static str, &'static str, &'static [u8]))],
+    effective: Option<DocInspectorTab>,
+    content: AnyElement,
     palette: DesktopPalette,
-    shell: Entity<DesktopShellView>,
-    contributed: Option<AnyView>,
-}
-
-impl RenderOnce for RightSidebar {
-    fn render(self, _: &mut Window, app: &mut App) -> impl IntoElement {
-        let route = self
-            .shell
-            .read(app)
-            .state
-            .split
-            .active()
-            .active_route()
-            .clone();
-        let doc_id = self.doc_id.as_deref().or_else(|| route.doc_id());
-        let mut tabs = available_tabs(&route).to_vec();
-        if let Some(doc) = doc_id {
-            let shell = self.shell.read(app);
-            if shell.comments_available(doc) {
-                tabs.push(DocInspectorTab::Comments);
-            }
-            let scope = shell.doc_scope(doc);
-            let contributed = |placement| {
-                (shell.contributions.shown_tabs(&scope, placement, app))
-                    .map(|tab| DocInspectorTab::Contributed(tab.id))
-                    .collect::<Vec<_>>()
-            };
-            tabs.splice(0..0, contributed(SidebarTabPlacement::BeforeBuiltIn));
-            tabs.extend(contributed(SidebarTabPlacement::AfterBuiltIn));
-        }
-        let effective = tabs
-            .contains(&self.tab)
-            .then_some(self.tab)
-            .or_else(|| effective_tab(&route, self.tab));
-        let key = format!(
-            "desktop.inspector.scroll.{}.{doc_id:?}.{effective:?}",
-            self.workspace_id
-        );
-        let content = match (effective, doc_id) {
-            (Some(DocInspectorTab::Info), Some(id)) => {
-                ui::ViewElement::new(properties::Properties::new(
-                    self.shell.clone(),
-                    id.to_owned(),
-                    self.workspace_id.clone(),
-                    key.into(),
-                    properties::PropertiesLocation::Inspector,
-                    true,
-                    self.palette,
-                ))
-                .into_any_element()
-            }
-            (Some(DocInspectorTab::Outline), Some(id)) => {
-                ui::ViewElement::new(outline::OutlinePanel {
-                    shell: self.shell.clone(),
-                    doc: id.to_owned(),
-                    workspace: self.workspace_id.clone(),
-                    scroll_key: key.into(),
-                    palette: self.palette,
-                })
-                .into_any_element()
-            }
-            (Some(DocInspectorTab::Frame), Some(id)) => {
-                ui::ViewElement::new(frame_panel::FramePanel {
-                    shell: self.shell.clone(),
-                    doc: id.to_owned(),
-                    workspace: self.workspace_id.clone(),
-                    scroll_key: key.into(),
-                    palette: self.palette,
-                })
-                .into_any_element()
-            }
-            (Some(DocInspectorTab::Comments), Some(id)) => {
-                ui::ViewElement::new(comments::CommentsPanel {
-                    shell: self.shell.clone(),
-                    doc: id.to_owned(),
-                    palette: self.palette,
-                })
-                .into_any_element()
-            }
-            (Some(DocInspectorTab::Contributed(_)), Some(_)) => div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .children(self.contributed)
-                .into_any_element(),
-            (Some(DocInspectorTab::Journal), _) => {
-                super::journals::journal_month_picker(key.into(), self.palette, self.shell.clone())
-                    .into_any_element()
-            }
-            _ => div()
-                .snapshot("desktop.inspector.empty", Some("desktop.inspector"))
-                .flex()
-                .flex_1()
-                .w_full()
-                .h_full()
-                .items_center()
-                .justify_center()
-                .text_size(px(14.0))
-                .text_color(self.palette.text_secondary)
-                .child("No Selection")
-                .into_any_element(),
-        };
-        let switcher = SwitcherStyle::from_palette(self.palette);
-        let mut header = div()
+    weak_shell: &WeakEntity<DesktopShellView>,
+) -> AnyElement {
+    let switcher = SwitcherStyle::from_palette(palette);
+    let mut header = div()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(12.0))
+        .h(px(52.0))
+        .flex_shrink(0.0)
+        .border_b_1()
+        .border_color(palette.border);
+    if !tabs.is_empty() {
+        let mut track = div()
             .flex()
             .items_center()
-            .gap(px(4.0))
-            .px(px(12.0))
-            .h(px(52.0))
-            .flex_shrink(0.0)
-            .border_b_1()
-            .border_color(self.palette.border);
-        if !tabs.is_empty() {
-            let mut track = div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .p(px(4.0))
-                .rounded(px(8.0))
-                .bg(switcher.track_bg);
-            for target in tabs {
-                let meta = tab_meta(target, &self.shell, app);
-                track = track.child(inspector_tab_btn(
-                    target,
-                    meta,
-                    effective,
-                    switcher,
-                    self.shell.clone(),
-                ));
-            }
-            header = header.child(track);
+            .gap(px(8.0))
+            .p(px(4.0))
+            .rounded(px(8.0))
+            .bg(switcher.track_bg);
+        for &(target, meta) in tabs {
+            track = track.child(inspector_tab_btn(
+                target,
+                meta,
+                effective,
+                switcher,
+                weak_shell.clone(),
+            ));
         }
-        let close_shell = self.shell.clone();
-        header = header.child(div().flex_1()).child(
-            button("desktop.inspector.close", "", self.palette, true)
-                .snapshot(
-                    ui::snap_id!("desktop.inspector.close"),
-                    Some("desktop.inspector"),
-                )
-                .size(px(28.0))
-                .px(px(0.0))
-                .child(
-                    svg()
-                        .data(SIDEBAR.svg.as_bytes())
-                        .size(px(20.0))
-                        .text_color(self.palette.accent),
-                )
-                .on_click(move |_, _, app| {
-                    close_shell.update(app, |this, cx| {
+        header = header.child(track);
+    }
+    let close_shell = weak_shell.clone();
+    header = header.child(div().flex_1()).child(
+        button("desktop.inspector.close", "", palette, true)
+            .snapshot(
+                ui::snap_id!("desktop.inspector.close"),
+                Some("desktop.inspector"),
+            )
+            .size(px(28.0))
+            .px(px(0.0))
+            .child(
+                svg()
+                    .data(SIDEBAR.svg.as_bytes())
+                    .size(px(20.0))
+                    .text_color(palette.accent),
+            )
+            .on_click(move |_, _, app| {
+                if let Some(shell) = close_shell.upgrade() {
+                    shell.update(app, |this, cx| {
                         this.state.inspector_tab = None;
                         cx.notify();
                     });
-                }),
-        );
-        max_width(div().id("desktop.inspector"), ui::relative(1.0))
-            .snapshot("desktop.inspector", Some("desktop.shell.root"))
-            .w(px(WORKBENCH_SIDEBAR_WIDTH))
-            .h_full()
-            .flex_shrink(0.0)
-            .bg(self.palette.bg_canvas)
-            .border_l_1()
-            .border_color(self.palette.border)
-            .font_family(FONT_SANS)
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(content)
+                }
+            }),
+    );
+    max_width(div().id("desktop.inspector"), ui::relative(1.0))
+        .snapshot("desktop.inspector", Some("desktop.shell.root"))
+        .w(px(WORKBENCH_SIDEBAR_WIDTH))
+        .h_full()
+        .flex_shrink(0.0)
+        .bg(palette.bg_canvas)
+        .border_l_1()
+        .border_color(palette.border)
+        .font_family(FONT_SANS)
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(content)
+        .into_any_element()
+}
+
+fn empty_inspector_content(palette: DesktopPalette) -> AnyElement {
+    div()
+        .snapshot("desktop.inspector.empty", Some("desktop.inspector"))
+        .flex()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .text_size(px(14.0))
+        .text_color(palette.text_secondary)
+        .child("No Selection")
+        .into_any_element()
+}
+
+fn build_right_sidebar_from_projection(
+    proj: &retained::RightSidebarProjection,
+    weak_shell: &WeakEntity<DesktopShellView>,
+) -> AnyElement {
+    let key = format!(
+        "desktop.inspector.scroll.{}.{:?}.{:?}",
+        proj.workspace_id,
+        proj.doc_id.as_deref(),
+        proj.effective
+    );
+    let content = match (proj.effective, proj.doc_id.as_deref()) {
+        (Some(DocInspectorTab::Outline), Some(id)) => ui::ViewElement::new(outline::OutlinePanel {
+            shell: weak_shell.clone(),
+            doc: id.to_owned(),
+            workspace: proj.workspace_id.clone(),
+            pane_id: proj.pane_id,
+            tab_id: proj.pane_tab_id,
+            writable: proj.writable,
+            rows: Rc::clone(&proj.rows),
+            header_state: proj.header_state.clone(),
+            scroll_map: proj.scroll_map.clone(),
+            locale: proj.locale,
+            theme: proj.theme,
+            scroll_key: key.into(),
+            palette: proj.palette,
+        })
+        .into_any_element(),
+        _ => empty_inspector_content(proj.palette),
+    };
+    build_right_sidebar_shell(
+        &proj.tabs,
+        proj.effective,
+        content,
+        proj.palette,
+        weak_shell,
+    )
+}
+
+pub(super) fn build_right_sidebar_element(
+    tab: DocInspectorTab,
+    doc_id: Option<&str>,
+    shell: &mut DesktopShellView,
+    palette: DesktopPalette,
+    cx: &mut Context<DesktopShellView>,
+) -> AnyElement {
+    let workspace_id = shell.state.store.active_workspace().id.clone();
+    let scope = doc_id.map(|doc| shell.doc_scope(doc));
+    let epoch = scope.as_ref().and_then(|scope| shell.scope_epoch(scope));
+    let contributed: Option<AnyView> = shell.contributions.sidebar_view(tab, scope, epoch, cx);
+    let pane = shell.state.split.active();
+    let pane_id = pane.id;
+    let pane_tab_id = pane.active_tab().id;
+    let route = pane.active_route().clone();
+    let resolved_doc = doc_id.or_else(|| route.doc_id());
+    let mut tabs = available_tabs(&route).to_vec();
+    if let Some(doc) = resolved_doc {
+        if shell.comments_available(doc) {
+            tabs.push(DocInspectorTab::Comments);
+        }
+        let scope = shell.doc_scope(doc);
+        let contributed_tabs = |placement| {
+            (shell.contributions.shown_tabs(&scope, placement, cx))
+                .map(|tab| DocInspectorTab::Contributed(tab.id))
+                .collect::<Vec<_>>()
+        };
+        tabs.splice(0..0, contributed_tabs(SidebarTabPlacement::BeforeBuiltIn));
+        tabs.extend(contributed_tabs(SidebarTabPlacement::AfterBuiltIn));
     }
+    let effective = tabs
+        .contains(&tab)
+        .then_some(tab)
+        .or_else(|| effective_tab(&route, tab));
+    let key = format!("desktop.inspector.scroll.{workspace_id}.{resolved_doc:?}.{effective:?}");
+    let shell_entity = cx.entity();
+    let weak_shell = cx.weak_entity();
+    let locale = shell.state.locale();
+    let theme = shell.state.theme;
+    let content = match (effective, resolved_doc) {
+        (Some(DocInspectorTab::Info), Some(id)) => {
+            ui::ViewElement::new(properties::Properties::new(
+                shell_entity.clone(),
+                id.to_owned(),
+                workspace_id.clone(),
+                key.into(),
+                properties::PropertiesLocation::Inspector,
+                true,
+                palette,
+            ))
+            .into_any_element()
+        }
+        (Some(DocInspectorTab::Outline), Some(id)) => {
+            let editor = shell.editor_host().pane_entity(pane_id);
+            let writable = editor.as_ref().is_some_and(|editor| {
+                let view = editor.read(cx);
+                view.active_doc_id() == Some(id)
+                    && view.mode() == playground::PlaygroundMode::Page
+                    && !view.page_readonly()
+            }) && !shell.state.store.is_readonly_sqlite();
+            let (_, rows) = shell
+                .retained_sidebars
+                .outline_cache
+                .sync(&shell.state.store, id);
+            ui::ViewElement::new(outline::OutlinePanel {
+                shell: weak_shell.clone(),
+                doc: id.to_owned(),
+                workspace: workspace_id.clone(),
+                pane_id,
+                tab_id: pane_tab_id,
+                writable,
+                rows,
+                header_state: shell.retained_sidebars.outline_header_state.clone(),
+                scroll_map: shell.retained_sidebars.outline_scroll_map.clone(),
+                locale,
+                theme,
+                scroll_key: key.into(),
+                palette,
+            })
+            .into_any_element()
+        }
+        (Some(DocInspectorTab::Frame), Some(id)) => ui::ViewElement::new(frame_panel::FramePanel {
+            shell: shell_entity.clone(),
+            doc: id.to_owned(),
+            workspace: workspace_id.clone(),
+            scroll_key: key.into(),
+            palette,
+        })
+        .into_any_element(),
+        (Some(DocInspectorTab::Comments), Some(id)) => {
+            ui::ViewElement::new(comments::CommentsPanel {
+                shell: shell_entity.clone(),
+                doc: id.to_owned(),
+                palette,
+            })
+            .into_any_element()
+        }
+        (Some(DocInspectorTab::Contributed(_)), Some(_)) => div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .children(contributed)
+            .into_any_element(),
+        (Some(DocInspectorTab::Journal), _) => {
+            super::journals::journal_month_picker(key.into(), palette, shell_entity)
+                .into_any_element()
+        }
+        _ => empty_inspector_content(palette),
+    };
+    let tab_metas: Vec<(DocInspectorTab, (&'static str, &'static str, &'static [u8]))> = tabs
+        .into_iter()
+        .map(|target| (target, tab_meta_from_shell(target, shell, locale)))
+        .collect();
+    build_right_sidebar_shell(&tab_metas, effective, content, palette, &weak_shell)
 }
 
 fn inspector_tab_btn(
@@ -369,7 +431,7 @@ fn inspector_tab_btn(
     (id, label, icon): (&'static str, &'static str, &'static [u8]),
     current: Option<DocInspectorTab>,
     style: SwitcherStyle,
-    shell: Entity<DesktopShellView>,
+    shell: WeakEntity<DesktopShellView>,
 ) -> Stateful<Div> {
     let active = current == Some(target);
     let anchor = Rc::new(Cell::new(Bounds::default()));
@@ -417,7 +479,7 @@ fn inspector_tab_btn(
         style.inactive_icon
     }))
     .on_click(move |_, _, app| {
-        if !active {
+        if !active && let Some(shell) = shell.upgrade() {
             shell.update(app, |this, cx| {
                 this.state.inspector_tab = Some(target);
                 cx.notify();

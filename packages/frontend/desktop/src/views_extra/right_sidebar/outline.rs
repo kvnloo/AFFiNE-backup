@@ -4,13 +4,13 @@ use affine_i18n::Key;
 use blocksuite_editor::scroll::{ScrollAxis, wheel_delta};
 use blocksuite_playground_doc::read::{BlockContent, NoteDisplayMode};
 use ui::{
-    App, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
-    div, prelude::FluentBuilder as _, px, svg,
+    App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, canvas, div,
+    prelude::FluentBuilder as _, px, svg,
 };
 use ui_i18n::Locale;
 use ui_kit::{VirtualList, VirtualWindow};
-use ui_tokens::icons;
+use ui_tokens::{ThemeMode, icons};
 
 use super::{
     ReorderList,
@@ -19,9 +19,9 @@ use super::{
 };
 use crate::{
     DesktopFlexExt, DesktopPalette,
-    doc_store::OutlineHeading,
     motion::anchored_overlay::{OverlayPlacement, TriggerBounds},
     sidebar::popover::{measure_trigger, menu_popover},
+    split_view::PaneId,
     workbench::DesktopShellView,
 };
 
@@ -31,19 +31,10 @@ const HEADING_ROW_STRIDE: f32 = HEADING_ROW_HEIGHT + HEADING_ROW_GAP;
 const HEADINGS_OVERSCAN: f32 = 360.0;
 
 #[derive(Clone)]
-struct CachedHeading {
-    block_id: SharedString,
-    level: u8,
-    text: SharedString,
-}
-
-#[derive(Default)]
-struct OutlineCache {
-    workspace: String,
-    doc: String,
-    rev: Option<(u64, u64)>,
-    headings: Rc<[OutlineHeading]>,
-    rows: Rc<[CachedHeading]>,
+pub(super) struct CachedHeading {
+    pub(super) block_id: SharedString,
+    pub(super) level: u8,
+    pub(super) text: SharedString,
 }
 
 #[derive(Default)]
@@ -54,16 +45,40 @@ struct OutlineScrollState {
     non_headings_height: Rc<Cell<Option<f32>>>,
 }
 
-struct OutlineHeaderState {
+pub(crate) struct OutlineHeaderState {
     preview_settings_open: bool,
     focus: FocusHandle,
     show_icons: bool,
-    sorting_enabled: bool,
+    pub(crate) sorting_enabled: bool,
+}
+
+impl OutlineHeaderState {
+    pub(crate) fn new(cx: &mut ui::Context<Self>) -> Self {
+        Self {
+            preview_settings_open: false,
+            focus: cx.focus_handle(),
+            show_icons: false,
+            sorting_enabled: false,
+        }
+    }
 }
 
 #[derive(Default)]
-struct OutlineScrollMap {
+pub(crate) struct OutlineScrollMap {
     entries: HashMap<(String, String), OutlineScrollState>,
+}
+
+impl OutlineScrollMap {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn offset(&self, workspace: &str, doc: &str) -> f32 {
+        self.entries
+            .get(&(workspace.to_owned(), doc.to_owned()))
+            .map_or(0.0, |state| state.offset)
+    }
 }
 
 fn headings_window(
@@ -79,9 +94,17 @@ fn headings_window(
 }
 
 pub(super) struct OutlinePanel {
-    pub(super) shell: Entity<DesktopShellView>,
+    pub(super) shell: WeakEntity<DesktopShellView>,
     pub(super) doc: String,
     pub(super) workspace: String,
+    pub(super) pane_id: PaneId,
+    pub(super) tab_id: u64,
+    pub(super) writable: bool,
+    pub(super) rows: Rc<[CachedHeading]>,
+    pub(super) header_state: ui::Entity<OutlineHeaderState>,
+    pub(super) scroll_map: ui::Entity<OutlineScrollMap>,
+    pub(super) locale: Locale,
+    pub(super) theme: ThemeMode,
     pub(super) scroll_key: ElementId,
     pub(super) palette: DesktopPalette,
 }
@@ -89,69 +112,11 @@ pub(super) struct OutlinePanel {
 impl RenderOnce for OutlinePanel {
     fn render(self, window: &mut Window, app: &mut App) -> impl IntoElement {
         let palette = self.palette;
-        let cache = window.use_keyed_state(
-            ElementId::NamedInteger(
-                SharedString::new_static("inspector-outline-cache"),
-                ui::hash(&(&self.workspace, &self.doc)),
-            ),
-            app,
-            |_, _| OutlineCache::default(),
-        );
-        let scroll_map = window.use_keyed_state(
-            SharedString::new_static("inspector-outline-scroll-map"),
-            app,
-            |_, _| OutlineScrollMap::default(),
-        );
-        let store = &self.shell.read(app).state.store;
-        let doc_rev = store
-            .get_doc(&self.doc)
-            .map(|entry| store.docs.projection_key(&self.doc, entry));
-        let rows = {
-            let cached = cache.read(app);
-            if doc_rev.is_some()
-                && cached.workspace == self.workspace
-                && cached.doc == self.doc
-                && cached.rev == doc_rev
-            {
-                Rc::clone(&cached.rows)
-            } else {
-                let shell = &self.shell;
-                let doc = &self.doc;
-                cache.update(app, |cache, cx| {
-                    let store = &shell.read(cx).state.store;
-                    if store.sync_outline_headings(
-                        doc,
-                        &mut cache.workspace,
-                        &mut cache.doc,
-                        &mut cache.rev,
-                        &mut cache.headings,
-                    ) {
-                        cache.rows = cache
-                            .headings
-                            .iter()
-                            .map(|h| CachedHeading {
-                                block_id: SharedString::new(&h.block_id),
-                                level: h.level,
-                                text: SharedString::new(&h.text),
-                            })
-                            .collect::<Vec<_>>()
-                            .into();
-                    }
-                    Rc::clone(&cache.rows)
-                })
-            }
-        };
-
-        let pane = self.shell.read(app).state.split.active();
-        let pane_id = pane.id;
-        let tab_id = pane.active_tab().id;
-        let editor = self.shell.read(app).editor_host().pane_entity(pane_id);
-        let writable = editor.as_ref().is_some_and(|editor| {
-            let view = editor.read(app);
-            view.active_doc_id() == Some(self.doc.as_str())
-                && view.mode() == playground::PlaygroundMode::Page
-                && !view.page_readonly()
-        }) && !self.shell.read(app).state.store.is_readonly_sqlite();
+        let scroll_map = self.scroll_map;
+        let rows = self.rows;
+        let pane_id = self.pane_id;
+        let tab_id = self.tab_id;
+        let writable = self.writable;
         let reorder = window.use_keyed_state(
             ElementId::NamedInteger(
                 SharedString::new_static("inspector-outline-reorder"),
@@ -211,30 +176,20 @@ impl RenderOnce for OutlinePanel {
             .unwrap_or_else(|| f32::from(window.viewport_size().height).max(800.0));
         let headings_top = measured_headings_top.unwrap_or(0.0);
 
-        let header_state = window.use_keyed_state(
-            SharedString::new_static("inspector-outline-header-state"),
-            app,
-            |_, cx| OutlineHeaderState {
-                preview_settings_open: false,
-                focus: cx.focus_handle(),
-                show_icons: false,
-                sorting_enabled: false,
-            },
-        );
+        let header_state = self.header_state;
         let (preview_open, show_icons, sorting_enabled) = {
             let hs = header_state.read(app);
             (hs.preview_settings_open, hs.show_icons, hs.sorting_enabled)
         };
-        let shell = self.shell.read(app);
-        let language = &shell.state.display_language;
-        let empty_outline = Key::ShellSurfaceOutlineEmpty.t(Locale::parse(language));
-        let theme = shell.state.theme;
-        let locale = Locale::parse(language);
+        let locale = self.locale;
+        let theme = self.theme;
+        let empty_outline = Key::ShellSurfaceOutlineEmpty.t(locale);
         let bounds = TriggerBounds::default();
         let focus = header_state.read(app).focus.clone();
         let menu_focus = focus.clone();
         let settings_toggle = header_state.clone();
         let sort_toggle = header_state.clone();
+        let sort_shell = self.shell.clone();
         let preview_toggle = header_state.clone();
         let outline_header = div()
             .flex()
@@ -325,6 +280,9 @@ impl RenderOnce for OutlinePanel {
                             s.sorting_enabled = !s.sorting_enabled;
                             cx.notify();
                         });
+                        if let Some(shell) = sort_shell.upgrade() {
+                            shell.update(app, |_, cx| cx.notify());
+                        }
                     }),
             );
 
@@ -480,6 +438,9 @@ impl RenderOnce for OutlinePanel {
                     })
                     .text_color(palette.text_primary)
                     .on_click(move |_, _, app| {
+                        let Some(shell) = shell.upgrade() else {
+                            return;
+                        };
                         shell.update(app, |this, cx| {
                             let pane = this.state.split.active();
                             if pane.active_route().doc_id() != Some(doc_id.as_ref())
@@ -515,6 +476,9 @@ impl RenderOnce for OutlinePanel {
                 if writable && sorting_enabled {
                     let id = reorder_target.clone();
                     row = reorder.row(row, &id, palette.accent, move |source, after, _, app| {
+                        let Some(reorder_shell) = reorder_shell.upgrade() else {
+                            return;
+                        };
                         let shell = reorder_shell.read(app);
                         let pane = shell.state.split.active();
                         if pane.id != pane_id
@@ -574,8 +538,8 @@ impl RenderOnce for OutlinePanel {
             body = body.child(reorder.container(items.child(measure_top)));
         }
 
-        if sorting_enabled {
-            let shell_read = self.shell.read(app);
+        if sorting_enabled && let Some(shell) = self.shell.upgrade() {
+            let shell_read = shell.read(app);
             if let Some(root) = shell_read
                 .state
                 .store

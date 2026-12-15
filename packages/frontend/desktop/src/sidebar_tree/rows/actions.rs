@@ -44,6 +44,7 @@ impl RowPresentation<'_, '_> {
                 );
                 el.child(add_target_action(
                     self.cx.entity(),
+                    self.readonly,
                     button,
                     target.clone(),
                     self.palette.hover_overlay,

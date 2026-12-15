@@ -3,7 +3,7 @@
 use affine_i18n::Key;
 use affine_store::workspace_db::{FavoriteKind, FavoriteRef};
 use ui::{
-    App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use ui_i18n::Locale;
@@ -39,7 +39,7 @@ pub(super) fn render_row(
     store: &DesktopDocStore,
     views: &DocViews,
     active_route: &DesktopRoute,
-    (locale, learn_more, today_date): (Locale, &'static str, &str),
+    (readonly, locale, learn_more, today_date): (bool, Locale, &'static str, &str),
     palette: DesktopPalette,
     cx: &mut Context<DesktopShellView>,
 ) -> ui::AnyElement {
@@ -48,6 +48,7 @@ pub(super) fn render_row(
         store,
         active_route,
         today_date,
+        readonly,
         locale,
         palette,
         cx,
@@ -79,8 +80,8 @@ pub(super) fn render_row(
                 Some("desktop.sidebar.scroll"),
             )
             .snapshot_text(Key::ShellWorkbenchImport.t(locale));
-            let click_shell = shell.clone();
-            readonly_action(shell, el, None, move |_, window, app| {
+            let click_shell = shell;
+            readonly_action(readonly, el, None, move |_, window, app| {
                 click_shell.update(app, |this, cx| {
                     if !this.is_workspace_readonly() {
                         this.show_doc_import(window, cx);
@@ -313,60 +314,42 @@ struct RowPresentation<'a, 'b> {
     store: &'a DesktopDocStore,
     active_route: &'a DesktopRoute,
     today_date: &'a str,
+    readonly: bool,
     locale: Locale,
     palette: DesktopPalette,
     cx: &'a Context<'b, DesktopShellView>,
 }
 
-struct ReadonlyAction {
-    shell: Entity<DesktopShellView>,
-    el: ui::Stateful<ui::Div>,
-    hover: Option<ui::Hsla>,
-    on_click: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
-}
-
-impl RenderOnce for ReadonlyAction {
-    fn render(self, _: &mut Window, app: &mut App) -> impl IntoElement {
-        if self.shell.read(app).is_workspace_readonly() {
-            self.el.opacity(0.3).into_any_element()
-        } else {
-            let el = self.el.on_click(self.on_click);
-            match self.hover {
-                Some(hover) => el
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .into_any_element(),
-                None => el.into_any_element(),
-            }
-        }
-    }
-}
-
 fn readonly_action(
-    shell: Entity<DesktopShellView>,
+    readonly: bool,
     el: ui::Stateful<ui::Div>,
     hover: Option<ui::Hsla>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> ui::AnyElement {
-    ui::ViewElement::new(ReadonlyAction {
-        shell,
-        el,
-        hover,
-        on_click: Box::new(on_click),
-    })
-    .into_any_element()
+    if readonly {
+        el.opacity(0.3).into_any_element()
+    } else {
+        let el = el.on_click(on_click);
+        match hover {
+            Some(hover) => el
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .into_any_element(),
+            None => el.into_any_element(),
+        }
+    }
 }
 
 fn add_target_action(
     shell: Entity<DesktopShellView>,
+    readonly: bool,
     el: ui::Stateful<ui::Div>,
     target: TreeTarget,
     hover: ui::Hsla,
 ) -> ui::AnyElement {
-    let click_shell = shell.clone();
-    readonly_action(shell, el, Some(hover), move |event, window, app| {
+    readonly_action(readonly, el, Some(hover), move |event, window, app| {
         let pos = event.position();
-        click_shell.update(app, |this, cx| {
+        shell.update(app, |this, cx| {
             this.state.sidebar.dismiss_popups();
             add_doc_or_folder(this, &target, pos, window, cx);
             cx.stop_propagation();

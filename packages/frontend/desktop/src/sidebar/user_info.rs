@@ -26,7 +26,7 @@ use crate::{
 };
 
 /// The account of the avatar and whether its session expired.
-fn active_cloud_account(
+pub(super) fn active_cloud_account(
     cloud: &DesktopCloudState,
 ) -> Option<(&AccountScope, &DesktopCloudAccount, bool)> {
     static NO_PROFILE: DesktopCloudAccount = DesktopCloudAccount {
@@ -84,11 +84,6 @@ pub(super) fn user_info_button(
                 cx,
             )
         });
-    // An expired session keeps the account and signs in again with its email.
-    let scope = active.map(|(scope, account, expired)| {
-        let email = account.email().unwrap_or_default().to_owned();
-        (scope.clone(), expired.then_some(email))
-    });
     let expired_badge = div()
         .absolute()
         .right(px(3.0))
@@ -120,20 +115,26 @@ pub(super) fn user_info_button(
             el.relative().child(expired_badge).snapshot_text(notice)
         })
         .when_some(signed_in_menu, |el, menu| el.child(dropdown(menu)))
-        .on_click(cx.listener(move |this, _, window, cx| {
+        .on_click(cx.listener(|this, _, window, cx| {
             this.cloud.notifications.close();
-            if let Some((scope, Some(email))) = &scope {
-                close_drawer(&mut this.state.sidebar, window);
-                this.open_cloud_sign_in(None, Some(scope.clone()), email.clone(), cx);
-            } else if let Some((scope, None)) = &scope {
-                let open = !matches!(this.state.sidebar.popup, Some(Popup::UserMenu));
-                this.state.sidebar.dismiss_popups();
-                this.state.sidebar.popup = open.then_some(Popup::UserMenu);
-                if open {
-                    this.fetch_account_quota(scope.clone(), cx);
-                    this.read_admin_viewer(scope.clone(), cx);
+            // Read live account state at click time so retained sidebar closures never use a
+            // stale email or expired flag.
+            if let Some((scope, account, expired)) = active_cloud_account(&this.cloud) {
+                let scope = scope.clone();
+                if expired {
+                    let email = account.email().unwrap_or_default().to_owned();
+                    close_drawer(&mut this.state.sidebar, window);
+                    this.open_cloud_sign_in(None, Some(scope), email, cx);
+                } else {
+                    let open = !matches!(this.state.sidebar.popup, Some(Popup::UserMenu));
+                    this.state.sidebar.dismiss_popups();
+                    this.state.sidebar.popup = open.then_some(Popup::UserMenu);
+                    if open {
+                        this.fetch_account_quota(scope.clone(), cx);
+                        this.read_admin_viewer(scope, cx);
+                    }
+                    cx.notify();
                 }
-                cx.notify();
             } else {
                 close_drawer(&mut this.state.sidebar, window);
                 this.open_cloud_sign_in(None, None, String::new(), cx);

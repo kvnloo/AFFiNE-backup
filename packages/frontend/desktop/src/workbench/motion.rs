@@ -17,7 +17,7 @@ use crate::{
     DesktopFlexExt, DesktopPalette, DocInspectorTab, motion,
     split_view::DesktopRoute,
     theme_shadow,
-    views_extra::{WORKBENCH_SIDEBAR_WIDTH, render_doc_inspector},
+    views_extra::{WORKBENCH_SIDEBAR_WIDTH, mount_retained_doc_inspector, render_doc_inspector},
 };
 
 use super::{
@@ -193,13 +193,22 @@ impl DesktopShellView {
         doc_id: Option<&str>,
         (body_h, top): (f32, f32),
         palette: DesktopPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let mut body = div().w_full().flex_1().min_h_0().flex().items_stretch();
         let mut handle = None;
         if let Some(progress) = frame.sidebar.filter(|_| frame.sidebar_w > 0.0) {
             let full_w = frame.sidebar_full_w;
-            let panel = self.render_sidebar_panel(route, full_w, body_h, palette, cx);
+            let panel = self.mount_retained_sidebar_panel(
+                route,
+                full_w,
+                body_h,
+                settled(progress),
+                palette,
+                window,
+                cx,
+            );
             let content = div().flex_1().min_h_0().w_full().child(panel);
             let sidebar = div()
                 .w(px(frame.sidebar_w))
@@ -223,10 +232,13 @@ impl DesktopShellView {
                         .child(content),
                 )
             });
+        } else {
+            self.retained_sidebars.clear_left(cx);
         }
         body = body.child(workbench);
         if let Some((tab, progress)) = frame.inspector.filter(|_| frame.inspector_w > 0.0) {
-            let inspector = render_doc_inspector(tab, doc_id, self, palette, cx);
+            let inspector =
+                mount_retained_doc_inspector(tab, doc_id, settled(progress), self, palette, cx);
             let clip = div().w(px(frame.inspector_w)).h_full().overflow_hidden();
             body = body.child(if settled(progress) {
                 clip.child(inspector)
@@ -241,6 +253,8 @@ impl DesktopShellView {
                         .child(inspector),
                 )
             });
+        } else {
+            self.retained_sidebars.clear_right();
         }
         root.child(body).children(handle)
     }

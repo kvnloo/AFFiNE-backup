@@ -31,6 +31,7 @@ mod link_picker;
 mod name_input;
 mod new_pages;
 pub(crate) mod popover;
+mod retained;
 pub(crate) mod template_menu;
 mod tree_menu;
 mod user_info;
@@ -41,6 +42,7 @@ use tree_menu::tree_popup;
 
 pub(crate) use controls::Popup;
 pub(crate) use link_picker::{reconcile_link_picker, render_link_picker};
+pub(crate) use retained::{SidebarPanelView, SidebarProjectionKey};
 pub(crate) use tree_menu::{TreeMenu, TreeTarget, add_doc_or_folder};
 
 pub(crate) fn capture_sidebar_modal_key(
@@ -242,6 +244,24 @@ pub(crate) fn route_row(
 }
 
 impl DesktopShellView {
+    pub(crate) fn build_sidebar_panel_element(
+        &mut self,
+        active_route: &crate::split_view::DesktopRoute,
+        width: f32,
+        height: f32,
+        palette: crate::DesktopPalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> ui::AnyElement {
+        let mut effective_width = width;
+        if f32::from(window.viewport_size().width) < DRAWER_BREAKPOINT {
+            effective_width = effective_width.min(280.0);
+        }
+        self.build_sidebar_div(active_route, height, palette, cx)
+            .w(px(effective_width))
+            .into_any_element()
+    }
+
     pub(crate) fn render_sidebar_panel(
         &mut self,
         active_route: &crate::split_view::DesktopRoute,
@@ -250,6 +270,17 @@ impl DesktopShellView {
         palette: crate::DesktopPalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let panel = self.build_sidebar_div(active_route, height, palette, cx);
+        ViewElement::new(SidebarPanel { width, panel })
+    }
+
+    fn build_sidebar_div(
+        &mut self,
+        active_route: &crate::split_view::DesktopRoute,
+        height: f32,
+        palette: crate::DesktopPalette,
+        cx: &mut Context<Self>,
+    ) -> ui::Stateful<ui::Div> {
         if matches!(self.state.sidebar.popup, Some(Popup::Template(_)))
             && (self.state.quick_search.open || self.has_blocking_modal())
         {
@@ -271,7 +302,7 @@ impl DesktopShellView {
         let sidebar = &mut self.state.sidebar;
         let rows = &mut self.sidebar_rows;
         let store = &self.state.store;
-        let element = render_sidebar(
+        let element = render_sidebar_div(
             sidebar,
             (
                 switch,
@@ -285,7 +316,6 @@ impl DesktopShellView {
             active_route,
             &contrib_nav,
             (locale, language, self.state.theme, &self.state.today_date),
-            width,
             height,
             palette,
             cx,
@@ -295,7 +325,7 @@ impl DesktopShellView {
             && rows.max_scroll() < rows.viewport_height()
         {
             sidebar.scroll_y = 0.0;
-            return render_sidebar(
+            return render_sidebar_div(
                 sidebar,
                 (
                     switch,
@@ -309,7 +339,6 @@ impl DesktopShellView {
                 active_route,
                 &contrib_nav,
                 (locale, language, self.state.theme, &self.state.today_date),
-                width,
                 height,
                 palette,
                 cx,
@@ -320,7 +349,7 @@ impl DesktopShellView {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn render_sidebar(
+fn render_sidebar_div(
     sidebar: &mut SidebarState,
     (switch, readonly, ask, invite): (bool, bool, bool, bool),
     store: &DesktopDocStore,
@@ -329,11 +358,10 @@ pub(crate) fn render_sidebar(
     active_route: &DesktopRoute,
     contributed_nav: &[(&'static str, &'static [u8], &'static str)],
     (locale, language, theme, today_date): (Locale, &str, ui_tokens::ThemeMode, &str),
-    width: f32,
     viewport_height: f32,
     palette: DesktopPalette,
     cx: &mut Context<DesktopShellView>,
-) -> impl IntoElement + use<> {
+) -> ui::Stateful<ui::Div> {
     let show_notifications = cloud.notifications.available();
     if !show_notifications {
         sidebar.notifications_trigger_bounds.set(None);
@@ -359,7 +387,7 @@ pub(crate) fn render_sidebar(
             Key::DesktopMenuInviteMembers.t(locale),
             today_date,
         ),
-        invite,
+        (readonly, invite),
         tree_height,
         palette,
         cx,
@@ -508,7 +536,7 @@ pub(crate) fn render_sidebar(
                     .bg(palette.border_strong),
             )
         });
-    let panel = div()
+    div()
         .id("desktop.sidebar")
         .snapshot("desktop.sidebar", Some("desktop.shell.root"))
         .h_full()
@@ -539,8 +567,7 @@ pub(crate) fn render_sidebar(
                 cx,
             )),
             _ => None,
-        });
-    ViewElement::new(SidebarPanel { width, panel })
+        })
 }
 
 struct SidebarPanel {
