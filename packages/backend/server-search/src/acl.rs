@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use chrono::Utc;
+use server_db::{begin_pool_tx, rollback_pool_tx};
 use server_domain::acl::{DocRole, load_workspace_docs_access_in};
 use server_domain::workspaces::WorkspaceRole;
 use server_spi::QuotaGate;
@@ -40,13 +41,11 @@ impl SearchAuthorizer {
   }
 
   pub async fn authorize_search(&self, actor_user_id: &str, workspace_id: &str) -> SearchResult<AuthorizedSearchScope> {
-    let mut tx = self
-      .pool
-      .begin()
+    let mut tx = begin_pool_tx(&self.pool)
       .await
       .map_err(|error| SearchError::database("begin search authorization", error))?;
     let scope = self.authorize_search_in(&mut tx, actor_user_id, workspace_id).await?;
-    let _ = tx.rollback().await;
+    let _ = rollback_pool_tx(tx).await;
     Ok(scope)
   }
 
@@ -97,9 +96,7 @@ impl SearchAuthorizer {
     if doc_ids.is_empty() {
       return Ok(BTreeSet::new());
     }
-    let mut tx = self
-      .pool
-      .begin()
+    let mut tx = begin_pool_tx(&self.pool)
       .await
       .map_err(|error| SearchError::database("begin search doc ACL filter", error))?;
     let snapshot = load_workspace_docs_access_in(
@@ -112,7 +109,7 @@ impl SearchAuthorizer {
     )
     .await
     .map_err(|_| SearchError::PermissionUnavailable)?;
-    let _ = tx.rollback().await;
+    let _ = rollback_pool_tx(tx).await;
 
     Ok(
       snapshot

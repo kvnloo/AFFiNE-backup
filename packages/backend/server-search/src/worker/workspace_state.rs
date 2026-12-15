@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use server_db::{begin_pool_tx, commit_pool_tx, rollback_pool_tx};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -84,8 +85,7 @@ pub(super) async fn claim_workspace(
   generation_id: Uuid,
   workspace_id: &str,
 ) -> SearchResult<Option<WorkspaceClaim>> {
-  let mut tx = pool
-    .begin()
+  let mut tx = begin_pool_tx(pool)
     .await
     .map_err(|error| SearchError::database("begin search workspace claim", error))?;
   let row = sqlx::query(
@@ -124,7 +124,7 @@ pub(super) async fn claim_workspace(
   .map_err(|error| SearchError::database("claim search workspace", error))?;
 
   let Some(row) = row else {
-    tx.rollback()
+    rollback_pool_tx(tx)
       .await
       .map_err(|error| SearchError::database("rollback empty search workspace claim", error))?;
     return Ok(None);
@@ -189,7 +189,7 @@ pub(super) async fn claim_workspace(
   .execute(&mut *tx)
   .await
   .map_err(|error| SearchError::database("write search workspace claim", error))?;
-  tx.commit()
+  commit_pool_tx(tx)
     .await
     .map_err(|error| SearchError::database("commit search workspace claim", error))?;
   Ok(Some(WorkspaceClaim { fence, progress }))
@@ -358,8 +358,7 @@ pub(super) async fn mark_workspace_failed(
   workspace_id: &str,
   fence: i64,
 ) -> SearchResult<()> {
-  let mut transaction = pool
-    .begin()
+  let mut transaction = begin_pool_tx(pool)
     .await
     .map_err(|error| SearchError::database("begin failed search workspace update", error))?;
   let updated = sqlx::query(
@@ -377,8 +376,7 @@ pub(super) async fn mark_workspace_failed(
   .await
   .map_err(|error| SearchError::database("mark search workspace failed", error))?;
   if updated.rows_affected() == 0 {
-    transaction
-      .commit()
+    commit_pool_tx(transaction)
       .await
       .map_err(|error| SearchError::database("commit empty search workspace update", error))?;
     return Ok(());
@@ -393,8 +391,7 @@ pub(super) async fn mark_workspace_failed(
   .execute(&mut *transaction)
   .await
   .map_err(|error| SearchError::database("pause failed search document publications", error))?;
-  transaction
-    .commit()
+  commit_pool_tx(transaction)
     .await
     .map_err(|error| SearchError::database("commit failed search workspace update", error))?;
   Ok(())

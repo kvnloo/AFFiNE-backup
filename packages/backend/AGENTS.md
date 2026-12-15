@@ -31,7 +31,9 @@ It excludes `native/` and `server/` and does not join the root `Cargo.toml` work
   It also holds `license` (`LicenseEnvelopeV2` hybrid `es256+mldsa87` verification, purpose-separated `Keyring`, the bundled `default-selfhost-10s-100g.license.json` that `build.rs` verifies and masks at compile time, `affine_pro_public_key()` (the `AFFINE_PRO_PUBLIC_KEY` P-256 PEM or `pro-v1` hybrid key that `build.rs` validates and masks), `default_selfhost_access_grant()`, and `clamp_selfhost_community_grant()`, which bounds every non-commercial self-hosted grant to 10 seats, 100 GiB storage, and 100 MiB blobs).
 
 - `server-db` (library `server_db`): single `PgPool` with `min_connections = 0`, `statement_timeout`, `idle_in_transaction_session_timeout = '10s'`, and `application_name = "affine:<channel>:<role>:v2"`.
-  It exports `WorkloadTier` admission, `with_long_query_timeout`, `dedicated_session_conn`, `with_query_scope`, `ensure_schema_ready`, `SessionRepository`, and `phase_a_compat::sessions::PhaseASessionRepository`.
+  It exports `WorkloadTier` admission, cancel-safe pool transaction helpers (`begin_pool_tx`, `commit_pool_tx`, `rollback_pool_tx`), `with_long_query_timeout`, `dedicated_session_conn`, `with_query_scope`, `ensure_schema_ready`, `SessionRepository`, and `phase_a_compat::sessions::PhaseASessionRepository`.
+  `TieredTx` and the pool helpers run `BEGIN`, `COMMIT`, and `ROLLBACK` in spawned tasks.
+  Cancelled callers do not return open transactions to the pool.
   `ensure_schema_ready` also applies the native `admin_audit` component in `server-db/sql/admin_audit_v1.sql`.
   It creates the `admin_audit_logs` table outside the frozen `v0.27.5` set.
 

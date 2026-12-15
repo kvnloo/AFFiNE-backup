@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
+use server_db::{begin_pool_tx, commit_pool_tx};
 use sqlx::{PgPool, Row};
 
 use super::document::upsert_document;
@@ -117,8 +118,7 @@ pub async fn sweep_generation_orphans(
 /// when the workspace currently exists, or [`OrphanGcFence::Ready`] with the
 /// captured high-water version.
 pub async fn capture_orphan_gc_high_water(pool: &PgPool, workspace_id: &str) -> SearchResult<OrphanGcFence> {
-  let mut transaction = pool
-    .begin()
+  let mut transaction = begin_pool_tx(pool)
     .await
     .map_err(|error| SearchError::database("begin workspace orphan GC fence", error))?;
   sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('search-projection-ws:' || $1, 0))")
@@ -140,8 +140,7 @@ pub async fn capture_orphan_gc_high_water(pool: &PgPool, workspace_id: &str) -> 
   .await
   .map_err(|error| SearchError::database("verify lockless_v2 lease for orphan GC", error))?;
   if !lease_safe {
-    transaction
-      .commit()
+    commit_pool_tx(transaction)
       .await
       .map_err(|error| SearchError::database("commit deferred workspace orphan GC fence", error))?;
     return Ok(OrphanGcFence::LeaseDeferred);
@@ -160,8 +159,7 @@ pub async fn capture_orphan_gc_high_water(pool: &PgPool, workspace_id: &str) -> 
       .map_err(|error| SearchError::database("capture orphan GC high water", error))?;
     OrphanGcFence::Ready(high_water)
   };
-  transaction
-    .commit()
+  commit_pool_tx(transaction)
     .await
     .map_err(|error| SearchError::database("commit workspace orphan GC fence", error))?;
   Ok(fence)

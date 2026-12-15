@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use server_db::{begin_pool_tx, commit_pool_tx, rollback_pool_tx};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -23,8 +24,7 @@ async fn begin_generation_write(
 ) -> SearchResult<sqlx::Transaction<'static, sqlx::Postgres>> {
   let deadline = Instant::now() + timeout;
   loop {
-    let mut transaction = pool
-      .begin()
+    let mut transaction = begin_pool_tx(pool)
       .await
       .map_err(|error| SearchError::database(context, error))?;
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
@@ -35,8 +35,7 @@ async fn begin_generation_write(
     if acquired {
       return Ok(transaction);
     }
-    transaction
-      .rollback()
+    rollback_pool_tx(transaction)
       .await
       .map_err(|error| SearchError::database(context, error))?;
     let now = Instant::now();
@@ -230,8 +229,7 @@ pub async fn ensure_with_lock_timeout(
         create_or_reject_failed(&mut transaction, config, expected_config_hash.clone()).await?
       }
     };
-    transaction
-      .commit()
+    commit_pool_tx(transaction)
       .await
       .map_err(|error| SearchError::database("commit search generation", error))?;
     generation
@@ -511,8 +509,7 @@ pub async fn activate_with_lock_timeout(
   .execute(&mut *transaction)
   .await
   .map_err(|error| SearchError::database("activate search generation", error))?;
-  transaction
-    .commit()
+  commit_pool_tx(transaction)
     .await
     .map_err(|error| SearchError::database("commit search generation activation", error))
 }

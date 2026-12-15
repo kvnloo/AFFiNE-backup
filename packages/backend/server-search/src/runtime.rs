@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
+use server_db::{begin_pool_tx, commit_pool_tx, rollback_pool_tx};
 use server_spi::QuotaGate;
 use server_worker::WorkerSupervisor;
 use sqlx::{PgPool, Row};
@@ -333,9 +334,7 @@ impl SearchRuntime {
   ///   `scan_high_water_sid = COALESCE(MAX(sid), 0)` so no late-committing writer whose
   ///   snapshot predated generation commit can be missed.
   async fn seed_generation(&self, generation_id: Uuid, limit: i64) -> SearchResult<(Option<i32>, bool)> {
-    let mut transaction = self
-      .pool
-      .begin()
+    let mut transaction = begin_pool_tx(&self.pool)
       .await
       .map_err(|error| SearchError::database("begin search generation scan", error))?;
     let row = sqlx::query(
@@ -385,15 +384,13 @@ impl SearchRuntime {
         .execute(&mut *transaction)
         .await
         .map_err(|error| SearchError::database("persist search generation fenceXid", error))?;
-        transaction
-          .commit()
+        commit_pool_tx(transaction)
           .await
           .map_err(|error| SearchError::database("commit search generation fenceXid", error))?;
         return Ok((None, false));
       }
       None if !xid_fence_passed => {
-        transaction
-          .commit()
+        commit_pool_tx(transaction)
           .await
           .map_err(|error| SearchError::database("commit deferred search generation scan", error))?;
         return Ok((None, false));
@@ -439,8 +436,7 @@ impl SearchRuntime {
     .execute(&mut *transaction)
     .await
     .map_err(|error| SearchError::database("persist search generation scan progress", error))?;
-    transaction
-      .commit()
+    commit_pool_tx(transaction)
       .await
       .map_err(|error| SearchError::database("commit search generation scan", error))?;
     Ok((Some(high_water), next_cursor >= high_water))
@@ -681,9 +677,7 @@ impl SearchRuntime {
     actor_user_id: &str,
     workspace_id: &str,
   ) -> SearchResult<(AuthorizedSearchScope, Option<LegacyWorkspace>, ActiveGeneration, i64)> {
-    let mut tx = self
-      .pool
-      .begin()
+    let mut tx = begin_pool_tx(&self.pool)
       .await
       .map_err(|error| SearchError::database("begin search query snapshot", error))?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -729,7 +723,7 @@ impl SearchRuntime {
     let last_error: Option<String> = row
       .try_get("last_error")
       .map_err(|error| SearchError::database("decode search workspace error", error))?;
-    let _ = tx.rollback().await;
+    let _ = rollback_pool_tx(tx).await;
 
     if last_error.is_some() {
       return Err(SearchError::IndexFailed(WORKSPACE_RECONCILE_FAILED.to_owned()));

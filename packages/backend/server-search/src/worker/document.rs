@@ -1,3 +1,4 @@
+use server_db::{begin_pool_tx, commit_pool_tx, rollback_pool_tx};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -32,8 +33,7 @@ pub(super) async fn upsert_document(
   doc_id: &str,
 ) -> SearchResult<()> {
   let ordinary = is_ordinary_workspace_doc(workspace_id, doc_id);
-  let mut transaction = pool
-    .begin()
+  let mut transaction = begin_pool_tx(pool)
     .await
     .map_err(|error| SearchError::database("begin search document enqueue", error))?;
   sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('search-projection-ws:' || $1, 0))")
@@ -80,8 +80,7 @@ pub(super) async fn upsert_document(
     .await
     .map_err(|error| SearchError::database("enqueue search document", error))?;
   }
-  transaction
-    .commit()
+  commit_pool_tx(transaction)
     .await
     .map_err(|error| SearchError::database("commit search document enqueue", error))?;
 
@@ -255,8 +254,7 @@ async fn claim_document(
   workspace_id: &str,
   doc_id: &str,
 ) -> SearchResult<Option<DocumentClaim>> {
-  let mut tx = pool
-    .begin()
+  let mut tx = begin_pool_tx(pool)
     .await
     .map_err(|error| SearchError::database("begin search document claim", error))?;
   let row = sqlx::query(
@@ -276,7 +274,7 @@ async fn claim_document(
   .await
   .map_err(|error| SearchError::database("claim search document publication", error))?;
   let Some(row) = row else {
-    tx.rollback()
+    rollback_pool_tx(tx)
       .await
       .map_err(|error| SearchError::database("rollback empty search document claim", error))?;
     return Ok(None);
@@ -310,7 +308,7 @@ async fn claim_document(
   .execute(&mut *tx)
   .await
   .map_err(|error| SearchError::database("write search document claim", error))?;
-  tx.commit()
+  commit_pool_tx(tx)
     .await
     .map_err(|error| SearchError::database("commit search document claim", error))?;
   Ok(Some(DocumentClaim {
@@ -328,8 +326,7 @@ async fn complete_document(
   doc_id: &str,
   claim: &DocumentClaim,
 ) -> SearchResult<()> {
-  let mut tx = pool
-    .begin()
+  let mut tx = begin_pool_tx(pool)
     .await
     .map_err(|error| SearchError::database("begin search document completion", error))?;
   let completed = sqlx::query(
@@ -387,7 +384,7 @@ async fn complete_document(
     .await
     .map_err(|error| SearchError::database("advance search permission state", error))?;
   }
-  tx.commit()
+  commit_pool_tx(tx)
     .await
     .map_err(|error| SearchError::database("commit search document completion", error))
 }

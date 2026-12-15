@@ -3340,8 +3340,7 @@ pub async fn load_workspace_root_meta_from_pool(
   pool: &sqlx::PgPool,
   workspace_id: &str,
 ) -> Result<Option<(Option<String>, Option<String>)>, DomainError> {
-  let mut tx = pool
-    .begin()
+  let mut tx = server_db::begin_pool_tx(pool)
     .await
     .map_err(|e| DomainError::Internal(format!("begin load_workspace_root_meta_from_pool: {e}")))?;
   sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -3372,7 +3371,7 @@ pub async fn load_workspace_root_meta_from_pool(
     }
     Err(e) => return Err(e),
   };
-  let _ = tx.rollback().await;
+  let _ = server_db::rollback_pool_tx(tx).await;
 
   if ws_row.is_none() && root_parts.is_none() {
     return Ok(None);

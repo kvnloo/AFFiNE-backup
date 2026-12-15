@@ -10,6 +10,7 @@ pub mod sessions;
 
 use std::{
   future::Future,
+  marker::PhantomData,
   ops::{Deref, DerefMut},
   pin::Pin,
   str::FromStr,
@@ -167,28 +168,102 @@ impl<'c> sqlx::Executor<'c> for &'c mut TieredConn {
   }
 }
 
-/// Active transaction paired with its workload-tier admission permit.
+/// Starts a pooled PostgreSQL transaction that stays cancel-safe after
+/// `BEGIN` leaves the socket.
 ///
-/// Field order ensures the transaction finishes before the semaphore permit is
-/// released.
-#[derive(Debug)]
-pub struct TieredTx<'a> {
-  tx: Transaction<'a, Postgres>,
-  _permit: OwnedSemaphorePermit,
+/// Pool checkout stays on the caller task so cancellation stops queue waits.
+/// A spawned task runs `BEGIN` so a dropped caller triggers a clean `ROLLBACK`.
+pub async fn begin_pool_tx(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+  let conn = pool.acquire().await?;
+  tokio::spawn(async move { Transaction::begin(conn, None).await })
+    .await
+    .map_err(|err| sqlx::Error::Protocol(format!("transaction begin task failed: {err}")))?
 }
 
-impl<'a> TieredTx<'a> {
-  pub fn tx_mut(&mut self) -> &mut Transaction<'a, Postgres> {
+/// Commits a pooled transaction in a spawned task.
+///
+/// Caller cancellation does not queue a second `ROLLBACK` on drop.
+pub async fn commit_pool_tx(tx: Transaction<'static, Postgres>) -> Result<(), sqlx::Error> {
+  tokio::spawn(async move { tx.commit().await })
+    .await
+    .map_err(|err| sqlx::Error::Protocol(format!("transaction commit task failed: {err}")))?
+}
+
+/// Rolls back a pooled transaction in a spawned task.
+///
+/// Caller cancellation does not queue a second `ROLLBACK` on drop.
+pub async fn rollback_pool_tx(tx: Transaction<'static, Postgres>) -> Result<(), sqlx::Error> {
+  tokio::spawn(async move { tx.rollback().await })
+    .await
+    .map_err(|err| sqlx::Error::Protocol(format!("transaction rollback task failed: {err}")))?
+}
+
+/// Holds a started transaction and its admission permit until handoff.
+///
+/// If the caller drops before taking ownership, `Drop` runs `ROLLBACK` before
+/// releasing the permit.
+struct PendingTieredTx(Option<(Transaction<'static, Postgres>, OwnedSemaphorePermit)>);
+
+impl PendingTieredTx {
+  fn into_tiered_tx<'a>(mut self) -> TieredTx<'a> {
+    let (tx, permit) = self.0.take().expect("pending tiered transaction already taken");
+    TieredTx {
+      tx,
+      _permit: permit,
+      _lifetime: PhantomData,
+    }
+  }
+}
+
+impl Drop for PendingTieredTx {
+  fn drop(&mut self) {
+    if let Some((tx, permit)) = self.0.take()
+      && let Ok(handle) = tokio::runtime::Handle::try_current()
+    {
+      handle.spawn(async move {
+        let _ = tx.rollback().await;
+        drop(permit);
+      });
+    }
+  }
+}
+
+/// Active transaction paired with its workload-tier admission permit.
+///
+/// Field order drops the transaction before the semaphore permit.
+#[derive(Debug)]
+pub struct TieredTx<'a> {
+  tx: Transaction<'static, Postgres>,
+  _permit: OwnedSemaphorePermit,
+  _lifetime: PhantomData<&'a ()>,
+}
+
+impl TieredTx<'_> {
+  pub fn tx_mut(&mut self) -> &mut Transaction<'static, Postgres> {
     &mut self.tx
   }
 
   pub async fn commit(self) -> Result<(), DbError> {
-    self.tx.commit().await?;
+    let Self { tx, _permit, .. } = self;
+    tokio::spawn(async move {
+      let result = tx.commit().await;
+      drop(_permit);
+      result
+    })
+    .await
+    .map_err(|err| sqlx::Error::Protocol(format!("transaction commit task failed: {err}")))??;
     Ok(())
   }
 
   pub async fn rollback(self) -> Result<(), DbError> {
-    self.tx.rollback().await?;
+    let Self { tx, _permit, .. } = self;
+    tokio::spawn(async move {
+      let result = tx.rollback().await;
+      drop(_permit);
+      result
+    })
+    .await
+    .map_err(|err| sqlx::Error::Protocol(format!("transaction rollback task failed: {err}")))??;
     Ok(())
   }
 }
@@ -325,10 +400,16 @@ impl ServerDb {
   }
 
   pub async fn begin_with_permit(&self, permit: OwnedSemaphorePermit) -> Result<TieredTx<'_>, DbError> {
-    let tx = self.inner.pool.begin().await?;
+    let conn = self.inner.pool.acquire().await?;
+    let pending = tokio::spawn(async move {
+      let tx = Transaction::begin(conn, None).await?;
+      Ok::<_, sqlx::Error>(PendingTieredTx(Some((tx, permit))))
+    })
+    .await
+    .map_err(|err| sqlx::Error::Protocol(format!("transaction begin task failed: {err}")))??;
     metrics::record_pool_acquire();
     metrics::record_transaction();
-    Ok(TieredTx { tx, _permit: permit })
+    Ok(pending.into_tiered_tx())
   }
 
   pub async fn begin_tiered(&self, tier: WorkloadTier) -> Result<TieredTx<'_>, DbError> {

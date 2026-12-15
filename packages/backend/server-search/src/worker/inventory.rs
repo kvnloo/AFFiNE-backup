@@ -1,3 +1,4 @@
+use server_db::{begin_pool_tx, commit_pool_tx};
 use sqlx::Row;
 
 use super::anti_entropy::{ProjectionExpectation, provider_projection_matches};
@@ -185,9 +186,7 @@ pub(super) async fn reconcile_documents(
   after_doc_id: Option<String>,
   phase: DocumentReconcilePhase,
 ) -> SearchResult<WorkspaceStep> {
-  let mut transaction = context
-    .pool
-    .begin()
+  let mut transaction = begin_pool_tx(context.pool)
     .await
     .map_err(|error| SearchError::database("begin document membership reconciliation", error))?;
   let claimed = sqlx::query(
@@ -233,8 +232,7 @@ pub(super) async fn reconcile_documents(
     .await?;
     targets.push((doc_id, target));
   }
-  transaction
-    .commit()
+  commit_pool_tx(transaction)
     .await
     .map_err(|error| SearchError::database("commit document membership reconciliation", error))?;
   for (doc_id, target) in targets {
