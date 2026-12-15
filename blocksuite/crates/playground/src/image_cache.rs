@@ -11,7 +11,18 @@ use blocksuite_editor::i18n::Key;
 use blocksuite_playground_doc::read::BlockContent;
 use ui::{Context, ImageId, RenderImage, Window};
 
-use crate::{PlaygroundView, block_flow::ImageSlot};
+use crate::{
+    PlaygroundView,
+    block_flow::{ImageHeader, ImageSlot, image_slot_fingerprint},
+};
+
+/// Document dimensions of an imported image, limited to a width of 720 px.
+pub(crate) fn imported_image_size(header: ImageHeader) -> (f64, f64) {
+    let width = f64::from(header.width);
+    let w = width.min(720.0);
+    let h = (f64::from(header.height) * w / width).round().max(1.0);
+    (w, h)
+}
 
 /// Maximum number of unreferenced decoded images retained for instant Undo without re-decoding.
 pub(crate) const UNREFERENCED_IMAGE_CACHE_MAX_ENTRIES: usize = 16;
@@ -116,6 +127,7 @@ pub(crate) struct ImageStore {
     download_visibility: u64,
     /// Number of the browser decode that each source waits for; a newer slot drops its result.
     decodes_in_flight: HashMap<String, u64>,
+    #[cfg(target_family = "wasm")]
     decode_counter: u64,
     queued_decodes: Vec<(String, Arc<Vec<u8>>, u64)>,
 }
@@ -166,12 +178,11 @@ impl ImageStore {
     pub(crate) fn insert(&mut self, source_id: String, slot: ImageSlot) -> bool {
         self.missing_bytes.remove(&source_id);
         self.decodes_in_flight.remove(&source_id);
+        self.queued_decodes
+            .retain(|(queued, ..)| queued != &source_id);
         self.gen_counter = self.gen_counter.wrapping_add(1);
         self.access_gen.insert(source_id.clone(), self.gen_counter);
-        let old_fp = self
-            .slots
-            .get(&source_id)
-            .map_or((0, 0), ImageSlot::fingerprint);
+        let old_fp = image_slot_fingerprint(&self.slots, &source_id);
         let new_fp = slot.fingerprint();
         let changed = old_fp != new_fp;
         let new_id = match &slot {
@@ -206,29 +217,33 @@ impl ImageStore {
         !self.slots.contains_key(source_id) || self.missing_bytes.contains(source_id)
     }
 
-    /// Decode `bytes` into the slot of `source_id`. Natively this decodes now. On the Web a
-    /// bad header fails now, and the slot shows `Loading` until
-    /// [`PlaygroundView::start_queued_image_decodes`] gets the browser decode. Returns `true`
-    /// when the slot changed or a decode waits for the next draw.
+    /// Decode the pixels into the slot. Natively the decode runs now. On the Web the slot shows
+    /// `Loading` until the browser decodes the pixels.
+    /// Returns `true` when the slot changed or a decode waits for the next draw.
     pub(crate) fn decode_into_slot(&mut self, source_id: String, bytes: &Arc<Vec<u8>>) -> bool {
         #[cfg(not(target_family = "wasm"))]
-        let slot = crate::block_flow::decode_image(bytes);
-        #[cfg(target_family = "wasm")]
-        let slot = None;
-        if !cfg!(target_family = "wasm") || crate::block_flow::probe_image_header(bytes).is_none() {
-            return self.insert(
-                source_id,
-                slot.map_or(ImageSlot::Unavailable, ImageSlot::Ready),
-            );
+        {
+            let slot = crate::block_flow::decode_image(bytes)
+                .map_or(ImageSlot::Unavailable, ImageSlot::Ready);
+            self.insert(source_id, slot)
         }
-        self.insert(source_id.clone(), ImageSlot::Loading);
-        self.decode_counter += 1;
-        self.decodes_in_flight
-            .insert(source_id.clone(), self.decode_counter);
-        self.queued_decodes
-            .push((source_id, bytes.clone(), self.decode_counter));
-        // The caller draws the view again, and the draw starts the decode.
-        true
+        #[cfg(target_family = "wasm")]
+        {
+            use crate::block_flow::{ImageHeaderProbe, probe_image_header_status};
+
+            let size = match probe_image_header_status(bytes) {
+                ImageHeaderProbe::Header(header) => Some((header.width, header.height)),
+                ImageHeaderProbe::OverBudget(_) => None,
+                ImageHeaderProbe::Invalid => return self.insert(source_id, ImageSlot::Unavailable),
+            };
+            self.insert(source_id.clone(), ImageSlot::Loading(size));
+            self.decode_counter += 1;
+            self.decodes_in_flight
+                .insert(source_id.clone(), self.decode_counter);
+            self.queued_decodes
+                .push((source_id, bytes.clone(), self.decode_counter));
+            true
+        }
     }
 
     /// Remove one image slot by `source_id`, queueing any decoded [`RenderImage`] for GPU reclamation.
@@ -236,14 +251,13 @@ impl ImageStore {
         self.missing_bytes.remove(source_id);
         self.decodes_in_flight.remove(source_id);
         self.access_gen.remove(source_id);
-        let old_fp = self
-            .slots
-            .get(source_id)
-            .map_or((0, 0), ImageSlot::fingerprint);
+        self.queued_decodes
+            .retain(|(queued, ..)| queued != source_id);
+        let old_fp = image_slot_fingerprint(&self.slots, source_id);
         if let Some(ImageSlot::Ready(old)) = self.slots.remove(source_id) {
             self.queue_retired(old);
         }
-        if old_fp != (0, 0) {
+        if old_fp != ImageSlot::ABSENT {
             self.rev = self.rev.wrapping_add(1);
             if let Some(dirty) = &mut self.dirty_sources {
                 dirty.insert(source_id.to_string());
@@ -312,7 +326,7 @@ impl ImageStore {
                         render_image_pixel_bytes(img),
                     ));
                 }
-                ImageSlot::Loading | ImageSlot::Unavailable => {
+                ImageSlot::Loading(_) | ImageSlot::Unavailable => {
                     unreferenced_placeholders.push(source_id.clone());
                 }
             }
@@ -323,6 +337,9 @@ impl ImageStore {
             self.access_gen.remove(&source_id);
             self.decodes_in_flight.remove(&source_id);
         }
+        let in_flight = &self.decodes_in_flight;
+        self.queued_decodes
+            .retain(|(source_id, _, number)| in_flight.get(source_id) == Some(number));
 
         // Most-recently-used first; tie-break deterministically by source_id.
         unreferenced_ready.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -410,6 +427,9 @@ impl PlaygroundView {
     /// fills its slot keeps the reading anchor and draws the view again.
     pub(crate) fn start_queued_image_decodes(&mut self, cx: &mut Context<Self>) {
         for (source_id, bytes, number) in std::mem::take(&mut self.images.queued_decodes) {
+            if self.images.decodes_in_flight.get(&source_id) != Some(&number) {
+                continue;
+            }
             cx.spawn(async move |view, cx| {
                 let image = crate::block_flow::decode_image_async(bytes).await;
                 view.update(cx, |view, cx| {
@@ -556,7 +576,7 @@ impl PlaygroundView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
 
     use blocksuite_playground_doc::schema::{BlockSpec, ParagraphType};
@@ -568,6 +588,13 @@ mod tests {
 
     use super::*;
     use crate::{DocState, PlaygroundOptions, PlaygroundView, theme::register_bundled_fonts};
+
+    /// A small valid PNG with more ancillary chunks than the header probe reads.
+    pub(crate) fn over_budget_png() -> Vec<u8> {
+        let png = crate::showcase::showcase_gradient_png();
+        let private_chunk = b"\0\0\0\0prVt\xA6\x87\x8C\x49";
+        [&png[..33], &private_chunk.repeat(1025), &png[33..]].concat()
+    }
 
     fn synthetic_render_image(width: u32, height: u32) -> Arc<RenderImage> {
         let buf = RgbaImage::from_pixel(width, height, image::Rgba([12, 34, 56, 255]));
@@ -832,5 +859,43 @@ mod tests {
                     .expect("verify directory snapshot lifecycle");
             });
         });
+    }
+
+    #[test]
+    fn a_replaced_slot_drops_its_queued_image_decode() {
+        let mut store = ImageStore::new();
+        for (number, source) in [(1, "replaced"), (2, "kept")] {
+            store.insert(source.into(), ImageSlot::Loading(None));
+            store.decodes_in_flight.insert(source.into(), number);
+            store
+                .queued_decodes
+                .push((source.into(), Arc::new(Vec::new()), number));
+        }
+        store.insert("replaced".into(), ImageSlot::Unavailable);
+        assert!(!store.decodes_in_flight.contains_key("replaced"));
+        assert_eq!(store.queued_decodes.len(), 1);
+        assert_eq!(store.queued_decodes[0].0, "kept");
+    }
+
+    #[test]
+    fn reconcile_drops_the_slot_and_the_queued_decode_of_unreferenced_sources() {
+        let mut store = ImageStore::new();
+        let bytes = Arc::new(Vec::new());
+        for (number, source_id) in [(1, "kept"), (2, "gone")] {
+            store.insert(source_id.into(), ImageSlot::Loading(None));
+            store.decodes_in_flight.insert(source_id.into(), number);
+            store
+                .queued_decodes
+                .push((source_id.into(), bytes.clone(), number));
+        }
+        store.reconcile(&BTreeSet::from(["kept".to_string()]));
+        assert!(store.contains_key("kept"));
+        assert!(!store.contains_key("gone"));
+        let queued: Vec<&str> = store
+            .queued_decodes
+            .iter()
+            .map(|(source_id, ..)| source_id.as_str())
+            .collect();
+        assert_eq!(queued, ["kept"]);
     }
 }

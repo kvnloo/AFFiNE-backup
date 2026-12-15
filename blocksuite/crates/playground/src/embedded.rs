@@ -490,7 +490,7 @@ impl PlaygroundView {
             let changed = match update {
                 Poll::Pending => {
                     self.state.blobs.remove(&source_id);
-                    self.images.insert(source_id, ImageSlot::Loading)
+                    self.images.insert(source_id, ImageSlot::Loading(None))
                 }
                 Poll::Ready(None) => {
                     self.state.blobs.remove(&source_id);

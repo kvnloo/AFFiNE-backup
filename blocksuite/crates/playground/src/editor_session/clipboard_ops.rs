@@ -115,21 +115,33 @@ impl PlaygroundView {
             return None;
         }
         let page_id = self.page_id.as_deref()?;
-        let (bytes, header) = item.entries().iter().find_map(|entry| {
+        use crate::block_flow::{ImageHeaderProbe, probe_image_header_status};
+
+        let (bytes, size) = item.entries().iter().find_map(|entry| {
             let ui::ClipboardEntry::Image(image) = entry else {
                 return None;
             };
             if image.bytes.len() > MAX_CLIPBOARD_BLOB_BYTES {
                 return None;
             }
-            crate::block_flow::probe_image_header(&image.bytes).map(|header| (&image.bytes, header))
+            let size = match probe_image_header_status(&image.bytes) {
+                ImageHeaderProbe::Header(header) => {
+                    Some(crate::image_cache::imported_image_size(header))
+                }
+                ImageHeaderProbe::OverBudget(_) => None,
+                ImageHeaderProbe::Invalid => return None,
+            };
+            Some((&image.bytes, size))
         })?;
-        let (width, height) = (header.width, header.height);
         let source = crate::overlays::sha256_base64url(bytes);
-        let w = f64::from(width.max(1)).min(720.0);
-        let h = (f64::from(height) * w / f64::from(width.max(1)))
-            .round()
-            .max(1.0);
+        let mut props = BTreeMap::from([
+            ("sourceId".into(), serde_json::json!(source)),
+            ("size".into(), serde_json::json!(bytes.len())),
+        ]);
+        if let Some((w, h)) = size {
+            props.insert("width".into(), serde_json::json!(w));
+            props.insert("height".into(), serde_json::json!(h));
+        }
         let slice = crate::clipboard::Slice::new(
             self.state.workspace.room(),
             page_id,
@@ -138,12 +150,7 @@ impl PlaygroundView {
                 id: String::new(),
                 flavour: "affine:image".into(),
                 version: Some(1),
-                props: BTreeMap::from([
-                    ("sourceId".into(), serde_json::json!(source)),
-                    ("size".into(), serde_json::json!(bytes.len())),
-                    ("width".into(), serde_json::json!(w)),
-                    ("height".into(), serde_json::json!(h)),
-                ]),
+                props,
                 children: Vec::new(),
             }],
         );
@@ -205,7 +212,12 @@ impl PlaygroundView {
                 continue;
             }
             let is_image = block.flavour == "affine:image";
-            if is_image && crate::block_flow::probe_image_header(&bytes).is_none() {
+            if is_image
+                && matches!(
+                    crate::block_flow::probe_image_header_status(&bytes),
+                    crate::block_flow::ImageHeaderProbe::Invalid
+                )
+            {
                 continue;
             }
             stored_total += bytes.len();
@@ -975,6 +987,64 @@ mod tests {
             });
             session.frame();
         }
+    }
+
+    #[test]
+    fn clipboard_keeps_images_past_the_probe_budget_and_rejects_truncated_images() {
+        let png = crate::image_cache::tests::over_budget_png();
+        let truncated = b"\x89PNG\r\n\x1a\n".to_vec();
+        let session = open(900, 600, PlaygroundOptions::default());
+        session.frame();
+        session.app.update(|cx| {
+            session.window.update(cx, |view, window, cx| {
+                view.select_document_range(
+                    DocumentSelection::caret(DocPoint::new("showcase-intro", 0)),
+                    window,
+                    cx,
+                );
+                for (bytes, valid) in [(truncated, false), (png, true)] {
+                    let source = crate::overlays::sha256_base64url(&bytes);
+                    let mut item = ui::ClipboardItem::new_string(String::new());
+                    item.entries = vec![ui::ClipboardEntry::Image(ui::Image::from_bytes(
+                        ui::ImageFormat::Png,
+                        bytes.clone(),
+                    ))];
+                    let slice_block = crate::clipboard::SliceBlock {
+                        kind: "block".into(),
+                        id: "image".into(),
+                        flavour: "affine:image".into(),
+                        version: Some(1),
+                        props: BTreeMap::from([("sourceId".into(), serde_json::json!(source))]),
+                        children: Vec::new(),
+                    };
+                    let slice = Slice::new("source", "page", vec![slice_block]);
+                    assert_eq!(
+                        view.store_clipboard_slice_blobs(
+                            &slice, BTreeMap::from([(source.clone(), bytes.clone())]), cx
+                        ),
+                        0
+                    );
+                    assert_eq!(view.state.blobs.contains_key(&source), valid);
+                    view.state.blobs.remove(&source);
+                    if let Some((slice, _)) = view.clipboard_image_slice(&item) {
+                        assert!(!slice.content[0].props.contains_key("width"));
+                        assert!(!slice.content[0].props.contains_key("height"));
+                    }
+                    ui::EntityInputHandler::paste(view, item, window, cx);
+                    let snapshot = view.page().unwrap().read_page_snapshot().unwrap();
+                    let image = snapshot.root.iter().flat_map(BlockNode::walk).find(|block| {
+                        matches!(&block.content, BlockContent::Image { source_id, .. } if source_id == &source)
+                    });
+                    assert_eq!(image.is_some(), valid);
+                    if let Some(image) = image {
+                        assert!(matches!(image.content, BlockContent::Image { width: None, height: None, .. }));
+                        assert_eq!(view.state.blobs[&source].as_slice(), bytes);
+                    } else {
+                        assert!(!view.state.blobs.contains_key(&source));
+                    }
+                }
+            }).unwrap();
+        });
     }
 
     #[test]

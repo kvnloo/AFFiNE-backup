@@ -481,7 +481,7 @@ impl PlaygroundView {
                         ..BlobFetchState::default()
                     },
                 );
-                self.images.insert(sid.clone(), ImageSlot::Loading);
+                self.images.insert(sid.clone(), ImageSlot::Loading(None));
                 room.link.send(RoomCommand::FetchBlob(sid));
             }
         }

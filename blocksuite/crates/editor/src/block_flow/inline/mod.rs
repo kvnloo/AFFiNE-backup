@@ -12,7 +12,9 @@ use super::FlowRect;
 mod image_header;
 mod wrap;
 
-pub use image_header::{ImageHeader, probe_image_header};
+pub use image_header::{
+    ImageHeader, ImageHeaderProbe, probe_image_header, probe_image_header_status,
+};
 
 #[cfg(test)]
 pub(super) use wrap::inline_segments;
@@ -469,31 +471,52 @@ pub(super) fn paint_quad(
 /// What an `affine:image` block shows for its blob.
 #[derive(Clone)]
 pub enum ImageSlot {
-    /// The blob has not arrived yet.
-    Loading,
+    /// The pixels have not arrived yet. The size is the shown size that the header of the bytes
+    /// gives, when the bytes are there and the header probe read it.
+    Loading(Option<(u32, u32)>),
     /// The blob cannot be decoded, or has stayed missing for several fetches.
     Unavailable,
     Ready(Arc<RenderImage>),
 }
 
 impl ImageSlot {
-    /// Deterministic `(state, image_id)` tag for per-block layout caching.
-    /// `Loading` shares tag `0` with an absent slot because both render the same placeholder.
-    pub fn fingerprint(&self) -> (u8, usize) {
+    /// Fingerprint of a source without a slot.
+    pub const ABSENT: (u8, u64) = (0, 0);
+
+    /// Shown size of the image, from the pixels or from the header. An empty size is no size.
+    pub fn natural_size(&self) -> Option<(u32, u32)> {
+        let size = match self {
+            Self::Loading(size) => *size,
+            Self::Unavailable => None,
+            Self::Ready(image) => {
+                let size = image.size(0);
+                Some((size.width.0 as u32, size.height.0 as u32))
+            }
+        };
+        size.filter(|&(w, h)| w > 0 && h > 0)
+    }
+
+    /// Deterministic `(state, value)` tag for per-block layout caching. A loading slot without a
+    /// size shares the absent fingerprint, since both paint the same placeholder.
+    pub fn fingerprint(&self) -> (u8, u64) {
         match self {
-            Self::Loading => (0, 0),
-            Self::Unavailable => (1, 0),
-            Self::Ready(img) => (2, img.id.0),
+            Self::Loading(_) => self.natural_size().map_or(Self::ABSENT, |(w, h)| {
+                (1, (u64::from(w) << 32) | u64::from(h))
+            }),
+            Self::Unavailable => (2, 0),
+            Self::Ready(img) => (3, img.id.0 as u64),
         }
     }
 }
 
-/// Fingerprint of `source_id` in `images`, treating an absent entry identically to `Loading`.
+/// Fingerprint of `source_id` in `images`, [`ImageSlot::ABSENT`] when it has no slot.
 pub fn image_slot_fingerprint(
     images: &std::collections::HashMap<String, ImageSlot>,
     source_id: &str,
-) -> (u8, usize) {
-    images.get(source_id).map_or((0, 0), ImageSlot::fingerprint)
+) -> (u8, u64) {
+    images
+        .get(source_id)
+        .map_or(ImageSlot::ABSENT, ImageSlot::fingerprint)
 }
 
 /// Maximum encoded image payload decoded on the UI thread, matching the room relay's
@@ -507,8 +530,7 @@ const MAX_IMAGE_DECODE_BYTES: usize = blocksuite_playground_doc::MAX_BLOB_BYTES;
 #[cfg(not(target_family = "wasm"))]
 pub fn decode_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     use image::{DynamicImage, ImageDecoder, ImageReader};
-    let header = probe_image_header(bytes)?;
-    let format = image::ImageFormat::from_mime_type(header.mime)?;
+    let format = image::ImageFormat::from_mime_type(probe_image_header_status(bytes).mime()?)?;
     let mut decoder = ImageReader::with_format(std::io::Cursor::new(bytes), format)
         .into_decoder()
         .ok()?;
@@ -534,7 +556,7 @@ pub async fn decode_image_async(bytes: Arc<Vec<u8>>) -> Option<Arc<RenderImage>>
     }
     #[cfg(target_family = "wasm")]
     {
-        let mime = probe_image_header(&bytes)?.mime;
+        let mime = probe_image_header_status(&bytes).mime()?;
         ui::web::image_decode::decode_web_image(&bytes, mime)
             .await
             .ok()
@@ -594,4 +616,39 @@ pub(super) enum Prim {
         world_origin: (f32, f32),
         scale: f32,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_slot_fingerprints_track_visible_state_and_size_changes() {
+        let image = || {
+            ImageSlot::Ready(Arc::new(RenderImage::new(vec![image::Frame::new(
+                image::RgbaImage::new(4, 3),
+            )])))
+        };
+        let states = [
+            ImageSlot::ABSENT,
+            ImageSlot::Loading(Some((4, 3))).fingerprint(),
+            ImageSlot::Loading(Some((3, 4))).fingerprint(),
+            ImageSlot::Unavailable.fingerprint(),
+            image().fingerprint(),
+            image().fingerprint(),
+        ];
+        for (i, a) in states.iter().enumerate() {
+            for b in &states[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(ImageSlot::Loading(None).fingerprint(), ImageSlot::ABSENT);
+        // An empty header size is no size.
+        assert_eq!(
+            ImageSlot::Loading(Some((0, 3))).fingerprint(),
+            ImageSlot::Loading(None).fingerprint()
+        );
+        let ready = image();
+        assert_eq!(ready.fingerprint(), ready.clone().fingerprint());
+    }
 }

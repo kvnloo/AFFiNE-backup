@@ -333,7 +333,8 @@ impl PlaygroundView {
                         room.link.send(RoomCommand::FetchBlob(source_id.clone()));
                     }
                     if matches!(self.images.get(source_id), Some(ImageSlot::Unavailable)) {
-                        self.images.insert(source_id.clone(), ImageSlot::Loading);
+                        self.images
+                            .insert(source_id.clone(), ImageSlot::Loading(None));
                     }
                 }
                 effects

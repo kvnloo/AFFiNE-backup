@@ -60,8 +60,9 @@ pub use embed_blocks::civil_from_days;
 #[cfg(not(target_family = "wasm"))]
 pub use inline::decode_image;
 pub use inline::{
-    ImageHeader, ImageSlot, InlineAlign, InlineBaseline, InlineLayout, InlineStyle,
-    decode_image_async, image_slot_fingerprint, layout_inline, probe_image_header,
+    ImageHeader, ImageHeaderProbe, ImageSlot, InlineAlign, InlineBaseline, InlineLayout,
+    InlineStyle, decode_image_async, image_slot_fingerprint, layout_inline, probe_image_header,
+    probe_image_header_status,
 };
 pub use layout::BlockFlow;
 #[cfg(not(target_arch = "wasm32"))]

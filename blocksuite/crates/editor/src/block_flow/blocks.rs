@@ -590,30 +590,13 @@ impl FlowPass<'_> {
             }
         };
         let slot = self.input.images.get(source_id);
-        let natural = match slot {
-            Some(ImageSlot::Ready(image)) => {
-                let size = image.size(0);
-                Some((size.width.0 as f32, size.height.0 as f32))
-            }
-            _ => None,
-        };
+        let natural = slot.and_then(ImageSlot::natural_size);
         let mut prims = Vec::new();
         let plain;
         let (w, h);
         match slot {
             Some(ImageSlot::Ready(image)) => {
-                let (mut rw, mut rh) = match (image_width, image_height, natural) {
-                    (Some(w), Some(h), _) => (w as f32, h as f32),
-                    (Some(w), None, Some((nw, nh))) if nw > 0.0 => (w as f32, w as f32 * nh / nw),
-                    (_, _, Some(natural)) => natural,
-                    _ => (480.0, 270.0),
-                };
-                if rw > width && rw > 0.0 {
-                    rh *= width / rw;
-                    rw = width;
-                }
-                w = rw.round().max(1.0);
-                h = rh.round().max(1.0);
+                (w, h) = image_box_size(image_width, image_height, natural, width);
                 let x = align_x(w);
                 plain = caption.to_string();
                 prims.push(Prim::Image {
@@ -668,18 +651,10 @@ impl FlowPass<'_> {
                     clip: None,
                 });
             }
-            None | Some(ImageSlot::Loading) => {
-                // Pending remote fetch: keep explicit dimensions or 16:9 placeholder until blob arrives.
-                let (mut rw, mut rh) = match (image_width, image_height) {
-                    (Some(w), Some(h)) => (w as f32, h as f32),
-                    _ => (480.0, 270.0),
-                };
-                if rw > width && rw > 0.0 {
-                    rh *= width / rw;
-                    rw = width;
-                }
-                w = rw.round().max(1.0);
-                h = rh.round().max(1.0);
+            None | Some(ImageSlot::Loading(_)) => {
+                // The placeholder takes the box that the image gets, so the pixels replace it in
+                // place when the header gave the size.
+                (w, h) = image_box_size(image_width, image_height, natural, width);
                 let x = align_x(w);
                 let locale = self.input.locale;
                 let wordings = [
@@ -746,6 +721,28 @@ impl FlowPass<'_> {
         self.push_caption(block_id, &mut body, caption);
         body
     }
+}
+
+/// Box of an image block, in whole pixels: the document size first, then the document width with
+/// the natural aspect ratio, then the natural size, else 480 × 270. A box wider than `width`
+/// narrows to it and keeps its ratio.
+fn image_box_size(
+    doc_width: Option<f64>,
+    doc_height: Option<f64>,
+    natural: Option<(u32, u32)>,
+    width: f32,
+) -> (f32, f32) {
+    let (mut w, mut h) = match (doc_width, doc_height, natural) {
+        (Some(w), Some(h), _) => (w as f32, h as f32),
+        (Some(w), None, Some((nw, nh))) => (w as f32, w as f32 * nh as f32 / nw as f32),
+        (_, _, Some((nw, nh))) => (nw as f32, nh as f32),
+        _ => (480.0, 270.0),
+    };
+    if w > width && w > 0.0 {
+        h *= width / w;
+        w = width;
+    }
+    (w.round().max(1.0), h.round().max(1.0))
 }
 
 #[cfg(test)]

@@ -169,14 +169,14 @@ impl BlockFlow {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, sync::Arc};
 
     use blocksuite_playground_doc::read::PageSnapshot;
-    use ui::{AppContext as _, Application, HeadlessPlatform, WindowOptions};
+    use ui::{AppContext as _, Application, HeadlessPlatform, RenderImage, WindowOptions};
 
     use super::*;
     use crate::block_flow::layout::tests::{large_page, node};
-    use crate::block_flow::{FormFactor, ImageSlot};
+    use crate::block_flow::{FormFactor, ImageSlot, Prim};
     use crate::theme::{PlaygroundTheme, register_bundled_fonts};
 
     fn input<'a>(
@@ -259,6 +259,123 @@ mod tests {
                             None,
                         );
                         assert_eq!(pass.stats.laid_out + refused, 1, "{dirty:?}");
+                    }
+                })
+                .unwrap();
+        });
+    }
+
+    /// Bits of the image box, the block height, the caption, the next block and the page.
+    fn image_geometry(layout: &FlowLayout) -> Vec<u32> {
+        let img = layout.block("img").expect("image block");
+        let rect = img
+            .body
+            .prims
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Image { rect, .. } | Prim::Quad { rect, .. } => Some(*rect),
+                _ => None,
+            })
+            .expect("image box");
+        let caption = img.body.caption_slot.as_ref().expect("caption");
+        let next = layout.block("p21").expect("next block");
+        [
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            img.y,
+            img.body.height,
+            caption.rect.x,
+            caption.rect.y,
+            caption.rect.w,
+            caption.rect.h,
+            caption.text_origin.0,
+            caption.text_origin.1,
+            next.y,
+            layout.height,
+        ]
+        .map(f32::to_bits)
+        .to_vec()
+    }
+
+    #[test]
+    fn header_size_gives_loading_the_ready_geometry_and_relays_out_once_it_arrives() {
+        let slots = |slot: Option<ImageSlot>| -> HashMap<String, ImageSlot> {
+            slot.map(|slot| ("blob".to_string(), slot))
+                .into_iter()
+                .collect()
+        };
+        let no_size = slots(Some(ImageSlot::Loading(None)));
+        let cases = [
+            (None, None, (640, 400)),
+            (Some(300.0), None, (640, 400)),
+            (Some(300.0), Some(120.0), (640, 400)),
+            (None, Some(120.0), (640, 400)),
+            (None, None, (1600, 900)),
+        ];
+        let platform = HeadlessPlatform::new(800, 600, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            register_bundled_fonts(cx).unwrap();
+        });
+        app.update(|cx| {
+            let handle = cx
+                .open_window(WindowOptions::default(), |_, cx| cx.new(|_| ui::EmptyView))
+                .unwrap();
+            handle
+                .update(cx, |_, window, _| {
+                    let titles = BTreeMap::new();
+                    let dirty = BTreeSet::from(["img".to_string()]);
+                    for (width, height, (nw, nh)) in cases {
+                        let ready_img = Arc::new(RenderImage::new(vec![image::Frame::new(
+                            image::RgbaImage::new(nw, nh),
+                        )]));
+                        let ready = slots(Some(ImageSlot::Ready(ready_img.clone())));
+                        let sized = slots(Some(ImageSlot::Loading(Some((nw, nh)))));
+                        let mut page = large_page();
+                        page.root.as_mut().unwrap().children[0].children[20] = node(
+                            "img",
+                            "affine:image",
+                            BlockContent::Image {
+                                source_id: "blob".into(),
+                                width,
+                                height,
+                                caption: "Caption".into(),
+                                text_align: None,
+                            },
+                            vec![],
+                        );
+                        let full = |images: &HashMap<String, ImageSlot>| {
+                            BlockFlow::new().layout(&input(&page, &titles, images), window)
+                        };
+                        let want = image_geometry(&full(&ready));
+                        assert_eq!(image_geometry(&full(&sized)), want, "{width:?} {height:?}");
+
+                        // Loading without size -> with size -> ready, patched in place.
+                        let mut flow = BlockFlow::new();
+                        let first = flow.layout(&input(&page, &titles, &no_size), window);
+                        let with_size = flow
+                            .relayout_image_blocks(
+                                &first,
+                                &input(&page, &titles, &sized),
+                                &dirty,
+                                window,
+                            )
+                            .expect("size patch");
+                        assert_eq!(with_size.stats.laid_out, 1, "{width:?} {height:?}");
+                        assert_eq!(image_geometry(&with_size), want, "{width:?} {height:?}");
+                        let shown = flow
+                            .relayout_image_blocks(
+                                &with_size,
+                                &input(&page, &titles, &ready),
+                                &dirty,
+                                window,
+                            )
+                            .expect("pixel patch");
+                        assert_eq!(image_geometry(&shown), want, "{width:?} {height:?}");
+                        assert!(shown.block("img").unwrap().body.prims.iter().any(|prim| {
+                            matches!(prim, Prim::Image { image, .. } if image.id == ready_img.id)
+                        }));
                     }
                 })
                 .unwrap();

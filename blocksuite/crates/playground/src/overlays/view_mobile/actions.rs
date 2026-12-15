@@ -689,17 +689,18 @@ impl PlaygroundView {
             self.show_timed_context_toast(Key::EditorMediaPickerImageTooLarge.t(self.locale), cx);
             return Ok(false);
         }
-        let Some(crate::block_flow::ImageHeader {
-            width: px_w,
-            height: px_h,
-            ..
-        }) = crate::block_flow::probe_image_header(bytes)
-        else {
-            return Ok(false);
+        use crate::block_flow::{ImageHeaderProbe, probe_image_header_status};
+
+        let (w, h) = match probe_image_header_status(bytes) {
+            ImageHeaderProbe::Header(header) => {
+                let width = f64::from(header.width);
+                let w = width.min(720.0);
+                let scale = w / width;
+                (w, (f64::from(header.height) * scale).round().max(1.0))
+            }
+            ImageHeaderProbe::OverBudget(_) => (0.0, 0.0),
+            ImageHeaderProbe::Invalid => return Ok(false),
         };
-        let w = (px_w.max(1) as f64).min(720.0);
-        let scale = w / (px_w.max(1) as f64);
-        let h = ((px_h.max(1) as f64) * scale).round().max(1.0);
         let source_id = sha256_base64url(bytes);
         let spec = BlockSpec::SizedImage {
             source_id: source_id.clone(),
@@ -796,6 +797,39 @@ mod tests {
                     assert_eq!(image.props["prop:size"].as_u64(), Some(bytes.len() as u64));
                 })
                 .unwrap();
+        });
+    }
+
+    #[test]
+    fn image_picker_keeps_images_past_the_probe_budget_and_rejects_truncation() {
+        use crate::{PlaygroundTheme, overlays::tests::open};
+
+        let session = open(420, 700, PlaygroundTheme::Light);
+        let bytes = crate::image_cache::tests::over_budget_png();
+        let source = sha256_base64url(&bytes);
+        session.frame();
+        session.app.update(|cx| {
+            session.window.update(cx, |view, window, cx| {
+                view.select_document_range(
+                    DocumentSelection::caret(DocPoint::new("showcase-intro", 0)),
+                    window,
+                    cx,
+                );
+                let before = view.page().unwrap().read_page_snapshot().unwrap();
+                assert!(!view.insert_picked_image_for_request(
+                    None, false, b"\x89PNG\r\n\x1a\n", "", window, cx,
+                ).unwrap());
+                assert_eq!(view.page().unwrap().read_page_snapshot().unwrap(), before);
+                assert!(view.insert_picked_image_for_request(
+                    None, false, &bytes, "", window, cx,
+                ).unwrap());
+                let snapshot = view.page().unwrap().read_page_snapshot().unwrap();
+                let image = snapshot.root.iter().flat_map(BlockNode::walk).find(|block| {
+                    matches!(&block.content, BlockContent::Image { source_id, .. } if source_id == &source)
+                }).expect("picked image");
+                assert!(matches!(image.content, BlockContent::Image { width: None, height: None, .. }));
+                assert_eq!(view.state.blobs[&source].as_slice(), bytes);
+            }).unwrap();
         });
     }
 

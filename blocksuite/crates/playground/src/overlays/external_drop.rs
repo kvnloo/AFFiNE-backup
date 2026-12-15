@@ -364,6 +364,7 @@ impl PlaygroundView {
         if bytes.is_empty() || bytes.len() > 64 * 1024 * 1024 {
             return None;
         }
+        use crate::block_flow::{ImageHeaderProbe, probe_image_header_status};
         use image::ImageFormat::{Bmp, Gif, Jpeg, Png, WebP};
 
         let image = matches!(
@@ -375,12 +376,11 @@ impl PlaygroundView {
             if bytes.len() > 32 * 1024 * 1024 {
                 return None;
             }
-            let header = crate::block_flow::probe_image_header(bytes)?;
-            let (width, height) = (header.width, header.height);
-            let w = f64::from(width.max(1)).min(720.0);
-            let h = (f64::from(height.max(1)) * w / f64::from(width.max(1)))
-                .round()
-                .max(1.0);
+            let (w, h) = match probe_image_header_status(bytes) {
+                ImageHeaderProbe::Header(header) => crate::image_cache::imported_image_size(header),
+                ImageHeaderProbe::OverBudget(_) => (0.0, 0.0),
+                ImageHeaderProbe::Invalid => return None,
+            };
             BlockSpec::SizedImage {
                 source_id: source_id.clone(),
                 caption: String::new(),
@@ -526,7 +526,13 @@ impl PlaygroundView {
                     let (w, h) = match spec {
                         // The canvas lays out media in a column at least 60 px wide. A
                         // narrower frame clips a small centered image out of that column.
-                        BlockSpec::SizedImage { width, height, .. } => (width.max(60.0), *height),
+                        BlockSpec::SizedImage { width, height, .. } => {
+                            if *width <= 0.0 || *height <= 0.0 {
+                                (480.0, 270.0)
+                            } else {
+                                (width.max(60.0), *height)
+                            }
+                        }
                         BlockSpec::Bookmark { .. } => (752.0, 116.0),
                         BlockSpec::Attachment { embed: true, .. } => (320.0, 420.0),
                         _ => (320.0, 72.0),
@@ -953,6 +959,59 @@ mod tests {
         );
         session.undo();
         assert_eq!(children(&session, "showcase-note"), before);
+    }
+
+    #[test]
+    fn page_and_canvas_drop_admit_images_past_the_probe_budget_and_reject_truncation() {
+        let bytes = crate::image_cache::tests::over_budget_png();
+        let source = crate::overlays::sha256_base64url(&bytes);
+        let truncated = b"\x89PNG\r\n\x1a\n";
+        assert!(
+            PlaygroundView::external_file_spec("truncated.png", "image/png", truncated).is_none()
+        );
+        for canvas in [false, true] {
+            let session = open(1280, 800, PlaygroundTheme::Light);
+            let frame = session.frame();
+            let quote = element(&frame, "page.block.showcase-quote").bounds;
+            let position = point(px(quote.x + 40.0), px(quote.y + 2.0));
+            if canvas {
+                to_edgeless(&session, None);
+            }
+            update(&session, |view, window, cx| {
+                let mut target = view
+                    .external_media_drop(position, (320.0, 180.0), true)
+                    .expect("drop point");
+                if canvas {
+                    target.place = ExternalDropPlace::Canvas { x: 80.0, y: 100.0 };
+                    target.note_fallback = None;
+                }
+                assert!(view.drop_external_media(
+                    target,
+                    vec![("photo.png".into(), "image/png".into(), bytes.clone())],
+                    vec![],
+                    0,
+                    window,
+                    cx,
+                ));
+                let snapshot = view.page().unwrap().read_page_snapshot().unwrap();
+                let image = snapshot.root.iter().flat_map(BlockNode::walk).find(|block| {
+                    matches!(&block.content, BlockContent::Image { source_id, .. } if source_id == &source)
+                }).expect("dropped image");
+                assert!(matches!(
+                    image.content,
+                    BlockContent::Image {
+                        width: None,
+                        height: None,
+                        ..
+                    }
+                ));
+                assert_eq!(view.state.blobs[&source].as_slice(), bytes);
+                if canvas {
+                    let frame = parse_xywh(image.props["prop:xywh"].as_str().unwrap()).unwrap();
+                    assert_eq!((frame.w, frame.h), (480.0, 270.0));
+                }
+            });
+        }
     }
 
     #[test]
