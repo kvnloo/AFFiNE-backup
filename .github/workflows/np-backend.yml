@@ -163,6 +163,7 @@ jobs:
         with:
           electron-install: false
           playwright-install: true
+          playwright-platform: 'chromium'
           full-cache: true
           full-cache-save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/darksky/native-playground' || github.ref == 'refs/heads/darksky/np/nc') }}
 
