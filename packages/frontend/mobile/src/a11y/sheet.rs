@@ -21,6 +21,9 @@ use super::{
     sheet_doc_info::{ScrollFrame, insert_scroll_rows},
 };
 
+/// Fallback heading ID published when a contributed sheet emits no semantic nodes of its own.
+pub(crate) const CONTRIBUTED_TITLE_A11Y_ID: &str = "mobile.sheet.contributed_title";
+
 pub(super) fn insert_sheet_a11y_nodes(
     state: &mut MobileAppState,
     viewport_width: f32,
@@ -444,7 +447,7 @@ pub(super) fn insert_sheet_a11y_nodes(
         MobileSheet::Contributed => {
             if let Some(title) = state.contrib_sheet_title.filter(|t| !t.is_empty()) {
                 intro_nodes.push((
-                    "mobile.sheet.contributed_title".to_string(),
+                    CONTRIBUTED_TITLE_A11Y_ID.to_string(),
                     AccessibilityRole::Heading,
                     title.to_string(),
                     24.0,

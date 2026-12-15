@@ -26,7 +26,7 @@ pub(super) fn render_active_sheet(
     state: &mut MobileAppState,
     sheet_kind: MobileSheet,
     contributed_title: Option<&'static str>,
-    contributed_view: Option<ui::AnyView>,
+    contributed_view: Option<ui::AnyElement>,
     contributed_presentation: ContributedPresentation,
     overlay_safe: ui_kit::LogicalEdges<ui::Pixels>,
     viewport_h: f32,

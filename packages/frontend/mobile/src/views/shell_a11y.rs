@@ -80,8 +80,29 @@ impl MobileShellView {
         &self.published_a11y_tree
     }
 
+    pub(crate) fn publish_current_a11y_tree(&self) {
+        if let Ok(mut sink) = self.a11y_sink.lock() {
+            sink.publish_tree(&self.published_a11y_tree);
+        }
+    }
+
+    pub(crate) fn republish_a11y_tree_with_contributed_semantics(&mut self) {
+        self.sync_a11y_tree(
+            self.last_viewport.0,
+            self.last_viewport.1,
+            self.last_safe_area,
+        );
+        {
+            let measured = self.a11y_bounds.borrow();
+            apply_measured_bounds(&mut self.published_a11y_tree, &measured);
+        }
+        self.merge_contributed_semantics();
+        self.publish_current_a11y_tree();
+    }
+
     pub(super) fn reset_a11y_bounds(&self) -> A11yBoundsMap {
         self.a11y_bounds.borrow_mut().clear();
+        self.reset_contributed_semantics();
         self.a11y_bounds.clone()
     }
 
@@ -153,6 +174,7 @@ impl MobileShellView {
                 let _ = view_entity.update(cx, |this, cx| {
                     this.measure_page_semantics(&sync_bounds, window, cx);
                     apply_measured_bounds(&mut this.published_a11y_tree, &measured);
+                    this.merge_contributed_semantics();
                     insert_visible_settings_rows(
                         &mut this.published_a11y_tree,
                         settings_rows,
@@ -160,9 +182,7 @@ impl MobileShellView {
                         this.state.focused_a11y_id.as_deref(),
                     );
                     this.settings_a11y_scroll_pending = false;
-                    if let Ok(mut sink) = this.a11y_sink.lock() {
-                        sink.publish_tree(&this.published_a11y_tree);
-                    }
+                    this.publish_current_a11y_tree();
                 });
             },
         )
@@ -180,6 +200,9 @@ impl MobileShellView {
     ) -> bool {
         if is_settings_row(node_id) {
             return self.perform_settings_row_a11y_action(node_id, action, cx);
+        }
+        if self.is_contributed_sheet_semantic_id(node_id) {
+            return self.perform_contributed_sheet_a11y_action(node_id, action, None, cx);
         }
         if action == MobileA11yAction::Focus && node_id.starts_with(DATABASE_PREFIX) {
             let Some(doc_id) = self.state.page_doc_id() else {
@@ -367,6 +390,14 @@ impl MobileShellView {
     ) -> Option<bool> {
         if is_settings_row(node_id) {
             return Some(self.perform_settings_row_a11y_action(node_id, action, cx));
+        }
+        if self.is_contributed_sheet_semantic_id(node_id) {
+            return Some(self.perform_contributed_sheet_a11y_action(
+                node_id,
+                action,
+                Some(window),
+                cx,
+            ));
         }
         if action == MobileA11yAction::Activate {
             return self.activate_editor_a11y_control(node_id, window, cx);

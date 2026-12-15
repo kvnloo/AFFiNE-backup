@@ -23,8 +23,9 @@ pub use contributions::{
     ContributedSheet, DocDirectoryEntry, DocScope, DocSyncStatus, EditorError, HeaderAction,
     HeaderActionSurface, HostAction, HostActionEvent, HostActionSurface, KeyboardToolbarAction,
     MediaPickKind, MobileEditorAction, MobileEditorHandle, MobileEditors, PickStartError,
-    PickedMediaInput, SheetHandle, ShellConfigure, ShellDocDirectory, ShellLocale, ShellNavigation,
-    ShellPreferencesStore, ShellTheme, StreamPorts, TagDirectoryEntry, WindowContributions,
+    PickedMediaInput, SemanticNode, SheetHandle, SheetSemantics, ShellConfigure, ShellDocDirectory,
+    ShellLocale, ShellNavigation, ShellPreferencesStore, ShellTheme, StreamPorts,
+    TagDirectoryEntry, WindowContributions,
 };
 pub use playground::HistoryGroupId;
 #[cfg(not(target_family = "wasm"))]

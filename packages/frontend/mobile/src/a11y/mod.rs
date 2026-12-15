@@ -48,6 +48,7 @@ use self::{
     routes::{insert_journals_a11y_nodes, insert_search_a11y_nodes},
     sheet::insert_sheet_a11y_nodes,
 };
+pub(crate) use sheet::CONTRIBUTED_TITLE_A11Y_ID;
 
 /// Four-edge physical safe-area insets and the software keyboard height in logical points for
 /// accessibility geometry alignment.

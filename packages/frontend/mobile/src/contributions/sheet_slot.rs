@@ -4,9 +4,9 @@
 use std::{cell::RefCell, fmt, rc::Rc};
 
 use affine_client::PickedMediaInput;
-use ui::{AnyView, App, Context, WeakEntity};
+use ui::{AnyElement, AnyView, App, Context, WeakEntity};
 
-use super::{DocScope, LiveEditorState};
+use super::{DocScope, LiveEditorState, SemanticsSlot, SheetSemantics};
 use crate::{Locale, MobileSheet, MobileShellView, views::ContribFocusSync};
 
 /// Kind of native OS media picker requested by an active contributed sheet.
@@ -129,7 +129,6 @@ impl ContributedSheet {
 /// Active (or closing-animation) instance of a contributed overlay.
 pub(crate) struct ActiveContributedSheet {
     pub(crate) id: &'static str,
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub(crate) instance_id: u64,
     pub(crate) title: &'static str,
     pub(crate) title_in: Option<fn(Locale) -> &'static str>,
@@ -153,8 +152,8 @@ impl ActiveContributedSheet {
 pub struct SheetHandle {
     shell: WeakEntity<MobileShellView>,
     live: Rc<RefCell<LiveEditorState>>,
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     owner_instance: Option<u64>,
+    semantics: Option<SemanticsSlot>,
 }
 
 impl SheetHandle {
@@ -166,14 +165,16 @@ impl SheetHandle {
             shell,
             live,
             owner_instance: None,
+            semantics: None,
         }
     }
 
-    fn with_owner(&self, instance_id: u64) -> Self {
+    fn with_owner(&self, instance_id: u64, semantics: SemanticsSlot) -> Self {
         Self {
             shell: self.shell.clone(),
             live: self.live.clone(),
             owner_instance: Some(instance_id),
+            semantics: Some(semantics),
         }
     }
 
@@ -203,15 +204,20 @@ impl SheetHandle {
         if !sheet.shows(&scope, cx) {
             return false;
         }
-        let instance_id = entity.update(cx, |shell, _| {
+        let (instance_id, semantics_slot) = entity.update(cx, |shell, _| {
             shell.contributions.next_sheet_instance = shell
                 .contributions
                 .next_sheet_instance
                 .wrapping_add(1)
                 .max(1);
-            shell.contributions.next_sheet_instance
+            let slot = shell
+                .contributions
+                .semantics
+                .get_or_insert_with(|| Rc::new(RefCell::new(None)))
+                .clone();
+            (shell.contributions.next_sheet_instance, slot)
         });
-        let bound_handle = self.with_owner(instance_id);
+        let bound_handle = self.with_owner(instance_id, semantics_slot);
         let view = (sheet.build)(&scope, &bound_handle, cx);
         let reduce_motion = cx.reduce_motion();
         entity.update(cx, |shell, cx| {
@@ -379,6 +385,15 @@ impl SheetHandle {
         (shell.state.active_sheet == MobileSheet::Contributed)
             .then(|| shell.contributions.active_sheet.as_ref().map(|s| s.id))
             .flatten()
+    }
+
+    /// The semantics of the sheet instance that got this handle in [`ContributedSheet::build`].
+    pub fn semantics(&self) -> Option<SheetSemantics> {
+        let instance_id = self.owner_instance?;
+        let slot = self.semantics.as_ref()?.clone();
+        slot.borrow_mut()
+            .get_or_insert_with(|| super::SemanticsCollector::with_shell(self.shell.clone()));
+        Some(SheetSemantics::new(instance_id, slot))
     }
 
     /// Request a native OS image or file pick on behalf of the active contributed sheet instance
@@ -577,12 +592,14 @@ impl MobileShellView {
                 .is_some_and(|sheet| sheet.takes_text && sheet.presentation.captures_input())
     }
 
-    /// Cloned view of the active or closing contributed bottom sheet.
-    pub(crate) fn contributed_sheet_view(&self) -> Option<AnyView> {
-        self.contributions
-            .active_sheet
-            .as_ref()
-            .map(|sheet| sheet.view.clone())
+    /// View element of the active or closing contributed bottom sheet.
+    pub(crate) fn contributed_sheet_view(&self) -> Option<AnyElement> {
+        let sheet = self.contributions.active_sheet.as_ref()?;
+        Some(super::semantics::wrap_contributed_sheet_view(
+            sheet.view.clone(),
+            sheet.instance_id,
+            self.contributions.semantics.as_ref(),
+        ))
     }
 }
 

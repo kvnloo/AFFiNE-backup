@@ -22,7 +22,7 @@ use crate::{
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_fullscreen_overlay(
-    view: Option<ui::AnyView>,
+    view: Option<ui::AnyElement>,
     safe: ui_kit::LogicalEdges<ui::Pixels>,
     accepts_input: bool,
     contrib_focus: &FocusHandle,
@@ -67,7 +67,7 @@ pub(super) fn render_fullscreen_overlay(
 }
 
 pub(super) fn render_bottom_dock(
-    view: Option<ui::AnyView>,
+    view: Option<ui::AnyElement>,
     progress: f32,
     accepts_input: bool,
     captures_input: bool,

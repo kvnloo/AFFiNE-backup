@@ -12,6 +12,7 @@ mod navigation;
 mod preferences_store;
 #[cfg(test)]
 mod preferences_tests;
+mod semantics;
 mod sheet_slot;
 #[cfg(test)]
 mod tests;
@@ -52,6 +53,8 @@ pub use playground::{
     EditRejected, EditorSelection, HostAction, HostActionEvent, HostActionSurface, PageEdit,
 };
 pub use preferences_store::ShellPreferencesStore;
+pub use semantics::{SemanticNode, SheetSemantics};
+pub(crate) use semantics::{SemanticsCollector, SemanticsSlot};
 use sheet_slot::ActiveContributedSheet;
 pub use sheet_slot::{
     ContributedPresentation, ContributedSheet, MediaPickKind, PickStartError, SheetHandle,
@@ -364,6 +367,7 @@ pub(crate) struct Contributions {
     sheets: Vec<ContributedSheet>,
     pub(crate) next_sheet_instance: u64,
     pub(crate) active_sheet: Option<ActiveContributedSheet>,
+    pub(crate) semantics: Option<SemanticsSlot>,
     stream_ports: Option<StreamPorts>,
     opaque_events: Option<OpaqueEventHub>,
     theme: ShellTheme,
@@ -397,6 +401,7 @@ impl Contributions {
             sheets: Vec::new(),
             next_sheet_instance: 0,
             active_sheet: None,
+            semantics: None,
             stream_ports: None,
             opaque_events: None,
             theme: ShellTheme(cx.new(|_| theme)),
@@ -424,6 +429,23 @@ impl Contributions {
 
     pub(crate) fn sheet(&self, id: &str) -> Option<&ContributedSheet> {
         self.sheets.iter().find(|sheet| sheet.id == id)
+    }
+
+    pub(crate) fn is_registered_non_sheet_action(&self, id: &str) -> bool {
+        self.context_actions.iter().any(|action| action.id == id)
+            || self.header_actions.iter().any(|action| action.id == id)
+            || self
+                .keyboard_toolbar_actions
+                .iter()
+                .any(|action| action.id == id)
+    }
+
+    pub(crate) fn matches_registered_sheet_prefix(&self, node_id: &str) -> bool {
+        self.sheets.iter().any(|sheet| {
+            node_id
+                .strip_prefix(sheet.id)
+                .is_some_and(|rest| rest.starts_with(':') && rest.len() > 1)
+        })
     }
 
     pub(crate) fn set_shell_inputs(&self, theme: ThemeMode, locale: Locale, cx: &mut App) {
