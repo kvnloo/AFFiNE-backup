@@ -308,6 +308,42 @@ pub const TITLE_SPEC: TextSpec = TextSpec {
     margin_bottom: TITLE_PADDING_Y,
 };
 
+/// Mobile narrow page title typography (`mobile-detail-page.css.ts` `@container viewport (width <= 640px)`).
+pub const MOBILE_NARROW_TITLE_SPEC: TextSpec = TextSpec {
+    font_size: TYPOGRAPHY.font_h1_px,
+    font_weight: 700.0,
+    line_height: 38.0,
+    baseline: 30.0,
+    letter_spacing: 0.0,
+    margin_top: 10.0,
+    margin_bottom: 10.0,
+};
+
+/// Mobile wide page title typography (`mobile-detail-page.css.ts` `fontSize: cssVar('fontH1')`).
+pub const MOBILE_WIDE_TITLE_SPEC: TextSpec = TextSpec {
+    font_size: TYPOGRAPHY.font_h1_px,
+    font_weight: 700.0,
+    line_height: 50.0,
+    baseline: 35.0,
+    letter_spacing: 0.0,
+    margin_top: TITLE_PADDING_Y,
+    margin_bottom: TITLE_PADDING_Y,
+};
+
+/// Resolve page title typography for the active form factor and viewport width.
+pub const fn title_spec(form_factor: FormFactor, viewport_width: f32) -> TextSpec {
+    match form_factor {
+        FormFactor::Desktop => TITLE_SPEC,
+        FormFactor::Phone | FormFactor::Tablet => {
+            if viewport_width <= NARROW_VIEWPORT {
+                MOBILE_NARROW_TITLE_SPEC
+            } else {
+                MOBILE_WIDE_TITLE_SPEC
+            }
+        }
+    }
+}
+
 /// Typography of an `affine:paragraph` by type. Margins are the block's effective margins:
 /// the 10px block container margin collapsed with the heading wrapper's own margin.
 pub fn paragraph_spec(kind: ParagraphType) -> TextSpec {
@@ -544,6 +580,41 @@ mod tests {
         assert_eq!(number_prefix(14, 2), "XIV.");
         assert_eq!(number_prefix(3, 3), "3.");
         assert_eq!(number_prefix(0, 0), "1.");
+    }
+
+    #[test]
+    fn title_spec_aligns_mobile_without_changing_desktop() {
+        for width in [390.0, 640.0, 1280.0] {
+            let desktop = title_spec(FormFactor::Desktop, width);
+            assert_eq!(desktop, TITLE_SPEC);
+            assert_eq!(desktop.font_size, 40.0);
+            assert_eq!(desktop.line_height, 50.0);
+            assert_eq!(desktop.margin_top, 38.0);
+            assert_eq!(desktop.margin_bottom, 38.0);
+        }
+
+        for (ff, width) in [
+            (FormFactor::Phone, 390.0),
+            (FormFactor::Phone, 640.0),
+            (FormFactor::Tablet, 640.0),
+        ] {
+            let spec = title_spec(ff, width);
+            assert_eq!(spec, MOBILE_NARROW_TITLE_SPEC, "{ff:?} {width}");
+            assert_eq!(spec.font_size, 28.0);
+            assert_eq!(spec.font_weight, 700.0);
+            assert_eq!(spec.line_height, 38.0);
+            assert_eq!(spec.margin_top, 10.0);
+            assert_eq!(spec.margin_bottom, 10.0);
+        }
+
+        for (ff, width) in [(FormFactor::Phone, 641.0), (FormFactor::Tablet, 768.0)] {
+            let spec = title_spec(ff, width);
+            assert_eq!(spec, MOBILE_WIDE_TITLE_SPEC, "{ff:?} {width}");
+            assert_eq!(spec.font_size, 28.0);
+            assert_eq!(spec.line_height, 50.0);
+            assert_eq!(spec.margin_top, 38.0);
+            assert_eq!(spec.margin_bottom, 38.0);
+        }
     }
 
     #[test]

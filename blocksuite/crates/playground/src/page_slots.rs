@@ -9,7 +9,7 @@ use ui::{AnyElement, App, Context, MouseButton, Window, canvas, div, prelude::*,
 
 use crate::{
     PlaygroundView,
-    block_flow::{BOTTOM_PADDING, FlowLayout, FlowRect, PageViewport, TITLE_PADDING_Y},
+    block_flow::{BOTTOM_PADDING, FlowLayout, FlowRect, PageViewport, title_spec},
 };
 
 type RenderSlot = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -175,16 +175,22 @@ impl PlaygroundView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let heights = self.page_slots.heights(layout.width);
-        let (title_y, title_height) = if let Some(height) = heights.title
+        let viewport_width = f32::from(window.viewport_size().width);
+        let spec = title_spec(self.form_factor, viewport_width);
+        let (title_y, title_height, title_bottom) = if let Some(height) = heights.title
             && layout.height > 0.0
         {
-            (TITLE_PADDING_Y + heights.above_title, height)
+            (
+                spec.margin_top + heights.above_title,
+                height,
+                spec.margin_bottom,
+            )
         } else if let Some(title) = layout.blocks.first().filter(|block| block.is_title_block) {
-            (title.y, title.body.height)
+            (title.y, title.body.height, title.body.margin_bottom)
         } else {
             return Vec::new();
         };
-        let below_title_y = title_y + title_height + TITLE_PADDING_Y;
+        let below_title_y = title_y + title_height + title_bottom;
         let below_blocks_y = (layout.height - BOTTOM_PADDING - heights.below_blocks)
             .max(below_title_y + heights.below_title);
         [
@@ -267,6 +273,7 @@ impl PlaygroundView {
 
 #[cfg(test)]
 mod tests {
+    use blocksuite_editor::block_flow::TITLE_PADDING_Y;
     use std::cell::Cell;
 
     use super::*;

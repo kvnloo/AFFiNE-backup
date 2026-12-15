@@ -290,10 +290,17 @@ impl BlockFlow {
             let Some(root) = &input.snapshot.root else {
                 return pass.take_layout();
             };
+            let viewport_width = f32::from(window.viewport_size().width);
+            let title_spec = super::title_spec(input.form_factor, viewport_width);
             if let Some(height) = title_height {
-                pass.y = TITLE_SPEC.margin_top + height + TITLE_SPEC.margin_bottom;
+                pass.y = title_spec.margin_top + height + title_spec.margin_bottom;
             } else {
-                pass.push_title(root, TITLE_SPEC.margin_top, TITLE_SPEC.margin_bottom);
+                pass.push_title(
+                    root,
+                    title_spec,
+                    title_spec.margin_top,
+                    title_spec.margin_bottom,
+                );
             }
             for child in &root.children {
                 if child.is_edgeless_only() {
@@ -378,7 +385,8 @@ impl BlockFlow {
                 pass.blocks.reserve(pass.previous.len());
                 if let Some(root) = page_note_root {
                     const TITLE_PADDING: f32 = 26.0;
-                    pass.push_title(root, TITLE_PADDING, TITLE_PADDING);
+                    let spec = super::title_spec(input.form_factor, f32::INFINITY);
+                    pass.push_title(root, spec, TITLE_PADDING, TITLE_PADDING);
                 }
                 let env = FlowEnvironment::new(env_fp, false);
                 pass.flow(nodes, 0.0, input.width, 0, default_align, env);
@@ -1149,5 +1157,101 @@ pub(super) mod tests {
                 })
                 .unwrap();
         });
+    }
+
+    #[test]
+    fn edgeless_page_note_keeps_wide_title_spec_and_does_not_alias_page_cache() {
+        let snapshot = PageSnapshot {
+            doc_id: "page".into(),
+            root: Some(node(
+                "page",
+                "affine:page",
+                BlockContent::Page {
+                    title: rich("Page"),
+                },
+                vec![node(
+                    "note",
+                    "affine:note",
+                    BlockContent::Note {
+                        display_mode: NoteDisplayMode::Both,
+                        xywh: String::new(),
+                        background: serde_json::Value::Null,
+                        hidden: false,
+                    },
+                    vec![],
+                )],
+            )),
+            detached: vec![],
+            surface_ref_registration: Default::default(),
+            lookup: Default::default(),
+        };
+        let page_titles = BTreeMap::new();
+        let images = HashMap::new();
+        let input = FlowInput {
+            typography: None,
+            snapshot: &snapshot,
+            width: 342.0,
+            theme: PlaygroundTheme::Light,
+            page_titles: &page_titles,
+            images: &images,
+            pdf_previews: None,
+            doc_directory: None,
+            equation_draft: None,
+            env_rev: 0,
+            direction: ui::Direction::Ltr,
+            locale: ui_i18n::Locale::En,
+            form_factor: FormFactor::Phone,
+            default_code_line_numbers: None,
+            utc_offset_minutes: 0,
+            utc_offset_at: None,
+        };
+
+        let run_at = |width: u32, height: u32| {
+            let platform = ui::HeadlessPlatform::new(width, height, 1.0);
+            let win_cell: std::rc::Rc<std::cell::RefCell<Option<ui::WindowHandle<ui::EmptyView>>>> =
+                Default::default();
+            let win_out = win_cell.clone();
+            let app = ui::Application::with_platform(platform).run_embedded(move |cx| {
+                crate::theme::register_bundled_fonts(cx).expect("fonts");
+                let bounds = ui::Bounds::new(
+                    ui::point(ui::px(0.0), ui::px(0.0)),
+                    ui::size(ui::px(width as f32), ui::px(height as f32)),
+                );
+                let win = cx
+                    .open_window(
+                        ui::WindowOptions {
+                            window_bounds: Some(ui::WindowBounds::Windowed(bounds)),
+                            ..Default::default()
+                        },
+                        |_, cx| cx.new(|_| ui::EmptyView),
+                    )
+                    .expect("window");
+                *win_out.borrow_mut() = Some(win);
+            });
+            let win = win_cell.borrow_mut().take().unwrap();
+            app.update(|cx| {
+                win.update(cx, |_, window, _| {
+                    let mut flow = BlockFlow::default();
+                    let note_children = &snapshot.root.as_ref().unwrap().children[0].children;
+                    let note_1 = flow.layout_page_note(note_children, &input, window);
+                    let page_1 = flow.layout_changed(&input, window, None);
+                    let note_2 = flow.layout_page_note(note_children, &input, window);
+                    (
+                        note_1.blocks[0].body.height,
+                        page_1.blocks[0].body.height,
+                        note_2.blocks[0].body.height,
+                    )
+                })
+                .unwrap()
+            })
+        };
+
+        let (note_narrow_1, page_narrow, note_narrow_2) = run_at(390, 844);
+        let (note_wide, page_wide, _) = run_at(844, 390);
+        assert_eq!(note_narrow_1, 50.0);
+        assert_eq!(note_narrow_1, note_wide);
+        assert_eq!(page_narrow, 38.0);
+        assert_eq!(page_wide, 50.0);
+        assert_eq!(note_narrow_2, 50.0);
     }
 }

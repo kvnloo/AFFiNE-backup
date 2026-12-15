@@ -41,7 +41,7 @@ pub(super) fn insert_page_a11y_nodes(
     (content_left, content_w): (f32, f32),
     chrome_hidden: bool,
     defer_blocks: bool,
-    viewport_height: f32,
+    (viewport_width, viewport_height): (f32, f32),
     safe: SafeAreaMetrics,
     is_rtl: bool,
     nodes: &mut BTreeMap<String, AccessibilityNode>,
@@ -350,7 +350,7 @@ pub(super) fn insert_page_a11y_nodes(
         },
     );
     main_children.push(title_id);
-    insert_info_a11y(state, doc_id, nodes, main_children);
+    insert_info_a11y(state, doc_id, viewport_width, nodes, main_children);
 
     if doc.blocks.is_empty() {
         let body_id = "mobile.page.block.body".to_string();
@@ -369,7 +369,7 @@ pub(super) fn insert_page_a11y_nodes(
                 focused: false,
                 bounds: AccessibilityBounds {
                     x: content_left + 16.0,
-                    y: safe_top + 200.0,
+                    y: estimated_body_top(nodes, safe_top + 200.0),
                     width: (content_w - 32.0).max(44.0),
                     height: 60.0,
                 },
@@ -385,13 +385,20 @@ pub(super) fn insert_page_a11y_nodes(
             EstimatedRows {
                 x: content_left + 16.0,
                 width: (content_w - 32.0).max(44.0),
-                top: safe_top + 114.0 + ESTIMATE_TITLE_TO_BODY,
+                top: estimated_body_top(nodes, safe_top + 114.0 + ESTIMATE_TITLE_TO_BODY),
                 limit: viewport_height + ESTIMATE_PREFETCH,
             },
             nodes,
             main_children,
         );
     }
+}
+
+fn estimated_body_top(nodes: &BTreeMap<String, AccessibilityNode>, fallback_top: f32) -> f32 {
+    let info_bottom = nodes
+        .get(crate::views::page_doc_info_row::PAGE_INFO_ROW_ID)
+        .map_or(0.0, |n| n.bounds.y + n.bounds.height);
+    fallback_top.max(info_bottom)
 }
 
 fn push_button(
@@ -640,7 +647,7 @@ pub(crate) fn measure_page_content(
             let rows = EstimatedRows {
                 x: title.x,
                 width: title.width,
-                top: title.y + ESTIMATE_TITLE_TO_BODY,
+                top: estimated_body_top(&tree.nodes, title.y + ESTIMATE_TITLE_TO_BODY),
                 limit: tree
                     .nodes
                     .get(&tree.root_id)
@@ -910,6 +917,68 @@ mod tests {
         );
         assert!(validate_accessibility_tree(&tree).is_empty());
         assert_eq!(block_ids(&tree), ["mobile.page.block.body"]);
+    }
+
+    #[test]
+    fn estimated_info_row_follows_viewport_margin_and_never_overlaps_body() {
+        for (width, expected_gap, first_id) in [
+            (390.0, 10.0, "mobile.page.block.body"),
+            (768.0, 38.0, "mobile.page.block.body"),
+        ] {
+            let mut empty = page_state(Vec::new());
+            let tree = build_accessibility_tree_with_layout(
+                &mut empty,
+                width,
+                1024.0,
+                SafeAreaMetrics::default(),
+            );
+            let title = tree.nodes["mobile.page.title"].bounds;
+            let info = tree.nodes[crate::views::page_doc_info_row::PAGE_INFO_ROW_ID].bounds;
+            let body = tree.nodes[first_id].bounds;
+            assert!((info.y - (title.y + title.height + expected_gap)).abs() < 0.01);
+            assert!(info.y + info.height <= body.y + 0.01);
+        }
+
+        let mut non_empty = page_state(paragraphs(2));
+        let tablet = build_accessibility_tree_with_layout(
+            &mut non_empty,
+            768.0,
+            1024.0,
+            SafeAreaMetrics::default(),
+        );
+        let info = tablet.nodes[crate::views::page_doc_info_row::PAGE_INFO_ROW_ID].bounds;
+        let p0 = tablet.nodes[&format!("{BLOCK_PREFIX}p0")].bounds;
+        assert!(info.y + info.height <= p0.y + 0.01);
+    }
+
+    #[test]
+    fn measure_page_content_estimated_fallback_respects_info_row_bottom() {
+        let mut state = page_state(paragraphs(2));
+        let mut tree = super::super::build_frame_accessibility_tree(
+            &mut state,
+            768.0,
+            1024.0,
+            SafeAreaMetrics::default(),
+            true,
+        );
+        super::measure_page_content(&mut tree, &state, "long", None);
+        let info = tree.nodes[crate::views::page_doc_info_row::PAGE_INFO_ROW_ID].bounds;
+        let p0 = tree.nodes[&format!("{BLOCK_PREFIX}p0")].bounds;
+        assert!(p0.y >= info.y + info.height - 0.01);
+    }
+
+    #[test]
+    fn estimated_info_row_uses_raw_viewport_width_across_640_breakpoint() {
+        let mut state = page_state(Vec::new());
+        let safe = SafeAreaMetrics {
+            left: 16.0,
+            right: 16.0,
+            ..SafeAreaMetrics::default()
+        };
+        let tree = build_accessibility_tree_with_layout(&mut state, 672.0, 1024.0, safe);
+        let title = tree.nodes["mobile.page.title"].bounds;
+        let info = tree.nodes[crate::views::page_doc_info_row::PAGE_INFO_ROW_ID].bounds;
+        assert!((info.y - (title.y + title.height) - 38.0).abs() < 0.01);
     }
 
     #[test]

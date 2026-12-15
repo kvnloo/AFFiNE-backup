@@ -696,6 +696,15 @@ mod tests {
                         h.editor.update(cx, |view, cx| {
                             assert_eq!(view.canvas_origin(), point(px(240.0), px(86.0)));
                             view.set_form_factor(form_factor, window, cx);
+                        });
+                    })
+                    .unwrap();
+            });
+            h.hw.request_frame();
+            h.app.update(|cx| {
+                h.win
+                    .update(cx, |_, _, cx| {
+                        h.editor.update(cx, |view, cx| {
                             let layout = view.flow_layout().unwrap();
                             let code = layout.block("showcase-code").unwrap();
                             view.scroll_y = code.y - 100.0;

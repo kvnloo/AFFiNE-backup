@@ -1938,4 +1938,149 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn phone_edgeless_selection_host_bottom_inset_lifts_toolbar_and_more_menu_above_contrib_bar() {
+        const ACTION_ID: &str = "contrib.edgeless_inset_check";
+        const TOOLBAR_ID: &str = "chrome.edgeless_element_toolbar";
+        const MORE_BTN_ID: &str = "chrome.edgeless_element_toolbar.more";
+        const MORE_MENU_ID: &str = "chrome.edgeless_element_toolbar.more_menu";
+        const CONTRIB_BAR_ID: &str = "mobile.edgeless_selection.contrib";
+
+        let host = MobileTestHost::open(None, None);
+        host.update(|shell, _, cx| {
+            shell.state.settings.enable_mobile_edgeless_editing = true;
+            let id = shell.state.active_workspace().docs[0].id.clone();
+            shell.state.open_document(&id, 0.0);
+            shell.state.set_page_view_mode(&id, DocMode::Edgeless, 0.0);
+            cx.notify();
+        });
+        host.pump();
+
+        host.update(|shell, _, cx| {
+            let editor = shell.page_editor_entity().expect("editor").clone();
+            editor.update(cx, |view, cx| {
+                let first_id = view
+                    .shared_page_snapshot()
+                    .and_then(|s| {
+                        s.root
+                            .as_ref()
+                            .and_then(|r| r.children.first())
+                            .map(|n| n.id.clone())
+                    })
+                    .unwrap_or_else(|| "note-1".to_owned());
+                view.edgeless_set_selection(vec![first_id], cx);
+            });
+            cx.notify();
+        });
+        host.pump();
+
+        // Pan the camera so the selected element sits near the bottom of the canvas, where
+        // `chrome.edgeless_element_toolbar` would collide with the bottom inset unless lifted.
+        let sel_y = host.update(|_, window, _| {
+            window
+                .frame_snapshot()
+                .elements
+                .get("edgeless.selection_box")
+                .expect("edgeless.selection_box should mount")
+                .bounds
+                .y
+        });
+        host.update(|shell, _, cx| {
+            let editor = shell.page_editor_entity().expect("editor").clone();
+            editor.update(cx, |view, cx| {
+                let cam = view.edgeless_camera();
+                let delta_screen_y = 700.0 - sel_y;
+                view.set_edgeless_camera(
+                    cam.pan_x,
+                    cam.pan_y - delta_screen_y / cam.zoom,
+                    cam.zoom,
+                    cx,
+                );
+            });
+            cx.notify();
+        });
+        host.pump();
+
+        let baseline_toolbar = host.update(|_, window, _| {
+            let snap = window.frame_snapshot();
+            assert!(
+                !snap.elements.contains_key(CONTRIB_BAR_ID),
+                "contrib bar must be absent before registering EdgelessSelection action"
+            );
+            snap.elements
+                .get(TOOLBAR_ID)
+                .expect("chrome.edgeless_element_toolbar should mount on Phone selection")
+                .bounds
+        });
+
+        host.update(|shell, _, cx| {
+            let mut contrib = WindowContributions { shell };
+            contrib.add_editor_action(MobileEditorAction {
+                action: sample_host_action(ACTION_ID),
+                label_in: None,
+                description_in: None,
+                group_in: None,
+                surfaces: vec![HostActionSurface::EdgelessSelection],
+                visible: None,
+                run: Rc::new(|_, _, _| {}),
+            });
+            cx.notify();
+        });
+        host.pump();
+
+        let (contrib_bounds, lifted_toolbar, more_btn_bounds) = host.update(|_, window, _| {
+            let snap = window.frame_snapshot();
+            let contrib_bar = snap
+                .elements
+                .get(CONTRIB_BAR_ID)
+                .expect("mobile.edgeless_selection.contrib should mount when action is registered")
+                .bounds;
+            let toolbar = snap
+                .elements
+                .get(TOOLBAR_ID)
+                .expect("chrome.edgeless_element_toolbar should stay mounted with contrib bar")
+                .bounds;
+            let more_btn = snap
+                .elements
+                .get(MORE_BTN_ID)
+                .expect("chrome.edgeless_element_toolbar.more should mount")
+                .bounds;
+            (contrib_bar, toolbar, more_btn)
+        });
+
+        // On Phone, `zoom_bar` already caps `baseline_toolbar` around `y = 614`, while
+        // `EDGELESS_SELECTION_CONTRIB_TOP_INSET_PX` (`126px`) is tighter (`y = 613`), so
+        // `set_host_bottom_inset` must strictly lift the toolbar above `baseline_toolbar`.
+        assert!(
+            lifted_toolbar.y < baseline_toolbar.y,
+            "set_host_bottom_inset must strictly lift element toolbar: baseline={baseline_toolbar:?} lifted={lifted_toolbar:?}"
+        );
+        assert!(
+            lifted_toolbar.y + lifted_toolbar.height <= contrib_bounds.y + 0.5,
+            "lifted toolbar ({lifted_toolbar:?}) must clear contrib bar ({contrib_bounds:?})"
+        );
+
+        let more_center = ui::point(
+            px(more_btn_bounds.x + more_btn_bounds.width * 0.5),
+            px(more_btn_bounds.y + more_btn_bounds.height * 0.5),
+        );
+        host.headless.simulate_click(more_center);
+        host.pump();
+
+        host.update(|_, window, _| {
+            let snap = window.frame_snapshot();
+            let more_menu = snap
+                .elements
+                .get(MORE_MENU_ID)
+                .expect("chrome.edgeless_element_toolbar.more_menu should open on More click")
+                .bounds;
+            // With `lifted_toolbar` above `contrib_bounds.y`, `More` opens into the free space
+            // above the toolbar so `more_menu` also stays strictly clear of `contrib_bounds.y`.
+            assert!(
+                more_menu.y + more_menu.height <= contrib_bounds.y + 0.5,
+                "More menu ({more_menu:?}) must stay clear above contrib bar ({contrib_bounds:?})"
+            );
+        });
+    }
 }

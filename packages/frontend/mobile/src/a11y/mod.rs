@@ -249,7 +249,7 @@ pub(crate) fn build_frame_accessibility_tree(
             (content_left, content_w),
             chrome_hidden,
             defer_page_blocks,
-            viewport_height,
+            (viewport_width, viewport_height),
             safe,
             is_rtl,
             &mut nodes,

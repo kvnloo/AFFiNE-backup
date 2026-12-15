@@ -71,6 +71,7 @@ struct LayoutEnvironment {
     local_day: i64,
     font_cache_key: (u64, usize),
     scale_factor_bits: u32,
+    narrow_viewport: bool,
 }
 
 impl PlaygroundView {
@@ -598,6 +599,8 @@ impl PlaygroundView {
                 local_day,
                 font_cache_key: window.text_system().font_cache_key(),
                 scale_factor_bits: window.scale_factor().to_bits(),
+                narrow_viewport: f32::from(window.viewport_size().width)
+                    <= crate::block_flow::NARROW_VIEWPORT,
             },
         };
         if let Some((cached, layout)) = &self.layout
@@ -1363,6 +1366,7 @@ mod tests {
             local_day: 0,
             font_cache_key: (1, 0),
             scale_factor_bits: 1.0_f32.to_bits(),
+            narrow_viewport: false,
         };
         let env_cases = [
             (
@@ -1383,6 +1387,13 @@ mod tests {
                 "scale_factor_2x",
                 LayoutEnvironment {
                     scale_factor_bits: 2.0_f32.to_bits(),
+                    ..base_env.clone()
+                },
+            ),
+            (
+                "narrow_viewport",
+                LayoutEnvironment {
+                    narrow_viewport: true,
                     ..base_env.clone()
                 },
             ),

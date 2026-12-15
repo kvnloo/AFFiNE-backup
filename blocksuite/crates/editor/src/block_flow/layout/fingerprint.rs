@@ -48,6 +48,7 @@ impl FlowPass<'_> {
         (
             self.window.text_system().font_cache_key(),
             self.window.scale_factor().to_bits(),
+            f32::from(self.window.viewport_size().width) <= super::NARROW_VIEWPORT,
         )
             .hash(&mut h);
         h.finish()

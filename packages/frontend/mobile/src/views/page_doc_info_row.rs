@@ -12,7 +12,7 @@ use affine_client::{
 use affine_i18n::Key;
 use playground::{
     PageSlot, PlaygroundView,
-    block_flow::{FlowLayout, FlowRect, TITLE_PADDING_Y},
+    block_flow::{FlowLayout, FlowRect, FormFactor, title_spec},
 };
 use ui::{
     Context, Direction, EntityId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
@@ -130,7 +130,8 @@ fn info_row_fits_viewport(pv: &PlaygroundView, font_scale: f32, window: &ui::Win
         return false;
     }
     let vp_h: f32 = window.viewport_size().height.into();
-    let top = origin_y + title.y + title.body.height + TITLE_PADDING_Y - pv.scroll_offset();
+    let top =
+        origin_y + title.y + title.body.height + title.body.margin_bottom - pv.scroll_offset();
     let bottom = top + INFO_ROW_TRIGGER_H * font_scale;
     top >= origin_y - 0.5 && bottom <= (origin_y + rect_h).min(vp_h) + 0.5
 }
@@ -204,6 +205,7 @@ fn render_info_row(
 pub(crate) fn insert_info_a11y(
     state: &MobileAppState,
     doc_id: &str,
+    viewport_width: f32,
     nodes: &mut std::collections::BTreeMap<String, AccessibilityNode>,
     main_children: &mut Vec<String>,
 ) {
@@ -213,6 +215,10 @@ pub(crate) fn insert_info_a11y(
     let Some(title_bounds) = nodes.get("mobile.page.title").map(|n| n.bounds) else {
         return;
     };
+    let y = title_bounds.y
+        + title_bounds.height
+        + title_spec(FormFactor::Phone, viewport_width).margin_bottom;
+    let height = INFO_ROW_TRIGGER_H * state.font_scale.max(0.5);
     let id = PAGE_INFO_ROW_ID.to_string();
     nodes.insert(
         id.clone(),
@@ -225,9 +231,9 @@ pub(crate) fn insert_info_a11y(
             focused: false,
             bounds: AccessibilityBounds {
                 x: title_bounds.x,
-                y: title_bounds.y + title_bounds.height + TITLE_PADDING_Y,
+                y,
                 width: title_bounds.width.max(44.0),
-                height: INFO_ROW_TRIGGER_H * state.font_scale.max(0.5),
+                height,
             },
             children: Vec::new(),
         },
@@ -255,7 +261,7 @@ pub(crate) fn clip_info_row_a11y(
     };
     let rect = FlowRect::new(
         title.x,
-        title.y + title.body.height + TITLE_PADDING_Y,
+        title.y + title.body.height + title.body.margin_bottom,
         layout.width,
         INFO_ROW_TRIGGER_H * state.font_scale.max(0.5),
     );
