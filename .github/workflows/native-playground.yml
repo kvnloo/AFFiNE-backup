@@ -472,38 +472,29 @@ jobs:
           done
           WASM_RUSTFLAGS="$WASM_RUSTFLAGS$(printf '\037%s' "${remap_flags[@]}")"
 
-          measure_desktop_bundle() {
-            local name="$1"
-            local raw="$desktop_pkg/${name}_bg.wasm"
-            local opt="$desktop_pkg/${name}_bg.opt.wasm"
+          t_rustc=$(date +%s)
+          CARGO_ENCODED_RUSTFLAGS="$WASM_RUSTFLAGS" cargo rustc --locked --profile wasm-release-size -p affine-web-desktop-host --no-default-features --features entry,web-webgl --lib --crate-type cdylib --target wasm32-unknown-unknown
+          echo "Desktop Wasm rustc	$(( $(date +%s) - t_rustc ))" >> /tmp/np-wasm-timings.tsv
+          wasm-bindgen --target web --out-dir "$desktop_pkg" --out-name affine_desktop_webgl "$wasm_target/affine_web_desktop_host.wasm"
+          raw="$desktop_pkg/affine_desktop_webgl_bg.wasm"
+          opt="$desktop_pkg/affine_desktop_webgl_bg.opt.wasm"
+          wc -c < "$raw" | tr -d ' ' > "${RUNNER_TEMP:-/tmp}/webgl-raw-bytes.txt"
+          (
+            t_opt=$(date +%s)
             wasm-opt -Oz --converge --strip-debug --strip-producers \
               --enable-bulk-memory --enable-nontrapping-float-to-int \
               --enable-sign-ext --enable-mutable-globals --enable-simd \
               "$raw" -o "$opt"
-            local brotli
-            brotli=$(node -e 'const fs = require("node:fs"); const zlib = require("node:zlib"); console.log(zlib.brotliCompressSync(fs.readFileSync(process.argv[1]), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }).length)' "$opt")
-            echo "$name Wasm raw bytes $(wc -c < "$raw")"
-            echo "$name Wasm optimized bytes $(wc -c < "$opt")"
-            echo "$name Wasm gzip-9 bytes $(gzip -9 -c "$opt" | wc -c)"
-            echo "$name Wasm Brotli-11 bytes $brotli"
-            echo "$name JS bytes $(wc -c < "$desktop_pkg/$name.js")"
-            if [ "$brotli" -gt 5242880 ]; then
-              echo "::error::${name}_bg.opt.wasm is $brotli Brotli-11 bytes, above the 5242880-byte (5.00 MiB) budget"
-              return 1
-            fi
-          }
-
-          CARGO_ENCODED_RUSTFLAGS="$WASM_RUSTFLAGS" cargo rustc --locked --profile wasm-release-size -p affine-web-desktop-host --no-default-features --features entry,web-webgl --lib --crate-type cdylib --target wasm32-unknown-unknown
-          wasm-bindgen --target web --out-dir "$desktop_pkg" --out-name affine_desktop_webgl "$wasm_target/affine_web_desktop_host.wasm"
-          measure_desktop_bundle affine_desktop_webgl > "$desktop_pkg/webgl-sizes.txt" &
-          webgl_pid=$!
+            echo "$(( $(date +%s) - t_opt ))" > "${RUNNER_TEMP:-/tmp}/webgl-wasm-opt-sec.txt"
+          ) &
+          webgl_opt_pid=$!
           # Web Desktop bundles the en texts; the host loads the other languages from these pools.
           node ../ui/i18n/scripts/generate-i18n.mjs --check \
             --dir ../common/i18n/locales --out ../common/i18n/catalog.rs \
             --namespace common,shell,doc,settings,cloud,collab,desktop,mobile \
             --pools-out "$desktop_pkg/i18n"
 
-          # Build search-worker while desktop wasm-opt and Brotli run.
+          # Build search-worker while desktop wasm-opt runs.
           # The block search worker of Web Desktop: its own module, loaded at the first search.
           CARGO_ENCODED_RUSTFLAGS="$WASM_RUSTFLAGS" cargo rustc --locked --profile wasm-worker-size -p affine-web-search-worker --lib --crate-type cdylib --target wasm32-unknown-unknown
           search_wasm="$desktop_pkg/search-worker.wasm"
@@ -524,10 +515,10 @@ jobs:
             exit 1
           fi
 
-          desktop_status=0
-          wait "$webgl_pid" || desktop_status=1
-          cat "$desktop_pkg/webgl-sizes.txt"
-          test "$desktop_status" -eq 0
+          wait "$webgl_opt_pid"
+          if [ -s "${RUNNER_TEMP:-/tmp}/webgl-wasm-opt-sec.txt" ]; then
+            echo "Desktop Wasm wasm-opt	$(cat "${RUNNER_TEMP:-/tmp}/webgl-wasm-opt-sec.txt")" >> /tmp/np-wasm-timings.tsv
+          fi
           node --input-type=module - "$desktop_pkg" <<'JS'
           import assert from 'node:assert/strict';
           import { readFile } from 'node:fs/promises';
@@ -549,13 +540,50 @@ jobs:
           mv "$desktop_pkg/affine_desktop_webgl_bg.opt.wasm" "$desktop_pkg/affine_desktop_webgl_bg.wasm"
           echo "Build Wasm bundles	$(( $(date +%s) - t0 ))" >> /tmp/np-wasm-timings.tsv
 
-      - name: Run headless Chromium Desktop persistence smoke
+      - name: Run headless Chromium Desktop persistence smoke and Wasm budget check
         run: |
+          set -euo pipefail
+          desktop_pkg=artifacts/desktop-pkg
+          sizes_file="${RUNNER_TEMP:-/tmp}/webgl-sizes.txt"
+          brotli_sec_file="${RUNNER_TEMP:-/tmp}/webgl-brotli-sec.txt"
+          raw_bytes="$(cat "${RUNNER_TEMP:-/tmp}/webgl-raw-bytes.txt")"
+          (
+            t_br=$(date +%s)
+            opt="$desktop_pkg/affine_desktop_webgl_bg.wasm"
+            brotli=$(nice -n 10 node -e 'const fs = require("node:fs"); const zlib = require("node:zlib"); console.log(zlib.brotliCompressSync(fs.readFileSync(process.argv[1]), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }).length)' "$opt")
+            gzip_bytes=$(nice -n 10 gzip -9 -c "$opt" | wc -c | tr -d ' ')
+            echo "$(( $(date +%s) - t_br ))" > "$brotli_sec_file"
+            echo "affine_desktop_webgl Wasm raw bytes $raw_bytes"
+            echo "affine_desktop_webgl Wasm optimized bytes $(wc -c < "$opt")"
+            echo "affine_desktop_webgl Wasm gzip-9 bytes $gzip_bytes"
+            echo "affine_desktop_webgl Wasm Brotli-11 bytes $brotli"
+            echo "affine_desktop_webgl JS bytes $(wc -c < "$desktop_pkg/affine_desktop_webgl.js")"
+            if ! [[ "$brotli" =~ ^[0-9]+$ ]]; then
+              echo "::error::invalid affine_desktop_webgl_bg.wasm Brotli-11 byte count: $brotli"
+              exit 1
+            fi
+            if [ "$brotli" -gt 5242880 ]; then
+              echo "::error::affine_desktop_webgl_bg.wasm is $brotli Brotli-11 bytes, above the 5242880-byte (5.00 MiB) budget"
+              exit 1
+            fi
+          ) > "$sizes_file" &
+          budget_pid=$!
+
           t0=$(date +%s)
+          smoke_status=0
           node hosts/web/scripts/verify-desktop-persistence.mjs \
-            --pkg artifacts/desktop-pkg \
-            --out artifacts/desktop-persistence
+            --pkg "$desktop_pkg" \
+            --out artifacts/desktop-persistence || smoke_status=$?
           echo "Chromium Desktop persistence	$(( $(date +%s) - t0 ))" >> /tmp/np-wasm-timings.tsv
+
+          budget_status=0
+          wait "$budget_pid" || budget_status=$?
+          cat "$sizes_file"
+          if [ -s "$brotli_sec_file" ]; then
+            echo "Desktop Wasm Brotli-11 (background)	$(cat "$brotli_sec_file")" >> /tmp/np-wasm-timings.tsv
+          fi
+          test "$budget_status" -eq 0
+          test "$smoke_status" -eq 0
 
       - name: Upload Web smoke artifacts
         if: always()
@@ -1213,7 +1241,7 @@ jobs:
       - name: Install Mesa Lavapipe Vulkan driver, headers, and CJK/Emoji fallback fonts
         run: |
           t0=$(date +%s)
-          bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh" mesa-vulkan-drivers libvulkan1 libfontconfig1-dev libfreetype-dev lld fonts-wqy-zenhei fonts-noto-color-emoji fonts-noto-cjk
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh" mesa-vulkan-drivers libvulkan1 libfontconfig1-dev libfreetype-dev fonts-wqy-zenhei fonts-noto-color-emoji fonts-noto-cjk
           echo "Install system packages	$(( $(date +%s) - t0 ))" >> /tmp/np-headless-timings.tsv
 
       - name: Install Rust toolchain
