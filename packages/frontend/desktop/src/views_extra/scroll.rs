@@ -549,18 +549,6 @@ impl RowLayout {
     }
 }
 
-pub(super) fn virtual_scroll(
-    id: impl Into<ElementId>,
-    state_key: impl Into<ElementId>,
-    documents: Rc<Vec<DocRowKey>>,
-    style: RowStyle,
-    render: impl Fn(&DocRowKey, &App) -> AnyElement + 'static,
-) -> impl IntoElement {
-    virtual_scroll_at_width(id, state_key, documents, style, move |key, _, app| {
-        render(key, app)
-    })
-}
-
 pub(super) fn virtual_scroll_at_width(
     id: impl Into<ElementId>,
     state_key: impl Into<ElementId>,

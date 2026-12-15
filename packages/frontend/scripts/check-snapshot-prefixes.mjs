@@ -342,6 +342,8 @@ export const ZERO_IN_PRODUCTION = Object.freeze([
   'overlay.kanban_card_op',
   'overlay.kanban_lane_op',
   'desktop.explorer.drag_handle.',
+  'desktop.explorer.brief.',
+  'desktop.explorer.inline_properties.',
 ]);
 
 const WASM_MAGIC = new Uint8Array([0x00, 0x61, 0x73, 0x6d]);

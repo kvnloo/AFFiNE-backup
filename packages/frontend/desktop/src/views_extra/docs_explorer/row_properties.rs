@@ -5,8 +5,8 @@ use affine_client::domain::{BuiltinPropertySnapshot, EdgelessThemeValue};
 use affine_i18n::Key;
 use affine_store::directory::DocMode;
 use ui::{
-    Div, InteractiveElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _,
-    px, svg,
+    Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder as _, px, svg,
 };
 use ui_i18n::Locale;
 use ui_tokens::{ThemeMode, icons};
@@ -19,6 +19,7 @@ use crate::{
 
 /// Render stack-mode properties (`edgelessTheme`, `pageWidth`, `template`, `docPrimaryMode`,
 /// `journal`, custom properties, and `tags`) in JS `0.27.5` `StackProperty` pill order.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_display_badges(
     doc: &DesktopDocMeta,
     prefs: &DisplayPreference,
@@ -27,10 +28,12 @@ pub(super) fn render_display_badges(
     tag_chips: &[(SharedString, u32)],
     locale: Locale,
     palette: DesktopPalette,
+    card: bool,
 ) -> Option<Div> {
     let mut wrap = div()
         .flex()
-        .flex_wrap()
+        .when(card, |badges| badges.flex_wrap())
+        .when(!card, |badges| badges.flex_shrink(4.0).overflow_hidden())
         .items_center()
         .gap(px(4.0))
         .min_w_0();
@@ -218,7 +221,11 @@ pub(super) fn render_inline_properties(
     card: bool,
     palette: DesktopPalette,
     theme: ThemeMode,
-) -> Option<Div> {
+) -> Option<(Div, f32)> {
+    const GAP: f32 = 8.0;
+    // Leave room for the full date and time in the list font.
+    const DATE_BUDGET: f32 = 110.0;
+    const AVATAR_SIZE: f32 = 20.0;
     let order: [&str; 4] = if card {
         [
             "system:createdBy",
@@ -239,12 +246,32 @@ pub(super) fn render_inline_properties(
     let mut row = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(GAP))
         .when(card, |row| row.flex_wrap().min_w_0())
-        .when(!card, |row| row.flex_shrink(0.0))
+        .when(!card, |row| {
+            let id = &display.doc_id;
+            row.min_w_0().overflow_hidden().snapshot(
+                ui::snap_id!("desktop.explorer.inline_properties.{id}"),
+                Some("desktop.workbench"),
+            )
+        })
         .text_size(px(12.0))
         .text_color(palette.text_muted);
-    let mut count = 0usize;
+    let mut width = 0.0;
+
+    let date = |label: &SharedString| {
+        let label = label.clone();
+        if card {
+            label.into_any_element()
+        } else {
+            div()
+                .min_w_0()
+                .truncate()
+                .line_height(px(20.0))
+                .child(label)
+                .into_any_element()
+        }
+    };
 
     for key in order {
         if !prefs.has_property(key) {
@@ -253,41 +280,41 @@ pub(super) fn render_inline_properties(
         match key {
             "system:createdAt" => {
                 if let Some(ref label) = display.created_label {
-                    row = row.child(label.clone());
-                    count += 1;
+                    row = row.child(date(label));
+                    width += DATE_BUDGET + GAP;
                 }
             }
             "system:updatedAt" => {
-                row = row.child(display.updated_label.clone());
-                count += 1;
+                row = row.child(date(&display.updated_label));
+                width += DATE_BUDGET + GAP;
             }
             "system:createdBy" => {
                 if let Some(ref name) = display.created_by {
                     row = row.child(ui_kit::render_colorful_avatar(
                         name,
-                        20.0,
+                        AVATAR_SIZE,
                         10.0,
                         is_dark,
                         palette.hover_overlay,
                     ));
-                    count += 1;
+                    width += AVATAR_SIZE + GAP;
                 }
             }
             "system:updatedBy" => {
                 if let Some(ref name) = display.updated_by {
                     row = row.child(ui_kit::render_colorful_avatar(
                         name,
-                        20.0,
+                        AVATAR_SIZE,
                         10.0,
                         is_dark,
                         palette.hover_overlay,
                     ));
-                    count += 1;
+                    width += AVATAR_SIZE + GAP;
                 }
             }
             _ => {}
         }
     }
 
-    (count > 0).then_some(row)
+    (width > 0.0).then_some((row, width - GAP))
 }

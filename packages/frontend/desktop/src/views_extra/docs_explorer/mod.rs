@@ -68,7 +68,7 @@ use super::{
     journals::LocalZone,
     masonry::{MasonryGroupInput, MasonryLayout, MasonryLayoutKey, masonry_scroll},
     max_width, menu_button, normalize_timestamp, resolve_tag_color as resolve_overview_tag_color,
-    scroll::{DocRowKey, RowStyle, doc_identity, virtual_scroll},
+    scroll::{DocRowKey, RowStyle, doc_identity, virtual_scroll_at_width},
     selection_icon, update_tag, vertical_scroll,
 };
 use crate::{
@@ -655,8 +655,8 @@ impl RenderOnce for DocsExplorer {
                     doc_card(
                         doc_id,
                         group,
-                        (true, writable, can_split),
-                        0.0,
+                        (writable, can_split),
+                        None,
                         &card_cached,
                         &card_prefs,
                         t,
@@ -719,16 +719,16 @@ impl RenderOnce for DocsExplorer {
                     active_pinned_col.as_deref().unwrap_or_default(),
                 )
                     .hash(&mut key);
-                let list_scroll = virtual_scroll(
+                let list_scroll = virtual_scroll_at_width(
                     scroll_key,
                     ("desktop.explorer.scroll.layout", key.finish()),
                     Rc::clone(&cached.row_keys),
                     style,
-                    move |key, app| {
+                    move |key, width, app| {
                         doc_row(
                             key,
                             (grid, writable, can_split),
-                            padding_x,
+                            (padding_x, width.into()),
                             &cached,
                             &prefs,
                             t,

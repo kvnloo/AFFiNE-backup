@@ -28,7 +28,7 @@ use crate::{
 pub(super) fn doc_row(
     key: &DocRowKey,
     (grid, writable, can_split): (bool, bool, bool),
-    padding_x: f32,
+    (padding_x, width): (f32, f32),
     cached: &CachedExplorerOrder,
     prefs: &DisplayPreference,
     locale: Locale,
@@ -67,8 +67,8 @@ pub(super) fn doc_row(
     doc_card(
         &key.id,
         key.group.first().map(String::as_str),
-        (grid, writable, can_split),
-        padding_x,
+        (writable, can_split),
+        (!grid).then_some((padding_x, width)),
         cached,
         prefs,
         locale,
@@ -82,8 +82,8 @@ pub(super) fn doc_row(
 pub(super) fn doc_card(
     doc_id: &str,
     group: Option<&str>,
-    (grid, writable, can_split): (bool, bool, bool),
-    padding_x: f32,
+    (writable, can_split): (bool, bool),
+    list_geometry: Option<(f32, f32)>,
     cached: &CachedExplorerOrder,
     prefs: &DisplayPreference,
     locale: Locale,
@@ -104,7 +104,8 @@ pub(super) fn doc_card(
         doc,
         group,
         &cached.row_display(doc, store, theme, locale),
-        (grid, writable, can_split, padding_x),
+        (writable, can_split),
+        list_geometry,
         (selecting, state.selected.contains(&doc.id)),
         prefs,
         (&cached.props, &cached.builtin_props, locale),
@@ -125,12 +126,18 @@ pub(super) fn doc_title(doc: &DesktopDocMeta, untitled: &'static str) -> SharedS
     }
 }
 
+const LIST_PADDING: f32 = 8.0;
+const LIST_GAP: f32 = 8.0;
+const ACTION_SIZE: f32 = 28.0;
+const MIN_BRIEF_WIDTH: f32 = 86.0;
+
 #[allow(clippy::too_many_arguments)]
 fn doc_item(
     doc: &DesktopDocMeta,
     doc_group: Option<&str>,
     display: &CachedRowDisplay,
-    (grid, writable, can_split, padding_x): (bool, bool, bool, f32),
+    (writable, can_split): (bool, bool),
+    list_geometry: Option<(f32, f32)>,
     (selecting, selected): (bool, bool),
     prefs: &DisplayPreference,
     (props, builtin_props, locale): (
@@ -143,6 +150,28 @@ fn doc_item(
 ) -> AnyElement {
     let id = &display.doc_id;
     let identity = doc_identity(id);
+    let grid = list_geometry.is_none();
+    let padding_x = list_geometry.map_or(0.0, |(padding, _)| padding);
+    let selection_width = |gap| if selecting { 16.0 + gap } else { 0.0 };
+    let compact = list_geometry.is_some_and(|(_, width)| {
+        let icon_width = if prefs.show_doc_icon {
+            18.0 + LIST_GAP
+        } else {
+            0.0
+        };
+        width
+            - 2.0 * (padding_x + LIST_PADDING)
+            - ACTION_SIZE
+            - LIST_GAP
+            - selection_width(LIST_GAP)
+            - icon_width
+            < 32.0
+    });
+    let (padding_x, row_padding, row_gap) = if compact {
+        (padding_x.min(4.0), 4.0, 4.0)
+    } else {
+        (padding_x, LIST_PADDING, LIST_GAP)
+    };
     let row_group = "desktop-explorer-row";
     let state = &controls.shell.read(app).state;
     let icon = doc_icon(doc, &state.today_date);
@@ -177,7 +206,7 @@ fn doc_item(
     base.interactivity()
         .on_aux_click(controls.row_aux_click(id.clone()));
 
-    let drag_handle = (!grid).then_some(begin_drag).flatten().map(|on_drag| {
+    let drag_handle = begin_drag.filter(|_| !grid && !compact).map(|on_drag| {
         let handle_group = "desktop-explorer-drag-handle";
         let mut handle = div()
             .id(("DesktopExplorerDragHandle", identity))
@@ -221,18 +250,6 @@ fn doc_item(
         })
     });
 
-    let actions = build_quick_actions(
-        doc,
-        id,
-        identity,
-        (writable, can_split, selecting, selected),
-        prefs,
-        palette,
-        controls,
-        grid,
-        app,
-    );
-
     let title = display.title.clone();
     let show_list_body = !grid && prefs.show_doc_preview && !display.summary.is_empty();
     let title_block = if show_list_body {
@@ -245,6 +262,7 @@ fn doc_item(
                 div()
                     .truncate()
                     .text_size(px(14.0))
+                    .line_height(px(22.0))
                     .font_weight(FontWeight::MEDIUM)
                     .child(title),
             )
@@ -252,6 +270,7 @@ fn doc_item(
                 div()
                     .truncate()
                     .text_size(px(12.0))
+                    .line_height(px(20.0))
                     .text_color(palette.text_secondary)
                     .child(display.summary.clone()),
             )
@@ -281,10 +300,10 @@ fn doc_item(
     let title_row = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(row_gap))
         .min_w_0()
         .children((selecting && !grid).then(&checkbox))
-        .when(prefs.show_doc_icon, |row| {
+        .when(prefs.show_doc_icon && !compact, |row| {
             row.child(crate::workbench::page_header::doc_icon::doc_icon_or_svg(
                 custom_icon.as_ref(),
                 icon,
@@ -296,16 +315,48 @@ fn doc_item(
         })
         .child(title_block);
 
-    let badges = render_display_badges(
+    let content_width =
+        list_geometry.map(|(_, width)| (width - 2.0 * (padding_x + row_padding)).max(0.0));
+    let badges = content_width
+        .is_none_or(|width| width > 750.0)
+        .then(|| {
+            render_display_badges(
+                doc,
+                prefs,
+                props,
+                builtin_props,
+                &display.tag_chips,
+                locale,
+                palette,
+                grid,
+            )
+        })
+        .flatten();
+    // Each action uses its button width and the gap before it. More always has a slot.
+    let action_slot = ACTION_SIZE + row_gap;
+    let brief_width = content_width.map_or(0.0, |width| {
+        (MIN_BRIEF_WIDTH + selection_width(row_gap)).min((width - action_slot).max(0.0))
+    });
+    let remaining = content_width.map_or(f32::INFINITY, |width| width - brief_width - action_slot);
+    let inline_props = render_inline_properties(display, prefs, grid, palette, theme)
+        .filter(|(_, width)| width + row_gap <= remaining);
+    let quick_slots = (remaining
+        - inline_props
+            .as_ref()
+            .map_or(0.0, |(_, width)| width + row_gap))
+        / action_slot;
+    let inline_props = inline_props.map(|(row, _)| row);
+    let actions = build_quick_actions(
         doc,
+        id,
+        identity,
+        (writable, can_split, selecting, selected),
         prefs,
-        props,
-        builtin_props,
-        &display.tag_chips,
-        locale,
         palette,
+        controls,
+        (grid, quick_slots.max(0.0) as usize),
+        app,
     );
-    let inline_props = render_inline_properties(display, prefs, grid, palette, theme);
 
     if grid {
         let tokens = theme_tokens_for(theme);
@@ -384,12 +435,10 @@ fn doc_item(
     } else {
         let mut row = base
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap(px(8.0))
-            .min_h(px(42.0))
-            .px(px(8.0))
-            .py(px(4.0))
+            .gap(px(row_gap))
+            .h(px(42.0))
+            .px(px(row_padding))
             .rounded(px(4.0))
             .bg(if selected {
                 palette.bg_active
@@ -397,7 +446,18 @@ fn doc_item(
                 ui::transparent_black()
             })
             .group_hover(row_group, move |style| style.bg(palette.hover_overlay))
-            .child(title_row.flex_1().min_w(px(96.0)))
+            .child(
+                title_row
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0)
+                    .flex_basis(px(140.0))
+                    .min_w(px(brief_width))
+                    .overflow_hidden()
+                    .snapshot(
+                        ui::snap_id!("desktop.explorer.brief.{id}"),
+                        Some("desktop.workbench"),
+                    ),
+            )
             .children(badges)
             .children(inline_props);
         for act in actions {
@@ -426,19 +486,19 @@ fn build_quick_actions(
     prefs: &DisplayPreference,
     palette: DesktopPalette,
     controls: &Controls,
-    grid: bool,
+    (grid, quick_limit): (bool, usize),
     app: &App,
 ) -> Vec<AnyElement> {
     let mut actions = Vec::new();
 
-    if prefs.quick_favorite {
+    if prefs.quick_favorite && actions.len() < quick_limit {
         let star = div()
             .id(("DesktopExplorerFavorite", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.favorite.{id}"),
                 Some("desktop.workbench"),
             )
-            .size(px(28.0))
+            .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
             .flex()
             .items_center()
@@ -466,14 +526,14 @@ fn build_quick_actions(
         actions.push(star.into_any_element());
     }
 
-    if prefs.quick_split && can_split {
+    if prefs.quick_split && can_split && actions.len() < quick_limit {
         let btn = div()
             .id(("DesktopExplorerQuickSplit", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.quick_split.{id}"),
                 Some("desktop.workbench"),
             )
-            .size(px(28.0))
+            .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
             .flex()
             .items_center()
@@ -491,14 +551,14 @@ fn build_quick_actions(
         actions.push(btn.into_any_element());
     }
 
-    if prefs.quick_tab {
+    if prefs.quick_tab && actions.len() < quick_limit {
         let btn = div()
             .id(("DesktopExplorerQuickTab", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.quick_tab.{id}"),
                 Some("desktop.workbench"),
             )
-            .size(px(28.0))
+            .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
             .flex()
             .items_center()
@@ -516,14 +576,14 @@ fn build_quick_actions(
         actions.push(btn.into_any_element());
     }
 
-    if prefs.quick_trash && writable {
+    if prefs.quick_trash && writable && actions.len() < quick_limit {
         let btn = div()
             .id(("DesktopExplorerQuickTrash", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.quick_trash.{id}"),
                 Some("desktop.workbench"),
             )
-            .size(px(28.0))
+            .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
             .flex()
             .items_center()
@@ -541,7 +601,7 @@ fn build_quick_actions(
         actions.push(btn.into_any_element());
     }
 
-    if prefs.quick_select && writable && !selecting {
+    if prefs.quick_select && writable && !selecting && actions.len() < quick_limit {
         let state = controls.state.clone();
         let focus = controls.focus.clone();
         let id_sel = id.clone();
@@ -551,7 +611,7 @@ fn build_quick_actions(
                 ui::snap_id!("desktop.explorer.quick_select.{id}"),
                 Some("desktop.workbench"),
             )
-            .size(px(28.0))
+            .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
             .flex()
             .items_center()
@@ -583,7 +643,7 @@ fn build_quick_actions(
             ui::snap_id!("desktop.explorer.doc_menu.{id}"),
             Some("desktop.workbench"),
         )
-        .size(px(28.0))
+        .size(px(ACTION_SIZE))
         .flex_shrink(0.0)
         .flex()
         .items_center()
@@ -632,6 +692,214 @@ mod tests {
     use ui_tokens::ThemeMode;
 
     use crate::{DesktopAppState, DesktopRoute, DesktopShellView, register_desktop_fonts};
+
+    #[test]
+    fn all_docs_rows_align_briefs_dates_badges_and_actions_across_widths() {
+        use crate::{
+            doc_store::ExplorerRouteScope, views_extra::docs_explorer::tests::ExplorerShell,
+        };
+
+        for (width, height) in [(1280, 800), (815, 800), (814, 800), (760, 900), (520, 800)] {
+            let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02");
+            if matches!(width, 814 | 815) {
+                state.sidebar.open = false;
+            }
+            let shell = ExplorerShell::open(width, height, state);
+            shell.update(|view, _, cx| {
+                let workspace = view.state.store.active_workspace().id.clone();
+                view.explorer_prefs.update(cx, |store, _| {
+                    let prefs = &mut store
+                        .workspace_prefs(&workspace)
+                        .route_state(ExplorerRouteScope::AllDocs)
+                        .list;
+                    prefs.toggle_property("system:edgelessTheme");
+                });
+                cx.notify();
+            });
+            shell.window.request_frame();
+
+            shell.update(|_, window, _| {
+                let frame = window.frame_snapshot();
+                let violations = ui::audit_frame_snapshot(frame);
+                assert!(violations.is_empty(), "{width}×{height}: {violations:?}");
+
+                let mut count = 0;
+                let mut actions_x = None;
+                for more in frame.elements.values() {
+                    let Some(doc) = more.local_id().strip_prefix("desktop.explorer.doc_menu.")
+                    else {
+                        continue;
+                    };
+                    let surface = &more.id[..more.id.len() - more.local_id().len()];
+                    let bounds =
+                        |suffix: &str| frame.elements[&format!("{surface}{suffix}")].bounds;
+                    let row_id = format!("desktop.list.doc.{doc}");
+                    let row = bounds(&row_id);
+                    let brief = bounds(&format!("desktop.explorer.brief.{doc}"));
+                    let dates = bounds(&format!("desktop.explorer.inline_properties.{doc}"));
+                    let star = bounds(&format!("desktop.explorer.favorite.{doc}"));
+                    let menu = more.bounds;
+                    assert_eq!(row.height, 42.0, "{width}: {doc}");
+                    if matches!(width, 814 | 815) {
+                        assert_eq!(row.width - 2.0 * super::LIST_PADDING, width as f32 - 64.0);
+                    }
+                    let badge_id = format!("{surface}{row_id}.badge.edgeless_theme");
+                    if matches!(width, 1280 | 815) {
+                        let badge = frame.elements[&badge_id].bounds;
+                        assert_eq!(badge.center_y(), row.center_y(), "{width}: {doc}");
+                        assert!(brief.right() <= badge.x && badge.right() <= dates.x);
+                    } else {
+                        assert!(!frame.elements.contains_key(&badge_id), "{width}: {doc}");
+                    }
+                    assert!(dates.width >= 200.0, "{width}: {doc}: {dates:?}");
+                    for part in [brief, dates, star, menu] {
+                        assert_eq!(part.center_y(), row.center_y(), "{width}: {doc}: {part:?}");
+                        assert!(part.width > 0.0 && part.x >= row.x && part.right() <= row.right());
+                        assert!(part.y >= row.y && part.bottom() <= row.bottom());
+                    }
+                    assert!(brief.right() <= dates.x && dates.right() <= star.x);
+                    assert!(star.right() <= menu.x);
+                    assert_eq!((star.width, star.height), (28.0, 28.0));
+                    assert_eq!((menu.width, menu.height), (28.0, 28.0));
+                    assert!(menu.right() <= width as f32);
+                    assert_eq!(*actions_x.get_or_insert((star.x, menu.x)), (star.x, menu.x));
+                    count += 1;
+                }
+                assert!(count >= 3, "{width}: only {count} document rows");
+            });
+        }
+    }
+
+    #[test]
+    fn narrow_side_by_side_docs_keep_title_and_more_action_visible_and_clickable() {
+        use crate::{
+            DocViewMode, doc_store::ExplorerRouteScope,
+            views_extra::docs_explorer::tests::ExplorerShell,
+        };
+
+        for (width, height, sidebar, ratio, pane_width, selecting) in [
+            (800, 800, None, 0.25, 200.0, false),
+            (760, 900, Some(248.0), 0.5, 256.0, false),
+            (760, 900, Some(360.0), 0.25, 100.0, false),
+            (760, 900, Some(248.0), 0.25, 128.0, true),
+        ] {
+            let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02");
+            state.sidebar.open = sidebar.is_some();
+            state.sidebar.set_width(sidebar.unwrap_or(248.0));
+            let scope = state.current_scope();
+            state
+                .split
+                .open_in_split(scope, DesktopRoute::AllDocs, DocViewMode::Page);
+            state.split.focus_pane(0);
+            state.split.set_split_ratio(ratio);
+            let shell = ExplorerShell::open(width, height, state);
+            shell.update(|view, _, cx| {
+                let workspace = view.state.store.active_workspace().id.clone();
+                view.explorer_prefs.update(cx, |store, _| {
+                    let prefs = &mut store
+                        .workspace_prefs(&workspace)
+                        .route_state(ExplorerRouteScope::AllDocs)
+                        .list;
+                    prefs.quick_split = true;
+                    prefs.quick_tab = true;
+                    prefs.quick_trash = true;
+                    prefs.quick_select = true;
+                });
+                cx.notify();
+            });
+            shell.window.request_frame();
+            if selecting {
+                let target = shell.update(|_, window, _| {
+                    window
+                        .frame_snapshot()
+                        .elements
+                        .values()
+                        .find(|e| {
+                            e.id.starts_with("pane.0/")
+                                && e.local_id() == "desktop.list.doc.doc-arch"
+                        })
+                        .expect("architecture row in the left pane")
+                        .id
+                        .clone()
+                });
+                shell.shift_click(&target);
+                assert!(shell.contains("desktop.explorer.selected.doc-arch"));
+            }
+
+            let row_key = shell.update(|_, window, _| {
+                let frame = window.frame_snapshot();
+                let left = frame.elements["desktop.pane.0"].bounds;
+                let right = frame.elements["desktop.pane.1"].bounds;
+                assert_eq!(left.width, pane_width);
+                assert_eq!(left.right(), right.x);
+                assert_eq!(right.right(), width as f32);
+                let violations: Vec<_> = ui::audit_frame_snapshot(frame)
+                    .into_iter()
+                    .filter(|violation| {
+                        let id = violation.element_id.rsplit('/').next().unwrap_or_default();
+                        [
+                            "desktop.list.doc.",
+                            "desktop.explorer.brief.",
+                            "desktop.explorer.inline_properties.",
+                            "desktop.explorer.favorite.",
+                            "desktop.explorer.doc_menu.",
+                            "desktop.explorer.quick_",
+                            "desktop.explorer.drag_handle.",
+                        ]
+                        .iter()
+                        .any(|prefix| id.starts_with(prefix))
+                    })
+                    .collect();
+                assert!(violations.is_empty(), "{width}×{height}: {violations:?}");
+
+                let mut row_key = None;
+                let mut count = 0;
+                for more in frame
+                    .elements
+                    .values()
+                    .filter(|element| element.id.starts_with("pane.0/"))
+                {
+                    let Some(doc) = more.local_id().strip_prefix("desktop.explorer.doc_menu.")
+                    else {
+                        continue;
+                    };
+                    let surface = &more.id[..more.id.len() - more.local_id().len()];
+                    let row = &frame.elements[&format!("{surface}desktop.list.doc.{doc}")];
+                    let brief = &frame.elements[&format!("{surface}desktop.explorer.brief.{doc}")];
+                    let (outer_padding, decorations) = match pane_width {
+                        100.0 => (4.0, 0.0),
+                        128.0 => (4.0, 16.0 + 4.0),
+                        _ => (16.0, 18.0 + 8.0),
+                    };
+                    assert_eq!(row.bounds.width, pane_width - 2.0 * outer_padding);
+                    assert_eq!(row.bounds.height, 42.0);
+                    assert!(brief.bounds.width - decorations >= 30.0, "{brief:?}");
+                    if pane_width <= 128.0 {
+                        assert!(
+                            !frame.elements.contains_key(&format!(
+                                "{surface}desktop.explorer.drag_handle.{doc}"
+                            ))
+                        );
+                    }
+                    assert_eq!((more.bounds.width, more.bounds.height), (28.0, 28.0));
+                    assert!(more.bounds.right() <= left.right(), "{more:?}");
+                    assert_eq!(more.bounds.center_y(), row.bounds.center_y());
+                    assert!(!frame.elements.contains_key(&format!(
+                        "{surface}desktop.explorer.inline_properties.{doc}"
+                    )));
+                    row_key.get_or_insert_with(|| more.id.clone());
+                    count += 1;
+                }
+                assert_eq!(count, 4, "{width}×{height}");
+                row_key.expect("a document row menu")
+            });
+            shell.click(&row_key);
+            assert!(
+                shell.contains("desktop.explorer.menu.info"),
+                "{width}×{height}"
+            );
+        }
+    }
 
     #[test]
     fn all_docs_list_and_grid_use_theme_tag_colors_and_keep_literal_rgb() -> Result<()> {
