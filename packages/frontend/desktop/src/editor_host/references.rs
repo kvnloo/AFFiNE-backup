@@ -393,6 +393,34 @@ impl DesktopEditorHost {
         self.pane_entity(id)
     }
 
+    /// Flush edits that an observer has not seen before replacing or dropping an editor.
+    pub(crate) fn has_editor_to_flush(&self, state: &DesktopAppState) -> bool {
+        let workspace = &state.store.active_workspace().id;
+        self.pane_editors.iter().any(|(id, mounted)| {
+            let Some(pane) = state.split.mounted_panes().find(|pane| pane.id == *id) else {
+                return true;
+            };
+            let current_workspace = &mounted.workspace_id == workspace;
+            (current_workspace
+                && state
+                    .store
+                    .get_doc(&mounted.doc_id)
+                    .is_none_or(|entry| entry.revision > mounted.last_synced_store_rev))
+                || (self.rendered_panes_this_frame.contains(id)
+                    && (!current_workspace
+                        || pane.active_route().doc_id() != Some(mounted.doc_id.as_str())))
+        }) || self.peek_editor.as_ref().is_some_and(|mounted| {
+            &mounted.workspace_id != workspace
+                || !state.is_openable_doc(&mounted.doc_id)
+                || state
+                    .store
+                    .get_doc(&mounted.doc_id)
+                    .is_some_and(|entry| entry.revision > mounted.last_synced_store_rev)
+                || (self.peek_rendered_this_frame
+                    && state.peek_view.doc_id.as_deref() != Some(mounted.doc_id.as_str()))
+        })
+    }
+
     /// Drops the pane editors of deleted documents and the peek editor of a trashed or deleted
     /// document. A pane keeps showing a trashed document as a read-only preview.
     pub(crate) fn retain_openable_editors(&mut self, state: &DesktopAppState, cx: &App) {

@@ -22,6 +22,8 @@ mod topbar;
 #[cfg(test)]
 mod peek_lifecycle_tests;
 #[cfg(test)]
+mod shell_splice_tests;
+#[cfg(test)]
 mod sidebar_retention_tests;
 
 pub(crate) use local_workspace::StoredBlobs;
@@ -268,20 +270,29 @@ impl DesktopShellView {
 
     /// Synchronize live CRDT edits across all mounted `Entity<PlaygroundView>` panes.
     pub fn sync_editors(&mut self, cx: &mut Context<Self>) {
-        self.sync_mounted_editors(cx);
+        self.sync_mounted_editors(true, cx);
     }
 
-    fn sync_mounted_editors(&mut self, cx: &mut Context<Self>) -> bool {
+    fn sync_mounted_editors(
+        &mut self,
+        collect_editor_changes: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // Collect media before a closed pane or deleted page can lose its editor.
-        let media_changed = self.editor_host.sync_blobs(&self.state.store, cx);
+        let media_changed =
+            self.editor_host
+                .sync_blobs(&self.state.store, collect_editor_changes, cx);
         self.editor_host.retain_openable_editors(&self.state, cx);
-        self.editor_host.sync_documents(&mut self.state.store, cx) | media_changed
+        let docs =
+            self.editor_host
+                .sync_documents(&mut self.state.store, collect_editor_changes, cx);
+        media_changed || docs.shell_changed || (docs.excerpt_changed && self.shows_doc_excerpts())
     }
 
     /// Flush any mounted `Entity<PlaygroundView>` edits into `DesktopDocStore` and fan out
     /// to sibling panes/outline/topbar immediately when an observed editor changes.
     pub(crate) fn sync_editors_from_observer(&mut self, cx: &mut Context<Self>) {
-        if self.sync_mounted_editors(cx) {
+        if self.sync_mounted_editors(true, cx) {
             cx.notify();
         }
     }
@@ -295,9 +306,11 @@ impl Focusable for DesktopShellView {
 
 impl Render for DesktopShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        shell_splice_tests::record_render();
         self.settings_tab_inputs = None;
         let _rendering = self.rendering_contributions();
-        let capturing_editor = self.editor_host.edgeless_capture_stage(cx);
+        let capturing_editor = self.editor_host.edgeless_capture_stage();
         if capturing_editor.is_none() {
             self.step_notifications(window, cx);
             #[cfg(not(target_family = "wasm"))]
@@ -313,9 +326,8 @@ impl Render for DesktopShellView {
             {
                 self.state.switch_workspace(index);
             }
-            // Sync all mounted editors BEFORE pruning closed panes so closing a split pane
-            // never discards uncommitted Yjs V1 edits.
-            self.sync_editors(cx);
+            let flush_editors = self.editor_host.has_editor_to_flush(&self.state);
+            self.sync_mounted_editors(flush_editors, cx);
             if !self.state.web_chrome {
                 self.state.split.sync_app_tab();
             }

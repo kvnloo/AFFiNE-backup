@@ -799,10 +799,11 @@ mod tests {
 
         editor.insert_text(&body, "prop:text", 0, "x", 4).unwrap();
         let update = editor.encode_diff_v1(&vector).unwrap();
-        assert!(
+        assert_eq!(
             store.apply_mounted_doc_update(&id, &update, &|instance, revision| {
                 directory.release_text_snapshot(&id, instance, revision);
-            })
+            }),
+            Some(crate::doc_store::DocEditImpact::Editor),
         );
         assert_eq!(directory.refresh(&store), BTreeSet::from([id.clone()]));
         let published = directory.doc_snapshot(&EditorDocId::new(&id)).unwrap();

@@ -176,7 +176,6 @@ pub(super) fn should_show_starter_bar(
     shell: &DesktopShellView,
     pane_idx: usize,
     doc_id: &str,
-    cx: &App,
 ) -> bool {
     let Some(pane) = shell.state.split.panes.get(pane_idx) else {
         return false;
@@ -193,13 +192,8 @@ pub(super) fn should_show_starter_bar(
         return false;
     }
     let ws_id = shell.state.store.active_workspace().id.as_str();
-    if let Some(editor) = shell.editor_host.pane_entity_for(pane.id, ws_id, doc_id)
-        && let Some(live_snapshot) = editor.read(cx).shared_page_snapshot()
-        && !DesktopDocStore::is_snapshot_empty(&live_snapshot)
-    {
-        return false;
-    }
     DesktopDocStore::is_snapshot_empty(&entry.snapshot)
+        && !shell.editor_host.pane_has_content(pane.id, ws_id, doc_id)
 }
 
 #[allow(clippy::too_many_arguments)]

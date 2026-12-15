@@ -24,8 +24,7 @@ use crate::collections::FxHashSet;
 use crate::fast::dependencies::RenderDependencies;
 use crate::fast::retained::{EnclosingRetained, OpenPaint};
 use crate::fast::retained::{
-    PaintStatus, RetainedContext, RetainedLayout, RetainedSubtree, ViewLayoutState, ViewPrepaint,
-    ViewPrepaintState,
+    PaintStatus, RetainedLayout, RetainedSubtree, ViewLayoutState, ViewPrepaint, ViewPrepaintState,
 };
 use crate::fast::text_style::TextStyleStack;
 use crate::key_dispatch::{DispatchNodeId, DispatchTree};
@@ -254,18 +253,17 @@ struct Inherited {
     element_opacity: f32,
     #[cfg(any(test, feature = "harness"))]
     reachable_mask_stack: Vec<Bounds<Pixels>>,
+    #[cfg(any(test, feature = "harness"))]
+    snapshot_surfaces: crate::harness::SurfaceStack,
 }
 
 impl Window {
-    /// Puts the window where the view with id `id` was drawn last frame,
+    /// Puts the window where the retained view was drawn last frame,
     /// returning what to put back with [`Window::leave_gap`].
-    fn enter_gap(
-        &mut self,
-        id: &GlobalElementId,
-        rebuild: &Rebuild,
-        context: &RetainedContext,
-    ) -> Inherited {
-        let parent_ids = &id.ids[..id.ids.len() - 1];
+    fn enter_gap(&mut self, index: usize, rebuild: &Rebuild) -> Inherited {
+        let record = &self.rendered_frame.retained.records[index];
+        let context = &record.context;
+        let parent_ids = &record.id.ids[..record.id.ids.len() - 1];
         Inherited {
             element_id_stack: mem::replace(&mut self.element_id_stack, {
                 let mut stack = crate::window::ElementIdStack::default();
@@ -300,6 +298,11 @@ impl Window {
                 &mut self.reachable_mask_stack,
                 vec![context.reachable_mask],
             ),
+            #[cfg(any(test, feature = "harness"))]
+            snapshot_surfaces: mem::replace(
+                &mut self.snapshot_surfaces,
+                record.paint_range.start.fast.snapshot_surfaces.0.clone(),
+            ),
         }
     }
 
@@ -314,6 +317,7 @@ impl Window {
         #[cfg(any(test, feature = "harness"))]
         {
             self.reachable_mask_stack = inherited.reachable_mask_stack;
+            self.snapshot_surfaces = inherited.snapshot_surfaces;
         }
     }
 
@@ -635,7 +639,6 @@ impl Window {
         let rebuild = nested.rebuild.clone()?;
         let root = nested.layout.as_ref()?.root;
         let global_id = nested.id.clone();
-        let context = nested.context.clone();
         let element_id = global_id.ids.last().cloned()?;
 
         let engine = self.layout_engine.as_ref().unwrap();
@@ -647,7 +650,7 @@ impl Window {
         let recording = self.record_claimed_layout_keys();
         let element_states_start = self.next_frame.accessed_element_states.len();
         let dependency_recording = cx.begin_recording_dependencies();
-        let inherited = self.enter_gap(&global_id, &rebuild, &context);
+        let inherited = self.enter_gap(record, &rebuild);
         let mut view = rebuildable(rebuild.view.clone());
         view.cached_style = rebuild.cached_style.clone();
         // What its element's request for layout does, inside the view around
@@ -804,9 +807,7 @@ impl Window {
             let gap_record = &self.rendered_frame.retained.records[gap.record];
             let gap_range = gap_record.prepaint_range.clone();
             let gap_nested = gap_record.nested;
-            let context = gap_record.context.clone();
             let rebuild = gap_record.rebuild.clone().unwrap();
-            let gap_id = gap_record.id.clone();
 
             let segment_start = self.prepaint_index();
             let removed_states = self.copy_prepaint_segment(
@@ -833,7 +834,7 @@ impl Window {
             let copied_node = parent
                 .and_then(|parent| dispatch.copied(parent))
                 .filter(|&node| self.next_frame.dispatch_tree.active_node_id() == Some(node));
-            let inherited = self.enter_gap(&gap_id, &rebuild, &context);
+            let inherited = self.enter_gap(gap.record, &rebuild);
             // What its element's prepaint does, inside the view around it.
             let bounds = gap
                 .bounds
@@ -1057,13 +1058,11 @@ impl Window {
         for gap in gaps.iter_mut() {
             let gap_record = &self.rendered_frame.retained.records[gap.record];
             let gap_range = gap_record.paint_range.clone();
-            let context = gap_record.context.clone();
             let rebuild = gap_record.rebuild.clone().unwrap();
-            let gap_id = gap_record.id.clone();
 
             segments.push((cursor.clone(), self.paint_index()));
             self.reuse_paint(cursor.clone()..gap_range.start.clone());
-            let inherited = self.enter_gap(&gap_id, &rebuild, &context);
+            let inherited = self.enter_gap(gap.record, &rebuild);
             // What its element's paint does, inside the view around it.
             let element_id = gap.element_id();
             if let Some((node, prepaint)) = gap.prepainted.as_mut() {
@@ -1079,7 +1078,12 @@ impl Window {
                 self.element_id_stack.pop();
             }
             self.leave_gap(inherited);
-            cursor = gap_range.end.clone();
+            cursor = gap_range.end;
+            // The copied stretch can extend outside the gap's surface.
+            #[cfg(any(test, feature = "harness"))]
+            {
+                cursor.fast.snapshot_surfaces = paint_range.start.fast.snapshot_surfaces.clone();
+            }
         }
         segments.push((cursor.clone(), self.paint_index()));
         self.reuse_paint(cursor..paint_range.end);

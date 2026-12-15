@@ -567,12 +567,8 @@ impl RenderOnce for PeekModal {
         );
 
         let body = if let Some(editor) = self.editor {
-            let middle = self
-                .shell
-                .read(app)
-                .editor_host()
-                .reference_middle_press
-                .clone();
+            let host = self.shell.read(app).editor_host();
+            let middle = host.reference_middle_press.clone();
             crate::editor_host::reference_pointer_listeners(
                 div()
                     .relative()
@@ -585,7 +581,7 @@ impl RenderOnce for PeekModal {
                 self.shell.downgrade(),
                 middle,
             )
-            .child(crate::pane_render::embedded_rect_probe(editor.clone()))
+            .children(host.embedded_rect_probe(None))
             .child(editor.cached(ui::StyleRefinement::default().size_full()))
             .into_any_element()
         } else {

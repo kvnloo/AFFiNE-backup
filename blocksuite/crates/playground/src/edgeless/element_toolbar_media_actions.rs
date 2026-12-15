@@ -25,6 +25,7 @@ use super::{DocCanvasView, EdgelessElementAction, SpatialItemInfo, SpatialItemKi
 #[derive(Default)]
 pub(crate) struct EdgelessHostRuntime {
     pub(crate) inside_peek: bool,
+    pub(crate) capture_flag: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     pub(crate) quick_connect_hover_timer: Option<ui::Task<()>>,
     pub(crate) quick_connect_hover_gen: u64,
     pub(crate) doc_canvas_view: DocCanvasView,

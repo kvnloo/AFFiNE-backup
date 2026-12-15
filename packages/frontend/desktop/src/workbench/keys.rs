@@ -114,7 +114,7 @@ impl DesktopShellView {
             || crate::views_extra::has_active_explorer_modal(self, cx)
             || self.title_edit.is_some()
             || self.page_header_overlay.is_some()
-            || self.editor_host.edgeless_capture_stage(cx).is_some()
+            || self.editor_host.edgeless_capture_stage().is_some()
             || self
                 .editor_host
                 .presentation_stage(&self.state, window, cx)

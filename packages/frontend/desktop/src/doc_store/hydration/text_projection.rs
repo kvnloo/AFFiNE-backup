@@ -259,7 +259,11 @@ mod tests {
                 assert!(actual.apply_restored_doc_state(&id, &state));
                 assert!(full.apply_restored_doc_state(&id, &state));
             } else {
-                assert!(actual.apply_mounted_doc_update(&id, &diff, &|_, _| {}));
+                assert!(
+                    actual
+                        .apply_mounted_doc_update(&id, &diff, &|_, _| {})
+                        .is_some()
+                );
                 assert!(full.apply_remote_doc_update(&id, &diff));
             }
             let entry = actual.get_doc(&id).unwrap();
@@ -300,11 +304,15 @@ mod tests {
             .unwrap();
         let vector = editor.encode_state_vector_v1().unwrap();
         editor.insert_text(&body, "prop:text", 0, "x", 4).unwrap();
-        assert!(store.apply_mounted_doc_update(
-            &doc,
-            &editor.encode_diff_v1(&vector).unwrap(),
-            &|_, _| {}
-        ));
+        assert!(
+            store
+                .apply_mounted_doc_update(
+                    &doc,
+                    &editor.encode_diff_v1(&vector).unwrap(),
+                    &|_, _| {}
+                )
+                .is_some()
+        );
         let current = &store.get_doc(&doc).unwrap().snapshot;
         assert_eq!(*old, before);
         assert!(!Arc::ptr_eq(&old, current));

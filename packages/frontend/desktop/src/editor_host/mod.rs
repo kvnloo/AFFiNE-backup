@@ -12,6 +12,7 @@ mod pane_focus;
 mod presentation;
 mod references;
 mod settings_sync;
+mod shell_state;
 
 pub(crate) use references::{
     MiddlePress, configure_open_doc_host, reference_modifiers, reference_pointer_listeners,
@@ -33,7 +34,8 @@ use ui::{Context, Entity};
 use ui_tokens::ThemeMode;
 
 use crate::{
-    doc_store::DesktopDocStore,
+    contributions::EditorViewState,
+    doc_store::{DesktopDocStore, DocEditImpact},
     split_view::{DocViewMode, PaneId},
     workbench::{
         DesktopShellView, LocalWorkspaces,
@@ -55,6 +57,15 @@ struct MountedEditor {
     last_seen_view_sv: Vec<u8>,
     last_synced_mode: Rc<Cell<PlaygroundMode>>,
     last_slots_fingerprint: Option<PageSlotsFingerprint>,
+    last_page_full_width: Option<bool>,
+    embeds_shielded: Option<bool>,
+    embedded_rect: crate::pane_render::EmbeddedRect,
+    outline_rail: crate::views_extra::OutlineRailSlot,
+    host_input: mount::EditorInput,
+    view_state: EditorViewState,
+    shell_state: shell_state::EditorShellState,
+    capture: Rc<Cell<bool>>,
+    fullscreen: Rc<Cell<bool>>,
     entity: Entity<PlaygroundView>,
     awareness: Option<affine_client::space_sync::AwarenessWorkspace>,
     _subscription: ui::Subscription,
@@ -62,6 +73,9 @@ struct MountedEditor {
 
 impl MountedEditor {
     fn hide(&mut self, cx: &mut Context<DesktopShellView>) {
+        if self.embeds_shielded.take().is_none() && self.awareness.is_none() {
+            return;
+        }
         self.entity.update(cx, |view, cx| {
             view.dismiss_host_undo_notice(cx);
             view.cancel_media_pick();
@@ -71,6 +85,14 @@ impl MountedEditor {
                 view.clear_embedded_awareness(cx);
             }
         });
+    }
+
+    fn shield_embeds(&mut self, shielded: bool, cx: &mut Context<DesktopShellView>) {
+        if self.embeds_shielded != Some(shielded) {
+            self.embeds_shielded = Some(shielded);
+            self.entity
+                .update(cx, |view, cx| view.set_host_embeds_shielded(shielded, cx));
+        }
     }
 }
 
@@ -95,6 +117,13 @@ pub struct DesktopEditorHost {
     last_state_today_text: String,
     last_state_today: Option<affine_client::domain::CivilDate>,
     last_store_today: Option<affine_client::domain::CivilDate>,
+}
+
+#[derive(Default)]
+pub(crate) struct DocumentSync {
+    pub(crate) changed: bool,
+    pub(crate) shell_changed: bool,
+    pub(crate) excerpt_changed: bool,
 }
 
 fn to_pg_mode(mode: DocViewMode) -> PlaygroundMode {
@@ -232,20 +261,20 @@ impl DesktopEditorHost {
         store: &mut DesktopDocStore,
         cx: &mut Context<DesktopShellView>,
     ) -> bool {
-        let media_changed = self.sync_blobs(store, cx);
-        self.sync_documents(store, cx) | media_changed
+        let media_changed = self.sync_blobs(store, true, cx);
+        self.sync_documents(store, true, cx).changed | media_changed
     }
 
     pub(crate) fn sync_documents(
         &mut self,
         store: &mut DesktopDocStore,
+        collect_editor_changes: bool,
         cx: &mut Context<DesktopShellView>,
-    ) -> bool {
+    ) -> DocumentSync {
         if self.syncing {
-            return false;
+            return DocumentSync::default();
         }
         self.syncing = true;
-        let mut changed = false;
 
         let directory = directory::resolve_workspace_directory(
             &mut self.directories,
@@ -253,10 +282,15 @@ impl DesktopEditorHost {
             &mut self.last_store_today,
             store,
         );
-        changed |= directory.commit_creates(store);
+        let created = directory.commit_creates(store);
+        let mut result = DocumentSync {
+            changed: created,
+            shell_changed: created,
+            excerpt_changed: false,
+        };
         if directory.has_pending_creates() {
             self.syncing = false;
-            return changed;
+            return result;
         }
         let workspace_id = &store.active_workspace().id;
 
@@ -271,7 +305,7 @@ impl DesktopEditorHost {
             .map(|(&pane_id, mounted)| (Some(pane_id), mounted))
             .chain(self.peek_editor.iter_mut().map(|mounted| (None, mounted)))
         {
-            if &mounted.workspace_id != workspace_id {
+            if !(collect_editor_changes || created) || &mounted.workspace_id != workspace_id {
                 continue;
             }
             let doc = mounted.entity.read(cx).document();
@@ -315,17 +349,22 @@ impl DesktopEditorHost {
         let mut applied_sources: HashMap<String, (u64, u64, Option<Option<PaneId>>)> =
             HashMap::new();
         let single_writer = dirty_updates.len() == 1;
+        let meta_revision = store.derived.meta_rev;
         for (slot, doc_id, bytes, synced_rev) in dirty_updates {
             let pre_rev = store.get_doc(&doc_id).map_or(0, |entry| entry.revision);
-            let accepted = if single_writer && synced_rev == pre_rev {
+            let impact = if single_writer && synced_rev == pre_rev {
                 store.apply_mounted_doc_update(&doc_id, &bytes, &|instance, revision| {
                     directory.release_text_snapshot(&doc_id, instance, revision);
                 })
             } else {
-                store.apply_remote_doc_update(&doc_id, &bytes)
+                store
+                    .apply_remote_doc_update(&doc_id, &bytes)
+                    .then_some(DocEditImpact::Shell)
             };
-            if accepted {
-                changed = true;
+            if let Some(impact) = impact {
+                result.changed = true;
+                result.shell_changed |= impact == DocEditImpact::Shell;
+                result.excerpt_changed |= impact == DocEditImpact::Excerpt;
                 let post_rev = store.get_doc(&doc_id).map_or(0, |entry| entry.revision);
                 applied_sources
                     .entry(doc_id)
@@ -346,7 +385,9 @@ impl DesktopEditorHost {
             .chain(self.peek_editor.iter())
             .filter(|mounted| mounted.workspace_id == active)
             .map(|mounted| mounted.doc_id.as_str());
-        changed |= directory.load_shown_docs(store, shown, cx);
+        let loaded = directory.load_shown_docs(store, shown, cx);
+        result.changed |= loaded;
+        result.shell_changed |= loaded || store.derived.meta_rev != meta_revision;
         let (content_changed, display_changed) = directory.refresh_changes(store);
 
         // 3. Fan out the store changes to the mounted editors.
@@ -418,9 +459,14 @@ impl DesktopEditorHost {
                             cx,
                         )
                     });
-                    mounted.last_seen_view_rev = new_view_rev;
-                    mounted.last_seen_view_sv = new_view_sv;
-                    changed = true;
+                    // Loading linked documents can bring in an update after collection.
+                    // Keep the last collected version until the observer reads the merged view.
+                    if collect_editor_changes || created {
+                        mounted.last_seen_view_rev = new_view_rev;
+                        mounted.last_seen_view_sv = new_view_sv;
+                    }
+                    result.changed = true;
+                    result.shell_changed |= !applied_sources.contains_key(&mounted.doc_id);
                 }
                 mounted.last_synced_store_rev = entry.revision;
                 mounted.last_synced_store_sv =
@@ -429,7 +475,7 @@ impl DesktopEditorHost {
         }
 
         self.syncing = false;
-        changed
+        result
     }
 
     /// Load the known targets before the editor mounts.
@@ -469,6 +515,7 @@ impl DesktopEditorHost {
             return None;
         }
         self.load_shown_docs(store, doc_id, cx);
+        self.flush_before_mount(Some(pane_id), doc_id, store, cx);
         let origin = self
             .workspace_origins
             .get(&store.active_workspace().id)
@@ -532,6 +579,7 @@ impl DesktopEditorHost {
             return None;
         }
         self.load_shown_docs(store, doc_id, cx);
+        self.flush_before_mount(None, doc_id, store, cx);
         let origin = self
             .workspace_origins
             .get(&store.active_workspace().id)
@@ -585,18 +633,14 @@ impl DesktopEditorHost {
     ) {
         for (pane_id, mounted) in &mut self.pane_editors {
             if self.rendered_panes_this_frame.contains(pane_id) {
-                mounted.entity.update(cx, |view, cx| {
-                    view.set_host_embeds_shielded(panes_shielded, cx)
-                });
+                mounted.shield_embeds(panes_shielded, cx);
             } else {
                 mounted.hide(cx);
             }
         }
         if let Some(mounted) = &mut self.peek_editor {
             if self.peek_rendered_this_frame {
-                mounted
-                    .entity
-                    .update(cx, |view, cx| view.set_host_embeds_shielded(false, cx));
+                mounted.shield_embeds(false, cx);
             } else {
                 mounted.hide(cx);
             }
@@ -614,11 +658,11 @@ impl DesktopEditorHost {
         });
     }
 
-    pub(crate) fn edgeless_capture_stage(&self, cx: &ui::App) -> Option<Entity<PlaygroundView>> {
+    pub(crate) fn edgeless_capture_stage(&self) -> Option<Entity<PlaygroundView>> {
         self.peek_editor
             .iter()
             .chain(self.pane_editors.values())
-            .find(|mounted| mounted.entity.read(cx).is_capturing_edgeless_image())
+            .find(|mounted| mounted.capture.get())
             .map(|mounted| mounted.entity.clone())
     }
 
@@ -651,12 +695,12 @@ impl DesktopEditorHost {
             page_footer: page_footer.as_ref().map(|slot| slot.key),
         };
         let slots_changed = mounted.last_slots_fingerprint != Some(fingerprint);
-        let width_changed =
-            mounted.entity.read(cx).is_current_page_full_width() != effective_full_width;
+        let width_changed = mounted.last_page_full_width != Some(effective_full_width);
         if !slots_changed && !width_changed {
             return;
         }
         mounted.last_slots_fingerprint = Some(fingerprint);
+        mounted.last_page_full_width = Some(effective_full_width);
         mounted.entity.update(cx, |editor, cx| {
             if slots_changed {
                 editor.set_page_slots(
@@ -673,23 +717,28 @@ impl DesktopEditorHost {
         });
     }
 
+    pub(crate) fn embedded_rect_probe(&self, pane_id: Option<PaneId>) -> Option<ui::AnyElement> {
+        let mounted = match pane_id {
+            Some(id) => self.pane_editors.get(&id),
+            None => self.peek_editor.as_ref(),
+        }?;
+        Some(crate::pane_render::embedded_rect_probe(
+            mounted.entity.clone(),
+            Some(mounted.embedded_rect.clone()),
+        ))
+    }
+
+    pub(crate) fn pane_page_writable(&self, pane: PaneId, doc: &str) -> bool {
+        self.pane_editors.get(&pane).is_some_and(|mounted| {
+            mounted.doc_id == doc
+                && mounted.view_state.mode == PlaygroundMode::Page
+                && !mounted.view_state.page_readonly
+        })
+    }
+
     /// Return the mounted `Entity<PlaygroundView>` for `pane_id`, if any.
     pub fn pane_entity(&self, pane_id: PaneId) -> Option<Entity<PlaygroundView>> {
         self.pane_editors.get(&pane_id).map(|m| m.entity.clone())
-    }
-
-    /// Return the mounted `Entity<PlaygroundView>` for `pane_id` when it currently displays
-    /// `(workspace_id, doc_id)`.
-    pub(crate) fn pane_entity_for(
-        &self,
-        pane_id: PaneId,
-        workspace_id: &str,
-        doc_id: &str,
-    ) -> Option<Entity<PlaygroundView>> {
-        self.pane_editors
-            .get(&pane_id)
-            .filter(|m| m.workspace_id == workspace_id && m.doc_id == doc_id)
-            .map(|m| m.entity.clone())
     }
 
     pub(crate) fn toggle_pane_presentation(
@@ -706,6 +755,13 @@ impl DesktopEditorHost {
                 .entity
                 .update(cx, |view, cx| view.toggle_presentation(window, cx));
         }
+    }
+
+    pub(crate) fn outline_rail(
+        &mut self,
+        pane: PaneId,
+    ) -> Option<&mut crate::views_extra::OutlineRailSlot> {
+        Some(&mut self.pane_editors.get_mut(&pane)?.outline_rail)
     }
 
     /// Heading at the reading position of the Page editor of `pane_id` while it shows
@@ -2497,7 +2553,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(super) fn add_presentation_frames(
+    pub(crate) fn add_presentation_frames(
         view: &mut playground::PlaygroundView,
         cx: &mut ui::Context<playground::PlaygroundView>,
     ) {

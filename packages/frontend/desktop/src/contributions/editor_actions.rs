@@ -212,7 +212,7 @@ impl DesktopShellView {
         if self.contributions.is_empty() {
             return;
         }
-        if self.sync_live_pane(pane_id, cx) {
+        if self.sync_live_pane(pane_id) {
             self.close_stale_panel(cx);
         }
         self.sync_pane_editor_actions(pane_id, cx);

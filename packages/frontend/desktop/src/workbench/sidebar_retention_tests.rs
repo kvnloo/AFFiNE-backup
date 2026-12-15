@@ -22,15 +22,15 @@ use crate::{
     sidebar_tree::TreeGroup,
 };
 
-struct Harness {
-    platform: std::rc::Rc<HeadlessPlatform>,
+pub(super) struct Harness {
+    pub(super) platform: std::rc::Rc<HeadlessPlatform>,
     app: ApplicationHandle,
     handle: WindowHandle<DesktopShellView>,
-    window: HeadlessWindow,
+    pub(super) window: HeadlessWindow,
 }
 
 impl Harness {
-    fn new(retained: bool, state: DesktopAppState) -> Self {
+    pub(super) fn new(retained: bool, state: DesktopAppState) -> Self {
         let platform = HeadlessPlatform::new(1280, 800, 1.0);
         let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
         let handle = app.update(|cx| {
@@ -68,7 +68,7 @@ impl Harness {
         harness
     }
 
-    fn shell<T>(
+    pub(super) fn shell<T>(
         &self,
         f: impl FnOnce(&mut DesktopShellView, &mut Window, &mut Context<DesktopShellView>) -> T,
     ) -> T {
@@ -94,19 +94,19 @@ impl Harness {
         })
     }
 
-    fn frame(&self) {
+    pub(super) fn frame(&self) {
         self.platform.advance_clock(Duration::from_millis(16));
         self.platform.run_until_parked();
         self.window.request_frame();
     }
 
-    fn settle(&self) {
+    pub(super) fn settle(&self) {
         for _ in 0..3 {
             self.frame();
         }
     }
 
-    fn bounds(&self, id: &str) -> Bounds<Pixels> {
+    pub(super) fn bounds(&self, id: &str) -> Bounds<Pixels> {
         self.shell(|_, window, _| {
             let b = window
                 .frame_snapshot()
@@ -118,7 +118,7 @@ impl Harness {
         })
     }
 
-    fn capture(&self) -> (String, Vec<u8>) {
+    pub(super) fn capture(&self) -> (String, Vec<u8>) {
         self.app.update(|cx| {
             ui::AnyWindowHandle::from(self.handle)
                 .update(cx, |_, window, _| {
@@ -131,7 +131,7 @@ impl Harness {
         })
     }
 
-    fn editor_center(&self) -> Point<Pixels> {
+    pub(super) fn editor_center(&self) -> Point<Pixels> {
         self.shell(|shell, window, cx| {
             let pane_id = shell.state.split.active().id;
             let editor = shell
@@ -146,7 +146,7 @@ impl Harness {
         })
     }
 
-    fn wheel(&self, pos: Point<Pixels>, dx: f32, dy: f32, control: bool) {
+    pub(super) fn wheel(&self, pos: Point<Pixels>, dx: f32, dy: f32, control: bool) {
         self.window
             .dispatch_input(PlatformInput::Scroll(ScrollEvent {
                 position: pos,
@@ -161,7 +161,7 @@ impl Harness {
         self.frame();
     }
 
-    fn hover(&self, pos: Point<Pixels>) {
+    pub(super) fn hover(&self, pos: Point<Pixels>) {
         self.window
             .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
                 position: pos,
@@ -229,7 +229,7 @@ impl Harness {
         });
     }
 
-    fn block_text(&self, doc_id: &str, block_id: &str) -> String {
+    pub(super) fn block_text(&self, doc_id: &str, block_id: &str) -> String {
         self.shell(|shell, _, _| {
             let entry = shell.state.store.get_doc(doc_id).expect("doc");
             let root = entry.snapshot.root.as_ref().expect("root");
@@ -303,7 +303,7 @@ impl Harness {
         self.shell(|shell, _, _| shell.state.store.active_workspace().id.clone())
     }
 
-    fn edgeless_viewport_bounds(&self) -> Option<[f64; 4]> {
+    pub(super) fn edgeless_viewport_bounds(&self) -> Option<[f64; 4]> {
         self.shell(|shell, _, cx| {
             let pane_id = shell.state.split.active().id;
             let editor = shell.editor_host().pane_entity(pane_id)?;
@@ -312,7 +312,7 @@ impl Harness {
     }
 }
 
-fn seed_multi_heading_state() -> (DesktopAppState, String, String, String) {
+pub(super) fn seed_multi_heading_state() -> (DesktopAppState, String, String, String) {
     let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02");
     state.sidebar.open = true;
     state.inspector_tab = Some(DocInspectorTab::Outline);

@@ -183,6 +183,7 @@ impl DesktopEditorHost {
     pub(crate) fn sync_blobs(
         &mut self,
         store: &DesktopDocStore,
+        collect_editor_changes: bool,
         cx: &mut Context<DesktopShellView>,
     ) -> bool {
         if !self.workspace_blobs.is_empty() {
@@ -204,6 +205,9 @@ impl DesktopEditorHost {
                 mounted.blob_cursor = 0;
                 mounted.seen_blob_seq = 0;
                 mounted.resync_all_blobs = true;
+                continue;
+            }
+            if !collect_editor_changes && !mounted.resync_all_blobs {
                 continue;
             }
             let workspace_id = mounted.workspace_id.as_str();

@@ -1,6 +1,8 @@
 //! Hydration of stored workspaces and updates to live document replicas.
 
 mod merge;
+
+pub(crate) use merge::DocEditImpact;
 mod text_projection;
 
 use std::collections::BTreeMap;

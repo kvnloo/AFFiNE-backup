@@ -417,7 +417,6 @@ pub(in crate::workbench) fn render_detail_header(
         let collab_width = if show_collaborators {
             let width = crate::cloud::chrome::collaborators_width(
                 shell,
-                cx,
                 pane_id,
                 &entry.meta.id,
                 collaborator_limit,

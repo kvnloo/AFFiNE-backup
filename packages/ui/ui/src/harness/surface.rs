@@ -296,4 +296,188 @@ mod tests {
         assert!(frame.resolve("row").is_err());
         assert_eq!(frame.resolve("item").map(|el| el.bounds.width), Ok(30.0));
     }
+
+    #[test]
+    fn dirty_view_keeps_its_snapshot_surface_during_splice() {
+        use std::{cell::Cell, rc::Rc};
+
+        struct Child(bool);
+        impl Render for Child {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size(px(80.0))
+                    .child(
+                        div()
+                            .size(px(20.0))
+                            .snapshot(crate::snap_id!("row"), None)
+                            .snapshot_focused(self.0),
+                    )
+                    .child(deferred(
+                        div()
+                            .size(px(20.0))
+                            .snapshot(crate::snap_id!("popup"), None)
+                            .snapshot_focused(self.0),
+                    ))
+            }
+        }
+
+        struct Root {
+            child: crate::Entity<Child>,
+            renders: Rc<Cell<usize>>,
+        }
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                div()
+                    .size_full()
+                    .snapshot_surface(crate::snap_id!("pane.0"))
+                    .child(
+                        self.child
+                            .clone()
+                            .cached(crate::StyleRefinement::default().size(px(80.0))),
+                    )
+                    .child(
+                        div()
+                            .size(px(20.0))
+                            .snapshot(crate::snap_id!("sibling"), None),
+                    )
+            }
+        }
+
+        let platform = HeadlessPlatform::new(400, 300, 1.0);
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let renders = Rc::new(Cell::new(0));
+        let (child, window) = app.update(|cx| {
+            let child = cx.new(|_| Child(false));
+            let window = cx
+                .open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(|_| Root {
+                        child: child.clone(),
+                        renders: renders.clone(),
+                    })
+                })
+                .expect("open window");
+            (child, window)
+        });
+        platform.run_until_parked();
+        platform.windows()[0].request_frame();
+        let start = renders.get();
+
+        app.update(|cx| {
+            child.update(cx, |child, cx| {
+                child.0 = true;
+                cx.notify();
+            })
+        });
+        platform.run_until_parked();
+        platform.windows()[0].request_frame();
+
+        assert_eq!(renders.get(), start);
+        let frame = app
+            .update(|cx| window.update(cx, |_, window, _| window.frame_snapshot().clone()))
+            .expect("snapshot");
+        for id in ["row", "popup"] {
+            let snapshot = frame.elements.get_key(&format!("pane.0/{id}")).expect(id);
+            assert!(snapshot.focused, "{id} was not rebuilt");
+        }
+        assert!(frame.elements.get_key("pane.0/sibling").is_some());
+        assert!(frame.repeated_ids().is_empty());
+    }
+
+    #[test]
+    fn spliced_panes_keep_snapshot_keys_when_a_copied_view_becomes_dirty() {
+        use std::{cell::Cell, rc::Rc};
+
+        struct Row(bool);
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size(px(20.0))
+                    .snapshot("row", None)
+                    .snapshot_focused(self.0)
+            }
+        }
+
+        struct Root {
+            rows: [crate::Entity<Row>; 3],
+            renders: Rc<Cell<usize>>,
+        }
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                let row = |i: usize| {
+                    self.rows[i]
+                        .clone()
+                        .cached(crate::StyleRefinement::default().size(px(20.0)))
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .child(
+                        div()
+                            .snapshot_surface(crate::snap_id!("pane.0"))
+                            .child(row(0)),
+                    )
+                    .child(
+                        div()
+                            .snapshot_surface(crate::snap_id!("pane.1"))
+                            .child(row(1))
+                            .child(
+                                div()
+                                    .snapshot_surface(crate::snap_id!("nested"))
+                                    .child(row(2)),
+                            ),
+                    )
+            }
+        }
+
+        let platform = HeadlessPlatform::new(400, 300, 1.0);
+        let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+        let renders = Rc::new(Cell::new(0));
+        let (rows, window) = app.update(|cx| {
+            let rows = std::array::from_fn(|_| cx.new(|_| Row(false)));
+            let window = cx
+                .open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(|_| Root {
+                        rows: rows.clone(),
+                        renders: renders.clone(),
+                    })
+                })
+                .expect("open window");
+            (rows, window)
+        });
+        platform.run_until_parked();
+        let headless = &platform.windows()[0];
+        headless.request_frame();
+        let start = renders.get();
+
+        let keys = ["pane.0/row", "pane.1/row", "pane.1/nested/row"];
+        for (dirty, focused) in [
+            (&rows[..2], [true, true, false]),
+            (&rows[2..], [true, true, true]),
+        ] {
+            app.update(|cx| {
+                for row in dirty {
+                    row.update(cx, |row, cx| {
+                        row.0 = true;
+                        cx.notify();
+                    });
+                }
+            });
+            platform.run_until_parked();
+            headless.request_frame();
+            assert_eq!(renders.get(), start);
+            let frame = app
+                .update(|cx| window.update(cx, |_, window, _| window.frame_snapshot().clone()))
+                .expect("snapshot");
+            assert!(frame.repeated_ids().is_empty());
+            for (key, focused) in keys.into_iter().zip(focused) {
+                assert_eq!(
+                    frame.elements.get_key(key).expect(key).focused,
+                    focused,
+                    "{key}"
+                );
+            }
+        }
+    }
 }

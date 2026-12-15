@@ -17,11 +17,11 @@ use crate::{
 /// Persistent retained child views and projection keys for the docked left and right sidebars.
 pub(crate) struct RetainedSidebars {
     pub(crate) sidebar_view: Entity<SidebarPanelView>,
-    pub(crate) sidebar_signal: Entity<u64>,
+    pub(crate) sidebar_signal: Entity<()>,
     pub(crate) sidebar_key: Option<SidebarProjectionKey>,
     pub(crate) sidebar_needs_clean_rebuild: Rc<Cell<bool>>,
     pub(crate) right_view: Entity<RightSidebarView>,
-    pub(crate) right_signal: Entity<u64>,
+    pub(crate) right_signal: Entity<()>,
     pub(crate) right_key: Option<RightSidebarProjectionKey>,
     pub(crate) outline_cache: OutlineProjectionCache,
     pub(crate) outline_header_state: Entity<OutlineHeaderState>,
@@ -35,7 +35,7 @@ impl RetainedSidebars {
         weak_shell: WeakEntity<DesktopShellView>,
         cx: &mut Context<DesktopShellView>,
     ) -> Self {
-        let sidebar_signal = cx.new(|_| 0u64);
+        let sidebar_signal = cx.new(|_| ());
         let sidebar_needs_clean_rebuild = Rc::new(Cell::new(false));
         let sidebar_view = cx.new(|_| {
             SidebarPanelView::new(
@@ -44,7 +44,7 @@ impl RetainedSidebars {
                 Rc::clone(&sidebar_needs_clean_rebuild),
             )
         });
-        let right_signal = cx.new(|_| 0u64);
+        let right_signal = cx.new(|_| ());
         let right_view = cx.new(|_| RightSidebarView::new(weak_shell, right_signal.clone()));
         let outline_header_state = cx.new(OutlineHeaderState::new);
         let outline_scroll_map = cx.new(|_| OutlineScrollMap::new());
@@ -76,5 +76,14 @@ impl RetainedSidebars {
     /// Clear right-sidebar retention state when the docked right sidebar is hidden or fail-open.
     pub(crate) fn clear_right(&mut self) {
         self.right_key = None;
+    }
+}
+
+impl DesktopShellView {
+    pub(super) fn shows_doc_excerpts(&self) -> bool {
+        !self.page_footer_expanded.is_empty()
+            || self.state.peek_view.is_open()
+            || !self.contributions.is_empty()
+            || (self.state.inspector_tab.is_some() && self.retained_sidebars.right_key.is_none())
     }
 }

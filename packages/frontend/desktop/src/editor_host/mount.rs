@@ -17,13 +17,22 @@ use ui_tokens::ThemeMode;
 use super::{
     DesktopEditorHost, MountedEditor, apply_update_to_playground, blobs::WorkspaceBlobs,
     configure_open_doc_host, directory, load_doc_into_playground, settings_sync,
+    shell_state::EditorShellState,
 };
 use crate::{
+    contributions::EditorViewState,
     doc_store::DesktopDocStore,
     playground_theme_for,
     split_view::{DocViewMode, PaneId},
     workbench::DesktopShellView,
 };
+
+pub(super) struct EditorInput {
+    origin: Option<String>,
+    pub(super) theme: playground::PlaygroundTheme,
+    bounds: (f32, f32),
+    awareness_name: Option<String>,
+}
 
 struct ReadonlyPreviewDirectory(directory::DesktopDirectory);
 
@@ -245,10 +254,14 @@ impl DesktopEditorHost {
             )
         });
         let pending_open_cb = pending_open_doc.clone();
-        let fullscreen_changed = Rc::new(Cell::new(false));
-        let fullscreen_callback = fullscreen_changed.clone();
-        let (view_rev, view_sv, awareness) = entity.update(cx, |view, cx| {
+        let capture = Rc::new(Cell::new(false));
+        let fullscreen = Rc::new(Cell::new(false));
+        let fullscreen_callback = fullscreen.clone();
+        let fullscreen_observer = fullscreen.clone();
+        let pg_theme = playground_theme_for(effective_theme);
+        let initial = entity.update(cx, |view, cx| {
             view.set_block_link_origin(origin);
+            view.set_edgeless_capture_flag(capture.clone());
             view.set_web_desktop_link_mode(cfg!(target_arch = "wasm32"));
             view.set_embedded_bounds(width, height);
             self.host_settings.apply_to_new_view(view, cx);
@@ -262,7 +275,9 @@ impl DesktopEditorHost {
             }
             if let Some(pane_id) = pane_id {
                 bind_doc_info(view, pane_id, workspace_id, shell.clone(), cx);
-                view.set_on_presentation_fullscreen_change(move |_| fullscreen_callback.set(true));
+                view.set_on_presentation_fullscreen_change(move |value| {
+                    fullscreen_callback.set(value)
+                });
             }
             let import_shell = shell.clone();
             view.set_import_doc_handler(Some(Box::new(move |on_imported, window, app| {
@@ -321,11 +336,21 @@ impl DesktopEditorHost {
                 cx,
             );
             let awareness = bind_awareness(view, doc_id, store, cx);
-            (rev, state, awareness)
+            let mut shell_state = EditorShellState::default();
+            shell_state.sync(view);
+            (
+                rev,
+                state,
+                awareness,
+                EditorViewState::from(&*view),
+                shell_state,
+            )
         });
+        let (view_rev, view_sv, awareness, view_state, shell_state) = initial;
         let last_mode_obs = last_synced_mode.clone();
         let observed_workspace = workspace_id.clone();
         let was_presenting = Cell::new(false);
+        let mut was_fullscreen = false;
         let mut last_frame_selection = std::collections::BTreeSet::new();
         let subscription = cx.observe(&entity, move |this: &mut DesktopShellView, view, cx| {
             if pane_id.is_some() {
@@ -333,7 +358,6 @@ impl DesktopEditorHost {
                 let presenting = view.read(cx).edgeless_active_tool() == EdgelessTool::Present;
                 if presenting != was_presenting.replace(presenting) && presenting {
                     view.update(cx, |view, cx| view.set_presentation_fullscreen(true, cx));
-                    cx.notify();
                 }
             }
             if pane_id.is_some() {
@@ -347,7 +371,9 @@ impl DesktopEditorHost {
                     }
                 }
             }
-            if fullscreen_changed.replace(false) {
+            let fullscreen = fullscreen_observer.get();
+            if fullscreen != was_fullscreen {
+                was_fullscreen = fullscreen;
                 cx.notify();
             }
             if let Some((target_doc, peek)) = pending_open_doc.borrow_mut().take() {
@@ -355,7 +381,21 @@ impl DesktopEditorHost {
                     this.open_editor_reference(pane_id, &target_doc, None, peek, cx);
                 }
             }
-            let view_mode = view.read(cx).mode();
+            let editor = view.read(cx);
+            let view_mode = editor.mode();
+            let mounted = match pane_id {
+                Some(id) => this.editor_host.pane_editors.get_mut(&id),
+                None => this.editor_host.peek_editor.as_mut(),
+            };
+            if let Some(mounted) = mounted
+                && mounted.entity == view
+            {
+                let shell_changed = mounted.shell_state.sync(editor);
+                let view_changed = mounted.view_state.refresh(editor);
+                if shell_changed || view_changed {
+                    cx.notify();
+                }
+            }
             if view_mode != last_mode_obs.get() {
                 last_mode_obs.set(view_mode);
                 let next_mode = match view_mode {
@@ -392,10 +432,56 @@ impl DesktopEditorHost {
             last_seen_view_sv: view_sv,
             last_synced_mode,
             last_slots_fingerprint: None,
+            last_page_full_width: None,
+            embeds_shielded: None,
+            embedded_rect: Rc::default(),
+            outline_rail: Default::default(),
+            view_state,
+            shell_state,
+            host_input: EditorInput {
+                origin: origin.map(str::to_owned),
+                theme: pg_theme,
+                bounds: (width, height),
+                awareness_name: awareness
+                    .as_ref()
+                    .and_then(|_| store.editor_awareness().map(|(_, _, name)| name.to_owned())),
+            },
+            capture,
+            fullscreen,
             entity,
             awareness,
             _subscription: subscription,
         })
+    }
+
+    pub(crate) fn pane_entity_and_state(
+        &self,
+        pane: PaneId,
+    ) -> Option<(Entity<PlaygroundView>, EditorViewState)> {
+        let mounted = self.pane_editors.get(&pane)?;
+        Some((mounted.entity.clone(), mounted.view_state))
+    }
+
+    pub(super) fn flush_before_mount(
+        &mut self,
+        pane: Option<PaneId>,
+        doc_id: &str,
+        store: &mut DesktopDocStore,
+        cx: &mut Context<DesktopShellView>,
+    ) {
+        let mounted = match pane {
+            Some(pane) => self.pane_editors.get(&pane),
+            None => self.peek_editor.as_ref(),
+        };
+        if mounted.is_some_and(|mounted| {
+            mounted.workspace_id != store.active_workspace().id
+                || mounted.doc_id != doc_id
+                || store
+                    .get_doc(doc_id)
+                    .is_some_and(|entry| entry.revision > mounted.last_synced_store_rev)
+        }) {
+            self.sync_all(store, cx);
+        }
     }
 
     /// Update a mounted editor: sync bounds, theme, mode, and read-only state, then load a
@@ -428,6 +514,32 @@ impl DesktopEditorHost {
         let stale = entry.revision > mounted.last_synced_store_rev;
         let pg_theme = playground_theme_for(theme);
         let entity = mounted.entity.clone();
+        let name = awareness.as_ref().map(|(_, _, name)| *name);
+        let input = &mounted.host_input;
+        let bounds_changed =
+            input.bounds != (width, height) || mounted.embedded_rect.get().is_none();
+        if !switched_doc
+            && !stale
+            && !awareness_changed
+            && input.awareness_name.as_deref() == name
+            && input.origin.as_deref() == origin
+            && input.theme == pg_theme
+            && mounted.last_synced_mode.get() == pg_mode
+            && mounted.view_state.page_readonly == readonly
+            && mounted.view_state.edgeless_readonly == readonly
+            && !bounds_changed
+        {
+            return Some(entity);
+        }
+        mounted.host_input = EditorInput {
+            origin: origin.map(str::to_owned),
+            theme: pg_theme,
+            bounds: (width, height),
+            awareness_name: name.map(str::to_owned),
+        };
+        if bounds_changed {
+            mounted.embedded_rect.set(None);
+        }
         let base_sv = if !mounted.last_seen_view_sv.is_empty() {
             &mounted.last_seen_view_sv
         } else {
@@ -435,11 +547,16 @@ impl DesktopEditorHost {
         };
         mounted.last_synced_mode.set(pg_mode);
         let synced = entity.update(cx, |view, cx| {
+            // Keep same-turn changes visible to the host actions.
+            mounted.view_state.refresh(view);
             view.set_block_link_origin(origin);
             view.set_theme(pg_theme, cx);
             view.set_mode_immediate(pg_mode, cx);
             view.set_readonly_immediate(readonly, cx);
-            view.set_embedded_bounds(width, height);
+            if bounds_changed {
+                view.set_embedded_bounds(width, height);
+                cx.notify();
+            }
             let sync = if switched_doc {
                 view.clear_wasm_html_embeds();
                 Some(load_doc_into_playground(
@@ -471,12 +588,16 @@ impl DesktopEditorHost {
             } else if let Some((_, _, name)) = awareness {
                 view.set_embedded_awareness_name(name, cx);
             }
+            mounted.view_state.refresh(view);
+            mounted.shell_state.sync(view);
             sync
         });
         if let Some((view_rev, view_sv)) = synced {
             if switched_doc {
                 mounted.doc_id = doc_id.to_string();
                 mounted.last_slots_fingerprint = None;
+                mounted.last_page_full_width = None;
+                mounted.outline_rail = Default::default();
             }
             mounted.last_synced_store_rev = entry.revision;
             mounted.last_synced_store_sv =

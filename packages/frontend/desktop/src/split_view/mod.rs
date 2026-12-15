@@ -484,12 +484,14 @@ impl SplitLayout {
         true
     }
 
-    pub(crate) fn mounted_pane_ids(&self) -> Vec<PaneId> {
+    pub(crate) fn mounted_panes(&self) -> impl Iterator<Item = &PaneState> {
         self.panes
             .iter()
             .chain(self.app_tab_splits.values().flat_map(|tab| &tab.panes))
-            .map(|pane| pane.id)
-            .collect()
+    }
+
+    pub(crate) fn mounted_pane_ids(&self) -> Vec<PaneId> {
+        self.mounted_panes().map(|pane| pane.id).collect()
     }
 
     pub(crate) fn pane_fractions(&self) -> [f32; 3] {

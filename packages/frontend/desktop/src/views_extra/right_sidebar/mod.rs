@@ -362,13 +362,8 @@ pub(super) fn build_right_sidebar_element(
             .into_any_element()
         }
         (Some(DocInspectorTab::Outline), Some(id)) => {
-            let editor = shell.editor_host().pane_entity(pane_id);
-            let writable = editor.as_ref().is_some_and(|editor| {
-                let view = editor.read(cx);
-                view.active_doc_id() == Some(id)
-                    && view.mode() == playground::PlaygroundMode::Page
-                    && !view.page_readonly()
-            }) && !shell.state.store.is_readonly_sqlite();
+            let writable = shell.editor_host().pane_page_writable(pane_id, id)
+                && !shell.state.store.is_readonly_sqlite();
             let (_, rows) = shell
                 .retained_sidebars
                 .outline_cache

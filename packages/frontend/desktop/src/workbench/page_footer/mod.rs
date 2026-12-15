@@ -201,7 +201,7 @@ pub(crate) fn slot(
         return (None, true);
     }
     let show_links = shell.state.editor_settings.display_bi_directional_link;
-    let show_starter = should_show_starter_bar(shell, pane_idx, doc_id, cx);
+    let show_starter = should_show_starter_bar(shell, pane_idx, doc_id);
     if !show_starter && !show_links {
         return (None, true);
     }

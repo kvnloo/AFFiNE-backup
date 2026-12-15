@@ -1,12 +1,12 @@
 //! Per-pane content renderer: mounts real interactive `Entity<PlaygroundView>` for
 //! live Page / Edgeless editing, and scrollable list/Trash views for secondary routes.
 
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use affine_i18n::Key;
 use ui::{
-    AnyElement, AnyView, App, Context, Entity, IntoElement, ParentElement, RenderOnce,
-    StyleRefinement, Styled, ViewElement, Window, canvas, div, px,
+    AnyElement, AnyView, App, Bounds, Context, Entity, IntoElement, ParentElement, Pixels,
+    RenderOnce, StyleRefinement, Styled, ViewElement, Window, canvas, div, px,
 };
 use ui_tokens::ThemeMode;
 
@@ -96,15 +96,8 @@ pub(crate) fn render_pane_content(
 
             let outline_rail = (show_outline_rail && pane.active_mode() == DocViewMode::Page)
                 .then(|| {
-                    render_outline_rail(
-                        pane.id,
-                        &doc_id,
-                        store,
-                        pane_width,
-                        body_height,
-                        palette,
-                        cx,
-                    )
+                    let slot = editor_host.outline_rail(pane.id)?;
+                    render_outline_rail(pane.id, &doc_id, store, pane_width, body_height, slot, cx)
                 })
                 .flatten();
             div()
@@ -127,7 +120,7 @@ pub(crate) fn render_pane_content(
                         cx.weak_entity(),
                         editor_host.reference_middle_press.clone(),
                     )
-                    .child(embedded_rect_probe(entity.clone()))
+                    .children(editor_host.embedded_rect_probe(Some(pane.id)))
                     .child(entity.cached(StyleRefinement::default().size_full())),
                 )
                 .children(outline_rail)
@@ -204,11 +197,21 @@ pub(crate) fn render_pane_content(
     }
 }
 
+pub(crate) type EmbeddedRect = Rc<Cell<Option<Bounds<Pixels>>>>;
+
 /// Record host geometry during prepaint before the cached editor prepaints so layout changes
 /// apply on the same frame while steady shell repaints reuse the cached editor subtree.
-pub(crate) fn embedded_rect_probe(editor: Entity<playground::PlaygroundView>) -> AnyElement {
+pub(crate) fn embedded_rect_probe(
+    editor: Entity<playground::PlaygroundView>,
+    previous: Option<EmbeddedRect>,
+) -> AnyElement {
     canvas(
         move |bounds, _, cx| {
+            if let Some(previous) = &previous
+                && previous.replace(Some(bounds)) == Some(bounds)
+            {
+                return;
+            }
             editor.update(cx, |view, _| {
                 view.set_embedded_rect(
                     bounds.origin.x.into(),

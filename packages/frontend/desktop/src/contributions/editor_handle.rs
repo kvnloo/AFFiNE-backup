@@ -25,20 +25,49 @@ use crate::{
     split_view::{DocViewMode, PaneId},
 };
 
-/// Actual `Copy` state read from a mounted `PlaygroundView`, tracked alongside shell pane state
-/// so in-place document, mode, or read-only updates between `sync_contributions` and
-/// `connect_editor_actions` always trigger re-evaluation.
+/// The mounted editor state that can change which actions a pane can use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EditorViewState {
+    revision: u64,
     pub(crate) page_generation: u64,
     pub(crate) mode: PlaygroundMode,
     pub(crate) page_readonly: bool,
     pub(crate) edgeless_readonly: bool,
 }
 
+impl From<&PlaygroundView> for EditorViewState {
+    fn from(view: &PlaygroundView) -> Self {
+        Self {
+            revision: 0,
+            page_generation: view.page_generation(),
+            mode: view.mode(),
+            page_readonly: view.page_readonly(),
+            edgeless_readonly: view.edgeless_readonly(),
+        }
+    }
+}
+
+impl EditorViewState {
+    pub(crate) fn refresh(&mut self, view: &PlaygroundView) -> bool {
+        let next = Self {
+            revision: self.revision,
+            ..Self::from(view)
+        };
+        if *self == next {
+            return false;
+        }
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            ..next
+        };
+        true
+    }
+}
+
 impl Default for EditorViewState {
     fn default() -> Self {
         Self {
+            revision: 0,
             page_generation: 0,
             mode: PlaygroundMode::Page,
             page_readonly: false,
@@ -293,7 +322,7 @@ impl DesktopShellView {
 
     /// Update one pane's `LivePane` entry in place with zero heap allocations when unchanged.
     /// Returns whether `live.panes` changed.
-    pub(crate) fn sync_live_pane(&mut self, pane_id: PaneId, cx: &Context<Self>) -> bool {
+    pub(crate) fn sync_live_pane(&mut self, pane_id: PaneId) -> bool {
         let pane_info = self
             .state
             .split
@@ -302,12 +331,12 @@ impl DesktopShellView {
             .find(|pane| pane.id == pane_id)
             .and_then(|pane| {
                 let doc_id = pane.active_route().doc_id()?;
-                let editor = self.editor_host.pane_entity(pane_id)?;
+                let (editor, state) = self.editor_host.pane_entity_and_state(pane_id)?;
                 let tab = pane.active_tab().id;
                 let entry = pane.history.current().map_or(0, |entry| entry.seq);
-                Some((doc_id, editor, (tab, entry), pane.active_mode()))
+                Some((doc_id, editor, state, (tab, entry), pane.active_mode()))
             });
-        let Some((doc_id, editor, visit, mode)) = pane_info else {
+        let Some((doc_id, editor, editor_state, visit, mode)) = pane_info else {
             return self
                 .contributions
                 .live
@@ -317,13 +346,6 @@ impl DesktopShellView {
                 .is_some();
         };
         let editor_id = editor.entity_id();
-        let view = editor.read(cx);
-        let editor_state = EditorViewState {
-            page_generation: view.page_generation(),
-            mode: view.mode(),
-            page_readonly: view.page_readonly(),
-            edgeless_readonly: view.edgeless_readonly(),
-        };
         let (account, workspace_id) = self.active_workspace_scope_parts();
         let readonly = self.is_pane_readonly(pane_id, visit.0, doc_id);
         let mut live = self.contributions.live.borrow_mut();
@@ -390,7 +412,7 @@ impl DesktopShellView {
         let pane_count = self.state.split.panes.len();
         for idx in 0..pane_count {
             let pane_id = self.state.split.panes[idx].id;
-            self.sync_live_pane(pane_id, cx);
+            self.sync_live_pane(pane_id);
         }
         let has_stale_bound = !self.contributions.bound.is_empty() && {
             let live = self.contributions.live.borrow();

@@ -603,7 +603,12 @@ impl Window {
     /// Whether the subtree last frame's record `previous` stands for would be
     /// drawn at `bounds` just as it was.
     pub(crate) fn retained_context_matches(&self, previous: usize, bounds: Bounds<Pixels>) -> bool {
-        let context = &self.rendered_frame.retained.records[previous].context;
+        let record = &self.rendered_frame.retained.records[previous];
+        #[cfg(any(test, feature = "harness"))]
+        if record.paint_range.start.fast.snapshot_surfaces.0 != self.snapshot_surfaces {
+            return false;
+        }
+        let context = &record.context;
         context.bounds == bounds
             && context.opacity == self.element_opacity
             && context.content_mask == self.content_mask()
@@ -1642,7 +1647,8 @@ impl ErasedViewElement {
                 } => {
                     // Dirty only because cached views nested in it are: drawn
                     // from last frame around them.
-                    if window.dirty_views.contains(&entity_id)
+                    if window.retained_state.view_retention
+                        && window.dirty_views.contains(&entity_id)
                         && let Some(splice) =
                             window.splice_cached(global_id, bounds, layout.clone(), cx)
                     {
@@ -1658,7 +1664,8 @@ impl ErasedViewElement {
                         }
                         return prepaint;
                     }
-                    if !window.dirty_views.contains(&entity_id)
+                    if window.retained_state.view_retention
+                        && !window.dirty_views.contains(&entity_id)
                         && let Some(previous) = window.reusable_cached(global_id, cx)
                         && window.retained_context_matches(previous, bounds)
                     {

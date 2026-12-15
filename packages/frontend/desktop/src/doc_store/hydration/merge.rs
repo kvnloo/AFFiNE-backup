@@ -25,11 +25,18 @@ use super::text_projection::{
     note_excerpt_may_change, plain_text_block, release_for_text_edit, text_edit_block,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DocEditImpact {
+    Editor,
+    Excerpt,
+    Shell,
+}
+
 impl DesktopDocStore {
     /// Apply a Yjs V1 update originated by a mounted `Entity<PlaygroundView>` into the shared doc
     /// and queue it for the connected session.
     pub fn apply_remote_doc_update(&mut self, doc_id: &str, update: &[u8]) -> bool {
-        self.apply_queued_doc_update(doc_id, update, None)
+        self.apply_queued_doc_update(doc_id, update, None).is_some()
     }
 
     pub(crate) fn apply_mounted_doc_update(
@@ -37,7 +44,7 @@ impl DesktopDocStore {
         doc_id: &str,
         update: &[u8],
         release: &dyn Fn(u64, u64),
-    ) -> bool {
+    ) -> Option<DocEditImpact> {
         self.apply_queued_doc_update(doc_id, update, Some(release))
     }
 
@@ -46,16 +53,17 @@ impl DesktopDocStore {
         doc_id: &str,
         update: &[u8],
         release: Option<&dyn Fn(u64, u64)>,
-    ) -> bool {
+    ) -> Option<DocEditImpact> {
         if update.is_empty() {
-            return false;
+            return None;
         }
         self.ensure_local_session_doc_loaded(doc_id);
-        if !self.merge_doc_update(doc_id, update, release).is_accepted() {
-            return false;
+        let (outcome, impact) = self.merge_doc_update(doc_id, update, release);
+        if !outcome.is_accepted() {
+            return None;
         }
         self.enqueue_doc_update(doc_id, update.to_vec());
-        true
+        Some(impact)
     }
 
     /// Merge a Yjs V1 update that another writer of the workspace already stored, such as
@@ -67,7 +75,7 @@ impl DesktopDocStore {
             .docs
             .get(doc_id)
             .is_some_and(|entry| entry.is_hydrated());
-        match self.merge_doc_update(doc_id, update, None) {
+        match self.merge_doc_update(doc_id, update, None).0 {
             MergeOutcome::Rejected => return false,
             MergeOutcome::Unchanged if was_hydrated => return true,
             MergeOutcome::Unchanged => {}
@@ -310,14 +318,14 @@ impl DesktopDocStore {
         doc_id: &str,
         update: &[u8],
         release: Option<&dyn Fn(u64, u64)>,
-    ) -> MergeOutcome {
+    ) -> (MergeOutcome, DocEditImpact) {
         let Some(before) = self.docs.get(doc_id).filter(|_| !update.is_empty()) else {
-            return MergeOutcome::Rejected;
+            return (MergeOutcome::Rejected, DocEditImpact::Shell);
         };
         let (instance, projected) = self.docs.projection_key(doc_id, before);
         let prev_rev = before.revision;
         let Some(entry) = self.docs.get_mut(doc_id) else {
-            return MergeOutcome::Rejected;
+            return (MergeOutcome::Rejected, DocEditImpact::Shell);
         };
         let was_hydrated = entry.is_hydrated();
         let warm = release.is_some()
@@ -328,16 +336,18 @@ impl DesktopDocStore {
                 .read_page_snapshot_arc()
                 .is_ok_and(|snap| Arc::ptr_eq(&snap, &entry.snapshot));
         let Some(result) = apply_replica_update(&mut entry.session, update) else {
-            return MergeOutcome::Rejected;
+            return (MergeOutcome::Rejected, DocEditImpact::Shell);
         };
         let outcome = if result.commits.is_empty() {
             if was_hydrated {
-                return MergeOutcome::Unchanged;
+                return (MergeOutcome::Unchanged, DocEditImpact::Editor);
             }
             MergeOutcome::Unchanged
         } else {
             MergeOutcome::Changed
         };
+        let mut impact = DocEditImpact::Shell;
+        let mut excerpt_block = None;
         let text_block = release.filter(|_| warm).and_then(|release| {
             let id = text_edit_block(&result)?;
             let block = entry.snapshot.block(id)?;
@@ -345,7 +355,11 @@ impl DesktopDocStore {
                 return None;
             }
             let excerpt_may_change = note_excerpt_may_change(&entry.snapshot, id);
-            (release_for_text_edit(entry, release) && !excerpt_may_change).then_some(id)
+            let released = release_for_text_edit(entry, release);
+            if excerpt_may_change {
+                excerpt_block = Some(id);
+            }
+            (released && !excerpt_may_change).then_some(id)
         });
         let mut title_changed = false;
         let mut refs_changed = false;
@@ -363,7 +377,7 @@ impl DesktopDocStore {
                     .preserve_projection(doc_id, instance, rev, projected);
                 let edges = self.link_graph.outbound_edges(doc_id).to_vec();
                 self.update_link_graph(doc_id, edges, trashed, rev, false);
-                return outcome;
+                return (outcome, DocEditImpact::Editor);
             }
             populate_note_and_surface_ids(entry, &snap);
             if let Some(root) = &snap.root
@@ -373,9 +387,15 @@ impl DesktopDocStore {
                 entry.meta.title = title.plain.clone();
                 title_changed = true;
             }
+            let excerpt_changed = excerpt_block
+                .and_then(|id| snap.block(id))
+                .is_some_and(plain_text_block);
             entry.snapshot = snap;
             let (changed, edges) = sync_entry_links(entry);
             refs_changed = changed;
+            if excerpt_changed && !title_changed && !refs_changed {
+                impact = DocEditImpact::Excerpt;
+            }
             Some(edges)
         } else {
             None
@@ -390,7 +410,7 @@ impl DesktopDocStore {
         if title_changed || refs_changed {
             self.touch_meta();
         }
-        outcome
+        (outcome, impact)
     }
 
     /// Apply a full Yjs V1 snapshot produced by a committed history restore without

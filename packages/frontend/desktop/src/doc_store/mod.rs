@@ -38,6 +38,7 @@ pub(crate) use explorer_prefs::{
     DisplayPreference, ExplorerGroupBy, ExplorerOrder, ExplorerPrefsStore,
     ExplorerPropertySnapshot, ExplorerRouteScope, ExplorerViewMode, RouteExplorerState,
 };
+pub(crate) use hydration::DocEditImpact;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use load::LoadedWorkspace;
 pub(crate) use load::load_workspace;

@@ -5,10 +5,9 @@ use std::rc::Rc;
 use affine_i18n::Key;
 use blocksuite_editor::scroll::{ScrollAxis, wheel_delta};
 use ui::{
-    App, AppContext as _, BoxShadow, Context, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, ViewElement, Window, div, hsla,
-    prelude::FluentBuilder as _, px, svg,
+    AppContext as _, BoxShadow, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    WeakEntity, Window, div, hsla, prelude::FluentBuilder as _, px, svg,
 };
 use ui_kit::VirtualList;
 use ui_tokens::ThemeMode;
@@ -54,87 +53,76 @@ pub(crate) fn render_outline_rail(
     store: &DesktopDocStore,
     width: f32,
     height: f32,
-    palette: DesktopPalette,
-    cx: &Context<DesktopShellView>,
-) -> Option<impl IntoElement + use<>> {
+    slot: &mut OutlineRailSlot,
+    cx: &mut Context<DesktopShellView>,
+) -> Option<Entity<OutlineRail>> {
     if width <= HIDDEN_MAX_PANE_WIDTH
         || height - RAIL_TOP - RAIL_BOTTOM < HEADER_HEIGHT + ROW_HEIGHT + 2.0 * PANEL_PADDING + 2.0
-        || store.get_doc(doc).is_none()
     {
         return None;
     }
-    Some(ViewElement::new(OutlineRail {
-        shell: cx.entity(),
+    let headings_changed = store.sync_outline_headings(
+        doc,
+        &mut slot.workspace,
+        &mut slot.doc,
+        &mut slot.rev,
+        &mut slot.headings,
+    );
+    if slot.headings.is_empty() {
+        slot.view = None;
+        return None;
+    }
+    let height = height - RAIL_TOP - RAIL_BOTTOM;
+    if let Some((last_height, rail)) = &mut slot.view {
+        if headings_changed || *last_height != height {
+            *last_height = height;
+            rail.update(cx, |rail, cx| {
+                rail.height = height;
+                rail.headings = Rc::clone(&slot.headings);
+                cx.notify();
+            });
+        }
+        return Some(rail.clone());
+    }
+    let shell = cx.weak_entity();
+    let rail = cx.new(|_| OutlineRail {
+        shell,
         workspace: store.active_workspace().id.clone(),
         pane,
         doc: doc.to_owned(),
-        height: height - RAIL_TOP - RAIL_BOTTOM,
-        palette,
-    }))
+        height,
+        headings: Rc::clone(&slot.headings),
+    });
+    slot.view = Some((height, rail.clone()));
+    Some(rail)
 }
 
 #[derive(Default)]
-struct OutlineCache {
+pub(crate) struct OutlineRailSlot {
     workspace: String,
     doc: String,
     rev: Option<(u64, u64)>,
     headings: Rc<[OutlineHeading]>,
+    view: Option<(f32, Entity<OutlineRail>)>,
 }
 
-struct OutlineRail {
-    shell: Entity<DesktopShellView>,
+pub(crate) struct OutlineRail {
+    shell: WeakEntity<DesktopShellView>,
     workspace: String,
     pane: PaneId,
     doc: String,
     /// Maximum height of the rail and of its open panel.
     height: f32,
-    palette: DesktopPalette,
+    headings: Rc<[OutlineHeading]>,
 }
 
-impl RenderOnce for OutlineRail {
-    fn render(self, window: &mut Window, app: &mut App) -> impl IntoElement {
-        let cache = window.use_keyed_state(
-            ElementId::NamedInteger(
-                SharedString::new_static("outline-rail-cache"),
-                ui::hash(&(&self.workspace, self.pane, &self.doc)),
-            ),
-            app,
-            |_, _| OutlineCache::default(),
-        );
-        let store = &self.shell.read(app).state.store;
-        let doc_rev = store
-            .get_doc(&self.doc)
-            .map(|entry| store.docs.projection_key(&self.doc, entry));
-        let headings = {
-            let cached = cache.read(app);
-            if doc_rev.is_some()
-                && cached.workspace == self.workspace
-                && cached.doc == self.doc
-                && cached.rev == doc_rev
-            {
-                Rc::clone(&cached.headings)
-            } else {
-                let shell = &self.shell;
-                let doc = &self.doc;
-                cache.update(app, |cache, cx| {
-                    let store = &shell.read(cx).state.store;
-                    store.sync_outline_headings(
-                        doc,
-                        &mut cache.workspace,
-                        &mut cache.doc,
-                        &mut cache.rev,
-                        &mut cache.headings,
-                    );
-                    Rc::clone(&cache.headings)
-                })
-            }
-        };
-        // Like BlockSuite's outline viewer, a page without headings shows no rail, even with
-        // a title.
-        if headings.is_empty() {
+impl Render for OutlineRail {
+    fn render(&mut self, window: &mut Window, app: &mut Context<Self>) -> impl IntoElement {
+        let Some(shell) = self.shell.upgrade() else {
             return ui::Empty.into_any_element();
-        }
-        let shell = self.shell.read(app);
+        };
+        let headings = &self.headings;
+        let shell = shell.read(app);
         // A titled page lists its title first, as the root entry.
         let title = shell.state.store.get_doc(&self.doc).and_then(|entry| {
             let text = entry.meta.title.trim();
@@ -153,6 +141,7 @@ impl RenderOnce for OutlineRail {
                 .position(|heading| heading.block_id == id)
                 .map(|index| first_heading + index),
         };
+        let palette = crate::palette_for(shell.state.theme);
         let colors = RailColors::new(shell.state.theme);
         let toc_title = Key::ShellMenuOutline.t(shell.state.locale());
         let open_tooltip = Key::CollabSurfacesOpenInSidebar.t(shell.state.locale());
@@ -176,7 +165,6 @@ impl RenderOnce for OutlineRail {
         );
         let hovered = window.use_keyed_state(key.clone(), app, |_, _| false);
         let expanded = *hovered.read(app);
-        let palette = self.palette;
         let mut rail = div()
             .id(key)
             .occlude()
@@ -285,7 +273,7 @@ impl RenderOnce for OutlineRail {
                 .when(is_active, |row| row.text_color(colors.active_text))
                 .child(div().min_w_0().truncate().child(text))
                 .on_click(move |_, _, app| {
-                    shell.update(app, |shell, cx| {
+                    let _ = shell.update(app, |shell, cx| {
                         if shell.state.store.active_workspace().id != workspace {
                             return;
                         }
@@ -309,7 +297,7 @@ impl RenderOnce for OutlineRail {
                 rows = rows.child(row);
             }
             let panel = panel
-                .child(self.header(collapse, colors, toc_title, open_tooltip))
+                .child(self.header(collapse, palette, colors, toc_title, open_tooltip))
                 .child(
                     div()
                         .id(ElementId::NamedInteger(
@@ -376,11 +364,11 @@ impl OutlineRail {
     fn header(
         &self,
         hovered: Entity<bool>,
+        palette: DesktopPalette,
         colors: RailColors,
         toc_title: &'static str,
         open_tooltip: &'static str,
     ) -> impl IntoElement + use<> {
-        let palette = self.palette;
         let shell = self.shell.clone();
         let workspace = self.workspace.clone();
         let pane = self.pane;
@@ -400,7 +388,7 @@ impl OutlineRail {
             .hover(move |style| style.bg(palette.hover_color))
             .on_click(move |_, _, app| {
                 hovered.update(app, |hovered, _| *hovered = false);
-                shell.update(app, |shell, cx| {
+                let _ = shell.update(app, |shell, cx| {
                     if shell.state.store.active_workspace().id != workspace {
                         return;
                     }

@@ -35,7 +35,7 @@ pub use doc_directory::{
 use editor_actions::AnchoredPanel;
 pub use editor_actions::{BeforeDismissCallback, EditorAction, EditorActionEvent, PanelHandle};
 pub(crate) use editor_actions::{pane_visit_and_mode, render_anchored_panel, run_editor_action};
-pub(crate) use editor_handle::{BoundPaneActions, LivePanes};
+pub(crate) use editor_handle::{BoundPaneActions, EditorViewState, LivePanes};
 pub use editor_handle::{EditorError, EditorHandle, ShellEditors};
 pub(crate) use navigation::render_corner_widget;
 pub use navigation::{CornerState, CornerWidget, ShellNavigation};

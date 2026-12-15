@@ -152,11 +152,7 @@ struct PresenceScope {
 }
 
 impl PresenceScope {
-    fn read<R>(
-        &self,
-        app: &App,
-        render: impl FnOnce(&DesktopShellView, &App) -> Option<R>,
-    ) -> Option<R> {
+    fn read<R>(&self, app: &App, render: impl FnOnce(&DesktopShellView) -> Option<R>) -> Option<R> {
         let shell = self.shell.upgrade()?;
         let shell = shell.read(app);
         if shell.state.store.active_workspace().id.as_str() != self.workspace.as_ref()
@@ -166,13 +162,12 @@ impl PresenceScope {
         {
             return None;
         }
-        render(shell, app)
+        render(shell)
     }
 }
 
 fn pane_presence<'a>(
     shell: &'a DesktopShellView,
-    app: &'a App,
     pane: PaneId,
     workspace: &str,
     doc: &str,
@@ -181,18 +176,15 @@ fn pane_presence<'a>(
     usize,
     impl Iterator<Item = (u64, &'a AwarenessPayload)>,
 ) {
-    let editor = shell
-        .editor_host()
-        .pane_entity_for(pane, workspace, doc)
-        .map(|entity| entity.read(app));
-    let live = editor.and_then(PlaygroundView::embedded_presence);
+    let (theme, live) = shell.editor_host().pane_presence(
+        pane,
+        workspace,
+        doc,
+        crate::playground_theme_for(shell.state.theme),
+    );
     let legacy = shell.cloud.binding.as_ref().filter(|binding| {
         live.is_none() && binding.shell_id == workspace && binding.doc_id.as_deref() == Some(doc)
     });
-    let theme = editor.map_or_else(
-        || crate::playground_theme_for(shell.state.theme),
-        PlaygroundView::theme,
-    );
     let live = live.unwrap_or_default();
     let legacy = legacy.map_or(&[][..], |binding| binding.collaborators.as_slice());
     let count = live.len() + legacy.len();
@@ -206,13 +198,12 @@ fn pane_presence<'a>(
 /// Estimated outer width of the collaborator avatar group for topbar layout budgeting.
 pub(crate) fn collaborators_width(
     shell: &DesktopShellView,
-    app: &App,
     pane: PaneId,
     doc: &str,
     limit: usize,
 ) -> f32 {
     let workspace = &shell.state.store.active_workspace().id;
-    let (_, count, _) = pane_presence(shell, app, pane, workspace, doc);
+    let (_, count, _) = pane_presence(shell, pane, workspace, doc);
     if count == 0 {
         return 0.0;
     }
@@ -261,7 +252,7 @@ impl RenderOnce for Collaborators {
             return div().absolute();
         };
         let workspace = &shell.state.store.active_workspace().id;
-        let (theme, count, peers) = pane_presence(shell, app, self.pane, workspace, doc);
+        let (theme, count, peers) = pane_presence(shell, self.pane, workspace, doc);
         if count == 0 {
             return div().absolute();
         }
@@ -446,10 +437,9 @@ struct NameTooltip {
 impl Render for NameTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.scope
-            .read(cx, |shell, app| {
+            .read(cx, |shell| {
                 let (_, _, mut peers) = pane_presence(
                     shell,
-                    app,
                     self.scope.pane,
                     &self.scope.workspace,
                     &self.scope.doc,
@@ -497,10 +487,9 @@ struct Roster {
 
 impl Roster {
     fn panel(&self, window: &Window, app: &App) -> Option<ui::Stateful<ui::Div>> {
-        self.scope.read(app, |shell, app| {
+        self.scope.read(app, |shell| {
             let (theme, count, peers) = pane_presence(
                 shell,
-                app,
                 self.scope.pane,
                 &self.scope.workspace,
                 &self.scope.doc,

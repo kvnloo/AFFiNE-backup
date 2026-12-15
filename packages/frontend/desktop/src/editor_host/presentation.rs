@@ -34,19 +34,18 @@ impl DesktopEditorHost {
         let active = eligible.map(|mounted| &mounted.entity);
         if let Some(stage) = self.stage.take()
             && (stage.pane != pane.id || stage.tab != tab.id || active != Some(&stage.editor))
-            && stage.editor.read(cx).is_presentation_fullscreen()
         {
             stage.editor.update(cx, |editor, cx| {
-                if editor.mode() == PlaygroundMode::Edgeless {
+                if editor.is_presentation_fullscreen() && editor.mode() == PlaygroundMode::Edgeless
+                {
                     editor.toggle_presentation(window, cx);
                 }
                 editor.set_presentation_fullscreen(false, cx);
             });
         }
-        let editor = active?.clone();
-        if !editor.read(cx).is_presentation_fullscreen() {
-            return None;
-        }
+        let mounted = eligible.filter(|mounted| mounted.fullscreen.get())?;
+        let editor = mounted.entity.clone();
+        mounted.embedded_rect.set(None);
         self.stage = Some(Stage {
             pane: pane.id,
             tab: tab.id,

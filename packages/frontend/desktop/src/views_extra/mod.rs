@@ -18,7 +18,7 @@ pub(crate) use docs_explorer::{Destination, render_doc_list_view, text_field::Te
 pub(crate) use history_modal::{date_time, render_history_modal};
 pub(crate) use invite_modal::render_invite_modal;
 pub(crate) use journals::{LocalZone, duplicate_tag, render_journals};
-pub(crate) use outline_rail::render_outline_rail;
+pub(crate) use outline_rail::{OutlineRailSlot, render_outline_rail};
 pub(crate) use public_reader::render_public_doc_reader;
 pub use right_sidebar::WORKBENCH_SIDEBAR_WIDTH;
 pub(crate) use right_sidebar::{

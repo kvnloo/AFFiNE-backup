@@ -236,7 +236,7 @@ impl SidebarProjectionKey {
 /// Persistent retained child view for the desktop left sidebar.
 pub(crate) struct SidebarPanelView {
     shell: WeakEntity<DesktopShellView>,
-    signal: Entity<u64>,
+    signal: Entity<()>,
     prebuilt: Option<AnyElement>,
     width: f32,
     height: f32,
@@ -249,7 +249,7 @@ pub(crate) struct SidebarPanelView {
 impl SidebarPanelView {
     pub(crate) fn new(
         shell: WeakEntity<DesktopShellView>,
-        signal: Entity<u64>,
+        signal: Entity<()>,
         needs_clean_rebuild: Rc<Cell<bool>>,
     ) -> Self {
         Self {
@@ -382,19 +382,14 @@ impl DesktopShellView {
                 height,
                 cx,
             ));
-            // Always bump and notify `sidebar_signal` (pure data entity) so `reusable_cached`
-            // invalidates `SidebarPanelView` on THIS frame without marking `sidebar_view` itself
-            // dirty on the next frame.
             self.retained_sidebars.sidebar_view.update(cx, |view, _| {
                 view.prebuilt = Some(element);
                 view.width = width;
                 view.height = height;
                 view.hover_floating = hover_floating;
             });
-            self.retained_sidebars.sidebar_signal.update(cx, |v, cx| {
-                *v = v.wrapping_add(1);
-                cx.notify();
-            });
+            // Notify the view through its signal without reading the signal in the shell.
+            ui::App::notify(cx, self.retained_sidebars.sidebar_signal.entity_id());
             // Guard against any path that skips `SidebarPanelView::render` on this frame:
             // `window.defer` runs during `App::update`'s effect flush (after
             // `arena_clear_needed.clear(cx)`), and `ArenaBox` has no custom `Drop` (only `Deref`

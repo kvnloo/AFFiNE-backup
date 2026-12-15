@@ -311,6 +311,12 @@ impl PlaygroundView {
         self.edgeless.capture_keep_ids.is_some()
     }
 
+    /// Give the host the capture state during a synchronous offscreen draw.
+    pub fn set_edgeless_capture_flag(&mut self, flag: std::rc::Rc<std::cell::Cell<bool>>) {
+        flag.set(self.is_capturing_edgeless_image());
+        self.edgeless_runtime.capture_flag = Some(flag);
+    }
+
     /// Execute `More -> Copy as image` for the current Edgeless selection.
     pub(crate) fn edgeless_copy_as_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_edgeless_element_popovers();
@@ -463,6 +469,9 @@ impl PlaygroundView {
             this.edgeless.camera = plan.capture_camera;
             this.edgeless.camera_initialized = true;
             this.edgeless.capture_keep_ids = Some(plan.keep_ids.clone());
+            if let Some(flag) = &this.edgeless_runtime.capture_flag {
+                flag.set(true);
+            }
             Some((
                 plan,
                 saved_camera,
@@ -498,6 +507,9 @@ impl PlaygroundView {
             this.edgeless_camera_transition = saved_transition;
             this.edgeless_pan_fling = saved_pan_fling;
             this.edgeless.capture_keep_ids = None;
+            if let Some(flag) = &this.edgeless_runtime.capture_flag {
+                flag.set(false);
+            }
             match encoded {
                 Ok(png_bytes) => {
                     cx.write_to_clipboard(ClipboardItem {

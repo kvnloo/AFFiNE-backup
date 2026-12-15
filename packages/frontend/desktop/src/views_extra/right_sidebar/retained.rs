@@ -106,14 +106,14 @@ pub(crate) struct RightSidebarProjectionKey {
 /// Persistent retained child view for the desktop right sidebar.
 pub(crate) struct RightSidebarView {
     shell: WeakEntity<DesktopShellView>,
-    signal: Entity<u64>,
+    signal: Entity<()>,
     projection: Option<RightSidebarProjection>,
     #[cfg(test)]
     render_count: u64,
 }
 
 impl RightSidebarView {
-    pub(crate) fn new(shell: WeakEntity<DesktopShellView>, signal: Entity<u64>) -> Self {
+    pub(crate) fn new(shell: WeakEntity<DesktopShellView>, signal: Entity<()>) -> Self {
         Self {
             shell,
             signal,
@@ -219,13 +219,7 @@ pub(crate) fn mount_retained_doc_inspector(
     let (writable, outline_headings_rev, rows) = if effective == Some(DocInspectorTab::Outline)
         && let Some(doc) = resolved_doc
     {
-        let editor = shell.editor_host().pane_entity(pane_id);
-        let writable = editor.as_ref().is_some_and(|editor| {
-            let view = editor.read(cx);
-            view.active_doc_id() == Some(doc)
-                && view.mode() == playground::PlaygroundMode::Page
-                && !view.page_readonly()
-        }) && !readonly;
+        let writable = shell.editor_host().pane_page_writable(pane_id, doc) && !readonly;
         let (headings_rev, rows) = shell
             .retained_sidebars
             .outline_cache
@@ -314,13 +308,7 @@ pub(crate) fn mount_retained_doc_inspector(
         shell.retained_sidebars.right_view.update(cx, |view, _| {
             view.projection = Some(projection);
         });
-        // Always bump and notify `right_signal` (pure data entity) so `reusable_cached`
-        // invalidates `RightSidebarView` on THIS frame without marking `right_view` itself
-        // dirty on the next frame.
-        shell.retained_sidebars.right_signal.update(cx, |v, cx| {
-            *v = v.wrapping_add(1);
-            cx.notify();
-        });
+        ui::App::notify(cx, shell.retained_sidebars.right_signal.entity_id());
     }
 
     let mut style = StyleRefinement::default()

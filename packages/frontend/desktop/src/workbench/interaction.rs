@@ -364,7 +364,7 @@ impl DesktopShellView {
             || has_active_explorer_modal(self, cx)
             || self.tab_input_needs_protection(cx)
             || self.title_is_composing(cx)
-            || self.editor_host.edgeless_capture_stage(cx).is_some()
+            || self.editor_host.edgeless_capture_stage().is_some()
             || self
                 .editor_host
                 .pane_entity(self.state.split.active().id)

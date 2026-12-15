@@ -237,7 +237,7 @@ impl RenderOnce for Preview {
                     )
                     .relative()
                     .size_full()
-                    .child(embedded_rect_probe(editor.clone()))
+                    .child(embedded_rect_probe(editor.clone(), None))
                     .child(editor),
             );
         } else {
