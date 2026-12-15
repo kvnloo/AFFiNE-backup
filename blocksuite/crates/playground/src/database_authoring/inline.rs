@@ -166,7 +166,7 @@ impl PlaygroundView {
                     false,
                 ));
             }
-            if a.database_menu.is_some() {
+            if a.database_menu.as_ref().is_some_and(|m| m.title_focused) {
                 let title = self.database_data(block_id)?.title.plain.clone();
                 return Some((
                     DatabaseInlineTarget::DatabaseMenuTitle {
@@ -328,6 +328,10 @@ impl PlaygroundView {
                     }
                 }
                 let mut anchored = AnchoredInlineInput::new(text, multiline);
+                // `0.27.5` `context-menu/input.ts:99`: database `⋯` menu focuses and selects all title text.
+                if matches!(target, DatabaseInlineTarget::DatabaseMenuTitle { .. }) {
+                    anchored.input.select_all();
+                }
                 if target.tracks_text()
                     && let Some(page) = self.page()
                 {
@@ -490,7 +494,7 @@ impl PlaygroundView {
                     .database_menu
                     .as_mut()
                 {
-                    menu.title_draft = display;
+                    menu.title_has_text = !display.is_empty();
                 }
             }
             DatabaseInlineTarget::DatabaseTitle { .. }

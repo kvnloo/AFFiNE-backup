@@ -162,6 +162,8 @@ fn rect_y_center(rect: FlowRect) -> f32 {
     rect.y + rect.h * 0.5
 }
 
+/// Step circularly across Kanban lanes from `current_idx` in `right` (or left) direction,
+/// skipping any empty lanes until the first non-empty lane is found (`0.27.5` `selection.ts`).
 fn next_non_empty_bucket(
     buckets: &[DatabaseGroupBucket],
     current_idx: usize,
@@ -187,6 +189,8 @@ fn next_non_empty_bucket(
     None
 }
 
+/// Pick the card in `bucket` whose rendered `FlowRect` vertical center is closest to `src_y`,
+/// falling back to `fallback_idx` clamped to the lane length when hit geometry is absent.
 fn closest_card_index(
     bucket: &DatabaseGroupBucket,
     src_y: Option<f32>,
@@ -214,6 +218,8 @@ fn closest_card_index(
     Some(fallback_idx.min(bucket.rows.len() - 1))
 }
 
+/// Pick the cell on `(bucket_key, row_id)` whose rendered `FlowRect` vertical center is closest
+/// to `src_y`, falling back to `fallback_idx` when hit geometry is absent (e.g. read-only cells).
 fn closest_cell_index(
     bucket_key: &str,
     row_id: &str,

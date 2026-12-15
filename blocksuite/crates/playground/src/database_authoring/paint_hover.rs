@@ -127,6 +127,7 @@ impl PlaygroundView {
                 rect,
                 scrolls_x,
                 radius,
+                ..
             } => {
                 // An open popover takes the hover; a control under it can change size meanwhile.
                 if !self.database_block_has_popover(block_id)

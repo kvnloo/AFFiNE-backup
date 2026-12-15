@@ -277,6 +277,7 @@ impl PlaygroundView {
                 .as_deref()
                 .and_then(|id| data.views.iter().find(|v| v.id == id))
                 .or_else(|| data.views.first());
+            let hovered_group = self.hovered_calc_footer_group(&block.block_id);
             for hit in self.flow.database_authoring_hits(&block.block_id) {
                 let DatabaseAuthoringHitKind::View(DatabaseViewAction::OpenCalcMenu {
                     column_id,
@@ -315,12 +316,7 @@ impl PlaygroundView {
                 if !active_note::intersects_viewport(&rect, size.width.into(), size.height.into()) {
                     continue;
                 }
-                let hovered = self.database_hover.block_id.as_deref()
-                    == Some(block.block_id.as_str())
-                    && self
-                        .database_hover
-                        .last_pointer
-                        .is_some_and(|(px, py)| rect.contains(px - ox, py - oy));
+                let hovered = hovered_group == Some(group_key.as_str());
                 labels.push(crate::database_authoring::paint_calc_footer_hover_label(
                     rect,
                     ui::SharedString::from(format!(

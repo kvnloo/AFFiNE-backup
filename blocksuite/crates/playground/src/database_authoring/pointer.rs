@@ -332,18 +332,42 @@ impl PlaygroundView {
             ),
             database::PopoverTarget::Background => false,
         };
-        if input
-            && let Some(off) = self.database_inline_character_index_for_point(
+        if input {
+            if self
+                .flow
+                .database_state
+                .state_for(&block_id)
+                .authoring
+                .database_menu
+                .as_ref()
+                .is_some_and(|menu| !menu.title_focused)
+            {
+                let has_text = self
+                    .database_data(&block_id)
+                    .is_some_and(|db| !db.title.plain.is_empty());
+                if let Some(menu) = self
+                    .flow
+                    .database_state
+                    .authoring_mut(&block_id)
+                    .database_menu
+                    .as_mut()
+                {
+                    menu.title_focused = true;
+                    menu.title_has_text = has_text;
+                }
+                self.sync_database_authoring_input(Some(window), cx);
+            }
+            if let Some(off) = self.database_inline_character_index_for_point(
                 point(px(screen_x), px(screen_y)),
                 window,
-            )
-        {
-            let _ = self.database_authoring_input_edit(window, cx, |a| {
-                a.input.select(off..off);
-                None
-            });
-            self.editor_focus.focus(window, cx);
-            return true;
+            ) {
+                let _ = self.database_authoring_input_edit(window, cx, |a| {
+                    a.input.select(off..off);
+                    None
+                });
+                self.editor_focus.focus(window, cx);
+                return true;
+            }
         }
 
         let database::PopoverTarget::Item(index) = target else {

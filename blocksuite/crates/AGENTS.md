@@ -113,3 +113,7 @@ Call `RecentIcons::bind_file` before the first picker reads or writes recents. O
 ### Database columns
 
 The table title column can be moved out of column 0 (and columns can be inserted to its left) via `prop:views[].columns`; when `title` appears in stored order it follows that order without sticky/first-column pinning.
+
+### Database menu, footer stats, and grouping
+
+The database block `⋯` menu is 320 px wide on desktop and clamps to narrow viewports. Opening it focuses the title input and selects all title text. The first `Escape` blurs the title input and keeps the menu open. A second `Escape` closes the menu, and clicking the blurred input focuses it again. Hovering any cell in a Table footer statistics row reveals `Calculate` on all uncalculated cells in that row. In `Group by`, Table views allow `Remove Grouping`, while Kanban views hide it and reject grouping removal in dispatch.

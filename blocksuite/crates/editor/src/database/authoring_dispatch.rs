@@ -2,7 +2,7 @@
 
 use blocksuite_playground_doc::{
     DocResult,
-    read::{DatabaseCellValue, DatabaseData},
+    read::{DatabaseCellValue, DatabaseData, DatabaseViewMode},
     schema::DatabaseCellSpec,
     session::PageDocSession,
 };
@@ -16,7 +16,7 @@ use super::{
     authoring_id::fresh_database_id,
     calendar_edit::reschedule_calendar_row_to_day,
     cell_editor::is_editable_column_type,
-    filter_sort_bar::build_group_by_for_column,
+    filter_sort_bar::{build_group_by_for_column, group_by_candidates},
 };
 
 /// Dispatch a click on one [`DatabaseAuthoringHit`] and commit any resulting CRDT mutation.
@@ -440,12 +440,29 @@ pub fn handle_authoring_hit(
             )
         }
         DatabaseAuthoringHitKind::ToolbarSetGroupBy { column_id } => {
-            let group_by = column_id.as_deref().and_then(|cid| {
-                data.columns
-                    .iter()
-                    .find(|c| c.id == cid)
-                    .map(build_group_by_for_column)
-            });
+            let group_by = match column_id.as_deref() {
+                None => {
+                    // `0.27.5` `group-by/setting.ts`: Kanban requires a grouping column and hides Remove Grouping.
+                    if view.mode == DatabaseViewMode::Kanban {
+                        flow_state.authoring_mut(block_id).dismiss_popovers();
+                        return Ok(AuthoringActionResult {
+                            handled: true,
+                            doc_mutated: false,
+                        });
+                    }
+                    None
+                }
+                Some(cid) => {
+                    let Some(col) = group_by_candidates(data, &view).find(|c| c.id == cid) else {
+                        flow_state.authoring_mut(block_id).dismiss_popovers();
+                        return Ok(AuthoringActionResult {
+                            handled: true,
+                            doc_mutated: false,
+                        });
+                    };
+                    Some(build_group_by_for_column(col))
+                }
+            };
             let commit = page.set_database_view_group_by(block_id, &view.id, group_by, now_ms)?;
             flow_state.authoring_mut(block_id).dismiss_popovers();
             Ok(AuthoringActionResult {

@@ -5,7 +5,9 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use blocksuite_editor::{
     block_flow::FlowRect,
-    database::{DatabaseAuthoringHitKind, DatabaseViewAction, days_from_civil, local_day_index},
+    database::{
+        self, DatabaseAuthoringHitKind, DatabaseViewAction, days_from_civil, local_day_index,
+    },
 };
 use blocksuite_playground_doc::{
     DocResult,
@@ -687,4 +689,111 @@ fn table_row_selection_batch_delete_navigation_and_same_cell_double_click() {
         Some("r2"),
         "a double click on one event edits it"
     );
+}
+
+#[test]
+fn group_by_remove_grouping_allowed_for_table_and_hidden_guarded_for_kanban() {
+    let f = Fixture::open(PlaygroundTheme::Light);
+    let db = f.db.clone();
+    let dispatch_group = |f: &Fixture, column_id: Option<String>, now_ms: u64| {
+        f.update(|v, _, cx| {
+            let data = v.database_data(&db).unwrap().clone();
+            let page = v.state.workspace.page_mut(HOME_PAGE_ID).unwrap();
+            let hit = database::DatabaseAuthoringHit {
+                rect: FlowRect::new(0.0, 0.0, 1.0, 1.0),
+                kind: DatabaseAuthoringHitKind::ToolbarSetGroupBy { column_id },
+                scrolls_x: false,
+            };
+            let res = database::handle_authoring_hit(
+                page,
+                &mut v.flow.database_state,
+                &db,
+                &data,
+                &hit,
+                &|_| 0,
+                now_ms,
+            )
+            .unwrap();
+            v.refresh_document();
+            cx.notify();
+            res
+        })
+    };
+
+    // 1. Table view: group by `col-done`, verify `Remove Grouping` is shown and removes in 1 undo.
+    assert!(dispatch_group(&f, Some("col-done".into()), 100).doc_mutated);
+    assert!(f.db().views[0].group_by.is_some());
+
+    f.update(|v, w, cx| {
+        v.flow.database_state.authoring_mut(&db).toolbar_panel =
+            Some(database::ActiveToolbarPanel::GroupBy);
+        cx.notify();
+        let layout = v.flow_layout().unwrap();
+        let (_, ov) = v
+            .database_popover_overlay(&layout, w)
+            .expect("table group_by");
+        let hit = ov
+            .hits
+            .iter()
+            .find(|h| {
+                matches!(
+                    h.kind,
+                    DatabaseAuthoringHitKind::ToolbarSetGroupBy { column_id: None }
+                )
+            })
+            .expect("grouped Table must show Remove Grouping");
+        assert!(v.try_click_database_popover(
+            hit.rect.x + hit.rect.w * 0.5,
+            hit.rect.y + hit.rect.h * 0.5,
+            w,
+            cx,
+        ));
+    });
+    assert!(f.db().views[0].group_by.is_none());
+    f.undo();
+    assert!(f.db().views[0].group_by.is_some());
+
+    // 2. Kanban view: `Group by` panel hides `Remove Grouping` and direct removal is a no-op.
+    f.update(|v, _, cx| v.set_database_active_view(&db, "v-kanban", cx));
+    let before = f
+        .db()
+        .views
+        .iter()
+        .find(|view| view.id == "v-kanban")
+        .and_then(|view| view.group_by.clone());
+    assert!(before.is_some());
+
+    f.update(|v, w, cx| {
+        v.flow.database_state.authoring_mut(&db).toolbar_panel =
+            Some(database::ActiveToolbarPanel::GroupBy);
+        cx.notify();
+        let layout = v.flow_layout().unwrap();
+        let (_, ov) = v
+            .database_popover_overlay(&layout, w)
+            .expect("kanban group_by");
+        assert!(
+            !ov.hits.iter().any(|h| matches!(
+                h.kind,
+                DatabaseAuthoringHitKind::ToolbarSetGroupBy { column_id: None }
+            )),
+            "Kanban Group by must hide Remove Grouping"
+        );
+    });
+    let sv_before = f.update(|v, _, _| v.page().unwrap().encode_state_vector_v1().unwrap());
+    for (i, bad) in [None, Some("missing-col"), Some("title"), Some("col-note")]
+        .into_iter()
+        .enumerate()
+    {
+        let res = dispatch_group(&f, bad.map(str::to_owned), 120 + i as u64);
+        assert!(res.handled && !res.doc_mutated, "bad Kanban group {bad:?}");
+    }
+    let sv_after = f.update(|v, _, _| v.page().unwrap().encode_state_vector_v1().unwrap());
+    assert_eq!(sv_after, sv_before);
+    let after = f
+        .db()
+        .views
+        .iter()
+        .find(|view| view.id == "v-kanban")
+        .and_then(|view| view.group_by.clone());
+    assert_eq!(after, before);
 }

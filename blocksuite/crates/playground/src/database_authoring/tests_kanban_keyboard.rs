@@ -820,4 +820,138 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn kanban_multi_lane_empty_lane_skip_same_lane_and_closest_card_jump() {
+        use blocksuite_playground_doc::schema::{
+            BlockSpec, DatabaseColumnSpec, DatabaseSpec, DatabaseViewSpec,
+        };
+
+        let mut state = DocState::new("db-multi-kanban", 71).unwrap();
+        state.workspace.initialize_meta().unwrap();
+        state
+            .workspace
+            .create_page(HOME_PAGE_ID, "Multi-Lane", 1_773_000_000_000)
+            .unwrap();
+        let db_id = "db-multi-kanban".to_string();
+        {
+            let page = state.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+            page.add_block(
+                "p-root",
+                BlockSpec::Page {
+                    title: "Multi-Lane".into(),
+                },
+                None,
+                None,
+                1,
+            )
+            .unwrap();
+            page.add_block(
+                "note-1",
+                BlockSpec::Note { xywh: None },
+                Some("p-root"),
+                None,
+                2,
+            )
+            .unwrap();
+            page.add_block(
+                &db_id,
+                BlockSpec::Database(DatabaseSpec {
+                    title: "Multi-Lane Board".into(),
+                    columns: vec![
+                        DatabaseColumnSpec {
+                            id: "title".into(),
+                            column_type: "title".into(),
+                            name: "Title".into(),
+                            data: json!({}),
+                        },
+                        DatabaseColumnSpec {
+                            id: "status".into(),
+                            column_type: "select".into(),
+                            name: "Status".into(),
+                            data: json!({
+                                "options": [
+                                    {"id": "todo", "value": "Todo", "color": "var(--affine-tag-blue)"},
+                                    {"id": "blocked", "value": "Blocked", "color": "var(--affine-tag-red)"},
+                                    {"id": "review", "value": "Review", "color": "var(--affine-tag-orange)"},
+                                    {"id": "done", "value": "Done", "color": "var(--affine-tag-green)"}
+                                ]
+                            }),
+                        },
+                    ],
+                    views: vec![DatabaseViewSpec {
+                        id: "v-kanban".into(),
+                        name: "Board".into(),
+                        mode: "kanban".into(),
+                        raw: json!({
+                            "groupBy": {"type": "groupBy", "columnId": "status", "name": "select"},
+                            "columns": [{"id": "title", "width": 200}, {"id": "status", "width": 120}]
+                        }),
+                    }],
+                    ..Default::default()
+                }),
+                Some("note-1"),
+                None,
+                3,
+            )
+            .unwrap();
+            for (i, (id, title, lane)) in [
+                ("t1", "Todo 1", "todo"),
+                ("t2", "Todo 2", "todo"),
+                ("d1", "Done 1", "done"),
+                ("d2", "Done 2", "done"),
+                ("d3", "Done 3", "done"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                page.add_database_row_with_cells(
+                    &db_id,
+                    id,
+                    title,
+                    vec![("status".into(), DatabaseCellSpec::Text(lane.into()))],
+                    10 + i as u64,
+                )
+                .unwrap();
+            }
+            page.stop_capturing().unwrap();
+        }
+
+        let fx = KanbanFixture::open_doc(
+            state,
+            db_id,
+            PlaygroundOptions {
+                theme: PlaygroundTheme::Light,
+                ..Default::default()
+            },
+        );
+
+        // Enter Card Selection on `t1` in `todo`.
+        fx.click_cell("t1", "title");
+        fx.key("escape");
+        fx.key("escape");
+        assert_eq!(fx.state_snapshot().2, vec![("todo".into(), "t1".into())]);
+
+        // Same-lane Down / Up wraps within `todo` (`t1 -> t2 -> t1 -> t2`).
+        for (key, expected_row) in [("down", "t2"), ("down", "t1"), ("up", "t2")] {
+            fx.key(key);
+            assert_eq!(
+                fx.state_snapshot().2,
+                vec![("todo".into(), expected_row.into())],
+                "same-lane {key}"
+            );
+        }
+
+        // Cross-lane Right skips two consecutive empty lanes (`blocked`, `review`) and lands on
+        // the vertically closest card in `done` (`d2`, same row height as `t2`).
+        fx.key("right");
+        assert_eq!(fx.state_snapshot().2, vec![("done".into(), "d2".into())]);
+
+        // Step down to `d3` in `done`, then Left skips empty lanes back to `todo` (`t2`, closest
+        // vertically to `d3` rather than wrapping to `t1`).
+        fx.key("down");
+        assert_eq!(fx.state_snapshot().2, vec![("done".into(), "d3".into())]);
+        fx.key("left");
+        assert_eq!(fx.state_snapshot().2, vec![("todo".into(), "t2".into())]);
+    }
 }

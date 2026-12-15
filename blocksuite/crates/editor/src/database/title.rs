@@ -17,7 +17,7 @@ pub const DATABASE_TITLE_FONT: (f32, f32) = (20.0, 600.0);
 const OPS_BTN_SIZE: f32 = 24.0;
 const OPS_ICON_SIZE: f32 = 16.0;
 const TITLE_OPS_GAP: f32 = 12.0;
-const MENU_W: f32 = 220.0;
+const MENU_W: f32 = 320.0;
 const MENU_PAD: f32 = 6.0;
 const MENU_INPUT_H: f32 = 28.0;
 const MENU_ROW_H: f32 = 30.0;
@@ -26,7 +26,10 @@ const MENU_DIVIDER_GAP: f32 = 9.0;
 /// Active database block title `⋯` menu popover state (`0.27.5` `database-block.ts`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DatabaseMenuState {
-    pub title_draft: String,
+    /// Whether the title input holds focus (first `Escape` blurs it; second `Escape` closes the menu).
+    pub title_focused: bool,
+    /// Whether the focused live input buffer holds non-empty display text (including IME preedit).
+    pub title_has_text: bool,
 }
 
 pub(super) fn display_text(text: &str, locale: Locale) -> &str {
@@ -173,11 +176,21 @@ pub(super) fn render_database_menu_at(
     prims.push(DatabasePrim::Quad {
         rect: input_rect,
         fill: Some(ctx.palette.background),
-        border: Some(ctx.palette.border),
+        border: Some(if menu.title_focused {
+            ctx.palette.brand
+        } else {
+            ctx.palette.border
+        }),
         radius: 4.0,
         dashed: false,
     });
-    if menu.title_draft.is_empty() {
+    let live_title = ctx.data.title.plain.as_str();
+    let show_placeholder = if menu.title_focused {
+        !menu.title_has_text
+    } else {
+        live_title.is_empty()
+    };
+    if show_placeholder {
         prims.push(ctx.single_line_clipped(
             Key::EditorDatabaseTitlePlaceholder.t(ctx.locale),
             InlineStyle::new(
@@ -185,6 +198,21 @@ pub(super) fn render_database_menu_at(
                 TYPOGRAPHY.font_xs_px + 1.0,
                 400.0,
                 ctx.palette.placeholder,
+            ),
+            input_rect.x + 8.0,
+            input_rect.y,
+            (input_rect.w - 16.0).max(1.0),
+            MENU_INPUT_H,
+            InlineAlign::Left,
+        ));
+    } else if !menu.title_focused {
+        prims.push(ctx.single_line_clipped(
+            live_title,
+            InlineStyle::new(
+                FONT_SANS,
+                TYPOGRAPHY.font_xs_px + 1.0,
+                400.0,
+                ctx.palette.text_primary,
             ),
             input_rect.x + 8.0,
             input_rect.y,

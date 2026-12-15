@@ -1132,7 +1132,8 @@ mod tests {
         });
         add("database menu", &|s| {
             s.authoring.database_menu = Some(DatabaseMenuState {
-                title_draft: "DB".into(),
+                title_focused: true,
+                title_has_text: true,
             })
         });
         add("calc menu", &|s| {

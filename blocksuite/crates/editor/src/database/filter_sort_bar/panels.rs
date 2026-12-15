@@ -319,7 +319,7 @@ pub(super) fn render_column_list(
 /// The properties that a view can group by (`0.27.5` `buildGroupSelectItems`): a Kanban view
 /// takes the select, multi-select, and checkbox properties (`canGroupable`), and a Table every
 /// property but the title and images, which no `group-by/define.ts` matcher takes.
-pub(super) fn group_by_candidates<'a>(
+pub(in crate::database) fn group_by_candidates<'a>(
     data: &'a DatabaseData,
     view: &DatabaseView,
 ) -> impl Iterator<Item = &'a DatabaseColumn> {

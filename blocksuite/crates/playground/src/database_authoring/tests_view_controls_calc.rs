@@ -213,7 +213,8 @@ fn grouped_calc_menu_hover_submenu_and_database_title_ops_menu() {
             }
         };
 
-        // 1. Hovering a footer Calculate cell reveals `Calculate ⌄` without opening the menu.
+        // 1. Hovering any footer Calculate cell reveals `Calculate ⌄` across the whole stats row
+        //    (`0.27.5` `column-stats-column.ts:37`) without opening the menu.
         let calc_center = f.update(|v, w, _| {
             let hit = v
                 .flow
@@ -241,6 +242,19 @@ fn grouped_calc_menu_hover_submenu_and_database_title_ops_menu() {
                 modifiers: Modifiers::default(),
             };
             v.database_authoring_mouse_move(&ev, w, cx);
+            assert_eq!(v.hovered_calc_footer_group(&db), Some(""));
+            assert_ne!(v.hovered_calc_footer_group(&db), Some("other-group"));
+            // Popover over the pointer shields underlying footer hover (no bleed-through).
+            v.flow.database_state.authoring_mut(&db).calc_menu = Some(database::CalcMenuState {
+                column_id: "col-est".into(),
+                group_key: String::new(),
+                open_group: None,
+            });
+            v.database_authoring_mouse_move(&ev, w, cx);
+            assert_eq!(v.hovered_calc_footer_group(&db), None);
+            v.flow.database_state.authoring_mut(&db).calc_menu = None;
+            v.database_authoring_mouse_move(&ev, w, cx);
+            assert_eq!(v.hovered_calc_footer_group(&db), Some(""));
         });
         save_shot("01-calc-hover.png");
 
@@ -415,10 +429,138 @@ fn grouped_calc_menu_hover_submenu_and_database_title_ops_menu() {
             link_center.is_some(),
             "Page mode must show Copy link to block in database ops menu"
         );
+        // Opening database `⋯` menu selects all title text (`0.27.5` `context-menu/input.ts:99`)
+        // and uses the 320 px desktop width (`context-menu/menu-renderer.ts:41`), clamped on 320 px.
+        let (selected_on_open, menu_w, narrow_w, input_center) = f.update(|v, w, _| {
+            let sel = v
+                .database_input
+                .as_ref()
+                .map(|s| s.anchored.input.selected_text().to_string());
+            let layout = v.flow_layout().unwrap();
+            let (_, ov) = v.database_popover_overlay(&layout, w).unwrap();
+            let input_rect = ov.text_input_rect.expect("database menu input rect");
+            let state = v.flow.database_state.state_for(&db);
+            let data = v.database_data(&db).unwrap();
+            let narrow = database::layout_database_popover_overlay(
+                data,
+                &state,
+                300.0,
+                database::DatabasePopoverGeometry {
+                    anchor: blocksuite_editor::block_flow::FlowRect::new(20.0, 80.0, 24.0, 24.0),
+                    viewport: blocksuite_editor::block_flow::FlowRect::new(0.0, 48.0, 320.0, 640.0),
+                    avoid_keyboard: false,
+                    fit_option_menu_to_viewport: false,
+                    show_copy_link: true,
+                },
+                &[],
+                v.theme,
+                w.layout_direction(),
+                v.locale,
+                v.form_factor,
+                false,
+                0,
+                &|_| 0,
+                &Default::default(),
+                None,
+                w,
+            )
+            .expect("narrow db menu");
+            assert!(narrow.bounds.x >= 8.0 && narrow.bounds.right() <= 312.0);
+            (
+                sel,
+                ov.bounds.w,
+                narrow.bounds.w,
+                (
+                    input_rect.x + input_rect.w * 0.5,
+                    input_rect.y + input_rect.h * 0.5,
+                ),
+            )
+        });
+        assert_eq!(selected_on_open.as_deref(), Some("Sprint"));
+        assert!(
+            (menu_w - 320.0).abs() < 0.01,
+            "expected 320px menu, got {menu_w}"
+        );
+        assert!(
+            (narrow_w - 304.0).abs() < 0.01,
+            "expected narrow clamp 304px, got {narrow_w}"
+        );
         save_shot("04-db-title-ops-menu.png");
 
-        // Consecutive single-character edits must append in order in both
-        // document `prop:title` and live `database_input` without reverting to stale draft.
+        // IME preedit cancel on Esc blur leaves no residual preedit; remote rename while blurred
+        // shows live title; `Esc -> Enter -> Enter` refocuses then closes; `Esc -> Esc` closes.
+        let key_ev = |k: &'static str| KeyDownEvent {
+            keystroke: Keystroke::parse(k).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let input_prim_w = |v: &crate::PlaygroundView, w: &ui::Window| {
+            let layout = v.flow_layout().unwrap();
+            let (_, ov) = v.database_popover_overlay(&layout, w).unwrap();
+            let ir = ov.text_input_rect.unwrap();
+            ov.prims.iter().find_map(|p| match p {
+                database::DatabasePrim::Text { x, y, layout, .. }
+                    if *x >= ir.x && *x < ir.right() && *y >= ir.y && *y < ir.bottom() =>
+                {
+                    Some(layout.content_width())
+                }
+                _ => None,
+            })
+        };
+        let target = super::inline::DatabaseInlineTarget::DatabaseMenuTitle {
+            block_id: db.clone(),
+        };
+        let menu_state = |v: &crate::PlaygroundView| {
+            let st = v.flow.database_state.state_for(&db);
+            st.authoring
+                .database_menu
+                .as_ref()
+                .map(|m| (m.title_focused, m.title_has_text))
+        };
+        f.update(|v, w, cx| {
+            assert!(v.database_authoring_input_edit(w, cx, |a| {
+                a.input.mark(None, "kanji", None);
+                None
+            }));
+            assert!(v.dismiss_database_transient_on_escape(w, cx));
+            assert!(v.database_input.is_none());
+            assert_eq!(menu_state(v).map(|s| s.0), Some(false));
+            assert_eq!(v.database_data(&db).unwrap().title.plain, "Sprint");
+            let sprint_w = input_prim_w(v, w).unwrap();
+
+            assert!(v.splice_database_input(&target, (0, 6, "Remote Title Update"), 42));
+            v.refresh_document();
+            assert!(input_prim_w(v, w).unwrap() > sprint_w + 20.0);
+
+            // Blurred Enter -> refocuses; remote empty <-> non-empty keeps placeholder exclusive.
+            assert!(v.database_authoring_key_down(&key_ev("enter"), w, cx));
+            assert!(v.database_input.is_some());
+            assert_eq!(menu_state(v), Some((true, true)));
+            for (del, ins, has_text) in [(19, "", false), (0, "Live", true), (4, "", false)] {
+                assert!(v.splice_database_input(&target, (0, del, ins), 42));
+                v.refresh_document();
+                assert_eq!(menu_state(v), Some((true, has_text)));
+                assert_eq!(input_prim_w(v, w).is_some(), !has_text);
+            }
+            assert!(v.database_authoring_key_down(&key_ev("enter"), w, cx));
+            assert!(v.database_input.is_none());
+            assert_eq!(menu_state(v), None);
+            assert!(v.splice_database_input(&target, (0, 0, "Sprint"), 43));
+            v.refresh_document();
+        });
+        f.view_action(DatabaseViewAction::OpenDatabaseMenu);
+        f.update(|v, w, cx| {
+            assert!(v.dismiss_database_transient_on_escape(w, cx));
+            assert!(v.try_click_database_popover(input_center.0, input_center.1, w, cx));
+            assert!(v.database_input.is_some());
+            assert!(v.dismiss_database_transient_on_escape(w, cx));
+            assert!(v.dismiss_database_transient_on_escape(w, cx));
+            assert_eq!(menu_state(v), None);
+        });
+
+        // Reopen `⋯` menu: initial select-all replaces `"Sprint"`, then consecutive single-character
+        // edits append in order in both document `prop:title` and live `database_input`.
+        f.view_action(DatabaseViewAction::OpenDatabaseMenu);
         for ch in ["a", "b", "c"] {
             f.update(|v, w, cx| {
                 assert!(v.database_authoring_input_edit(w, cx, |a| { a.input.replace(None, ch) }));
@@ -429,8 +571,8 @@ fn grouped_calc_menu_hover_submenu_and_database_title_ops_menu() {
                 .as_ref()
                 .map(|s| s.anchored.input.text().to_string())
         });
-        assert_eq!(f.db().title.plain, "Sprintabc");
-        assert_eq!(input_after_chars.as_deref(), Some("Sprintabc"));
+        assert_eq!(f.db().title.plain, "abc");
+        assert_eq!(input_after_chars.as_deref(), Some("abc"));
 
         // Clearing to empty title still preserves a clickable EditDatabaseTitle region beside `⋯`.
         f.update(|v, w, cx| {

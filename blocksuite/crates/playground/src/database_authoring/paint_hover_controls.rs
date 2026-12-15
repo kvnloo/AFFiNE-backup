@@ -304,6 +304,21 @@ fn paint_row_checkbox(
 }
 
 impl PlaygroundView {
+    /// Return the footer `group_key` resolved on `self.database_hover` (`0.27.5`
+    /// `column-stats-column.ts:37`), automatically respecting popover shielding and clipping.
+    pub(crate) fn hovered_calc_footer_group(&self, block_id: &str) -> Option<&str> {
+        if !self.database_hover_is_current()
+            || self.database_block_has_popover(block_id)
+            || self.database_hover.block_id.as_deref() != Some(block_id)
+        {
+            return None;
+        }
+        match self.database_hover.target.as_ref()? {
+            DatabaseHoverTargetKind::ControlRect { calc_group, .. } => calc_group.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Row checkboxes of checked rows and of the hovered row, and the select-all checkbox of a
     /// hovered table or of a table with checked rows.
     pub(super) fn database_row_checkbox_elements(

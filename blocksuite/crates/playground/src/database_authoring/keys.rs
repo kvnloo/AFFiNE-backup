@@ -261,11 +261,20 @@ impl PlaygroundView {
             cx.notify();
             return true;
         }
+        // `0.27.5` `context-menu/input.ts:66-71`: cancel any preedit and delegate `Escape` to
+        // `handle_view_popover_key` (first `Escape` blurs the title input; second closes the menu).
+        if let Some(session) = self.database_input.as_mut()
+            && matches!(
+                session.target,
+                DatabaseInlineTarget::DatabaseMenuTitle { .. }
+            )
+        {
+            session.anchored.input.cancel_preedit();
+        }
         if self.database_input.as_ref().is_some_and(|d| {
             matches!(
                 d.target,
                 DatabaseInlineTarget::DatabaseTitle { .. }
-                    | DatabaseInlineTarget::DatabaseMenuTitle { .. }
                     | DatabaseInlineTarget::LiveRichCell { .. }
                     | DatabaseInlineTarget::RecordTitle { .. }
                     | DatabaseInlineTarget::ViewRename { .. }
@@ -421,7 +430,9 @@ impl PlaygroundView {
     }
 
     /// Run a navigation key on the focused Table or Kanban cell/card of `block_id` (see
-    /// [`database::handle_navigation_key_with_hits`]); `Enter` opens the inline editor of the cell.
+    /// [`database::handle_navigation_key`]). In Kanban mode this extracts rendered card and cell
+    /// hit rects so `Up`/`Down`/`Tab` wrap within the lane and `Left`/`Right` skip empty lanes
+    /// and jump to the vertically closest card or cell; `Enter` opens the inline editor of the cell.
     pub(super) fn dispatch_database_navigation(
         &mut self,
         block_id: &str,
@@ -644,6 +655,16 @@ impl PlaygroundView {
                 session
                     .anchored
                     .update_anchors(|off| session.target.encode_anchor(page, off));
+            }
+            if let DatabaseInlineTarget::DatabaseMenuTitle { block_id } = &session.target
+                && let Some(menu) = self
+                    .flow
+                    .database_state
+                    .authoring_mut(block_id)
+                    .database_menu
+                    .as_mut()
+            {
+                menu.title_has_text = !session.anchored.input.display_text().is_empty();
             }
             if matches!(session.target, DatabaseInlineTarget::LiveRichCell { .. })
                 && let Some(ed) = self

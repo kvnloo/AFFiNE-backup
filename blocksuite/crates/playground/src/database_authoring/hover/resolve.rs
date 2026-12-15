@@ -246,6 +246,7 @@ impl PlaygroundView {
                     rect: hit.rect,
                     scrolls_x: hit.scrolls_x,
                     radius,
+                    calc_group: None,
                 }),
                 Some(cursor),
                 self.doc_rev,
@@ -279,10 +280,18 @@ impl PlaygroundView {
                 )
         }) {
             let cursor = database_authoring_hit_cursor(&hit.kind, readonly);
+            let (radius, calc_group) = match &hit.kind {
+                DatabaseAuthoringHitKind::View(DatabaseViewAction::OpenCalcMenu {
+                    group_key,
+                    ..
+                }) => (0.0, Some(group_key.as_str())),
+                _ => (4.0, None),
+            };
             let target = (!readonly).then_some(HoverTargetRef::ControlRect {
                 rect: hit.rect,
                 scrolls_x: hit.scrolls_x,
-                radius: 4.0,
+                radius,
+                calc_group,
             });
             if self.database_hover.store(
                 Some(block_id),

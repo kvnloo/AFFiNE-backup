@@ -119,6 +119,8 @@ pub(crate) enum DatabaseHoverTargetKind<S = String, C = DatabaseCellSpec> {
         rect: FlowRect,
         scrolls_x: bool,
         radius: f32,
+        /// Group key when the hovered control is a Table footer `OpenCalcMenu` cell.
+        calc_group: Option<S>,
     },
 }
 
@@ -223,10 +225,12 @@ impl<S, C> DatabaseHoverTargetKind<S, C> {
                 rect,
                 scrolls_x,
                 radius,
+                calc_group,
             } => K::ControlRect {
                 rect: *rect,
                 scrolls_x: *scrolls_x,
                 radius: *radius,
+                calc_group: calc_group.as_ref().map(&s),
             },
         }
     }

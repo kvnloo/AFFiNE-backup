@@ -41,7 +41,8 @@ pub use json_ops::{
     set_sort_rule_dir_json, toggle_filter_group_op_json, upsert_sort_rule_json,
 };
 pub(super) use json_ops::{append_filter_condition_to_group_json, insert_filter_condition};
-use panels::{group_by_candidates, removes_grouping};
+pub(super) use panels::group_by_candidates;
+use panels::removes_grouping;
 pub use toolbar::{desktop_view_tools_hover_only, view_toolbar_active_rules};
 pub(super) use toolbar::{
     render_active_rule_chips, render_inline_toolbar_triggers, render_view_toolbar,

@@ -238,7 +238,9 @@ pub fn layout_database_popover_overlay(
     let (bounds, submenu_bounds, text_input_rect, scope) = if !mobile_readonly
         && let Some(menu) = &auth.database_menu
     {
-        let bounds = place(super::title::measure_database_menu(geometry.show_copy_link));
+        let (w, h) = super::title::measure_database_menu(geometry.show_copy_link);
+        let clamped_w = w.min((viewport.w - 2.0 * POPOVER_MARGIN).max(1.0));
+        let bounds = place((clamped_w, h));
         let input = super::title::render_database_menu_at(
             &ctx,
             menu,
@@ -459,6 +461,10 @@ pub fn layout_database_popover_overlay(
                 .as_ref()
                 .map(|menu| menu.column_id.as_str()),
             input: text_input_rect,
+            input_focused: auth
+                .database_menu
+                .as_ref()
+                .map_or(true, |menu| menu.title_focused),
             data,
             view: active_view,
         },

@@ -387,7 +387,8 @@ pub(super) fn handle_view_action(
             let open = auth.database_menu.is_none();
             auth.dismiss_popovers();
             auth.database_menu = open.then(|| super::DatabaseMenuState {
-                title_draft: data.title.plain.clone(),
+                title_focused: true,
+                title_has_text: !data.title.plain.is_empty(),
             });
             Ok(done(false))
         }
@@ -464,7 +465,26 @@ pub fn handle_view_popover_key(
                 DatabaseAuthoringKey::Enter | DatabaseAuthoringKey::Escape
             ) =>
         {
-            flow_state.authoring_mut(block_id).dismiss_popovers();
+            let focused = auth
+                .database_menu
+                .as_ref()
+                .is_some_and(|menu| menu.title_focused);
+            match (focused, key) {
+                (true, DatabaseAuthoringKey::Escape) => {
+                    if let Some(menu) = flow_state.authoring_mut(block_id).database_menu.as_mut() {
+                        menu.title_focused = false;
+                    }
+                }
+                (false, DatabaseAuthoringKey::Enter) => {
+                    if let Some(menu) = flow_state.authoring_mut(block_id).database_menu.as_mut() {
+                        menu.title_focused = true;
+                        menu.title_has_text = !data.title.plain.is_empty();
+                    }
+                }
+                _ => {
+                    flow_state.authoring_mut(block_id).dismiss_popovers();
+                }
+            }
             return Ok(Some(done(false)));
         }
         _ => return Ok(None),

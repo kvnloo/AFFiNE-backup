@@ -320,6 +320,7 @@ pub(super) struct PopoverScope<'a> {
     /// The column of an open column menu.
     pub menu_column: Option<&'a str>,
     pub input: Option<FlowRect>,
+    pub input_focused: bool,
     pub data: &'a DatabaseData,
     pub view: &'a DatabaseView,
 }
@@ -406,7 +407,7 @@ pub(super) fn push_popover_snapshots(
     }
     if let Some(rect) = popover.input {
         snapshots.push(DatabasePopoverSnapshotNode {
-            focused: true,
+            focused: popover.input_focused,
             ..node(format!("{scope}.input"), rect)
         });
     }
