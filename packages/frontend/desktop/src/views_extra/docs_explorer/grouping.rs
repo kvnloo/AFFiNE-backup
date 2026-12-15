@@ -7,6 +7,7 @@ use std::{
     rc::Rc,
 };
 
+use affine_client::domain::BuiltinPropertySnapshot;
 use affine_i18n::Key;
 use affine_store::directory::DocMode;
 use blocksuite_editor::{block_flow::civil_from_days, database::parse_date_input_ms};
@@ -18,7 +19,10 @@ use ui_i18n::Locale;
 use ui_kit::LogicalStyled as _;
 use ui_tokens::{ThemeMode, icons};
 
-use super::{Controls, DocRowKey, ExplorerState, LocalZone, normalize_timestamp};
+use super::{
+    Controls, DocRowKey, ExplorerState, LocalZone, normalize_timestamp,
+    ordering::{group_by_edgeless_theme, group_by_member, group_by_template},
+};
 use crate::{
     DOC_ICON_SVG, DesktopFlexExt, DesktopPalette, EDGELESS_ICON_SVG, JOURNAL_ICON_SVG,
     STAR_FILLED_SVG, STAR_ICON_SVG,
@@ -40,6 +44,8 @@ pub(super) enum GroupHeaderIcon {
     Edgeless,
     Journal,
     PageWidth,
+    Member,
+    Template,
     Checkbox(bool),
 }
 
@@ -59,7 +65,7 @@ fn lower_cow(s: &str) -> Cow<'_, str> {
     }
 }
 
-fn cmp_lowercase(a: &str, b: &str) -> Ordering {
+pub(super) fn cmp_lowercase(a: &str, b: &str) -> Ordering {
     if a.is_ascii() && b.is_ascii() {
         return a
             .bytes()
@@ -95,7 +101,7 @@ pub(super) fn group_docs(
     group_by: &ExplorerGroupBy,
     docs: &[&DesktopDocMeta],
     store: &DesktopDocStore,
-    props: &ExplorerPropertySnapshot,
+    (props, builtin_props): (&ExplorerPropertySnapshot, &BuiltinPropertySnapshot),
     today_date: &str,
     theme: ThemeMode,
     locale: Locale,
@@ -148,6 +154,10 @@ pub(super) fn group_docs(
             }
             out
         }
+        ExplorerGroupBy::CreatedBy => group_by_member(docs, store, builtin_props, true, locale),
+        ExplorerGroupBy::UpdatedBy => group_by_member(docs, store, builtin_props, false, locale),
+        ExplorerGroupBy::EdgelessTheme => group_by_edgeless_theme(docs, builtin_props, locale),
+        ExplorerGroupBy::Template => group_by_template(docs, builtin_props, locale),
         ExplorerGroupBy::Tags => {
             let views = store.views();
             let tokens = crate::theme_tokens_for(theme);
@@ -313,6 +323,28 @@ pub(super) fn group_docs(
                 .find(|d| &d.id == prop_id)
                 .map(|d| d.property_type.as_str())
                 .unwrap_or("text");
+            if let Some(builtin) = match prop_type {
+                "createdBy" => Some(ExplorerGroupBy::CreatedBy),
+                "updatedBy" => Some(ExplorerGroupBy::UpdatedBy),
+                "createdAt" => Some(ExplorerGroupBy::CreatedAt),
+                "updatedAt" => Some(ExplorerGroupBy::UpdatedAt),
+                "edgelessTheme" => Some(ExplorerGroupBy::EdgelessTheme),
+                "pageWidth" => Some(ExplorerGroupBy::PageWidth),
+                "template" => Some(ExplorerGroupBy::Template),
+                "journal" => Some(ExplorerGroupBy::Journal),
+                "docPrimaryMode" => Some(ExplorerGroupBy::DocPrimaryMode),
+                _ => None,
+            } {
+                return group_docs(
+                    &builtin,
+                    docs,
+                    store,
+                    (props, builtin_props),
+                    today_date,
+                    theme,
+                    locale,
+                );
+            }
             if prop_type == "checkbox" {
                 let (mut checked, mut unchecked) = (Vec::new(), Vec::new());
                 for doc in docs {
@@ -479,6 +511,14 @@ fn header_icon(icon: GroupHeaderIcon, palette: DesktopPalette) -> Option<AnyElem
         GroupHeaderIcon::Journal => Some(svg_icon(JOURNAL_ICON_SVG, palette.text_secondary)),
         GroupHeaderIcon::PageWidth => Some(svg_icon(
             icons::PAGE_WIDTH.svg.as_bytes(),
+            palette.text_secondary,
+        )),
+        GroupHeaderIcon::Member => Some(svg_icon(
+            icons::MEMBER.svg.as_bytes(),
+            palette.text_secondary,
+        )),
+        GroupHeaderIcon::Template => Some(svg_icon(
+            icons::TEMPLATE.svg.as_bytes(),
             palette.text_secondary,
         )),
         GroupHeaderIcon::Checkbox(true) => Some(svg_icon(
@@ -788,12 +828,13 @@ mod tests {
         store.touch_meta();
 
         let props = store.explorer_property_snapshot();
+        let builtin = store.builtin_property_snapshot();
         let docs = [&store.docs[&d0].meta, &store.docs[&d1].meta];
         let groups = group_docs(
             &ExplorerGroupBy::Tags,
             &docs,
             &store,
-            &props,
+            (&props, &builtin),
             "2026-12-03",
             ThemeMode::Light,
             Locale::En,
@@ -828,12 +869,13 @@ mod tests {
         store.touch_meta();
 
         let props = store.explorer_property_snapshot();
+        let builtin = store.builtin_property_snapshot();
         let docs = [&store.docs[&d_only_orphan].meta, &store.docs[&d_mixed].meta];
         let groups = group_docs(
             &ExplorerGroupBy::Tags,
             &docs,
             &store,
-            &props,
+            (&props, &builtin),
             "2026-12-10",
             ThemeMode::Light,
             Locale::En,

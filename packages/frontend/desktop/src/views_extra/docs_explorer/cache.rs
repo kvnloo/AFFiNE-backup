@@ -15,14 +15,15 @@ use ui_i18n::Locale;
 use ui_tokens::ThemeMode;
 
 use super::{
-    Controls, Destination, DocOrder, DocRowKey, display_time,
+    Controls, Destination, DocRowKey, display_time,
     grouping::{ExplorerGroup, build_grouped_row_keys, group_display_order, group_docs},
-    order_docs,
+    ordering::order_explorer_docs,
     overview::OverviewRow,
     rows::doc_title,
 };
 use crate::doc_store::{
-    DesktopDocMeta, DesktopDocStore, DocViews, ExplorerGroupBy, ExplorerPropertySnapshot,
+    DesktopDocMeta, DesktopDocStore, DocViews, ExplorerGroupBy, ExplorerOrder,
+    ExplorerPropertySnapshot,
 };
 
 thread_local! {
@@ -193,7 +194,7 @@ pub(super) struct ExplorerOrderCache {
     props: Rc<ExplorerPropertySnapshot>,
     builtin_props: BuiltinPropertySnapshot,
     input_ids: Arc<[String]>,
-    order: DocOrder,
+    order: ExplorerOrder,
     ascending: bool,
     group_by: Option<ExplorerGroupBy>,
     collapsed_rev: Option<u64>,
@@ -218,7 +219,7 @@ impl ExplorerOrderCache {
         slot: &RefCell<Option<Self>>,
         store: &mut DesktopDocStore,
         input_ids: Arc<[String]>,
-        order: DocOrder,
+        order: impl Into<ExplorerOrder>,
         ascending: bool,
         group_by: Option<ExplorerGroupBy>,
         collapsed: &RevSet,
@@ -229,6 +230,7 @@ impl ExplorerOrderCache {
         locale: Locale,
         display_language: &str,
     ) -> CachedExplorerOrder {
+        let order = order.into();
         store.sync_property_tables();
         let views = store.views();
         let properties_key = store.properties_cache_key();
@@ -281,13 +283,20 @@ impl ExplorerOrderCache {
             .iter()
             .filter_map(|id| store.get_doc(id).map(|entry| &entry.meta))
             .collect();
-        let docs = order_docs(&props.created_at_ms, available, None, order, ascending);
+        let docs =
+            order_explorer_docs(&props, &views, &builtin_props, available, &order, ascending);
 
         let (groups, group_indices, order_ids, row_keys) = if let Some(ref group_by) = group_by {
             let docs_by_id: HashMap<&str, &DesktopDocMeta> =
                 docs.iter().map(|doc| (doc.id.as_str(), *doc)).collect();
             let groups = Rc::new(group_docs(
-                group_by, &docs, store, &props, today_date, theme, locale,
+                group_by,
+                &docs,
+                store,
+                (&props, &builtin_props),
+                today_date,
+                theme,
+                locale,
             ));
             let group_indices = Rc::new(
                 groups
@@ -499,7 +508,7 @@ mod tests {
     use affine_store::directory::DocMode;
 
     use super::*;
-    use crate::doc_store::DesktopDocStore;
+    use crate::{doc_store::DesktopDocStore, views_extra::doc_order::DocOrder};
 
     fn resolve_visible(
         slot: &RefCell<Option<ExplorerOrderCache>>,

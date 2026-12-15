@@ -47,14 +47,23 @@ pub enum ExplorerViewMode {
     Masonry,
 }
 
-/// Document sort dimension shared between the Sort menu and Display menu Ordering.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Document sort dimension matching `0.27.5` `OrderByList` (`allowInOrderBy`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExplorerOrder {
     #[default]
     Updated,
     Created,
     Title,
+    Tags,
+    CreatedBy,
+    UpdatedBy,
+    EdgelessTheme,
+    PageWidth,
+    Template,
+    DocPrimaryMode,
+    Journal,
+    Property(String),
 }
 
 /// Document grouping dimension matching `0.27.5` `GroupByList`.
@@ -63,10 +72,14 @@ pub enum ExplorerOrder {
 pub enum ExplorerGroupBy {
     CreatedAt,
     UpdatedAt,
+    CreatedBy,
+    UpdatedBy,
     Tags,
     Favourites,
     DocPrimaryMode,
+    EdgelessTheme,
     PageWidth,
+    Template,
     Journal,
     Property(String),
 }
@@ -76,10 +89,14 @@ impl ExplorerGroupBy {
         match self {
             Self::CreatedAt => "Created".into(),
             Self::UpdatedAt => "Updated".into(),
+            Self::CreatedBy => "Created by".into(),
+            Self::UpdatedBy => "Last edited by".into(),
             Self::Tags => "Tags".into(),
             Self::Favourites => "Favourites".into(),
             Self::DocPrimaryMode => "Doc mode".into(),
+            Self::EdgelessTheme => "Edgeless theme".into(),
             Self::PageWidth => "Page width".into(),
+            Self::Template => "Template".into(),
             Self::Journal => "Journal".into(),
             Self::Property(id) => custom_defs
                 .iter()

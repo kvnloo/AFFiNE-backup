@@ -18,6 +18,7 @@ mod grouping;
 mod header;
 mod menu;
 mod new_tab;
+mod ordering;
 mod overview;
 mod overview_controls;
 mod pinned_collections;
@@ -27,6 +28,8 @@ pub(in crate::views_extra) mod rows;
 mod save_filters;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_group_order;
 pub(super) mod text_field;
 
 use super::illustrations::{EmptyLayoutSpec, empty_action_button, render_empty_layout};
@@ -70,7 +73,7 @@ use super::{
 };
 use crate::{
     DesktopPalette,
-    doc_store::{ExplorerOrder, ExplorerRouteScope, ExplorerViewMode, PageWidth},
+    doc_store::{ExplorerRouteScope, ExplorerViewMode, PageWidth},
     motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement},
     split_view::DesktopRoute,
     workbench::DesktopShellView,
@@ -253,11 +256,7 @@ impl RenderOnce for DocsExplorer {
                 (view, display.clone(), active_pinned_col)
             });
         let grid = view_mode == ExplorerViewMode::Grid;
-        let order = match prefs.order {
-            ExplorerOrder::Updated => DocOrder::Updated,
-            ExplorerOrder::Created => DocOrder::Created,
-            ExplorerOrder::Title => DocOrder::Title,
-        };
+        let order = prefs.order.clone();
 
         let (writable, today_date, theme, locale, t) = {
             let shell = self.shell.read(app);

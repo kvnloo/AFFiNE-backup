@@ -426,7 +426,7 @@ fn explorer_order_sort_filter_mutations_routes_grid_and_selection_stay_accurate(
     assert!(pos_gamma < pos_beta && pos_beta < pos_alpha);
 
     // Sort by Created ascending and descending.
-    shell.sort("created", 2);
+    shell.sort("created", 1);
     let by_created_asc = shell.visible_doc_ids_in_order();
     assert!(!by_created_asc.is_empty());
     shell.sort("created", 1);
@@ -442,7 +442,7 @@ fn explorer_order_sort_filter_mutations_routes_grid_and_selection_stay_accurate(
 
     // Back to All filter and Updated descending.
     shell.filter("all");
-    shell.sort("updated", 1);
+    shell.sort("updated", 2);
     assert_eq!(
         &shell.visible_doc_ids_in_order()[..3],
         &[doc_beta.clone(), doc_gamma.clone(), doc_alpha.clone()]

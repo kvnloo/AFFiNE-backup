@@ -1739,6 +1739,7 @@
   "shell.labels.no_workspace_tags": "工作区暂无标签",
   "shell.labels.none": "无边框",
   "shell.labels.not_journal": "非 Journal",
+  "shell.labels.not_template": "不是模板",
   "shell.labels.ordering": "排序",
   "shell.labels.quick_actions": "快捷操作",
   "shell.labels.sort": "排序",

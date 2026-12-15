@@ -1746,6 +1746,7 @@
   "shell.labels.no_workspace_tags": "No workspace tags",
   "shell.labels.none": "None",
   "shell.labels.not_journal": "Not Journal",
+  "shell.labels.not_template": "Not Template",
   "shell.labels.ordering": "Ordering",
   "shell.labels.quick_actions": "Quick actions",
   "shell.labels.sort": "Sort",

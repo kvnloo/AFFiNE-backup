@@ -19,7 +19,7 @@ use super::{
     display_sections::{
         SUBMENU_ROOT, StopSlot, menu_divider, order_direction_icon, property_pill,
         render_grouping_list, render_ordering_list, render_quick_actions_list, section_label,
-        submenu_trigger,
+        submenu_trigger, supported_custom_property_defs,
     },
     popup_anchor::TriggerBounds,
 };
@@ -166,6 +166,10 @@ fn build_menu_panel(
         .flex_col()
         .w_full()
         .overflow_hidden()
+        .snapshot_scroll_range(
+            ui::point(px(0.0), px(scroll_offset)),
+            ui::point(px(0.0), px(scroll_max_cell.get())),
+        )
         .on_scroll(move |event, _, app| {
             let (_, dy) = wheel_delta(event, 0.0);
             m_wheel.update(app, |m, cx| {
@@ -191,16 +195,16 @@ fn build_menu_panel(
                             let vp = window.content_mask().bounds;
                             viewport_cell.set(vp);
                             let limit = f32::from(bounds.size.height - vp.size.height).max(0.0);
-                            scroll_max_cell.set(limit);
-                            if scroll_offset > limit {
+                            let moved = (scroll_max_cell.replace(limit) - limit).abs() > 0.5;
+                            if scroll_offset > limit || moved {
                                 let m = m_scroll.clone();
                                 window.defer(app, move |_, app| {
                                     m.update(app, |state, cx| {
                                         let s = select(state);
                                         if s.offset > limit {
                                             s.offset = limit;
-                                            cx.notify();
                                         }
+                                        cx.notify();
                                     });
                                 });
                             }
@@ -388,10 +392,22 @@ pub(super) fn render_display_menu(
         .map_or_else(String::new, |g| match g {
             ExplorerGroupBy::CreatedAt => Key::ShellWorkbenchCreated.t(locale).to_owned(),
             ExplorerGroupBy::UpdatedAt => Key::ShellWorkbenchUpdated.t(locale).to_owned(),
+            ExplorerGroupBy::CreatedBy => Key::SettingsWorkspacePropertyKindsCreatedBy
+                .t(locale)
+                .to_owned(),
+            ExplorerGroupBy::UpdatedBy => Key::SettingsWorkspacePropertyKindsLastEditedBy
+                .t(locale)
+                .to_owned(),
             ExplorerGroupBy::Tags => Key::ShellWorkbenchTags.t(locale).to_owned(),
             ExplorerGroupBy::Favourites => Key::ShellWorkbenchFavorites.t(locale).to_owned(),
             ExplorerGroupBy::DocPrimaryMode => Key::ShellWorkbenchDocMode.t(locale).to_owned(),
+            ExplorerGroupBy::EdgelessTheme => Key::SettingsWorkspacePropertyKindsEdgelessTheme
+                .t(locale)
+                .to_owned(),
             ExplorerGroupBy::PageWidth => Key::ShellWorkbenchPageWidth.t(locale).to_owned(),
+            ExplorerGroupBy::Template => Key::SettingsWorkspacePropertyKindsTemplate
+                .t(locale)
+                .to_owned(),
             ExplorerGroupBy::Journal => Key::ShellLabelsJournal.t(locale).to_owned(),
             ExplorerGroupBy::Property(_) => g.label(custom_defs),
         });
@@ -413,10 +429,33 @@ pub(super) fn render_display_menu(
         menu_entity,
     ));
 
-    let order_label = match prefs.order {
-        ExplorerOrder::Updated => Key::ShellWorkbenchUpdated.t(locale),
-        ExplorerOrder::Created => Key::ShellWorkbenchCreated.t(locale),
-        ExplorerOrder::Title => Key::ShellWorkbenchTitle.t(locale),
+    let order_label = match &prefs.order {
+        ExplorerOrder::Updated => Key::ShellWorkbenchUpdated.t(locale).to_owned(),
+        ExplorerOrder::Created => Key::ShellWorkbenchCreated.t(locale).to_owned(),
+        ExplorerOrder::Title => Key::ShellWorkbenchTitle.t(locale).to_owned(),
+        ExplorerOrder::Tags => Key::ShellWorkbenchTags.t(locale).to_owned(),
+        ExplorerOrder::CreatedBy => Key::SettingsWorkspacePropertyKindsCreatedBy
+            .t(locale)
+            .to_owned(),
+        ExplorerOrder::UpdatedBy => Key::SettingsWorkspacePropertyKindsLastEditedBy
+            .t(locale)
+            .to_owned(),
+        ExplorerOrder::EdgelessTheme => Key::SettingsWorkspacePropertyKindsEdgelessTheme
+            .t(locale)
+            .to_owned(),
+        ExplorerOrder::PageWidth => Key::ShellWorkbenchPageWidth.t(locale).to_owned(),
+        ExplorerOrder::Template => Key::SettingsWorkspacePropertyKindsTemplate
+            .t(locale)
+            .to_owned(),
+        ExplorerOrder::DocPrimaryMode => Key::ShellWorkbenchDocMode.t(locale).to_owned(),
+        ExplorerOrder::Journal => Key::ShellLabelsJournal.t(locale).to_owned(),
+        ExplorerOrder::Property(id) => custom_defs
+            .iter()
+            .find(|def| &def.id == id)
+            .and_then(|def| def.name.as_deref())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(Key::ShellWorkbenchProperty.t(locale))
+            .to_owned(),
     };
     let ordering_stop = next_stop();
     let ordering_focus = ordering_stop.0.clone();
@@ -427,7 +466,7 @@ pub(super) fn render_display_menu(
             ui::snap_id!("desktop.explorer.display.ordering"),
         ),
         Key::ShellLabelsOrdering.t(locale),
-        (order_label, Some(order_direction_icon(prefs.ascending))),
+        (&order_label, Some(order_direction_icon(prefs.ascending))),
         DisplaySubmenu::Ordering,
         ordering_open,
         palette,
@@ -645,15 +684,26 @@ fn render_submenu_panel(
 ) -> Stateful<Div> {
     let vp_w: f32 = window.viewport_size().width.into();
     let submenu_w = (vp_w - 16.0).clamp(180.0, 220.0);
+    let custom_count = supported_custom_property_defs(custom_defs).len();
     let stop_count = match kind {
-        DisplaySubmenu::Grouping => 8 + custom_defs.len(),
-        DisplaySubmenu::Ordering => 3,
+        DisplaySubmenu::Grouping => 12 + custom_count,
+        DisplaySubmenu::Ordering => 11 + custom_count,
         DisplaySubmenu::QuickActions => 2 + usize::from(can_split) + 2 * usize::from(writable),
     };
+    let vp_h: f32 = window.viewport_size().height.into();
+    let est_h = stop_count as f32 * 30.0
+        + 12.0
+        + if kind == DisplaySubmenu::Grouping {
+            9.0
+        } else {
+            0.0
+        };
+    let est_max = (est_h - (vp_h - 16.0).max(0.0)).max(0.0);
     menu_entity.update(app, |m, _| {
         if m.submenu_scroll_for != Some(kind) {
             m.submenu_scroll_for = Some(kind);
             m.submenu.offset = 0.0;
+            m.submenu.max.set(est_max);
             m.submenu.focused.set(None);
         }
     });
@@ -681,9 +731,15 @@ fn render_submenu_panel(
             palette,
             &mut next_stop,
         ),
-        DisplaySubmenu::Ordering => {
-            render_ordering_list(prefs, scope, controls, locale, palette, &mut next_stop)
-        }
+        DisplaySubmenu::Ordering => render_ordering_list(
+            prefs,
+            custom_defs,
+            scope,
+            controls,
+            locale,
+            palette,
+            &mut next_stop,
+        ),
         DisplaySubmenu::QuickActions => render_quick_actions_list(
             prefs,
             (writable, can_split),

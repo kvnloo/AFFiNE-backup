@@ -26,6 +26,32 @@ use crate::{
 
 pub(super) const SUBMENU_ROOT: &str = "desktop.explorer.submenu";
 
+pub(super) fn supported_custom_property_defs(
+    custom_defs: &[DocCustomPropertyInfoRow],
+) -> Vec<&DocCustomPropertyInfoRow> {
+    custom_defs
+        .iter()
+        .filter(|def| {
+            matches!(
+                def.property_type.as_str(),
+                "text"
+                    | "date"
+                    | "number"
+                    | "checkbox"
+                    | "createdBy"
+                    | "updatedBy"
+                    | "createdAt"
+                    | "updatedAt"
+                    | "edgelessTheme"
+                    | "pageWidth"
+                    | "template"
+                    | "journal"
+                    | "docPrimaryMode"
+            )
+        })
+        .collect()
+}
+
 pub(super) type StopSlot = (FocusHandle, Rc<Cell<Option<Bounds<Pixels>>>>);
 
 pub(super) fn attach_stop(
@@ -281,11 +307,28 @@ pub(super) fn render_grouping_list(
     palette: DesktopPalette,
     next_stop: &mut impl FnMut() -> StopSlot,
 ) -> Div {
+    // Matches JS 0.27.5 `SystemPropertyTypes` (`allowInGroupBy`, excluding `integrationType`),
+    // followed by built-in workspace properties (`docPrimaryMode`, `journal`), `favourites`,
+    // and custom properties.
     let mut group_options: Vec<(String, String, Option<ExplorerGroupBy>)> = vec![
         (
-            "createdAt".into(),
-            Key::ShellWorkbenchCreated.t(locale).into(),
-            Some(ExplorerGroupBy::CreatedAt),
+            "tags".into(),
+            Key::ShellWorkbenchTags.t(locale).into(),
+            Some(ExplorerGroupBy::Tags),
+        ),
+        (
+            "createdBy".into(),
+            Key::SettingsWorkspacePropertyKindsCreatedBy
+                .t(locale)
+                .into(),
+            Some(ExplorerGroupBy::CreatedBy),
+        ),
+        (
+            "updatedBy".into(),
+            Key::SettingsWorkspacePropertyKindsLastEditedBy
+                .t(locale)
+                .into(),
+            Some(ExplorerGroupBy::UpdatedBy),
         ),
         (
             "updatedAt".into(),
@@ -293,19 +336,16 @@ pub(super) fn render_grouping_list(
             Some(ExplorerGroupBy::UpdatedAt),
         ),
         (
-            "tags".into(),
-            Key::ShellWorkbenchTags.t(locale).into(),
-            Some(ExplorerGroupBy::Tags),
+            "createdAt".into(),
+            Key::ShellWorkbenchCreated.t(locale).into(),
+            Some(ExplorerGroupBy::CreatedAt),
         ),
         (
-            "favourites".into(),
-            Key::ShellWorkbenchFavorites.t(locale).into(),
-            Some(ExplorerGroupBy::Favourites),
-        ),
-        (
-            "docPrimaryMode".into(),
-            Key::ShellWorkbenchDocMode.t(locale).into(),
-            Some(ExplorerGroupBy::DocPrimaryMode),
+            "edgelessTheme".into(),
+            Key::SettingsWorkspacePropertyKindsEdgelessTheme
+                .t(locale)
+                .into(),
+            Some(ExplorerGroupBy::EdgelessTheme),
         ),
         (
             "pageWidth".into(),
@@ -313,12 +353,27 @@ pub(super) fn render_grouping_list(
             Some(ExplorerGroupBy::PageWidth),
         ),
         (
+            "template".into(),
+            Key::SettingsWorkspacePropertyKindsTemplate.t(locale).into(),
+            Some(ExplorerGroupBy::Template),
+        ),
+        (
+            "docPrimaryMode".into(),
+            Key::ShellWorkbenchDocMode.t(locale).into(),
+            Some(ExplorerGroupBy::DocPrimaryMode),
+        ),
+        (
             "journal".into(),
             Key::ShellLabelsJournal.t(locale).into(),
             Some(ExplorerGroupBy::Journal),
         ),
+        (
+            "favourites".into(),
+            Key::ShellWorkbenchFavorites.t(locale).into(),
+            Some(ExplorerGroupBy::Favourites),
+        ),
     ];
-    for def in custom_defs {
+    for def in supported_custom_property_defs(custom_defs) {
         let label = def
             .name
             .as_deref()
@@ -393,41 +448,101 @@ pub(super) fn order_direction_icon(ascending: bool) -> icons::IconDef {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_ordering_list(
     prefs: &DisplayPreference,
+    custom_defs: &[DocCustomPropertyInfoRow],
     scope: ExplorerRouteScope,
     controls: &Controls,
     locale: Locale,
     palette: DesktopPalette,
     next_stop: &mut impl FnMut() -> StopSlot,
 ) -> Div {
-    let mut list = div().flex().flex_col().gap(px(2.0)).p(px(6.0)).w_full();
-    for (key, label, target_order, default_asc) in [
+    // Matches JS 0.27.5 `SystemPropertyTypes` (`allowInOrderBy`, excluding `integrationType`),
+    // followed by built-in workspace properties (`docPrimaryMode`, `journal`) and custom defs.
+    let mut order_options: Vec<(String, String, ExplorerOrder)> = vec![
         (
-            "updated",
-            Key::ShellWorkbenchUpdated.t(locale),
-            ExplorerOrder::Updated,
-            false,
-        ),
-        (
-            "created",
-            Key::ShellWorkbenchCreated.t(locale),
-            ExplorerOrder::Created,
-            false,
-        ),
-        (
-            "title",
-            Key::ShellWorkbenchTitle.t(locale),
+            "title".into(),
+            Key::ShellWorkbenchTitle.t(locale).into(),
             ExplorerOrder::Title,
-            true,
         ),
-    ] {
+        (
+            "tags".into(),
+            Key::ShellWorkbenchTags.t(locale).into(),
+            ExplorerOrder::Tags,
+        ),
+        (
+            "createdBy".into(),
+            Key::SettingsWorkspacePropertyKindsCreatedBy
+                .t(locale)
+                .into(),
+            ExplorerOrder::CreatedBy,
+        ),
+        (
+            "updatedBy".into(),
+            Key::SettingsWorkspacePropertyKindsLastEditedBy
+                .t(locale)
+                .into(),
+            ExplorerOrder::UpdatedBy,
+        ),
+        (
+            "updated".into(),
+            Key::ShellWorkbenchUpdated.t(locale).into(),
+            ExplorerOrder::Updated,
+        ),
+        (
+            "created".into(),
+            Key::ShellWorkbenchCreated.t(locale).into(),
+            ExplorerOrder::Created,
+        ),
+        (
+            "edgelessTheme".into(),
+            Key::SettingsWorkspacePropertyKindsEdgelessTheme
+                .t(locale)
+                .into(),
+            ExplorerOrder::EdgelessTheme,
+        ),
+        (
+            "pageWidth".into(),
+            Key::ShellWorkbenchPageWidth.t(locale).into(),
+            ExplorerOrder::PageWidth,
+        ),
+        (
+            "template".into(),
+            Key::SettingsWorkspacePropertyKindsTemplate.t(locale).into(),
+            ExplorerOrder::Template,
+        ),
+        (
+            "docPrimaryMode".into(),
+            Key::ShellWorkbenchDocMode.t(locale).into(),
+            ExplorerOrder::DocPrimaryMode,
+        ),
+        (
+            "journal".into(),
+            Key::ShellLabelsJournal.t(locale).into(),
+            ExplorerOrder::Journal,
+        ),
+    ];
+    for def in supported_custom_property_defs(custom_defs) {
+        let label = def
+            .name
+            .as_deref()
+            .filter(|n| !n.is_empty())
+            .unwrap_or(Key::ShellWorkbenchProperty.t(locale))
+            .to_owned();
+        order_options.push((
+            format!("prop.{}", def.id),
+            label,
+            ExplorerOrder::Property(def.id.clone()),
+        ));
+    }
+
+    let mut list = div().flex().flex_col().gap(px(2.0)).p(px(6.0)).w_full();
+    for (idx, (key, label, target_order)) in order_options.into_iter().enumerate() {
         let active = prefs.order == target_order;
         let controls = controls.clone();
         let row = div()
-            .id(SharedString::from(format!(
-                "desktop.explorer.display.order.{key}"
-            )))
+            .id(("desktop.explorer.display.order", idx))
             .snapshot(
                 ui::snap_id!("desktop.explorer.display.order.{key}"),
                 Some(SUBMENU_ROOT),
@@ -442,22 +557,24 @@ pub(super) fn render_ordering_list(
             .text_color(palette.text_primary)
             .cursor_pointer()
             .hover(move |s| s.bg(palette.hover_color))
-            .child(label)
+            .child(div().min_w_0().truncate().child(label))
             .when(active, |r| {
                 r.child(
                     svg()
                         .data(order_direction_icon(prefs.ascending).svg.as_bytes())
                         .size(px(14.0))
+                        .flex_shrink(0.0)
                         .text_color(palette.accent),
                 )
             });
         list = list.child(attach_stop(row, next_stop(), move |_, app| {
+            let target = target_order.clone();
             controls.update_display_prefs(scope, app, move |p| {
-                if p.order == target_order {
+                if p.order == target {
                     p.ascending = !p.ascending;
                 } else {
-                    p.order = target_order;
-                    p.ascending = default_asc;
+                    p.order = target.clone();
+                    p.ascending = true;
                 }
             });
         }));

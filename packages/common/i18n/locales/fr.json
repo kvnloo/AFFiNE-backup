@@ -1746,6 +1746,7 @@
   "shell.labels.no_workspace_tags": "Aucune étiquette d'espace de travail",
   "shell.labels.none": "Aucune",
   "shell.labels.not_journal": "Pas un journal",
+  "shell.labels.not_template": "Pas un modèle",
   "shell.labels.ordering": "Commande",
   "shell.labels.quick_actions": "Actions rapides",
   "shell.labels.sort": "Trier",

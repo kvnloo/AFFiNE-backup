@@ -1739,6 +1739,7 @@
   "shell.labels.no_workspace_tags": "ワークスペースにタグがありません",
   "shell.labels.none": "なし",
   "shell.labels.not_journal": "ジャーナルではありません",
+  "shell.labels.not_template": "テンプレートではありません",
   "shell.labels.ordering": "順序",
   "shell.labels.quick_actions": "クイックアクション",
   "shell.labels.sort": "並び替え",
