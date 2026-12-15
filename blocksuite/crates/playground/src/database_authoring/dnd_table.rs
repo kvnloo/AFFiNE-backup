@@ -149,7 +149,7 @@ fn collect_unordered_row_rects<'a>(
     rows
 }
 
-fn table_group_headers(hits: &[database::DatabaseHitTarget]) -> Vec<(String, FlowRect)> {
+pub(super) fn table_group_headers(hits: &[database::DatabaseHitTarget]) -> Vec<(String, FlowRect)> {
     let mut groups: Vec<(String, FlowRect)> = hits
         .iter()
         .filter_map(|h| match &h.kind {
@@ -162,7 +162,7 @@ fn table_group_headers(hits: &[database::DatabaseHitTarget]) -> Vec<(String, Flo
 }
 
 /// The key of the group header at or above block-local `y` (the first group above them all).
-fn table_group_at_y(groups: &[(String, FlowRect)], y: f32) -> Option<&String> {
+pub(super) fn table_group_at_y(groups: &[(String, FlowRect)], y: f32) -> Option<&String> {
     groups
         .iter()
         .rfind(|(_, r)| y >= r.y)

@@ -20,6 +20,8 @@ pub enum DatabaseAuthoringHitKind {
         column_id: String,
         current_width_px: i32,
     },
+    /// The fill handle at the end corner of the focused Table cell.
+    TableFillHandle,
     ColumnMenuRenameInput,
     ColumnMenuToggleTypeSubmenu,
     ColumnMenuSelectType {

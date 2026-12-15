@@ -255,6 +255,9 @@ impl PlaygroundView {
             drag @ DatabaseDragState::TableColumnReorder { .. } => {
                 self.update_table_column_drag(drag, pos_x, pos_y, window, cx)
             }
+            DatabaseDragState::TableArea(drag) => {
+                self.update_table_area_drag(drag, pos_x, pos_y, window, cx)
+            }
         }
     }
 
@@ -296,6 +299,9 @@ impl PlaygroundView {
             }
             drag @ DatabaseDragState::TableColumnReorder { .. } => {
                 self.commit_table_column_drag(drag, now_ms, window, cx)
+            }
+            DatabaseDragState::TableArea(drag) => {
+                self.commit_table_area_drag(drag, now_ms, window, cx)
             }
         }
     }

@@ -469,6 +469,7 @@ pub(crate) fn layout_database_block_cached(
             &row_icons,
             table_groups,
             content_top,
+            !write_readonly,
             &mut frozen,
             accessibility
                 .as_mut()

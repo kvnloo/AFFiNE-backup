@@ -136,9 +136,11 @@ type CellPosition = (RowSlot, String);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellRange {
-    anchor: CellPosition,
-    rows: BTreeMap<String, BTreeSet<Option<String>>>,
+    pub(super) anchor: CellPosition,
+    pub(super) rows: BTreeMap<String, BTreeSet<Option<String>>>,
     pub(super) columns: BTreeSet<String>,
+    /// Whether a drag of the fill handle runs over this area.
+    pub(super) filling: bool,
 }
 
 impl CellRange {
@@ -565,6 +567,7 @@ pub fn handle_navigation_key(
                 .iter()
                 .map(|(id, _)| id.clone())
                 .collect(),
+            filling: false,
         })
     } else {
         None
@@ -649,6 +652,7 @@ fn apply_rows_to_area(
             anchor: (rows[start].clone(), first_col.clone()),
             rows: selected_rows,
             columns: BTreeSet::from([first_col]),
+            filling: false,
         });
     } else {
         entry.cell_range = None;

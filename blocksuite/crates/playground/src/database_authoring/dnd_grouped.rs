@@ -73,6 +73,7 @@ pub(crate) enum DatabaseDragState {
         pending_click: Option<(database::DatabaseAuthoringHit, f32)>,
     },
     KanbanLane(super::kanban_lane_drag::KanbanLaneDrag),
+    TableArea(super::table_drag::TableAreaDrag),
     TableRowReorder {
         block_id: String,
         row_id: String,
@@ -115,6 +116,8 @@ impl DatabaseDragState {
             | Self::KanbanLane(_)
             | Self::TableRowReorder { .. }
             | Self::TableColumnReorder { .. } => CursorStyle::ClosedHand,
+            Self::TableArea(drag) if drag.fill => CursorStyle::ResizeUpDown,
+            Self::TableArea(_) => CursorStyle::Arrow,
         }
     }
 }

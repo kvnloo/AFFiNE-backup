@@ -42,6 +42,8 @@ struct TableRowShared {
     border: ui::Hsla,
     rich_styles: TableRichStyles,
     rich_layouts: Vec<Option<std::sync::Arc<crate::rich_text::LaidOutRichParagraph>>>,
+    /// The box of the focused cell, where the fill handle goes.
+    focus_rect: Option<FlowRect>,
 }
 
 #[allow(clippy::type_complexity)]
@@ -52,6 +54,7 @@ pub(super) fn render_table_view<'a>(
     row_icons: &HashMap<&str, &'static IconDef>,
     groups: Option<Vec<DatabaseGroupBucket>>,
     top_y: f32,
+    writable: bool,
     frozen_width: &mut f32,
     mut table_geometry: Option<&mut super::accessibility::TableAccessibility>,
 ) -> (
@@ -237,6 +240,7 @@ pub(super) fn render_table_view<'a>(
         border: border_col,
         rich_styles: TableRichStyles::new(ctx, row_align),
         rich_layouts: Vec::with_capacity(ordered_col_indices.len()),
+        focus_rect: None,
     };
     if let Some(buckets) = groups {
         // A multi-select row shows in each group of its tags; only the focused group (or the
@@ -403,6 +407,14 @@ pub(super) fn render_table_view<'a>(
     {
         *frozen_width = first.width;
     }
+    super::table_drag::push_fill_handle(
+        ctx,
+        writable,
+        shared.focus_rect,
+        *frozen_width,
+        &mut prims,
+        &mut authoring_hits,
+    );
     (
         y - top_y,
         max_scroll_x,
@@ -642,14 +654,16 @@ fn render_table_row<'a>(
                 scrolls_x: true,
             });
         }
-        push_focus_outline(
+        if push_focus_outline(
             ctx,
             (&row.row_id, &col.id),
             group_key,
             focus_slot,
             cell_rect,
             prims,
-        );
+        ) {
+            shared.focus_rect = Some(cell_rect);
+        }
         if let Some(table) = &mut accessibility {
             table.end_cell(prims.len());
         }
@@ -1098,8 +1112,15 @@ mod tests {
                             pointer_in_view: None,
                             window,
                         };
-                        let (_, _, prims, ..) =
-                            render_table_view(&ctx, &HashMap::new(), None, 0.0, &mut 0.0, None);
+                        let (_, _, prims, ..) = render_table_view(
+                            &ctx,
+                            &HashMap::new(),
+                            None,
+                            0.0,
+                            true,
+                            &mut 0.0,
+                            None,
+                        );
                         let got: Vec<String> = prims
                             .iter()
                             .filter_map(|prim| match prim {

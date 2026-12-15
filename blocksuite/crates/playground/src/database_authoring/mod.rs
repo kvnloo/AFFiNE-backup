@@ -24,6 +24,7 @@ mod pointer;
 mod popover_layout;
 mod record_title;
 mod snapshots;
+mod table_drag;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -70,6 +71,8 @@ mod tests_select_popover;
 mod tests_sideways_scroll_controls;
 #[cfg(test)]
 mod tests_table_clipboard;
+#[cfg(test)]
+mod tests_table_drag;
 #[cfg(test)]
 mod tests_table_keys_and_clipboard;
 #[cfg(test)]
@@ -520,7 +523,9 @@ impl PlaygroundView {
                 cx.notify();
                 return true;
             }
-            DatabaseAuthoringHitKind::EditCell { .. } if self.database_drag.is_none() => {
+            DatabaseAuthoringHitKind::EditCell {
+                row_id, column_id, ..
+            } if self.database_drag.is_none() => {
                 self.maybe_arm_kanban_card_drag(
                     block_id,
                     local_x,
@@ -537,6 +542,15 @@ impl PlaygroundView {
                     cx.notify();
                     return true;
                 }
+                // The press edits a Table cell at once, and a move from it drags an area.
+                self.arm_table_area_drag(
+                    block_id,
+                    row_id,
+                    column_id,
+                    local_y,
+                    (pos_x, pos_y),
+                    false,
+                );
             }
             DatabaseAuthoringHitKind::OpenColumnMenu { column_id }
                 if self.database_drag.is_none() =>
@@ -558,6 +572,17 @@ impl PlaygroundView {
                     cx.notify();
                     return true;
                 }
+            }
+            DatabaseAuthoringHitKind::TableFillHandle => {
+                if self.database_drag.is_none()
+                    && self.arm_table_fill_drag(block_id, (pos_x, pos_y))
+                {
+                    if let Some(w) = window {
+                        self.editor_focus.focus(w, cx);
+                    }
+                    cx.notify();
+                }
+                return true;
             }
             DatabaseAuthoringHitKind::OpenLinkUrl { url } => {
                 self.last_opened_link_url = Some(url.clone());

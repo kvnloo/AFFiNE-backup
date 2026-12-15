@@ -472,6 +472,9 @@ impl PlaygroundView {
             })
             .cloned();
         let Some(target) = target else {
+            if self.try_arm_table_non_editable_cell_drag(block_id, local_x, local_y, window, cx) {
+                return true;
+            }
             if self.flow.database_state.close_more_views(block_id) {
                 cx.notify();
                 return true;
@@ -484,13 +487,24 @@ impl PlaygroundView {
             }
             return false;
         };
-        // A Table checkbox click also selects its cell, so `Enter` flips it again.
+        // A Table checkbox click also selects its cell, so `Enter` flips it again. On desktop,
+        // dragging more than 2 px from a checkbox cell selects an area without toggling it.
         if let database::DatabaseHitKind::ToggleCheckbox {
-            row_id, column_id, ..
+            row_id,
+            column_id,
+            current,
         } = &target.kind
             && !self.is_database_write_readonly()
         {
             self.focus_database_table_cell(block_id, row_id, column_id, target.rect.y + 1.0);
+            if let Some(w) = window.as_deref()
+                && self.arm_table_checkbox_drag(
+                    block_id, row_id, column_id, *current, local_x, local_y, w,
+                )
+            {
+                cx.notify();
+                return true;
+            }
         }
         // A hit owns the click even when its action cannot commit.
         self.dispatch_database_hit(block_id, &target.kind, window, cx);
@@ -543,7 +557,7 @@ impl PlaygroundView {
         self.dispatch_database_hit(block_id, action, Some(window), cx)
     }
 
-    fn dispatch_database_hit(
+    pub(crate) fn dispatch_database_hit(
         &mut self,
         block_id: &str,
         kind: &database::DatabaseHitKind,

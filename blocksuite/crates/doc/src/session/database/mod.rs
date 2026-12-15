@@ -4,6 +4,7 @@
 mod cell_text;
 mod coerce;
 mod columns;
+mod fill;
 mod group_props;
 mod keyed_entries;
 mod row_mutations;
@@ -11,6 +12,7 @@ mod select_options;
 mod views;
 
 pub(crate) use cell_text::parse_legacy_delta_any;
+pub use fill::DatabaseFillValue;
 
 use y_octo::{AHashMap, Any, SessionReadValue, SessionValue, TypePath, TypeTarget};
 

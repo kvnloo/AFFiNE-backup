@@ -149,7 +149,7 @@ fn resolve_lane_seed_value(
     }
 }
 
-fn cell_value_to_spec(val: &DatabaseCellValue) -> Option<DatabaseCellSpec> {
+pub(super) fn cell_value_to_spec(val: &DatabaseCellValue) -> Option<DatabaseCellSpec> {
     match val {
         DatabaseCellValue::Null => None,
         DatabaseCellValue::Bool(b) => Some(DatabaseCellSpec::Bool(*b)),

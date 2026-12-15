@@ -46,6 +46,13 @@ pub fn database_authoring_hit_cursor(
                 CursorStyle::ResizeLeftRight
             }
         }
+        DatabaseAuthoringHitKind::TableFillHandle => {
+            if readonly {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::ResizeUpDown
+            }
+        }
         DatabaseAuthoringHitKind::SetProgress { .. } => {
             if readonly {
                 CursorStyle::Arrow

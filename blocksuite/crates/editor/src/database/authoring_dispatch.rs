@@ -591,6 +591,7 @@ pub fn handle_authoring_hit(
         DatabaseAuthoringHitKind::EditDatabaseTitle
         | DatabaseAuthoringHitKind::ColumnMenuRenameInput
         | DatabaseAuthoringHitKind::ResizeColumnHandle { .. }
+        | DatabaseAuthoringHitKind::TableFillHandle
         | DatabaseAuthoringHitKind::SetProgress { .. }
         | DatabaseAuthoringHitKind::OpenRowPeek { .. }
         | DatabaseAuthoringHitKind::ToolbarNewRecord

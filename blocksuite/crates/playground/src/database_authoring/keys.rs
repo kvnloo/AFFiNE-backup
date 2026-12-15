@@ -219,7 +219,12 @@ impl PlaygroundView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.database_drag.take().is_some() {
+        if let Some(drag) = self.database_drag.take() {
+            if let super::DatabaseDragState::TableArea(area) = drag {
+                self.flow
+                    .database_state
+                    .cancel_table_area_fill(&area.block_id);
+            }
             let ids: Vec<_> = self
                 .flow
                 .database_state

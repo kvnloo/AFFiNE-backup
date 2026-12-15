@@ -16,7 +16,7 @@ use super::{
     PageCommit, PageDocSession, database_row_exists, read_raw_database_cell_value, write_cell_in_tx,
 };
 
-enum ResolvedDbCellText {
+pub(super) enum ResolvedDbCellText {
     LiveText(TypeIdentity),
     LegacyDelta(Vec<TextDeltaOp>),
     PlainString(String),
@@ -75,7 +75,7 @@ pub(crate) fn parse_legacy_delta_any(any: &Any) -> Option<Vec<TextDeltaOp>> {
 }
 
 impl PageDocSession {
-    fn resolve_database_cell_text(
+    pub(super) fn resolve_database_cell_text(
         &self,
         block_id: &str,
         row_id: &str,
@@ -85,6 +85,18 @@ impl PageDocSession {
         if !database_row_exists(self, block_id, row_id) {
             return Ok(None);
         }
+        self.resolve_existing_database_cell_text(block_id, row_id, column_id, is_title)
+            .map(Some)
+    }
+
+    /// Resolve the text storage of a row already verified to belong to `block_id`.
+    pub(super) fn resolve_existing_database_cell_text(
+        &self,
+        block_id: &str,
+        row_id: &str,
+        column_id: &str,
+        is_title: bool,
+    ) -> DocResult<ResolvedDbCellText> {
         let from_decoded = |decoded: DatabaseCellValue| -> ResolvedDbCellText {
             match decoded {
                 DatabaseCellValue::RichText(rt) => ResolvedDbCellText::LegacyDelta(rt.delta),
@@ -94,13 +106,13 @@ impl PageDocSession {
         };
         if is_title {
             let row_target = TypeTarget::Path(TypePath::root("blocks").key(row_id));
-            return Ok(Some(
+            return Ok(
                 match self.inner().get_map_value(&row_target, "prop:text")? {
                     Some(SessionReadValue::Text(id)) => ResolvedDbCellText::LiveText(id),
                     Some(raw) => from_decoded(self.decode_database_cell_read_value(&raw)?),
                     None => ResolvedDbCellText::Empty,
                 },
-            ));
+            );
         }
 
         let resolved = match read_raw_database_cell_value(self, block_id, row_id, column_id)? {
@@ -108,7 +120,7 @@ impl PageDocSession {
             Some(raw) => from_decoded(self.decode_database_cell_read_value(&raw)?),
             None => ResolvedDbCellText::Empty,
         };
-        Ok(Some(resolved))
+        Ok(resolved)
     }
 
     /// Incrementally splice a UTF-16 range directly on a database row's `prop:text` `Y.Text`,

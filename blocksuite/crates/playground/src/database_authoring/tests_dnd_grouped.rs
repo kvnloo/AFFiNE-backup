@@ -285,7 +285,12 @@ fn grouped_table_row_drag_left_gutter_title_click_column_menu_zero_flash_and_cal
         );
         let cx_pt = cell_c.0 - 100.0 + dx;
         mouse_down(&hw, cx_pt, cell_c.1);
-        let drag_armed = app.update(|cx| win.read(cx).unwrap().database_drag.is_some());
+        let drag_armed = app.update(|cx| {
+            matches!(
+                win.read(cx).unwrap().database_drag,
+                Some(super::DatabaseDragState::TableRowReorder { .. })
+            )
+        });
         assert!(
             !drag_armed,
             "click at +{dx}px inside Title cell must not arm row drag"

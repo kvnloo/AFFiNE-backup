@@ -563,10 +563,14 @@ impl PlaygroundView {
                 .occlude()
                 .when_some(cursor, |el, cursor| el.cursor(cursor))
                 .on_mouse_move(cx.listener(|this, event: &ui::MouseMoveEvent, window, cx| {
-                    let x = f32::from(event.position.x);
-                    let y = f32::from(event.position.y);
-                    this.update_database_hover(Some((x, y)), window, cx);
+                    let _ = this.database_authoring_mouse_move(event, window, cx);
                 }))
+                .on_mouse_up(
+                    ui::MouseButton::Left,
+                    cx.listener(|this, _: &ui::MouseUpEvent, window, cx| {
+                        let _ = this.database_authoring_mouse_up(window, cx);
+                    }),
+                )
                 .on_mouse_down(
                     ui::MouseButton::Left,
                     cx.listener(|this, event: &ui::MouseDownEvent, window, cx| {

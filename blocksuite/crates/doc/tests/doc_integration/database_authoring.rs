@@ -2327,3 +2327,215 @@ fn append_and_structural_edits_under_large_parent_stay_deterministic() -> DocRes
     }
     Ok(())
 }
+
+#[test]
+fn fill_database_cells_copies_values_and_title_marks_in_one_undo_step() -> DocResult<()> {
+    use blocksuite_playground_doc::session::DatabaseFillValue;
+    use y_octo::{Any, TextAttributes, TextDeltaOp, TextInsert};
+
+    let (mut page, db_id) = seed_authoring_database()?;
+    for (row, title, idx) in [("r2", "Second", 10), ("r3", "", 11)] {
+        page.add_database_row_with_cells(&db_id, row, title, Vec::new(), idx)?;
+    }
+    page.stop_capturing()?;
+    let bold = || {
+        let mut attrs = TextAttributes::new();
+        attrs.insert("bold".into(), Any::True);
+        Some(attrs)
+    };
+    let marked = vec![
+        TextDeltaOp::Insert {
+            insert: TextInsert::Text("Ship".into()),
+            format: bold(),
+        },
+        TextDeltaOp::Insert {
+            insert: TextInsert::Text(" it".into()),
+            format: None,
+        },
+    ];
+    let targets = ["r2".to_string(), "r3".to_string()];
+    let before = read_db(&page, &db_id);
+    for (column, value) in [
+        (None, DatabaseFillValue::Text(marked.clone())),
+        (Some("col-note"), DatabaseFillValue::Text(marked.clone())),
+        (
+            Some("col-budget"),
+            DatabaseFillValue::Cell(DatabaseCellSpec::Number(1200.5)),
+        ),
+        (
+            Some("col-tags"),
+            DatabaseFillValue::Cell(DatabaseCellSpec::MultiSelect(vec!["tag-ui".into()])),
+        ),
+    ] {
+        assert!(
+            page.fill_database_cells(&db_id, column, &targets, &value, 1000)?
+                .is_some(),
+            "{column:?}"
+        );
+        let after = read_db(&page, &db_id);
+        for row in &targets {
+            match (column, &value) {
+                (None, DatabaseFillValue::Text(delta)) => {
+                    let filled = after.rows.iter().find(|r| r.row_id == *row).unwrap();
+                    assert_eq!(filled.title.delta, *delta, "title {row}");
+                }
+                (Some(col), DatabaseFillValue::Text(delta)) => {
+                    let Some(DatabaseCellValue::RichText(text)) =
+                        after.cells.get(&(row.clone(), col.to_string()))
+                    else {
+                        panic!("{col} {row} is no rich text");
+                    };
+                    assert_eq!(text.delta, *delta, "{col} {row}");
+                }
+                (Some(col), DatabaseFillValue::Cell(_)) => {
+                    let source = before.cells.get(&("r1".into(), col.to_string()));
+                    let filled = after.cells.get(&(row.clone(), col.to_string()));
+                    assert_eq!(filled, source, "{col} {row}");
+                }
+                _ => unreachable!(),
+            }
+        }
+        assert!(page.undo()?.is_some(), "{column:?}");
+        let undone = read_db(&page, &db_id);
+        assert_eq!(undone.rows, before.rows, "{column:?}: one undo");
+        assert_eq!(undone.cells, before.cells, "{column:?}: one undo");
+    }
+
+    // Empty-to-empty fills write nothing and keep V1 encoding byte-identical.
+    let v1_before = page.encode_update_v1()?;
+    for (column, value) in [
+        (
+            Some("col-done"),
+            DatabaseFillValue::Cell(DatabaseCellSpec::Null),
+        ),
+        (Some("col-note"), DatabaseFillValue::Text(Vec::new())),
+    ] {
+        assert!(
+            page.fill_database_cells(&db_id, column, &targets, &value, 1050)?
+                .is_none(),
+            "empty-to-empty fill must return Ok(None) for {column:?}"
+        );
+    }
+    assert_eq!(
+        page.encode_update_v1()?,
+        v1_before,
+        "empty-to-empty fills must write zero CRDT bytes"
+    );
+
+    // Non-empty to empty clears both non-text cells and live Y.Text cells in one undo step,
+    // and keeps the live Y.Text identity intact on rich-text targets.
+    page.set_database_cell_bool(&db_id, "r2", "col-done", true, 1060)?;
+    page.splice_database_cell_text(&db_id, "r2", "col-note", 0, 0, "Keep", 1061)?;
+    page.stop_capturing()?;
+    let note_cell_path = y_octo::TypeTarget::Path(
+        y_octo::TypePath::root("blocks")
+            .key(&db_id)
+            .key("prop:cells")
+            .key("r2")
+            .key("col-note"),
+    );
+    let live_id_before = match page.inner().get_map_value(&note_cell_path, "value")? {
+        Some(y_octo::SessionReadValue::Text(id)) => id,
+        other => panic!("expected live Y.Text on r2 col-note, got {other:?}"),
+    };
+    assert!(
+        page.fill_database_cells(
+            &db_id,
+            Some("col-done"),
+            &targets,
+            &DatabaseFillValue::Cell(DatabaseCellSpec::Null),
+            1070,
+        )?
+        .is_some()
+    );
+    assert!(
+        read_db(&page, &db_id)
+            .cells
+            .get(&("r2".into(), "col-done".into()))
+            .is_none_or(DatabaseCellValue::is_empty),
+        "non-empty bool cell must clear to Null"
+    );
+    assert!(
+        page.fill_database_cells(
+            &db_id,
+            Some("col-note"),
+            &targets,
+            &DatabaseFillValue::Text(Vec::new()),
+            1080,
+        )?
+        .is_some()
+    );
+    let live_id_after = match page.inner().get_map_value(&note_cell_path, "value")? {
+        Some(y_octo::SessionReadValue::Text(id)) => id,
+        other => panic!("expected live Y.Text preserved on r2 col-note, got {other:?}"),
+    };
+    assert_eq!(
+        live_id_after, live_id_before,
+        "clearing a rich-text cell via fill must preserve Y.Text identity"
+    );
+    assert!(
+        read_db(&page, &db_id)
+            .cells
+            .get(&("r2".into(), "col-note".into()))
+            .is_none_or(DatabaseCellValue::is_empty)
+    );
+    assert!(page.undo()?.is_some());
+    assert!(matches!(
+        read_db(&page, &db_id).cells.get(&("r2".into(), "col-note".into())),
+        Some(DatabaseCellValue::RichText(rt)) if rt.plain == "Keep"
+    ));
+
+    // `@reference` embed in a rich-text delta survives fill and restores in one undo step.
+    let mut ref_attrs = TextAttributes::new();
+    let ref_obj: Any = serde_json::from_value(json!({
+        "type": "LinkedPage",
+        "pageId": "doc-target"
+    }))
+    .unwrap();
+    ref_attrs.insert("reference".into(), ref_obj);
+    let ref_delta = vec![
+        TextDeltaOp::Insert {
+            insert: TextInsert::Text(" ".into()),
+            format: Some(ref_attrs),
+        },
+        TextDeltaOp::Insert {
+            insert: TextInsert::Text("linked".into()),
+            format: None,
+        },
+    ];
+    let before_ref = read_db(&page, &db_id);
+    assert!(
+        page.fill_database_cells(
+            &db_id,
+            Some("col-note"),
+            &targets,
+            &DatabaseFillValue::Text(ref_delta.clone()),
+            1090,
+        )?
+        .is_some()
+    );
+    let after_ref = read_db(&page, &db_id);
+    for row in &targets {
+        let Some(DatabaseCellValue::RichText(text)) =
+            after_ref.cells.get(&(row.clone(), "col-note".into()))
+        else {
+            panic!("col-note {row} is no rich text");
+        };
+        assert_eq!(text.delta, ref_delta, "reference embed must survive fill");
+    }
+    assert!(page.undo()?.is_some());
+    assert_eq!(read_db(&page, &db_id).cells, before_ref.cells);
+
+    assert!(
+        page.fill_database_cells(
+            &db_id,
+            Some("col-note"),
+            &["missing".to_string()],
+            &DatabaseFillValue::Text(marked),
+            1100,
+        )?
+        .is_none(),
+        "a missing row takes no write"
+    );
+    Ok(())
+}

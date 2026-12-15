@@ -257,7 +257,8 @@ pub(super) fn render_selection_bar(
     SELECTION_BAR_H
 }
 
-/// Outline the focused cell `(row_id, column_id)` when no inline editor is open on it.
+/// Outline the focused cell `(row_id, column_id)` when no inline editor is open on it, with a
+/// dashed border while a fill drag runs. Returns whether the cell is the focused one.
 pub(super) fn push_focus_outline(
     ctx: &DbRenderCtx<'_>,
     (row_id, column_id): (&str, &str),
@@ -265,7 +266,7 @@ pub(super) fn push_focus_outline(
     focus_slot: bool,
     cell_rect: FlowRect,
     prims: &mut Vec<DatabasePrim>,
-) {
+) -> bool {
     let focused = focus_slot
         && ctx
             .ui_state
@@ -282,9 +283,10 @@ pub(super) fn push_focus_outline(
             fill: selected.then(|| ctx.palette.brand.opacity(0.16)),
             border: focused.then_some(ctx.palette.brand),
             radius: 0.0,
-            dashed: false,
+            dashed: focused && ctx.ui_state.cell_range.as_ref().is_some_and(|r| r.filling),
         });
     }
+    focused
 }
 
 /// Paint one non-editing Table cell value (using zero-allocation `DatabaseData::cell` lookup)

@@ -49,6 +49,7 @@ pub use snapshot_regions::{
     snapshot_id_component, with_database_snapshots,
 };
 mod sort_key;
+mod table_drag;
 mod table_selection;
 mod title;
 pub use accessibility::{DatabaseAccessibility, DatabaseTableCell, DatabaseViewTab};
@@ -138,6 +139,7 @@ pub use search::row_matches_search;
 pub use select_popover::{
     SELECT_POPOVER_MAX_HEIGHT, SELECT_POPOVER_WIDTH, keep_select_active_row_visible,
 };
+pub use table_drag::{TableCellRef, fill_table_area};
 pub use table_selection::{CellRange, ROW_SELECT_GUTTER_W, delete_rows, handle_navigation_key};
 pub use view_action::{DatabaseViewAction, handle_view_popover_key};
 pub use view_config::set_database_view_stat_calc;
