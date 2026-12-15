@@ -76,9 +76,8 @@ dependencies = [
 
 [[package]]
 name = "affine_core"
-version = "0.0.14"
+version = "0.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d1e63389dbf25dd1ae36b4846996a7eeb604f8ffea497a571ef117557349083"
 dependencies = [
  "base64 0.23.1",
  "chrono",
