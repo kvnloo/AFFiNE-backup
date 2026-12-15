@@ -1,6 +1,6 @@
 # Working in `scripts/riir/` (for agents)
 
-`scripts/riir/` runs coordinate-free parity checks between AFFiNE `0.27.5` (JS) and the native Rust harnesses (`desktop-harness`, `bs-harness`, and `mobile-harness`). All JavaScript modules here use Node built-ins only when `--js-url` is not passed.
+`scripts/riir/` runs coordinate-free parity checks between AFFiNE `0.27.5` (JS) and the native Rust harnesses (`desktop-harness`, `bs-harness`, and `mobile-harness`). All JavaScript modules here use Node built-ins only, including live `--js-url` runs via the native Chromium CDP driver.
 
 ## Files
 
@@ -10,6 +10,7 @@
 - `compare-menu.mjs`: menu and popover subtree metrics (`menu.items`, `menu.text`, `menu.selected`, `menu.disabled`, `menu.submenu`). A check names the subtree by `prefix` (with `direct: true` for its direct items only, and `exclude` for suffixes to skip). Its items are the elements in it, except the cards and inputs that report `state.menu_item: false`. An item without `state.disabled` stays in `menu.items` and `menu.text`, and `menu.disabled` is `UNMEASURED`. Items pair by their text, because each side keys them in its own way: semantic Native IDs, `<prefix><index>` for a JS `js_item_selector`.
 - `snapshot-elements.mjs`: snapshot normalization, target and prefix resolution, and visual order.
 - `deviations.mjs`: validates and loads `intentional-deviations.json`.
+- `cdp-driver.mjs`: zero-dependency Chromium CDP driver (Node 22+ built-in `WebSocket`, `fetch`, and `child_process`). Spawns a local system Chromium (`--chromium` / `RIIR_CHROMIUM_EXECUTABLE` / `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` / system paths) or attaches to an existing endpoint (`--cdp-url` / `RIIR_CDP_URL`), installs the virtual clock via `Page.addScriptToEvaluateOnNewDocument`, and terminates any spawned process on exit.
 - `js-driver.mjs`: drives the JS `0.27.5` browser target with a frozen virtual clock and caches oracle snapshots by `(v0275_sha, scenario_hash, env_hash)`. Each element also carries `state` from `aria-checked`, `aria-selected`, `aria-expanded`, `aria-disabled`, and `aria-haspopup` (not `"false"`), from the Lit `affine-menu-button` / `affine-menu-sub-menu` rows (`selected` from `.selected-item`), and from the React `menuitem`, `menuitemcheckbox`, and `menuitemradio` rows (`.disabled`, `[data-disabled]`, `.selected`, `.checked`). An `input` or `textarea` gives its value as its text, also when it is empty. A list item keeps its `data-parity-id` or `data-testid` only when it starts with the prefix of the check, else it is `<prefix><index>` with the ID in `source_id`. `text_metrics.overflowed` reads only elements that clip text of their own (`overflow-x: hidden` or `clip`), never scroll containers.
 - `js-bindings.mjs`: fills the `{{name}}` placeholders of JS selectors from the live page (`js_bindings`).
 - `run-parity.mjs`: runs one scenario end to end, writes the parity report, and calls `compare --diff` when a check fails and both PNGs exist.
@@ -18,15 +19,18 @@
 
 ## Recording a real JS 0.27.5 oracle
 
-Record a real `js-0.27.5` oracle from a running `0.27.5` page with:
+Record a real `js-0.27.5` oracle from a running `0.27.5` page with zero npm dependencies:
 
 ```sh
-node scripts/riir/run-parity.mjs \
-  --scenario scripts/riir/scenarios/db-481-multiselect.json \
-  --js-url http://127.0.0.1:8080/ \
-  --record-oracle scripts/riir/scenarios/db-481-multiselect.oracle.json \
-  --gate --report-all
+node scripts/riir/run-parity.mjs --scenario scripts/riir/scenarios/db-481-multiselect.json --js-url http://127.0.0.1:8080/ --record-oracle scripts/riir/scenarios/db-481-multiselect.oracle.json --gate --report-all
 ```
+
+Driver options:
+
+- Default (`--driver auto`): uses the native CDP driver with system Chromium (`/usr/bin/chromium`, `/usr/bin/chromium-browser`, `/usr/bin/google-chrome`, or macOS Chrome) or `--cdp-url` / `RIIR_CDP_URL`.
+- `--chromium <path>` (or `RIIR_CHROMIUM_EXECUTABLE` / `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`): select a specific Chromium binary.
+- `--cdp-url <ws://...|http://...>` (or `RIIR_CDP_URL`): attach to an already-running Chromium DevTools endpoint.
+- `--driver playwright`: force `playwright` / `playwright-core` (passing `executablePath` when a system binary is resolved).
 
 ## JS selectors and `js_bindings`
 

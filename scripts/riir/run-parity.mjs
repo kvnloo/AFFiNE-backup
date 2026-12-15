@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { openCdpBrowser, resolveChromiumExecutable } from './cdp-driver.mjs';
 import {
   compareParity,
   formatParitySummary,
@@ -28,7 +29,9 @@ const DEFAULT_DEVIATIONS_PATH = join(HERE, 'intentional-deviations.json');
 const DEFAULT_FETCH_HARNESS = join(HERE, 'fetch-harness.sh');
 const DEFAULT_CACHE_DIR = '/var/tmp/affine-riir-oracle-cache';
 
-function parseCliArgs(argv) {
+const ALLOWED_DRIVERS = new Set(['auto', 'cdp', 'playwright']);
+
+export function parseCliArgs(argv) {
   const opts = {
     scenario: null,
     nativeBin: null,
@@ -37,6 +40,9 @@ function parseCliArgs(argv) {
     oracle: null,
     recordOracle: null,
     jsUrl: null,
+    cdpUrl: null,
+    chromium: null,
+    driverMode: 'auto',
     cacheDir: DEFAULT_CACHE_DIR,
     v0275Sha: 'v0.27.5',
     deviations: DEFAULT_DEVIATIONS_PATH,
@@ -57,6 +63,9 @@ function parseCliArgs(argv) {
     ['--oracle', 'oracle'],
     ['--record-oracle', 'recordOracle'],
     ['--js-url', 'jsUrl'],
+    ['--cdp-url', 'cdpUrl'],
+    ['--chromium', 'chromium'],
+    ['--driver', 'driverMode'],
     ['--cache-dir', 'cacheDir'],
     ['--v0275-sha', 'v0275Sha'],
     ['--deviations', 'deviations'],
@@ -87,12 +96,17 @@ function parseCliArgs(argv) {
       throw new Error(`unknown argument: ${arg}`);
     }
   }
+  if (!ALLOWED_DRIVERS.has(opts.driverMode)) {
+    throw new Error(
+      `--driver "${opts.driverMode}" must be one of ${[...ALLOWED_DRIVERS].join(', ')}`
+    );
+  }
   if (!opts.gate && !opts.reportAll) {
     opts.gate = true;
   }
   if (!opts.scenario) {
     throw new Error(
-      'usage: run-parity.mjs --scenario <file> [--native-bin <path>] [--oracle <file>] [--js-url <url>] [--record-oracle <file>] [--allow-native-fixture] [--out-dir <dir>] [--gate] [--report-all] [--left-label <text>] [--right-label <text>] [--js-image <png>] [--js-bind <name>=<value>]...'
+      'usage: run-parity.mjs --scenario <file> [--native-bin <path>] [--oracle <file>] [--js-url <url>] [--cdp-url <url>] [--chromium <path>] [--driver auto|cdp|playwright] [--record-oracle <file>] [--allow-native-fixture] [--out-dir <dir>] [--gate] [--report-all] [--left-label <text>] [--right-label <text>] [--js-image <png>] [--js-bind <name>=<value>]...'
     );
   }
   return opts;
@@ -135,19 +149,130 @@ function runNativeBatch({ binaryPath, scenario, outDir }) {
   return { batchPath, snapshotPath, imagePath, snapshot };
 }
 
-async function createPlaywrightDriverForUrl(scenario, bindingOverrides) {
-  const pw = await import('playwright');
-  const browser = await pw.chromium.launch({ headless: true });
-  const context = await browser.newContext({
-    viewport: scenario.viewport,
-    deviceScaleFactor: scenario.scale_factor,
-    colorScheme: scenario.theme,
-  });
-  const page = await context.newPage();
-  const baseDriver = createVirtualClockDriver(page, { bindingOverrides });
+async function importPlaywright() {
+  try {
+    return await import('playwright');
+  } catch {
+    return import('playwright-core');
+  }
+}
+
+function createPlaywrightDriverForUrl(
+  scenario,
+  { bindingOverrides = {}, chromiumPath = null, env = process.env } = {}
+) {
   return {
     async run(targetScenario, runOpts) {
+      const pw = await importPlaywright();
+      const executablePath = resolveChromiumExecutable({
+        explicitPath: chromiumPath,
+        env,
+      });
+      const launchOpts = { headless: true };
+      if (executablePath) {
+        launchOpts.executablePath = executablePath;
+      }
+      const browser = await pw.chromium.launch(launchOpts);
       try {
+        const context = await browser.newContext({
+          viewport: scenario.viewport,
+          deviceScaleFactor: scenario.scale_factor,
+          colorScheme: scenario.theme,
+        });
+        const page = await context.newPage();
+        const baseDriver = createVirtualClockDriver(page, { bindingOverrides });
+        return await baseDriver.run(targetScenario, runOpts);
+      } finally {
+        await browser.close();
+      }
+    },
+  };
+}
+
+export function createLiveDriverForUrl(
+  scenario,
+  {
+    bindingOverrides = {},
+    cdpUrl = null,
+    chromiumPath = null,
+    driverMode = 'auto',
+    env = process.env,
+    openCdpBrowserImpl = openCdpBrowser,
+  } = {}
+) {
+  const effectiveCdpUrl = cdpUrl ?? env?.RIIR_CDP_URL ?? null;
+  if (driverMode === 'playwright') {
+    return createPlaywrightDriverForUrl(scenario, {
+      bindingOverrides,
+      chromiumPath,
+      env,
+    });
+  }
+
+  return {
+    async run(targetScenario, runOpts) {
+      const hasSystemChromium =
+        Boolean(effectiveCdpUrl) ||
+        Boolean(
+          resolveChromiumExecutable({
+            explicitPath: chromiumPath,
+            env,
+          })
+        );
+
+      if (driverMode === 'cdp' || hasSystemChromium) {
+        const { page, close } = await openCdpBrowserImpl({
+          cdpUrl: effectiveCdpUrl,
+          chromiumPath,
+          viewport: scenario.viewport,
+          scaleFactor: scenario.scale_factor,
+          theme: scenario.theme,
+          env,
+        });
+        try {
+          const baseDriver = createVirtualClockDriver(page, {
+            bindingOverrides,
+          });
+          return await baseDriver.run(targetScenario, runOpts);
+        } finally {
+          await close();
+        }
+      }
+
+      let pw;
+      try {
+        pw = await importPlaywright();
+      } catch (err) {
+        throw new Error(
+          `No system Chromium executable found and Playwright fallback failed (${err.message}); pass --chromium <path>, --cdp-url <url>, or set RIIR_CHROMIUM_EXECUTABLE`,
+          { cause: err }
+        );
+      }
+      let browser;
+      try {
+        const executablePath = resolveChromiumExecutable({
+          explicitPath: chromiumPath,
+          env,
+        });
+        const launchOpts = { headless: true };
+        if (executablePath) {
+          launchOpts.executablePath = executablePath;
+        }
+        browser = await pw.chromium.launch(launchOpts);
+      } catch (err) {
+        throw new Error(
+          `No system Chromium executable found and Playwright launch failed (${err.message}); pass --chromium <path>, --cdp-url <url>, or set RIIR_CHROMIUM_EXECUTABLE`,
+          { cause: err }
+        );
+      }
+      try {
+        const context = await browser.newContext({
+          viewport: scenario.viewport,
+          deviceScaleFactor: scenario.scale_factor,
+          colorScheme: scenario.theme,
+        });
+        const page = await context.newPage();
+        const baseDriver = createVirtualClockDriver(page, { bindingOverrides });
         return await baseDriver.run(targetScenario, runOpts);
       } finally {
         await browser.close();
@@ -181,12 +306,16 @@ export async function runParityOrchestration(opts) {
   }
 
   let jsImagePath = opts.jsImage ? resolve(opts.jsImage) : null;
-  let liveDriver = opts.driver ?? null;
+  let liveDriver = typeof opts.driver === 'object' ? opts.driver : null;
+  const driverMode =
+    typeof opts.driver === 'string' ? opts.driver : (opts.driverMode ?? 'auto');
   if (!liveDriver && opts.jsUrl) {
-    liveDriver = await createPlaywrightDriverForUrl(
-      scenario,
-      opts.jsBindings ?? {}
-    );
+    liveDriver = createLiveDriverForUrl(scenario, {
+      bindingOverrides: opts.jsBindings ?? {},
+      cdpUrl: opts.cdpUrl ?? null,
+      chromiumPath: opts.chromium ?? null,
+      driverMode,
+    });
     if (!jsImagePath) {
       jsImagePath = join(outDir, 'js.png');
     }
