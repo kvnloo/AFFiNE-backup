@@ -405,6 +405,7 @@ fn published_a11y_tree_exposes_dialog_children_restores_focus_and_sheet_close_pa
     let t = TestApp::launch(390, 844, Locale::En);
     t.click_id("mobile.home.doc.doc-arch");
     t.click_id("mobile.page.more_btn");
+    t.click_id("mobile.sheet.doc_action.view_info");
 
     // Verify published_a11y_tree has valid Dialog with children.
     let (errors, has_done_child) = t
@@ -850,7 +851,8 @@ fn single_click_sheet_animation_completes_via_request_animation_frame_without_ex
     let t = TestApp::launch(390, 844, Locale::En);
     t.click_id("mobile.home.doc.doc-arch");
 
-    t.click_id_with_advance("mobile.page.more_btn", 0);
+    t.click_id("mobile.page.more_btn");
+    t.click_id_with_advance("mobile.sheet.doc_action.view_info", 0);
     for _ in 0..24 {
         t.platform.advance_clock(Duration::from_millis(16));
         t.platform.run_until_parked();
@@ -865,7 +867,7 @@ fn single_click_sheet_animation_completes_via_request_animation_frame_without_ex
             })
         })
         .unwrap();
-    assert_eq!(active_sheet, MobileSheet::DocActions);
+    assert_eq!(active_sheet, MobileSheet::DocInfo);
     assert!(open_done);
 
     t.click_id_with_advance("mobile.sheet.done_btn", 0);
@@ -3683,13 +3685,50 @@ fn read_only_doc_role_closes_editor_and_semantic_write_actions() {
         t.click_id("mobile.page.more_btn");
         for id in [
             "mobile.sheet.doc_action.default_mode",
-            "mobile.sheet.doc_action.favorite",
             "mobile.sheet.doc_action.trash",
         ] {
-            assert!(!t.has_element(id));
+            assert!(t.has_element(id));
+            assert!(t.read(|view, _| view.published_a11y_tree().nodes[id].state.disabled));
             assert!(!recent_accessibility_action(
                 &t,
                 id,
+                MobileA11yAction::Activate
+            ));
+        }
+        let fav_id = "mobile.sheet.doc_action.favorite";
+        assert!(t.has_element(fav_id));
+        let expect_fav = role == DocRole::Reader;
+        assert_eq!(
+            t.read(|view, _| !view.published_a11y_tree().nodes[fav_id].state.disabled),
+            expect_fav
+        );
+        if expect_fav {
+            let initial_fav =
+                t.read(|view, _| view.state.doc_by_id("doc-arch").unwrap().is_favorite);
+            assert!(recent_accessibility_action(
+                &t,
+                fav_id,
+                MobileA11yAction::Activate
+            ));
+            assert_eq!(
+                t.read(|view, _| view.state.doc_by_id("doc-arch").unwrap().is_favorite),
+                !initial_fav
+            );
+            t.click_id("mobile.page.more_btn");
+            assert!(recent_accessibility_action(
+                &t,
+                fav_id,
+                MobileA11yAction::Activate
+            ));
+            assert_eq!(
+                t.read(|view, _| view.state.doc_by_id("doc-arch").unwrap().is_favorite),
+                initial_fav
+            );
+            t.click_id("mobile.page.more_btn");
+        } else {
+            assert!(!recent_accessibility_action(
+                &t,
+                fav_id,
                 MobileA11yAction::Activate
             ));
         }
@@ -4063,7 +4102,6 @@ fn bridged_write_actions_reject_read_only_and_unknown_roles() {
                         .session()
                         .pending_persist_count();
                     assert!(!view.rename_doc_action(&active, "Denied", 170));
-                    assert!(!view.toggle_favorite_action(&ws, &active, 170.0));
                     assert!(!view.move_doc_to_trash_action(&ws, &active, 170.0));
                     assert!(!view.set_doc_primary_mode_action(
                         &ws,
@@ -4082,6 +4120,13 @@ fn bridged_write_actions_reject_read_only_and_unknown_roles() {
                             .pending_persist_count(),
                         pending
                     );
+                    assert_eq!(
+                        view.toggle_favorite_action(&ws, &active, 170.0),
+                        role == DocRole::Reader
+                    );
+                    if role == DocRole::Reader {
+                        assert!(view.toggle_favorite_action(&ws, &active, 170.0));
+                    }
                     assert_eq!(view.state.doc_by_id(&active).unwrap().title, "Active");
                     assert!(view.state.doc_by_id(&trashed).unwrap().trashed);
                 }

@@ -72,13 +72,14 @@ impl MobileShellView {
         {
             return Err(workspace_sync_busy());
         }
-        let mut bridge = try_workspace_bridge(shared)?;
+        let shared = shared.clone();
+        let mut bridge = try_workspace_bridge(&shared)?;
         #[cfg(not(target_family = "wasm"))]
-        if let Some(connection) = &self.connection {
-            let now_ms = (connection.now_ms)();
-            if let Some(ws) = connection.workspace(&self.state) {
-                bridge.sync_from_workspace(ws, now_ms)?;
-            }
+        if let Some(now_ms) = self.connection.as_ref().map(|c| (c.now_ms)()) {
+            self.sync_connected_workspace_bridge(&mut bridge, now_ms)?;
+            let Some(connection) = &self.connection else {
+                return Ok(());
+            };
             return connection.save_before_detach(&mut bridge, now_ms);
         }
         bridge.sync_from_state(&self.state, now_ms)?;

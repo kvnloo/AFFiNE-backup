@@ -155,6 +155,12 @@ pub struct MobileWorkspaceBridge {
     written_docs: BTreeSet<String>,
     #[cfg(not(target_family = "wasm"))]
     cloud_blob_uploads: Option<blobs::CloudBlobUploads>,
+    /// Journal dates of newly created shell documents whose initial `set_doc_journal_date` has
+    /// not yet succeeded, so retries never resurrect a remotely cleared `journal_date` on an
+    /// existing document or lose the date across projections.
+    pending_journal_dates: BTreeMap<String, String>,
+    #[cfg(test)]
+    pub(crate) fail_next_journal_date_write: bool,
 }
 
 impl MobileWorkspaceBridge {
@@ -191,6 +197,9 @@ impl MobileWorkspaceBridge {
             written_docs: BTreeSet::new(),
             #[cfg(not(target_family = "wasm"))]
             cloud_blob_uploads: None,
+            pending_journal_dates: BTreeMap::new(),
+            #[cfg(test)]
+            fail_next_journal_date_write: false,
         }
     }
 
@@ -234,6 +243,65 @@ impl MobileWorkspaceBridge {
         self.sync_from_workspace(state.active_workspace(), now_ms)
     }
 
+    fn write_pending_journal_date(&mut self, doc_id: &str, now_ms: i64) -> ClientResult<bool> {
+        let Some(date) = self.pending_journal_dates.get(doc_id).cloned() else {
+            return Ok(false);
+        };
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_next_journal_date_write) {
+            return Err(affine_client::ClientError::Store(
+                "injected journal_date write failure".into(),
+            ));
+        }
+        self.session
+            .set_doc_journal_date(doc_id, date.as_str(), now_ms)?;
+        self.pending_journal_dates.remove(doc_id);
+        Ok(true)
+    }
+
+    fn ensure_shell_page_registered(
+        &mut self,
+        doc: &MobileDocRecord,
+        explicit_journal_date: Option<&str>,
+        now_ms: i64,
+    ) -> ClientResult<bool> {
+        if doc.trashed || self.session.is_permanently_deleted(&doc.id) {
+            return Ok(false);
+        }
+        let id = affine_store::directory::DocId::new(&doc.id)?;
+        let is_new = self
+            .session
+            .directory()
+            .lock_directory()
+            .get_doc(&id)?
+            .is_none();
+        if is_new && let Some(date) = explicit_journal_date.or(doc.journal_date.as_deref()) {
+            self.pending_journal_dates
+                .entry(doc.id.clone())
+                .or_insert_with(|| date.to_owned());
+        }
+        self.session
+            .register_shell_page(id, &doc.title, doc.primary_mode, now_ms)?;
+        self.write_pending_journal_date(&doc.id, now_ms)
+    }
+
+    /// Register newly created shell documents (including unseeded `CreateDoc`s without CRDT
+    /// updates) into `self.session` and merge any initial CRDT updates.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn register_created_docs(
+        &mut self,
+        ws: &crate::state::WorkspaceData,
+        created: &[(String, Option<String>)],
+        now_ms: i64,
+    ) -> ClientResult<()> {
+        for (doc_id, journal_date) in created {
+            if let Some(doc) = ws.doc(doc_id) {
+                self.ensure_shell_page_registered(doc, journal_date.as_deref(), now_ms)?;
+            }
+        }
+        self.sync_from_workspace(ws, now_ms).map(|_| ())
+    }
+
     pub(crate) fn sync_from_workspace(
         &mut self,
         ws: &crate::state::WorkspaceData,
@@ -241,6 +309,16 @@ impl MobileWorkspaceBridge {
     ) -> ClientResult<usize> {
         self.queue_local_blobs(ws);
         let mut merged = 0usize;
+        let pending_journals: Vec<String> = self.pending_journal_dates.keys().cloned().collect();
+        for doc_id in pending_journals {
+            if self.session.is_permanently_deleted(&doc_id) {
+                self.pending_journal_dates.remove(&doc_id);
+                continue;
+            }
+            if self.write_pending_journal_date(&doc_id, now_ms)? {
+                merged += 1;
+            }
+        }
         let generation = ws.crdt_generation();
         if self.synced_crdt_generation != Some(generation) {
             for (doc_id, rev, update_v1) in ws.crdt_updates_since(0) {
@@ -250,23 +328,10 @@ impl MobileWorkspaceBridge {
                 self.merged_crdt_bytes += update_v1.len() as u64;
                 // A document that the shell created (such as a linked document with its first
                 // content) joins the workspace root before its content.
-                if let Some(doc) = ws.doc(doc_id).filter(|doc| !doc.trashed)
-                    && !self.session.is_permanently_deleted(doc_id)
+                if let Some(doc) = ws.doc(doc_id)
+                    && self.ensure_shell_page_registered(doc, None, now_ms)?
                 {
-                    let id = affine_store::directory::DocId::new(doc_id)?;
-                    let is_new = self
-                        .session
-                        .directory()
-                        .lock_directory()
-                        .get_doc(&id)
-                        .ok()
-                        .flatten()
-                        .is_none();
-                    self.session
-                        .register_shell_page(id, &doc.title, doc.primary_mode, now_ms)?;
-                    if is_new && let Some(date) = doc.journal_date.as_deref() {
-                        self.session.set_doc_journal_date(doc_id, date, now_ms)?;
-                    }
+                    merged += 1;
                 }
                 if self
                     .session

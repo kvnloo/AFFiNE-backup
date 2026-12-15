@@ -366,8 +366,11 @@ impl MobileAppState {
         }
         match target.kind {
             FavoriteKind::Doc => {
-                self.can_write_doc(ws_id, &target.id)
-                    && ws.doc(&target.id).is_some_and(|doc| !doc.trashed)
+                ws.doc(&target.id).is_some_and(|doc| !doc.trashed)
+                    && ws
+                        .doc_roles
+                        .get(&target.id)
+                        .is_none_or(|role| *role != crate::state::DocRole::Unknown)
             }
             FavoriteKind::Collection => ws.collections.iter().any(|c| c.id == target.id),
             FavoriteKind::Tag => ws.tags.iter().any(|(id, _)| id == &target.id),

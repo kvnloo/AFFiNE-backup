@@ -111,7 +111,10 @@ pub(super) fn render_doc_actions_content(
             DocAction::Trash => icons::DELETE,
             DocAction::Contributed { icon, .. } => icon,
         };
-        let tone = if action.danger() {
+        let enabled = state.doc_action_enabled(&doc_id, action);
+        let tone = if !enabled {
+            RowTone::Disabled
+        } else if action.danger() {
             RowTone::Danger
         } else if matches!(action, DocAction::Favorite { favorited: true }) {
             // `IsFavoriteIcon`: the filled star takes the primary color.
@@ -145,7 +148,7 @@ pub(super) fn render_doc_actions_content(
         if !group_start {
             row = row.border_t(px(1.0)).border_color(palette.border);
         }
-        if accepts_input {
+        if accepts_input && enabled {
             let (ws_id, doc_id) = (ws_id.clone(), doc_id.clone());
             row = row.on_click(cx.listener(move |this, _, _, cx| {
                 let t = this.now_ms(cx);
@@ -245,6 +248,7 @@ pub(super) enum RowTone {
     /// The start icon takes the accent color, as a filled favorite star does.
     Active,
     Danger,
+    Disabled,
 }
 
 /// A 48 px sheet menu row with a 20 px start icon, as `MobileMenuItem` lays out `prefixIcon`.
@@ -262,6 +266,7 @@ pub(super) fn action_row(
         RowTone::Plain => (palette.text_primary, palette.text_secondary),
         RowTone::Active => (palette.text_primary, palette.accent),
         RowTone::Danger => (palette.danger, palette.danger),
+        RowTone::Disabled => (palette.text_secondary.opacity(0.5), palette.icon_tertiary),
     };
     row_dir(dir)
         .id(id.clone())

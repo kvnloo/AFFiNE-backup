@@ -33,9 +33,9 @@ mod notices;
 mod notifications_sheet;
 mod page;
 mod page_contrib_bar;
-mod page_directory;
+pub(crate) mod page_directory;
 pub(crate) mod page_doc_info_row;
-mod page_editor;
+pub(crate) mod page_editor;
 pub(crate) mod page_immersive;
 mod palette;
 mod public_doc_reader;
@@ -163,7 +163,12 @@ pub struct MobileShellView {
     insets_override: Option<WindowInsets>,
     last_viewport: (f32, f32),
     pub(crate) last_safe_area: SafeAreaMetrics,
-    page_editor: page_editor::EmbeddedPageEditor,
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) pending_created_docs: std::collections::HashMap<
+        crate::host_sync_bridge::WorkspaceKey,
+        Vec<page_directory::CreatedDoc>,
+    >,
+    pub(crate) page_editor: page_editor::EmbeddedPageEditor,
     page_info_slot: page_doc_info_row::InfoSlotCache,
     /// `PlaygroundView::keyboard_toolbar_notify_state` of the page editor at its last change.
     keyboard_toolbar_state: u8,
@@ -231,6 +236,8 @@ impl MobileShellView {
             insets_override: None,
             last_viewport: (390.0, 844.0),
             last_safe_area: SafeAreaMetrics::default(),
+            #[cfg(not(target_family = "wasm"))]
+            pending_created_docs: std::collections::HashMap::new(),
             page_editor: page_editor::EmbeddedPageEditor::default(),
             page_info_slot: page_doc_info_row::InfoSlotCache::default(),
             keyboard_toolbar_state: 0,
@@ -456,7 +463,13 @@ impl Render for MobileShellView {
         self.scan_store_database_rows(cx);
         self.state.settle_animations(now_ms);
         self.step_notices(now_ms, window, cx);
-        self.page_editor.drain_events(&mut self.state, now_ms);
+        let created = self.page_editor.drain_events(&mut self.state, now_ms);
+        #[cfg(not(target_family = "wasm"))]
+        if !created.is_empty() {
+            self.record_created_editor_docs(created, now_ms);
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = created;
         self.sync_discussion(cx);
         let _rendering_contributions = self.rendering_contributions();
         self.sync_contributions(cx);

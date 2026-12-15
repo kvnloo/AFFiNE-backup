@@ -40,6 +40,8 @@ struct MobileHostConfig {
     ime_bottom: Option<f32>,
     /// Turns on the `Enable Edgeless Editing` experimental setting.
     edgeless_editing: bool,
+    /// Optional role override (`"reader"`) for the active document in harness shots.
+    doc_role: Option<String>,
 }
 
 impl ShotHost for MobileSession {
@@ -395,7 +397,14 @@ fn open_mobile_session(
     let host_value = serde_json::Value::Object(config.host.clone());
     let host: MobileHostConfig =
         serde_json::from_value(host_value).context("parsing mobile shot config.host")?;
-    let (state, fixture) = load_fixture(&host)?;
+    let (mut state, fixture) = load_fixture(&host)?;
+    if host.doc_role.as_deref() == Some("reader")
+        && let Some(id) = state.page_doc_id().map(str::to_owned)
+    {
+        state
+            .active_workspace_mut()
+            .set_doc_role(&id, affine_mobile::state::DocRole::Reader);
+    }
     let (reader, bridge) = match fixture {
         Some((reader, bridge)) => (Some(reader), Some(bridge)),
         None => (None, None),
@@ -785,7 +794,15 @@ mod sqlite_tests {
             let open = session.frame().unwrap();
             assert!(open.elements[menu_action].interactive);
             assert!(open.elements["mobile.sheet.doc_action.view_info"].interactive);
-            assert!(!open.elements.contains_key("mobile.sheet.doc_action.trash"));
+            assert!(open.elements.contains_key("mobile.sheet.doc_action.trash"));
+            assert!(!open.elements["mobile.sheet.doc_action.trash"].interactive);
+            click(&session, &dir, "mobile.sheet.doc_action.trash");
+            session
+                .update_state(|state| {
+                    assert_eq!(state.active_sheet, MobileSheet::DocActions);
+                    assert!(!state.doc_by_id(TARGET).unwrap().trashed);
+                })
+                .unwrap();
             click(&session, &dir, menu_action);
             session
                 .update_state(|state| assert_eq!(state.active_sheet, MobileSheet::None))

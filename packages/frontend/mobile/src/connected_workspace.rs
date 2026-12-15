@@ -242,17 +242,18 @@ impl MobileShellView {
                         let time = sync_time();
                         let Ok(Some(prepared)) = view.update(cx, |shell, _| {
                             let connection = current_connection(shell, &identity)?;
-                            let shared = shell.workspace_bridge.as_ref()?;
+                            let shared = Arc::clone(shell.workspace_bridge.as_ref()?);
                             if connection.has_pending_work() {
                                 return Some(Ok(None));
                             }
-                            let Ok(mut bridge) = try_workspace_bridge(shared) else {
-                                return Some(Ok(None));
+                            let work = connection.work.clone();
+                            let merged = {
+                                let Ok(mut bridge) = try_workspace_bridge(&shared) else {
+                                    return Some(Ok(None));
+                                };
+                                shell.sync_connected_workspace_bridge(&mut bridge, time)
                             };
-                            let merged = bridge.sync_from_state(&shell.state, time);
-                            Some(merged.map(|merged| {
-                                Some((merged, Arc::clone(shared), connection.work.clone()))
-                            }))
+                            Some(merged.map(|merged| Some((merged, shared, work))))
                         }) else {
                             break;
                         };
@@ -432,6 +433,97 @@ impl MobileShellView {
         })
     }
 
+    /// Record `CreateDoc` items drained during `render()` into their originating workspace buckets
+    /// and immediately attempt persistence.
+    pub(super) fn record_created_editor_docs(
+        &mut self,
+        created: Vec<crate::views::page_directory::ScopedCreatedDoc>,
+        now_ms: f64,
+    ) {
+        self.enqueue_scoped_created_docs(created);
+        self.persist_created_editor_docs(now_ms);
+    }
+
+    fn enqueue_scoped_created_docs(
+        &mut self,
+        created: Vec<crate::views::page_directory::ScopedCreatedDoc>,
+    ) {
+        for (scope, doc) in created {
+            if let Some(ws) = self
+                .state
+                .workspace_store
+                .iter()
+                .find(|ws| ws.scope == scope)
+            {
+                let key = WorkspaceKey::of(ws);
+                self.pending_created_docs.entry(key).or_default().push(doc);
+            }
+        }
+    }
+
+    fn drain_pending_created_editor_docs(&mut self, now_ms: i64) {
+        let dir = self.page_editor.dir.clone();
+        let created = crate::views::page_directory::drain_created_docs_for_shell(
+            &mut self.state,
+            &dir,
+            now_ms,
+        );
+        if !created.is_empty() {
+            self.enqueue_scoped_created_docs(created);
+        }
+    }
+
+    /// Shared sync entry for `tick`, `flush_connected_workspace`, `prepare_workspace_detach`, and
+    /// immediate `CreateDoc` persistence: drains any pre-render `CreateDoc`s into their originating
+    /// workspaces, registers pending created documents of the connected workspace first, and clears
+    /// them only on success.
+    pub(crate) fn sync_connected_workspace_bridge(
+        &mut self,
+        bridge: &mut MobileWorkspaceBridge,
+        now_ms: i64,
+    ) -> ClientResult<usize> {
+        self.drain_pending_created_editor_docs(now_ms);
+        let Some(ws) = self
+            .connection
+            .as_ref()
+            .and_then(|c| c.workspace(&self.state))
+        else {
+            return Ok(0);
+        };
+        let key = WorkspaceKey::of(ws);
+        if let Some(pending) = self.pending_created_docs.get(&key) {
+            bridge.register_created_docs(ws, pending, now_ms)?;
+            self.pending_created_docs.remove(&key);
+            return Ok(1);
+        }
+        bridge.sync_from_workspace(ws, now_ms)
+    }
+
+    /// Immediately register newly created editor documents (`@` linked doc / journal) in the
+    /// mounted `WorkspaceSession` and wake SQLite/cloud persistence so they survive a cold restart
+    /// even if the user never opens them.
+    pub(super) fn persist_created_editor_docs(&mut self, now_ms: f64) {
+        let key = WorkspaceKey::of(self.state.active_workspace());
+        let Some(connection) = &self.connection else {
+            self.pending_created_docs.remove(&key);
+            return;
+        };
+        if !connection.is_workspace(self.state.active_workspace()) {
+            return;
+        }
+        let Some(shared) = self.workspace_bridge.clone() else {
+            return;
+        };
+        let doc_now_ms = self.doc_edit_time_ms(now_ms);
+        let has_pending_for_ws = self.pending_created_docs.contains_key(&key);
+        if let Ok(mut bridge) = try_workspace_bridge(&shared) {
+            let _ = self.sync_connected_workspace_bridge(&mut bridge, doc_now_ms);
+        }
+        if has_pending_for_ws {
+            self.wake_workspace_sync();
+        }
+    }
+
     /// Start the next sync tick of the connected workspace at once, for example when the host
     /// transport received a frame.
     pub fn wake_workspace_sync(&self) {
@@ -493,13 +585,17 @@ impl MobileShellView {
     /// Commit the shell's edits of the connected workspace to SQLite now. Returns the number of
     /// written rows. The call waits for a running sync tick.
     pub fn flush_connected_workspace(&mut self, now_ms: i64) -> ClientResult<usize> {
-        let (Some(connection), Some(shared)) = (&self.connection, &self.workspace_bridge) else {
+        let Some(shared) = self.workspace_bridge.clone() else {
             return Err(ClientError::Store("no workspace is connected".into()));
         };
-        let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(ws) = connection.workspace(&self.state) {
-            bridge.sync_from_workspace(ws, now_ms)?;
+        if self.connection.is_none() {
+            return Err(ClientError::Store("no workspace is connected".into()));
         }
+        let mut bridge = shared.lock().unwrap_or_else(|e| e.into_inner());
+        self.sync_connected_workspace_bridge(&mut bridge, now_ms)?;
+        let Some(connection) = &self.connection else {
+            return Err(ClientError::Store("no workspace is connected".into()));
+        };
         connection.commit(&mut bridge, now_ms)
     }
 
@@ -545,6 +641,14 @@ impl MobileShellView {
 
     pub fn disconnect_workspace(&mut self, now_ms: i64) -> ClientResult<()> {
         self.prepare_workspace_detach(now_ms)?;
+        let key = self
+            .connection
+            .as_ref()
+            .and_then(|c| c.workspace(&self.state))
+            .map(WorkspaceKey::of);
+        if let Some(key) = key {
+            self.pending_created_docs.remove(&key);
+        }
         self.clear_history_revert();
         self.set_editor_awareness_workspace(None);
         self.connection = None;
@@ -867,6 +971,715 @@ mod tests {
 
         drop((_observer, window, app));
         rt.block_on(store.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_from_workspace_writes_journal_date_and_retries_after_error() {
+        use blocksuite_playground_doc::schema::BlockSpec;
+        let dir = std::env::temp_dir().join(format!("affine-mobile-jretry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (store, session) = rt.block_on(async {
+            let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                .await
+                .unwrap();
+            let session = store
+                .load_workspace_session("u-jretry", 9922, HostKind::Native, SERVER, WS_URL, 2_000)
+                .await
+                .unwrap();
+            (Arc::new(store), session)
+        });
+        let mut bridge = MobileWorkspaceBridge::new(session);
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-15");
+        show_session_workspace(&mut state, bridge.session());
+        let doc_id = "shell-journal-retry-1";
+        let mut page = PageDocSession::new(doc_id, client_id_from_seed(77)).unwrap();
+        page.add_block(
+            "root",
+            BlockSpec::Page {
+                title: "2026-12-15".into(),
+            },
+            None,
+            None,
+            2_000,
+        )
+        .unwrap();
+        let update = page.encode_update_v1().unwrap();
+        let ws = state.active_workspace_mut();
+        ws.docs_mut().push(crate::state::MobileDocRecord {
+            id: doc_id.into(),
+            title: "2026-12-15".into(),
+            body_preview: String::new(),
+            tags: vec!["daily".into()],
+            updated_date_ms: Some(2_500),
+            updated_at_ms: 2_500,
+            is_favorite: false,
+            trashed: false,
+            journal_date: Some("2026-12-15".into()),
+            primary_mode: crate::state::DocMode::Page,
+            clock: 1,
+            outgoing_edges: Vec::new(),
+            blocks: Vec::new(),
+        });
+        ws.set_doc_crdt_update(doc_id, update);
+
+        // Inject a failure on the first journal_date write after register_shell_page succeeds.
+        bridge.fail_next_journal_date_write = true;
+        assert!(
+            bridge
+                .sync_from_workspace(state.active_workspace(), 2_500)
+                .is_err()
+        );
+        // Retry must still write journal_date even though meta.pages already has the doc.
+        bridge
+            .sync_from_workspace(state.active_workspace(), 2_501)
+            .expect("retry sync_from_workspace");
+        let journal = bridge
+            .session()
+            .directory()
+            .lock_directory()
+            .db()
+            .db_table(affine_store::workspace_db::WorkspaceDbTableName::DocProperties)
+            .and_then(|t| {
+                t.get_row::<affine_store::workspace_db::DocPropertiesRow>(doc_id)
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|row| row.journal);
+        assert_eq!(journal.as_deref(), Some("2026-12-15"));
+
+        rt.block_on(store.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn created_linked_doc_and_journal_persist_across_cold_restart_without_opening() {
+        use blocksuite_playground_doc::schema::{BlockSpec, ParagraphType};
+        use playground::directory::{EditorDocMode, JournalDay, WorkspaceDocDirectory};
+
+        let dir =
+            std::env::temp_dir().join(format!("affine-mobile-create-cold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let linked_id: String;
+        let journal_id: String;
+        {
+            let (store, mut session) = rt.block_on(async {
+                let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                    .await
+                    .unwrap();
+                let session = store
+                    .load_workspace_session("u-cold", 9923, HostKind::Native, SERVER, WS_URL, 3_000)
+                    .await
+                    .unwrap();
+                (Arc::new(store), session)
+            });
+            session
+                .bind_document_peer(Box::new(FakeDocumentPeer::default()))
+                .unwrap();
+            let transport = Arc::new(Mutex::new(MemoryHostBridge::new(
+                HostKind::Native,
+                "inst-create-cold",
+            )));
+            let host =
+                SqliteSyncHost::new(store.clone(), transport, WS_URL.into(), rt.handle().clone());
+            let platform = HeadlessPlatform::new(390, 844, 1.0);
+            let app = Application::with_platform(platform).run_embedded(|_| {});
+            let window = app.update(|cx| {
+                crate::register_mobile_fonts(cx).unwrap();
+                cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                    cx.new(|cx| {
+                        let mut shell = MobileShellView::new(
+                            seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-15"),
+                            cx,
+                        );
+                        show_session_workspace(&mut shell.state, &session);
+                        shell
+                            .connect_workspace(
+                                MobileWorkspaceBridge::new(session),
+                                host,
+                                3_000,
+                                |_| {},
+                                cx,
+                            )
+                            .unwrap();
+                        shell
+                    })
+                })
+                .unwrap()
+            });
+
+            let ids = app.update(|cx| {
+                window
+                    .update(cx, |shell, _, _| {
+                        let mut dir_adapter = shell.editor_dir_adapter();
+                        let linked = dir_adapter
+                            .create_linked_doc("Unopened Edgeless", EditorDocMode::Edgeless, None)
+                            .unwrap();
+                        let mut page =
+                            PageDocSession::new(linked.id.as_str(), client_id_from_seed(55))
+                                .unwrap();
+                        page.add_block(
+                            "root",
+                            BlockSpec::Page {
+                                title: "Unopened Edgeless".into(),
+                            },
+                            None,
+                            None,
+                            3_100,
+                        )
+                        .unwrap();
+                        page.add_block(
+                            "note-1",
+                            BlockSpec::Note { xywh: None },
+                            Some("root"),
+                            None,
+                            3_100,
+                        )
+                        .unwrap();
+                        page.add_block(
+                            "p-1",
+                            BlockSpec::Paragraph {
+                                paragraph_type: ParagraphType::Text,
+                                text: "Persisted without opening".into(),
+                            },
+                            Some("note-1"),
+                            None,
+                            3_100,
+                        )
+                        .unwrap();
+                        dir_adapter
+                            .seed_created_doc(&linked.id, page.encode_update_v1().unwrap())
+                            .unwrap();
+                        let journal = dir_adapter
+                            .ensure_journal_doc("2026-12-15", JournalDay::Today)
+                            .unwrap();
+                        let key = crate::host_sync_bridge::WorkspaceKey::of(
+                            shell.state.active_workspace(),
+                        );
+                        crate::views::page_directory::sync_directory_snapshot(
+                            &shell.state,
+                            &shell.page_editor.dir,
+                            None,
+                        );
+                        let created = shell.drain_editor_events_for_test(3_100.0);
+                        assert_eq!(created.len(), 2);
+                        let expected_ts = shell.doc_edit_time_ms(3_100.0);
+                        assert!(expected_ts >= 3_000);
+                        shell.record_created_editor_docs(created, 3_100.0);
+                        assert!(!shell.pending_created_docs.contains_key(&key));
+
+                        // Busy lock during persist_created_editor_docs: queue stays scoped and
+                        // flushes via flush_connected_workspace without a second render() frame.
+                        let unseeded_busy = dir_adapter
+                            .create_linked_doc("Busy Unseeded", EditorDocMode::Page, None)
+                            .unwrap();
+                        let busy_created = shell.drain_editor_events_for_test(3_150.0);
+                        assert_eq!(busy_created.len(), 1);
+                        shell.enqueue_scoped_created_docs(busy_created);
+                        {
+                            let held = Arc::clone(shell.workspace_bridge.as_ref().unwrap());
+                            let _hold = held.lock().unwrap();
+                            shell.persist_created_editor_docs(3_150.0);
+                        }
+                        assert!(shell.pending_created_docs.contains_key(&key));
+
+                        // Read-only workspace must ignore CreateDoc.
+                        shell.state.active_workspace_mut().catalog_read_only = true;
+                        let blocked = dir_adapter
+                            .create_linked_doc("Blocked", EditorDocMode::Page, None)
+                            .unwrap();
+                        assert!(shell.drain_editor_events_for_test(3_200.0).is_empty());
+                        assert!(shell.state.doc_by_id(blocked.id.as_str()).is_none());
+                        shell.state.active_workspace_mut().catalog_read_only = false;
+
+                        shell.flush_connected_workspace(3_250).unwrap();
+                        assert!(!shell.pending_created_docs.contains_key(&key));
+                        shell.disconnect_workspace(3_300).unwrap();
+                        assert!(shell.pending_created_docs.is_empty());
+                        (
+                            linked.id.to_string(),
+                            journal.id.to_string(),
+                            unseeded_busy.id.to_string(),
+                            expected_ts,
+                        )
+                    })
+                    .unwrap()
+            });
+            linked_id = ids.0;
+            journal_id = ids.1;
+            let unseeded_busy_id = ids.2;
+            let expected_ts = ids.3;
+            drop((window, app));
+            rt.block_on(store.close());
+
+            // Cold restart: reopen SQLite store and load fresh WorkspaceSession.
+            let (store2, session2) = rt.block_on(async {
+                let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                    .await
+                    .unwrap();
+                let session = store
+                    .load_workspace_session("u-cold", 9924, HostKind::Native, SERVER, WS_URL, 4_000)
+                    .await
+                    .unwrap();
+                (Arc::new(store), session)
+            });
+            let mut bridge2 = MobileWorkspaceBridge::new(session2);
+            let mut state2 = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-15");
+            show_session_workspace(&mut state2, bridge2.session());
+            bridge2.sync_into_state(&mut state2, 4_000);
+
+            let linked_doc = state2.doc_by_id(&linked_id).expect("linked doc persisted");
+            assert_eq!(linked_doc.title, "Unopened Edgeless");
+            assert_eq!(linked_doc.primary_mode, crate::state::DocMode::Edgeless);
+            assert_eq!(linked_doc.updated_date_ms, Some(expected_ts));
+            rt.block_on(store2.open_or_hydrate_document(bridge2.session_mut(), &linked_id, 4_000))
+                .unwrap();
+            let hydrated = bridge2.session_mut().open_document(&linked_id).unwrap();
+            let body = hydrated
+                .read_page_snapshot()
+                .unwrap()
+                .root
+                .unwrap()
+                .walk()
+                .find_map(|n| match &n.content {
+                    BlockContent::Paragraph { text, .. } => Some(text.plain.clone()),
+                    _ => None,
+                });
+            assert_eq!(body.as_deref(), Some("Persisted without opening"));
+
+            let journal_doc = state2
+                .doc_by_id(&journal_id)
+                .expect("journal doc persisted");
+            assert_eq!(journal_doc.journal_date.as_deref(), Some("2026-12-15"));
+            assert_eq!(journal_doc.primary_mode, crate::state::DocMode::Page);
+            assert_eq!(journal_doc.updated_date_ms, Some(expected_ts));
+
+            let busy_doc = state2
+                .doc_by_id(&unseeded_busy_id)
+                .expect("busy-lock unseeded doc persisted via flush");
+            assert_eq!(busy_doc.title, "Busy Unseeded");
+            assert_eq!(busy_doc.updated_date_ms, Some(3_250));
+
+            rt.block_on(store2.close());
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+    }
+
+    #[test]
+    fn sync_from_workspace_does_not_resurrect_remotely_cleared_journal_date_on_local_edit() {
+        use blocksuite_playground_doc::schema::BlockSpec;
+        let dir = std::env::temp_dir().join(format!("affine-mobile-jnores-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (store, session) = rt.block_on(async {
+            let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                .await
+                .unwrap();
+            let session = store
+                .load_workspace_session("u-jnores", 9925, HostKind::Native, SERVER, WS_URL, 2_000)
+                .await
+                .unwrap();
+            (Arc::new(store), session)
+        });
+        let mut bridge = MobileWorkspaceBridge::new(session);
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-15");
+        show_session_workspace(&mut state, bridge.session());
+        let doc_id = bridge
+            .create_and_open_document(&mut state, "Journal", None, 2_100)
+            .unwrap()
+            .0
+            .id
+            .to_string();
+        bridge
+            .session_mut()
+            .set_doc_journal_date(&doc_id, "2026-12-15", 2_100)
+            .unwrap();
+        bridge.sync_into_state(&mut state, 2_100);
+        assert_eq!(
+            state.doc_by_id(&doc_id).unwrap().journal_date.as_deref(),
+            Some("2026-12-15")
+        );
+
+        // Remote clears journal_date in session while shell still holds old journal_date
+        // and user makes a local body edit before projection runs.
+        bridge
+            .session_mut()
+            .set_doc_journal_date(&doc_id, None::<&str>, 2_200)
+            .unwrap();
+        let mut page = PageDocSession::new(&doc_id, client_id_from_seed(88)).unwrap();
+        page.add_block(
+            "root",
+            BlockSpec::Page {
+                title: "Journal".into(),
+            },
+            None,
+            None,
+            2_250,
+        )
+        .unwrap();
+        state
+            .active_workspace_mut()
+            .set_doc_crdt_update(&doc_id, page.encode_update_v1().unwrap());
+        bridge
+            .sync_from_workspace(state.active_workspace(), 2_300)
+            .unwrap();
+
+        let journal = bridge
+            .session()
+            .directory()
+            .lock_directory()
+            .db()
+            .db_table(affine_store::workspace_db::WorkspaceDbTableName::DocProperties)
+            .and_then(|t| {
+                t.get_row::<affine_store::workspace_db::DocPropertiesRow>(&doc_id)
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|row| row.journal);
+        assert_eq!(journal, None);
+
+        rt.block_on(store.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_from_workspace_retries_unseeded_journal_date_across_projection_after_error() {
+        let dir =
+            std::env::temp_dir().join(format!("affine-mobile-junseed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (store, session) = rt.block_on(async {
+            let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                .await
+                .unwrap();
+            let session = store
+                .load_workspace_session("u-junseed", 9926, HostKind::Native, SERVER, WS_URL, 2_000)
+                .await
+                .unwrap();
+            (Arc::new(store), session)
+        });
+        let mut bridge = MobileWorkspaceBridge::new(session);
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-15");
+        show_session_workspace(&mut state, bridge.session());
+        let doc_id = "unseeded-journal-retry".to_string();
+        state
+            .active_workspace_mut()
+            .docs_mut()
+            .push(crate::state::MobileDocRecord {
+                id: doc_id.clone(),
+                title: "2026-12-15".into(),
+                body_preview: String::new(),
+                tags: vec!["daily".into()],
+                updated_date_ms: Some(2_500),
+                updated_at_ms: 2_500,
+                is_favorite: false,
+                trashed: false,
+                journal_date: Some("2026-12-15".into()),
+                primary_mode: crate::state::DocMode::Page,
+                clock: 1,
+                outgoing_edges: Vec::new(),
+                blocks: Vec::new(),
+            });
+
+        // Register unseeded journal with injected journal_date failure.
+        bridge.fail_next_journal_date_write = true;
+        assert!(
+            bridge
+                .register_created_docs(
+                    state.active_workspace(),
+                    &[(doc_id.clone(), Some("2026-12-15".into()))],
+                    2_500,
+                )
+                .is_err()
+        );
+        // Projection runs while journal_date write is still failing, so db$docProperties lacks
+        // the date and projection clears shell's journal_date.
+        bridge.fail_next_journal_date_write = true;
+        bridge.sync_into_state(&mut state, 2_550);
+        assert_eq!(state.doc_by_id(&doc_id).unwrap().journal_date, None);
+
+        // Next sync_from_workspace must still retry and persist the original journal_date.
+        bridge
+            .sync_from_workspace(state.active_workspace(), 2_600)
+            .expect("retry pending journal_date across projection");
+        let journal = bridge
+            .session()
+            .directory()
+            .lock_directory()
+            .db()
+            .db_table(affine_store::workspace_db::WorkspaceDbTableName::DocProperties)
+            .and_then(|t| {
+                t.get_row::<affine_store::workspace_db::DocPropertiesRow>(&doc_id)
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|row| row.journal);
+        assert_eq!(journal.as_deref(), Some("2026-12-15"));
+
+        rt.block_on(store.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pre_render_created_doc_and_journal_persist_via_flush_without_render() {
+        use playground::directory::{EditorDocMode, JournalDay, WorkspaceDocDirectory};
+
+        let dir =
+            std::env::temp_dir().join(format!("affine-mobile-prerender-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let (linked_id, journal_id): (String, String);
+        {
+            let (store, mut session) = rt.block_on(async {
+                let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                    .await
+                    .unwrap();
+                let session = store
+                    .load_workspace_session("u-pre", 9927, HostKind::Native, SERVER, WS_URL, 3_000)
+                    .await
+                    .unwrap();
+                (Arc::new(store), session)
+            });
+            session
+                .bind_document_peer(Box::new(FakeDocumentPeer::default()))
+                .unwrap();
+            let transport = Arc::new(Mutex::new(MemoryHostBridge::new(
+                HostKind::Native,
+                "inst-pre-render",
+            )));
+            let host =
+                SqliteSyncHost::new(store.clone(), transport, WS_URL.into(), rt.handle().clone());
+            let app = Application::with_platform(HeadlessPlatform::new(390, 844, 1.0))
+                .run_embedded(|_| {});
+            let window = app.update(|cx| {
+                crate::register_mobile_fonts(cx).unwrap();
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(|cx| {
+                        let mut shell = MobileShellView::new(
+                            seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-15"),
+                            cx,
+                        );
+                        show_session_workspace(&mut shell.state, &session);
+                        shell
+                            .connect_workspace(
+                                MobileWorkspaceBridge::new(session),
+                                host,
+                                3_000,
+                                |_| {},
+                                cx,
+                            )
+                            .unwrap();
+                        shell
+                    })
+                })
+                .unwrap()
+            });
+
+            let ids = app.update(|cx| {
+                window
+                    .update(cx, |shell, _, _| {
+                        crate::views::page_directory::sync_directory_snapshot(
+                            &shell.state,
+                            &shell.page_editor.dir,
+                            None,
+                        );
+                        let mut dir_adapter = shell.editor_dir_adapter();
+                        let linked = dir_adapter
+                            .create_linked_doc("PreRender Linked", EditorDocMode::Page, None)
+                            .unwrap();
+                        let journal = dir_adapter
+                            .ensure_journal_doc("2026-12-15", JournalDay::Today)
+                            .unwrap();
+                        // Do NOT run render() or manual drain; flush directly.
+                        shell.flush_connected_workspace(3_150).unwrap();
+                        (linked.id.to_string(), journal.id.to_string())
+                    })
+                    .unwrap()
+            });
+            linked_id = ids.0;
+            journal_id = ids.1;
+            drop((window, app));
+            rt.block_on(store.close());
+        }
+
+        let (store2, session2) = rt.block_on(async {
+            let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                .await
+                .unwrap();
+            let session = store
+                .load_workspace_session("u-pre", 9928, HostKind::Native, SERVER, WS_URL, 4_000)
+                .await
+                .unwrap();
+            (Arc::new(store), session)
+        });
+        let mut bridge2 = MobileWorkspaceBridge::new(session2);
+        let mut state2 = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-15");
+        show_session_workspace(&mut state2, bridge2.session());
+        bridge2.sync_into_state(&mut state2, 4_000);
+        assert_eq!(
+            state2.doc_by_id(&linked_id).expect("linked").title,
+            "PreRender Linked"
+        );
+        assert_eq!(
+            state2
+                .doc_by_id(&journal_id)
+                .expect("journal")
+                .journal_date
+                .as_deref(),
+            Some("2026-12-15")
+        );
+        rt.block_on(store2.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pre_render_created_doc_in_a_switched_to_b_persists_to_a_without_leaking_to_b() {
+        use playground::directory::{EditorDocMode, WorkspaceDocDirectory};
+
+        let dir =
+            std::env::temp_dir().join(format!("affine-mobile-switch-leak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let created_id: String;
+        {
+            let (store, mut session) = rt.block_on(async {
+                let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                    .await
+                    .unwrap();
+                let session = store
+                    .load_workspace_session(
+                        "u-switch",
+                        9929,
+                        HostKind::Native,
+                        SERVER,
+                        WS_URL,
+                        3_000,
+                    )
+                    .await
+                    .unwrap();
+                (Arc::new(store), session)
+            });
+            session
+                .bind_document_peer(Box::new(FakeDocumentPeer::default()))
+                .unwrap();
+            let transport = Arc::new(Mutex::new(MemoryHostBridge::new(
+                HostKind::Native,
+                "inst-switch-leak",
+            )));
+            let host =
+                SqliteSyncHost::new(store.clone(), transport, WS_URL.into(), rt.handle().clone());
+            let app = Application::with_platform(HeadlessPlatform::new(390, 844, 1.0))
+                .run_embedded(|_| {});
+            let window = app.update(|cx| {
+                crate::register_mobile_fonts(cx).unwrap();
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(|cx| {
+                        let mut shell = MobileShellView::new(
+                            seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-15"),
+                            cx,
+                        );
+                        show_session_workspace(&mut shell.state, &session);
+                        shell
+                            .connect_workspace(
+                                MobileWorkspaceBridge::new(session),
+                                host,
+                                3_000,
+                                |_| {},
+                                cx,
+                            )
+                            .unwrap();
+                        shell
+                    })
+                })
+                .unwrap()
+            });
+
+            created_id = app.update(|cx| {
+                window
+                    .update(cx, |shell, _, _| {
+                        crate::views::page_directory::sync_directory_snapshot(
+                            &shell.state,
+                            &shell.page_editor.dir,
+                            None,
+                        );
+                        let mut dir_adapter = shell.editor_dir_adapter();
+                        let linked = dir_adapter
+                            .create_linked_doc("Workspace A Only", EditorDocMode::Page, None)
+                            .unwrap();
+                        // Switch to workspace B before any render() drain, then detach A.
+                        shell.state.select_workspace(1, 3_150.0);
+                        shell.disconnect_workspace(3_200).unwrap();
+                        // Next frame drain on workspace B must not receive A's doc.
+                        assert!(shell.drain_editor_events_for_test(3_250.0).is_empty());
+                        assert!(
+                            shell.state.workspace_store[1]
+                                .doc(linked.id.as_str())
+                                .is_none()
+                        );
+                        assert!(shell.pending_created_docs.is_empty());
+                        linked.id.to_string()
+                    })
+                    .unwrap()
+            });
+            drop((window, app));
+            rt.block_on(store.close());
+        }
+
+        let (store2, session2) = rt.block_on(async {
+            let store = SqliteWorkspaceStore::open(&dir, "workspace", SERVER, WS_ID)
+                .await
+                .unwrap();
+            let session = store
+                .load_workspace_session("u-switch", 9930, HostKind::Native, SERVER, WS_URL, 4_000)
+                .await
+                .unwrap();
+            (Arc::new(store), session)
+        });
+        let mut bridge2 = MobileWorkspaceBridge::new(session2);
+        let mut state2 = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-15");
+        show_session_workspace(&mut state2, bridge2.session());
+        bridge2.sync_into_state(&mut state2, 4_000);
+        assert_eq!(
+            state2.doc_by_id(&created_id).expect("persisted in A").title,
+            "Workspace A Only"
+        );
+        rt.block_on(store2.close());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

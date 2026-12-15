@@ -45,7 +45,9 @@ pub(super) fn insert_sheet_a11y_nodes(
             | MobileSheet::ConfirmSignOut
             | MobileSheet::AddServer
     );
-    let header_block = if is_confirm_sheet {
+    let header_block = if state.active_sheet == MobileSheet::DocActions {
+        pad + 4.0 + gap
+    } else if is_confirm_sheet {
         55.0 + 2.0 * gap
     } else {
         pad + 4.0 + gap + 44.0 + gap
@@ -302,8 +304,12 @@ pub(super) fn insert_sheet_a11y_nodes(
                 })
                 .collect();
             col.extend(state.doc_actions(&doc_id).into_iter().map(|action| {
+                let id = action.a11y_id().to_string();
+                if !state.doc_action_enabled(&doc_id, action) {
+                    disabled_rows.push(id.clone());
+                }
                 (
-                    action.a11y_id().to_string(),
+                    id,
                     action.label(locale).to_string(),
                     action == (DocAction::Favorite { favorited: true }),
                     48.0,
@@ -483,7 +489,10 @@ pub(super) fn insert_sheet_a11y_nodes(
     let mut sheet_children = Vec::new();
     let has_done_btn = !matches!(
         state.active_sheet,
-        MobileSheet::ConfirmDeleteDoc | MobileSheet::ConfirmTrashDoc | MobileSheet::AddServer
+        MobileSheet::ConfirmDeleteDoc
+            | MobileSheet::ConfirmTrashDoc
+            | MobileSheet::AddServer
+            | MobileSheet::DocActions
     ) && !(state.active_sheet == MobileSheet::Contributed
         && state.contrib_sheet_presentation != ContributedPresentation::BottomSheet);
     if has_done_btn {

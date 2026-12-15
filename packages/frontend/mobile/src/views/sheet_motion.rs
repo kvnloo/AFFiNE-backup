@@ -141,7 +141,10 @@ pub(super) fn render_sheet_frame(
         ..palette.scrim
     };
 
-    let header_row = if sheet_kind == MobileSheet::WorkspaceSelector {
+    let has_header = sheet_kind != MobileSheet::DocActions;
+    let header_row = if !has_header {
+        None
+    } else if sheet_kind == MobileSheet::WorkspaceSelector {
         let mut actions = row_dir(dir).flex_shrink(0.0).gap(px(4.0));
         if state.cloud.can_add_self_hosted() {
             let mut add_srv = div()
@@ -204,27 +207,30 @@ pub(super) fn render_sheet_frame(
             }));
         }
         actions = actions.child(close_btn);
-        row_dir(dir)
-            .relative()
-            .w_full()
-            .h(px(44.0))
-            .justify_between()
-            .gap(px(4.0))
-            .pb(px(4.0))
-            .border_b(px(1.0))
-            .border_color(palette.border)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(17.0))
-                    .font_weight(ui::FontWeight::SEMIBOLD)
-                    .text_color(palette.text_primary)
-                    .align_start_for(dir)
-                    .child(title),
-            )
-            .child(actions)
+        Some(
+            row_dir(dir)
+                .relative()
+                .w_full()
+                .h(px(44.0))
+                .justify_between()
+                .gap(px(4.0))
+                .pb(px(4.0))
+                .border_b(px(1.0))
+                .border_color(palette.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(17.0))
+                        .font_weight(ui::FontWeight::SEMIBOLD)
+                        .text_color(palette.text_primary)
+                        .align_start_for(dir)
+                        .child(title),
+                )
+                .child(actions)
+                .into_any_element(),
+        )
     } else {
         let mut header_row = div()
             .relative()
@@ -284,7 +290,7 @@ pub(super) fn render_sheet_frame(
             }
             header_row = header_row.child(done_btn);
         }
-        header_row
+        Some(header_row.into_any_element())
     };
 
     let sheet_scroll_y = state.sheet_scroll_y;
@@ -413,7 +419,12 @@ pub(super) fn render_sheet_frame(
     .absolute()
     .top(px(0.0))
     .w_full()
-    .h(px(if compact { 61.0 } else { 65.0 }));
+    .h(px(match (has_header, compact) {
+        (true, true) => 61.0,
+        (true, false) => 65.0,
+        (false, true) => 20.0,
+        (false, false) => 24.0,
+    }));
 
     let padding_bottom = if compact { 12.0 } else { 16.0 } + bottom_inset;
     let mut panel = div()
@@ -459,7 +470,7 @@ pub(super) fn render_sheet_frame(
         )
         .child(measure_panel)
         .child(measure_handle)
-        .child(header_row)
+        .children(header_row)
         .child(scroll_content);
     panel.style().corner_radii.top_left = Some(px(38.0).into());
     panel.style().corner_radii.top_right = Some(px(38.0).into());

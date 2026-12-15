@@ -23,8 +23,8 @@ use ui_tokens::ThemeMode;
 
 use super::media_ingest::PreparedMedia;
 use super::page_directory::{
-    EditorShellEvent, MobileDirShared, MobileShellDocDirectory, drain_editor_events,
-    sync_directory_snapshot,
+    EditorShellEvent, MobileDirShared, MobileShellDocDirectory, ScopedCreatedDoc,
+    drain_editor_events, sync_directory_snapshot,
 };
 use crate::{
     doc_summary::doc_summary_from_snapshot,
@@ -338,9 +338,9 @@ struct DirectorySnapshot {
 /// Encapsulates `MobileShellView`'s embedded `PlaygroundView` entity and incremental CRDT sync
 /// bookkeeping (`encode_diff_v1` via state vector, zero whole-doc rebuild on remote updates).
 #[derive(Default)]
-pub(super) struct EmbeddedPageEditor {
+pub(crate) struct EmbeddedPageEditor {
     entity: Option<Entity<PlaygroundView>>,
-    dir: Rc<RefCell<MobileDirShared>>,
+    pub(crate) dir: Rc<RefCell<MobileDirShared>>,
     loaded_doc: Option<(Scope, String)>,
     /// CRDT cache revision of the loaded document that the editor content already contains.
     synced_crdt_rev: Option<u64>,
@@ -409,16 +409,12 @@ impl EmbeddedPageEditor {
         self.awareness.doc_id = None;
     }
 
-    pub(super) fn drain_events(&self, state: &mut MobileAppState, now_ms: f64) {
-        drain_editor_events(state, &self.dir, now_ms);
-        if let Some((id, _)) = &state.page_session.toc_key
-            && (state.page_doc_id() != Some(id.as_str())
-                || state.page_view_mode(id) != DocMode::Page
-                || (state.active_sheet != MobileSheet::Toc
-                    && state.closing_sheet != Some(MobileSheet::Toc)))
-        {
-            state.page_session.release_toc();
-        }
+    pub(super) fn drain_events(
+        &self,
+        state: &mut MobileAppState,
+        now_ms: f64,
+    ) -> Vec<ScopedCreatedDoc> {
+        drain_editor_events(state, &self.dir, now_ms)
     }
 
     pub(super) fn sync(
@@ -1741,5 +1737,20 @@ mod projection_tests {
         assert_eq!(doc.body_preview, doc_summary_from_snapshot(&snapshot));
         assert_eq!(doc.blocks.len(), 4);
         assert!(doc.blocks.capacity() < capacity);
+    }
+
+    impl crate::views::MobileShellView {
+        pub(crate) fn editor_dir_adapter(
+            &self,
+        ) -> crate::views::page_directory::MobileShellDocDirectory {
+            crate::views::page_directory::MobileShellDocDirectory::new(self.page_editor.dir.clone())
+        }
+
+        pub(crate) fn drain_editor_events_for_test(
+            &mut self,
+            now_ms: f64,
+        ) -> Vec<crate::views::page_directory::ScopedCreatedDoc> {
+            self.page_editor.drain_events(&mut self.state, now_ms)
+        }
     }
 }

@@ -390,18 +390,17 @@ impl MobileAppState {
         if doc.journal_date.is_some() {
             rows.push(DocAction::JournalActivity);
         }
-        if writable {
-            rows.extend([
-                DocAction::DefaultMode(match doc.primary_mode {
-                    DocMode::Page => DocMode::Edgeless,
-                    DocMode::Edgeless => DocMode::Page,
-                }),
-                DocAction::Favorite {
-                    favorited: doc.is_favorite,
-                },
-            ]);
-        }
-        rows.extend([DocAction::ViewInfo, DocAction::Toc]);
+        rows.extend([
+            DocAction::DefaultMode(match doc.primary_mode {
+                DocMode::Page => DocMode::Edgeless,
+                DocMode::Edgeless => DocMode::Page,
+            }),
+            DocAction::Favorite {
+                favorited: doc.is_favorite,
+            },
+            DocAction::ViewInfo,
+            DocAction::Toc,
+        ]);
         if writable && self.active_workspace_is_cloud() {
             rows.extend([DocAction::Share, DocAction::History]);
         }
@@ -419,10 +418,32 @@ impl MobileAppState {
         {
             rows.push(DocAction::JournalConflicts);
         }
-        if writable {
-            rows.push(DocAction::Trash);
-        }
+        rows.push(DocAction::Trash);
         rows
+    }
+
+    /// Whether `action` in `DocActions` for `doc_id` is enabled and clickable.
+    ///
+    /// Matches JS `0.27.5` `page-header-more-button.tsx`: `DefaultMode` and `Trash` require
+    /// document write permission (and untrashed), while `Favorite` is allowed on read-only
+    /// documents as long as the workspace itself is writable and the document is not trashed.
+    pub(crate) fn doc_action_enabled(&self, doc_id: &str, action: DocAction) -> bool {
+        let Some(doc) = self.doc_by_id(doc_id) else {
+            return false;
+        };
+        let ws_id = self.active_workspace_id();
+        let writable = self.can_write_doc(ws_id, doc_id) && !doc.trashed;
+        match action {
+            DocAction::DefaultMode(_) | DocAction::Trash => writable,
+            DocAction::Favorite { .. } => self.can_favorite_target(
+                ws_id,
+                &affine_store::workspace_db::FavoriteRef::new(
+                    affine_store::workspace_db::FavoriteKind::Doc,
+                    doc_id,
+                ),
+            ),
+            _ => true,
+        }
     }
 
     /// Untrashed journals of the active workspace that share the journal date of `doc_id`, when
@@ -1012,5 +1033,89 @@ mod tests {
         assert!(!s.doc_actions("doc-arch").contains(&DocAction::Export));
         s.open_sheet(MobileSheet::Export, 5.0);
         assert_eq!(s.active_sheet, MobileSheet::None);
+    }
+
+    #[test]
+    fn doc_actions_preserve_disabled_write_rows_and_allow_reader_favorite() {
+        for (case, role, catalog_ro, trashed, expect_write, expect_fav) in [
+            (
+                "writable",
+                crate::state::DocRole::Manager,
+                false,
+                false,
+                true,
+                true,
+            ),
+            (
+                "reader",
+                crate::state::DocRole::Reader,
+                false,
+                false,
+                false,
+                true,
+            ),
+            (
+                "catalog_ro",
+                crate::state::DocRole::Manager,
+                true,
+                false,
+                false,
+                false,
+            ),
+            (
+                "trashed",
+                crate::state::DocRole::Manager,
+                false,
+                true,
+                false,
+                false,
+            ),
+        ] {
+            let mut s = crate::seed_showcase_state(
+                crate::Locale::En,
+                ui_tokens::ThemeMode::Light,
+                "2026-12-15",
+            );
+            let ws_id = s.active_workspace_id().to_string();
+            s.active_workspace_mut().set_doc_role("doc-arch", role);
+            s.active_workspace_mut().catalog_read_only = catalog_ro;
+            s.active_workspace_mut()
+                .doc_mut("doc-arch")
+                .unwrap()
+                .trashed = trashed;
+
+            let actions = s.doc_actions("doc-arch");
+            let default_mode = actions
+                .iter()
+                .copied()
+                .find(|a| matches!(a, DocAction::DefaultMode(_)))
+                .expect(case);
+            let favorite = actions
+                .iter()
+                .copied()
+                .find(|a| matches!(a, DocAction::Favorite { .. }))
+                .expect(case);
+            assert!(actions.contains(&DocAction::Trash), "{case}");
+            assert_eq!(
+                s.doc_action_enabled("doc-arch", default_mode),
+                expect_write,
+                "{case}"
+            );
+            assert_eq!(
+                s.doc_action_enabled("doc-arch", DocAction::Trash),
+                expect_write,
+                "{case}"
+            );
+            assert_eq!(
+                s.doc_action_enabled("doc-arch", favorite),
+                expect_fav,
+                "{case}"
+            );
+            assert_eq!(
+                s.toggle_favorite_scoped(&ws_id, "doc-arch"),
+                expect_fav,
+                "{case}"
+            );
+        }
     }
 }

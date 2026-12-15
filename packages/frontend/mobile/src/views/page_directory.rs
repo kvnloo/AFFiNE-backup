@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
 };
 
-use affine_client::{Origin, domain::CivilDate};
+use affine_client::{Origin, Scope, domain::CivilDate};
 use affine_store::workspace_db::derive_page_id_for_op;
 use playground::directory::{
     DirectoryError, DocQueryPage, DocQueryRequest, EditorDocDisplay, EditorDocId, EditorDocMode,
@@ -15,13 +15,17 @@ use playground::directory::{
     match_exact_substring_utf16,
 };
 
-use crate::state::{DocMode, MobileAppState, MobileDocRecord};
+use crate::state::{DocMode, MobileAppState, MobileDocRecord, MobileSheet};
+
+pub(crate) type CreatedDoc = (String, Option<String>);
+pub(crate) type ScopedCreatedDoc = (Scope, CreatedDoc);
 
 /// Host-level event emitted by the embedded `PlaygroundView` or its `WorkspaceDocDirectory`.
 #[derive(Clone, Debug)]
 pub(super) enum EditorShellEvent {
     OpenDoc(String),
     CreateDoc {
+        workspace: Option<Scope>,
         id: String,
         title: String,
         mode: EditorDocMode,
@@ -31,7 +35,7 @@ pub(super) enum EditorShellEvent {
 }
 
 #[derive(Default)]
-pub(super) struct MobileDirShared {
+pub(crate) struct MobileDirShared {
     docs: Vec<EditorDocSummary>,
     previews: HashMap<String, EditorDocPreview>,
     displays: HashMap<String, EditorDocDisplay>,
@@ -39,8 +43,9 @@ pub(super) struct MobileDirShared {
     create_intents: HashMap<String, (EditorDocSummary, bool)>,
     /// Locale of the active shell, used for localized journal titles.
     locale: crate::Locale,
-    /// Workspace of the snapshot, which scopes the IDs of new documents.
+    /// Workspace of the snapshot, which scopes the IDs and target workspace of new documents.
     workspace_id: String,
+    workspace_scope: Option<Scope>,
     /// IDs of every document of the workspace, trashed ones included, and of the documents
     /// this directory created. A new document never takes one of them.
     reserved_ids: HashSet<String>,
@@ -96,7 +101,7 @@ fn register_created_doc(
 /// Live `WorkspaceDocDirectory` adapter injected into `PlaygroundView` for `@` mention search,
 /// navigation, and inline linked-doc creation against the active mobile workspace.
 #[derive(Clone)]
-pub(super) struct MobileShellDocDirectory {
+pub(crate) struct MobileShellDocDirectory {
     shared: Rc<RefCell<MobileDirShared>>,
 }
 
@@ -187,7 +192,9 @@ impl WorkspaceDocDirectory for MobileShellDocDirectory {
                 .create_intents
                 .insert(intent.to_string(), (summary.clone(), false));
         }
+        let workspace = shared.workspace_scope.clone();
         shared.pending_events.push(EditorShellEvent::CreateDoc {
+            workspace,
             id,
             title: title.to_string(),
             mode,
@@ -220,7 +227,9 @@ impl WorkspaceDocDirectory for MobileShellDocDirectory {
         shared
             .journal_dates
             .insert(date.to_string(), summary.id.clone());
+        let workspace = shared.workspace_scope.clone();
         shared.pending_events.push(EditorShellEvent::CreateDoc {
+            workspace,
             id,
             title,
             mode: EditorDocMode::Page,
@@ -324,7 +333,7 @@ fn directory_entry(
 /// `since` as `(docs revision, bulk revision)` of the same workspace, only the documents changed
 /// after it are refreshed in place, unless one of them joined or left the directory; otherwise
 /// the snapshot is rebuilt. Return whether any reference title or icon changed.
-pub(super) fn sync_directory_snapshot(
+pub(crate) fn sync_directory_snapshot(
     state: &MobileAppState,
     shared: &Rc<RefCell<MobileDirShared>>,
     since: Option<(u64, u64)>,
@@ -334,6 +343,7 @@ pub(super) fn sync_directory_snapshot(
     let ws = state.active_workspace();
     let mut directory = shared.borrow_mut();
     directory.locale = locale;
+    directory.workspace_scope = Some(ws.scope.clone());
     if directory.workspace_id != ws.summary.id {
         directory.workspace_id = ws.summary.id.clone();
         directory.reserved_ids.clear();
@@ -357,7 +367,24 @@ pub(super) fn sync_directory_snapshot(
                 if let Some(slot) = directory.docs.iter_mut().find(|d| d.id == summary.id) {
                     *slot = summary;
                 }
-                directory.journal_dates.retain(|_, v| v.as_str() != doc.id);
+                let mut vacated_dates = Vec::new();
+                directory.journal_dates.retain(|date, v| {
+                    if v.as_str() == doc.id && doc.journal_date.as_deref() != Some(date.as_str()) {
+                        vacated_dates.push(date.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                for vacated in vacated_dates {
+                    let replacement_id = ws
+                        .journals_on(&vacated)
+                        .next()
+                        .map(|doc| EditorDocId::new(doc.id.clone()));
+                    if let Some(id) = replacement_id {
+                        directory.journal_dates.insert(vacated, id);
+                    }
+                }
                 if let Some(date) = doc.journal_date.as_deref() {
                     directory
                         .journal_dates
@@ -400,30 +427,47 @@ pub(super) fn sync_directory_snapshot(
     title_changed || old_displays != directory.displays
 }
 
-/// Drain pending open/create events emitted by the embedded `PlaygroundView` into `MobileAppState`.
-pub(super) fn drain_editor_events(
+/// Drain only `CreateDoc` events from `shared`, writing each into its originating `WorkspaceData`
+/// without consuming pending `OpenDoc` events. Safe to call before `render()`, flush, or detach.
+pub(crate) fn drain_created_docs_for_shell(
     state: &mut MobileAppState,
     shared: &Rc<RefCell<MobileDirShared>>,
-    now_ms: f64,
-) {
+    updated_at_ms: i64,
+) -> Vec<ScopedCreatedDoc> {
     let events: Vec<EditorShellEvent> = {
         let mut directory = shared.borrow_mut();
         std::mem::take(&mut directory.pending_events)
     };
+    let mut remaining = Vec::new();
+    let mut created_docs = Vec::new();
     for ev in events {
         match ev {
             EditorShellEvent::CreateDoc {
+                workspace,
                 id,
                 title,
                 mode,
                 update_v1,
                 journal_date,
             } => {
-                if state.active_workspace_read_only() {
+                let scope = workspace.unwrap_or_else(|| state.active_workspace().scope.clone());
+                let ws_read_only = state
+                    .workspace_store
+                    .iter()
+                    .find(|ws| ws.scope == scope)
+                    .is_some_and(|ws| {
+                        ws.catalog_read_only || state.is_workspace_write_fenced(&ws.summary.id)
+                    });
+                if ws_read_only {
                     continue;
                 }
-                let updated_at_ms = state.scheduler_doc_time_ms(now_ms);
-                let ws = state.active_workspace_mut();
+                let Some(ws) = state
+                    .workspace_store
+                    .iter_mut()
+                    .find(|ws| ws.scope == scope)
+                else {
+                    continue;
+                };
                 if ws.doc(&id).is_none() {
                     let tags = if journal_date.is_some() {
                         vec!["daily".to_string()]
@@ -439,7 +483,7 @@ pub(super) fn drain_editor_events(
                         updated_at_ms,
                         is_favorite: false,
                         trashed: false,
-                        journal_date,
+                        journal_date: journal_date.clone(),
                         primary_mode: match mode {
                             EditorDocMode::Page => crate::state::DocMode::Page,
                             EditorDocMode::Edgeless => crate::state::DocMode::Edgeless,
@@ -452,27 +496,61 @@ pub(super) fn drain_editor_events(
                     if let Some(update_v1) = update_v1 {
                         ws.set_doc_crdt_update(&id, update_v1);
                     }
+                    created_docs.push((scope, (id, journal_date)));
                 }
             }
-            EditorShellEvent::OpenDoc(target_id) => {
-                if state.doc_by_id(&target_id).is_some() {
-                    let parent_seq = state
-                        .active_workspace()
-                        .history
-                        .current()
-                        .map(|e| e.seq)
-                        .unwrap_or(0);
-                    state.open_doc(
-                        &target_id,
-                        Origin::DocLink {
-                            parent_seq,
-                            block_id: None,
-                        },
-                    );
-                }
-            }
+            open @ EditorShellEvent::OpenDoc(_) => remaining.push(open),
         }
     }
+    if !remaining.is_empty() {
+        let mut directory = shared.borrow_mut();
+        remaining.extend(std::mem::take(&mut directory.pending_events));
+        directory.pending_events = remaining;
+    }
+    created_docs
+}
+
+/// Drain pending open/create events emitted by the embedded `PlaygroundView` into `MobileAppState`.
+/// Returns `(scope, (id, journal_date))` for each document newly created by `CreateDoc`.
+pub(super) fn drain_editor_events(
+    state: &mut MobileAppState,
+    shared: &Rc<RefCell<MobileDirShared>>,
+    now_ms: f64,
+) -> Vec<ScopedCreatedDoc> {
+    let updated_at_ms = state.scheduler_doc_time_ms(now_ms);
+    let created_docs = drain_created_docs_for_shell(state, shared, updated_at_ms);
+    let events: Vec<EditorShellEvent> = {
+        let mut directory = shared.borrow_mut();
+        std::mem::take(&mut directory.pending_events)
+    };
+    for ev in events {
+        if let EditorShellEvent::OpenDoc(target_id) = ev
+            && state.doc_by_id(&target_id).is_some()
+        {
+            let parent_seq = state
+                .active_workspace()
+                .history
+                .current()
+                .map(|e| e.seq)
+                .unwrap_or(0);
+            state.open_doc(
+                &target_id,
+                Origin::DocLink {
+                    parent_seq,
+                    block_id: None,
+                },
+            );
+        }
+    }
+    if let Some((id, _)) = &state.page_session.toc_key
+        && (state.page_doc_id() != Some(id.as_str())
+            || state.page_view_mode(id) != DocMode::Page
+            || (state.active_sheet != MobileSheet::Toc
+                && state.closing_sheet != Some(MobileSheet::Toc)))
+    {
+        state.page_session.release_toc();
+    }
+    created_docs
 }
 
 #[cfg(test)]
@@ -675,5 +753,59 @@ mod tests {
             .push(EditorShellEvent::OpenDoc(created.id.to_string()));
         drain_editor_events(&mut state, &shared, 5.0);
         assert_eq!(state.page_doc_id(), Some(created.id.as_str()));
+    }
+
+    #[test]
+    fn directory_sync_preserves_same_day_journal_when_one_of_two_reschedules() {
+        use playground::directory::{JournalDay, WorkspaceDocDirectory};
+
+        use super::MobileShellDocDirectory;
+
+        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-01");
+        let ws = state.active_workspace_mut();
+        let template = ws.docs()[0].clone();
+        ws.docs_mut().push(crate::state::MobileDocRecord {
+            id: "journal-dup-1".into(),
+            title: "Dec 1 A".into(),
+            journal_date: Some("2026-12-01".into()),
+            ..template.clone()
+        });
+        ws.docs_mut().push(crate::state::MobileDocRecord {
+            id: "journal-dup-2".into(),
+            title: "Dec 1 B".into(),
+            journal_date: Some("2026-12-01".into()),
+            ..template
+        });
+
+        let shared = Rc::new(RefCell::new(MobileDirShared::default()));
+        sync_directory_snapshot(&state, &shared, None);
+        let since = {
+            let ws = state.active_workspace();
+            (ws.docs_revision(), ws.doc_bulk_revision())
+        };
+        let mapped_id = shared.borrow().journal_dates["2026-12-01"].clone();
+        let other_id = if mapped_id.as_str() == "journal-dup-1" {
+            "journal-dup-2"
+        } else {
+            "journal-dup-1"
+        };
+
+        // Reschedule the currently mapped journal to 2026-12-02 and sync incrementally.
+        state
+            .active_workspace_mut()
+            .doc_mut(mapped_id.as_str())
+            .expect("mapped journal")
+            .journal_date = Some("2026-12-02".into());
+        sync_directory_snapshot(&state, &shared, Some(since));
+
+        let mut directory = MobileShellDocDirectory::new(shared);
+        let kept = directory
+            .ensure_journal_doc("2026-12-01", JournalDay::Today)
+            .expect("remaining 2026-12-01 journal");
+        assert_eq!(kept.id.as_str(), other_id);
+        let moved = directory
+            .ensure_journal_doc("2026-12-02", JournalDay::Future)
+            .expect("rescheduled 2026-12-02 journal");
+        assert_eq!(moved.id, mapped_id);
     }
 }

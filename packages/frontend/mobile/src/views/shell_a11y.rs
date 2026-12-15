@@ -500,9 +500,7 @@ impl MobileShellView {
         let doc_write = node_id.starts_with("mobile.sheet.doc_info.tag.")
             || matches!(
                 node_id,
-                "mobile.sheet.doc_action.default_mode"
-                    | "mobile.sheet.doc_action.favorite"
-                    | "mobile.sheet.doc_action.trash"
+                "mobile.sheet.doc_action.default_mode" | "mobile.sheet.doc_action.trash"
             );
         if action == MobileA11yAction::Activate
             && doc_write
@@ -510,6 +508,20 @@ impl MobileShellView {
                 !self
                     .state
                     .can_write_doc(self.state.active_workspace_id(), id)
+            })
+        {
+            return false;
+        }
+        if action == MobileA11yAction::Activate
+            && node_id == "mobile.sheet.doc_action.favorite"
+            && self.state.page_doc_id().is_none_or(|id| {
+                !self.state.can_favorite_target(
+                    self.state.active_workspace_id(),
+                    &affine_store::workspace_db::FavoriteRef::new(
+                        affine_store::workspace_db::FavoriteKind::Doc,
+                        id,
+                    ),
+                )
             })
         {
             return false;

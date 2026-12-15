@@ -19,6 +19,7 @@ pub(super) fn perform_sheet_a11y_action(
                 MobileSheet::ConfirmDeleteDoc
                     | MobileSheet::ConfirmTrashDoc
                     | MobileSheet::AddServer
+                    | MobileSheet::DocActions
             ) {
                 return false;
             }
@@ -166,6 +167,9 @@ pub(super) fn perform_sheet_a11y_action(
             else {
                 return false;
             };
+            if !state.doc_action_enabled(&doc_id, action) {
+                return false;
+            }
             match action {
                 DocAction::DefaultMode(mode) => {
                     state.close_sheet(now_ms);
@@ -629,5 +633,63 @@ pub(super) fn perform_sheet_a11y_action(
         | MobileSheet::Notifications
         | MobileSheet::Contributed
         | MobileSheet::None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::perform_sheet_a11y_action;
+    use crate::state::MobileSheet;
+
+    #[test]
+    fn doc_actions_a11y_omits_done_btn_and_reports_disabled_readonly_rows() {
+        let mut state = crate::seed_showcase_state(
+            crate::Locale::En,
+            ui_tokens::ThemeMode::Light,
+            "2026-12-15",
+        );
+        state.open_doc(
+            "doc-arch",
+            affine_client::Origin::Direct(affine_client::DirectKind::Home),
+        );
+        state
+            .active_workspace_mut()
+            .set_doc_role("doc-arch", crate::state::DocRole::Reader);
+        state.open_sheet(MobileSheet::DocActions, 1.0);
+
+        let tree = crate::a11y::build_accessibility_tree(&mut state, 390.0, 844.0);
+        assert!(!tree.nodes.contains_key("mobile.sheet.done_btn"));
+        assert!(
+            tree.nodes["mobile.sheet.doc_action.default_mode"]
+                .state
+                .disabled
+        );
+        assert!(tree.nodes["mobile.sheet.doc_action.trash"].state.disabled);
+        assert!(
+            !tree.nodes["mobile.sheet.doc_action.favorite"]
+                .state
+                .disabled
+        );
+
+        assert!(!perform_sheet_a11y_action(
+            &mut state,
+            "mobile.sheet.done_btn",
+            2.0
+        ));
+        assert!(!perform_sheet_a11y_action(
+            &mut state,
+            "mobile.sheet.doc_action.default_mode",
+            2.0
+        ));
+        assert!(!perform_sheet_a11y_action(
+            &mut state,
+            "mobile.sheet.doc_action.trash",
+            2.0
+        ));
+        assert!(perform_sheet_a11y_action(
+            &mut state,
+            "mobile.sheet.doc_action.favorite",
+            2.0
+        ));
     }
 }
