@@ -9,37 +9,15 @@ use blocksuite_playground_doc::{
     session::PageDocSession,
 };
 
-use crate::block_flow::FlowRect;
-
 use super::{
-    AuthoringActionResult, DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabaseFlowState,
-    DatabaseGroupBucket, authoring::resolve_active_view, column_ops::resolve_visible_columns,
-    filter_search_and_sort_view_rows, group_view_rows_with_titles, handle_authoring_hit,
-    render::DbRenderCtx,
+    AuthoringActionResult, DatabaseAuthoringHitKind, DatabaseFlowState, DatabaseGroupBucket,
+    DatabaseNavKey, authoring::resolve_active_view, authoring_hits::edit_cell_hit,
+    column_ops::resolve_visible_columns, filter_search_and_sort_view_rows,
+    group_view_rows_with_titles, handle_authoring_hit, render::DbRenderCtx,
 };
 
 /// Width of the row checkbox target in the gutter left of each Table row.
 pub const ROW_SELECT_GUTTER_W: f32 = 18.0;
-
-/// Navigation key for the focused Table cell (no inline editor open).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DatabaseNavKey {
-    Up,
-    Down,
-    Left,
-    Right,
-    Tab,
-    ShiftTab,
-    ExtendUp,
-    ExtendDown,
-    ExtendLeft,
-    ExtendRight,
-    InsertBelow,
-    SelectAll,
-    Enter,
-    Delete,
-    Escape,
-}
 
 impl DatabaseFlowState {
     /// Check or uncheck one Table row.
@@ -91,7 +69,19 @@ impl DatabaseFlowState {
         let Some(entry) = self.ui_states.get(block_id) else {
             return;
         };
-        if entry.selected_rows.is_empty() && entry.focused_cell.is_none() {
+        if entry.selected_rows.is_empty()
+            && entry.selected_kanban_cards.is_empty()
+            && entry.focused_cell.is_none()
+        {
+            return;
+        }
+        if super::kanban_keyboard::prune_kanban_selection(
+            self,
+            block_id,
+            data,
+            page_titles,
+            offset_at_ms,
+        ) {
             return;
         }
         let shown = shown_table_rows(self, block_id, data, page_titles, offset_at_ms);
@@ -120,10 +110,14 @@ impl DatabaseFlowState {
         let Some(entry) = self.ui_states.get_mut(block_id) else {
             return false;
         };
-        if entry.selected_rows.is_empty() && entry.focused_cell.is_none() {
+        if entry.selected_rows.is_empty()
+            && entry.selected_kanban_cards.is_empty()
+            && entry.focused_cell.is_none()
+        {
             return false;
         }
         entry.selected_rows.clear();
+        entry.selected_kanban_cards.clear();
         if let Some(order) = self.row_selection_order.get_mut(block_id) {
             order.clear();
         }
@@ -132,62 +126,6 @@ impl DatabaseFlowState {
         entry.focused_group = None;
         self.mark_dirty(block_id);
         true
-    }
-
-    /// Move the focused cell to the cell of the open inline editor of a Table view, so keyboard
-    /// navigation continues from there once the editor closes. `group_key` is the group the
-    /// editor opened in, when the Table is grouped: a row can show in several groups.
-    pub fn follow_active_cell(
-        &mut self,
-        block_id: &str,
-        data: &DatabaseData,
-        group_key: Option<&str>,
-    ) {
-        let Some(ed) = self
-            .ui_states
-            .get(block_id)
-            .and_then(|entry| entry.authoring.active_cell.as_ref())
-        else {
-            return;
-        };
-        let cell = (ed.row_id.clone(), ed.column_id.clone());
-        self.focus_table_cell(block_id, data, cell, group_key);
-    }
-
-    /// Focus the cell `(row_id, column_id)` of a Table view, as a press on a cell selects it
-    /// in BlockSuite. `group_key` is the group of the pressed cell when the Table is grouped.
-    /// A Kanban or Calendar view keeps no focused cell.
-    pub fn focus_table_cell(
-        &mut self,
-        block_id: &str,
-        data: &DatabaseData,
-        cell: (String, String),
-        group_key: Option<&str>,
-    ) {
-        if resolve_active_view(data, self, block_id).is_some_and(|v| {
-            matches!(
-                v.mode,
-                DatabaseViewMode::Kanban | DatabaseViewMode::Calendar
-            )
-        }) {
-            return;
-        }
-        let entry = self.ui_states.entry(block_id.to_string()).or_default();
-        if entry.focused_cell.as_ref() != Some(&cell) || entry.cell_range.is_some() {
-            entry.cell_range = None;
-            if group_key.is_some() || entry.focused_cell.as_ref() != Some(&cell) {
-                entry.focused_group = group_key.map(str::to_string);
-            }
-            entry.focused_cell = Some(cell);
-            self.mark_dirty(block_id);
-        }
-    }
-
-    /// Whether `block_id` has a focused cell or checked rows that take navigation keys.
-    pub fn has_table_focus(&self, block_id: &str) -> bool {
-        self.ui_states
-            .get(block_id)
-            .is_some_and(|s| s.focused_cell.is_some() || !s.selected_rows.is_empty())
     }
 }
 
@@ -409,6 +347,7 @@ pub fn handle_navigation_key(
     data: &DatabaseData,
     page_titles: &BTreeMap<String, String>,
     key: DatabaseNavKey,
+    kanban_hits: Option<&super::kanban_keyboard::KanbanHitGeometry>,
     offset_at_ms: &dyn Fn(i64) -> i32,
     now_ms: u64,
 ) -> DocResult<AuthoringActionResult> {
@@ -416,15 +355,33 @@ pub fn handle_navigation_key(
         handled: true,
         doc_mutated,
     };
-    if flow_state.mobile_readonly || !flow_state.has_table_focus(block_id) {
+    if flow_state.mobile_readonly
+        || flow_state.write_readonly
+        || !flow_state.has_table_focus(block_id)
+    {
         return Ok(AuthoringActionResult {
             handled: false,
             doc_mutated: false,
         });
     }
+    if resolve_active_view(data, flow_state, block_id)
+        .is_some_and(|v| v.mode == DatabaseViewMode::Kanban)
+    {
+        return super::kanban_keyboard::handle_kanban_navigation_key(
+            page,
+            flow_state,
+            block_id,
+            data,
+            page_titles,
+            key,
+            kanban_hits,
+            offset_at_ms,
+            now_ms,
+        );
+    }
     let ui = flow_state.state_for(block_id);
     match key {
-        DatabaseNavKey::Delete => {
+        DatabaseNavKey::Backspace | DatabaseNavKey::Delete => {
             if ui.selected_rows.is_empty() {
                 return super::table_clipboard::clear_table_cells(
                     page,
@@ -631,15 +588,7 @@ pub fn handle_navigation_key(
     }
     let (row_id, (column_id, col_type)) = (rows[r].1.clone(), cols[c].clone());
     // `EditCell` flips a checkbox in place and ignores columns that cannot be edited.
-    let hit = DatabaseAuthoringHit {
-        rect: FlowRect::new(0.0, 0.0, 1.0, 1.0),
-        kind: DatabaseAuthoringHitKind::EditCell {
-            row_id,
-            column_id,
-            col_type,
-        },
-        scrolls_x: false,
-    };
+    let hit = edit_cell_hit(row_id, column_id, col_type);
     handle_authoring_hit(page, flow_state, block_id, data, &hit, offset_at_ms, now_ms)
 }
 
@@ -776,6 +725,62 @@ fn navigate_row_selection(
     true
 }
 
+impl DatabaseFlowState {
+    pub fn follow_active_cell(
+        &mut self,
+        block_id: &str,
+        data: &DatabaseData,
+        group_key: Option<&str>,
+    ) {
+        let Some(entry) = self.ui_states.get(block_id) else {
+            return;
+        };
+        let Some(ed) = entry.authoring.active_cell.as_ref() else {
+            return;
+        };
+        let cell = (ed.row_id.clone(), ed.column_id.clone());
+        let resolved_group = group_key
+            .map(str::to_string)
+            .or_else(|| entry.authoring.kanban_cell_origin.clone());
+        self.focus_table_cell(block_id, data, cell, resolved_group.as_deref());
+    }
+
+    pub fn focus_table_cell(
+        &mut self,
+        block_id: &str,
+        data: &DatabaseData,
+        cell: (String, String),
+        group_key: Option<&str>,
+    ) {
+        if resolve_active_view(data, self, block_id)
+            .is_some_and(|v| v.mode == DatabaseViewMode::Calendar)
+        {
+            return;
+        }
+        let entry = self.ui_states.entry(block_id.to_string()).or_default();
+        if entry.focused_cell.as_ref() != Some(&cell)
+            || entry.cell_range.is_some()
+            || !entry.selected_kanban_cards.is_empty()
+        {
+            entry.cell_range = None;
+            entry.selected_kanban_cards.clear();
+            if group_key.is_some() || entry.focused_cell.as_ref() != Some(&cell) {
+                entry.focused_group = group_key.map(str::to_string);
+            }
+            entry.focused_cell = Some(cell);
+            self.mark_dirty(block_id);
+        }
+    }
+
+    pub fn has_table_focus(&self, block_id: &str) -> bool {
+        self.ui_states.get(block_id).is_some_and(|s| {
+            s.focused_cell.is_some()
+                || !s.selected_rows.is_empty()
+                || !s.selected_kanban_cards.is_empty()
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use blocksuite_playground_doc::{
@@ -906,8 +911,18 @@ mod tests {
             (DatabaseNavKey::Up, "R", false),
             (DatabaseNavKey::Tab, "R", false),
         ] {
-            handle_navigation_key(&mut page, &mut state, "db", &data, &titles, key, &|_| 0, 1)
-                .unwrap();
+            handle_navigation_key(
+                &mut page,
+                &mut state,
+                "db",
+                &data,
+                &titles,
+                key,
+                None,
+                &|_| 0,
+                1,
+            )
+            .unwrap();
             let focused = state.state_for("db").focused_cell.unwrap();
             assert_eq!(focused.0, row, "{key:?}");
             let y = outlines(&state);
@@ -969,6 +984,7 @@ mod tests {
                 &data,
                 &titles,
                 DatabaseNavKey::Delete,
+                None,
                 &|_| 0,
                 1_000,
             )
@@ -1022,7 +1038,8 @@ mod tests {
         let titles = BTreeMap::new();
         let mut state = DatabaseFlowState::default();
         let nav = |page: &mut PageDocSession, state: &mut DatabaseFlowState, key| {
-            handle_navigation_key(page, state, "db", &data, &titles, key, &|_| 0, 1_000).unwrap()
+            handle_navigation_key(page, state, "db", &data, &titles, key, None, &|_| 0, 1_000)
+                .unwrap()
         };
 
         // 1. Single cell -> Escape promotes to row selection; Down/Shift+Down navigate rows;
@@ -1146,7 +1163,8 @@ mod tests {
         let mut gpage = PageDocSession::new("tags", 9).unwrap();
         let mut gstate = DatabaseFlowState::default();
         let gnav = |page: &mut PageDocSession, st: &mut DatabaseFlowState, key| {
-            handle_navigation_key(page, st, "db", &grouped, &titles, key, &|_| 0, 1_000).unwrap()
+            handle_navigation_key(page, st, "db", &grouped, &titles, key, None, &|_| 0, 1_000)
+                .unwrap()
         };
         {
             let entry = gstate.ui_states.entry("db".into()).or_default();

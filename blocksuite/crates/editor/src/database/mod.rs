@@ -24,6 +24,7 @@ mod filter_sort_bar;
 mod format;
 mod group;
 mod group_label;
+mod kanban_keyboard;
 #[cfg(test)]
 mod map_array_tests;
 mod popover_overlay;
@@ -73,15 +74,14 @@ use std::{
 
 use crate::block_flow::FlowRect;
 
-pub use authoring::DatePickerMode;
 pub use authoring::{
     ActiveCellEditor, ActiveToolbarPanel, AuthoringActionResult, CalendarDragState,
     ColumnMenuState, ColumnResizePreview, DatabaseAuthoringKey, DatabaseAuthoringState,
-    DatabasePopoverAnchor, KanbanDragState, ProgressScrubPreview, commit_column_resize,
-    handle_authoring_key,
+    DatabasePopoverAnchor, DatePickerMode, KanbanDragState, ProgressScrubPreview,
+    commit_column_resize, handle_authoring_key,
 };
 pub use authoring_dispatch::handle_authoring_hit;
-pub use authoring_hits::{DatabaseAuthoringHit, DatabaseAuthoringHitKind};
+pub use authoring_hits::{DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabaseNavKey};
 pub use calculate::{CalcMenuGroup, CalcMenuState, STAT_CALC_TYPES, compute_stat, stat_calc_label};
 pub use calendar::{
     CalendarDayLayout, CalendarEntry, CalendarMonthLayout, CalendarRangeSegment,
@@ -119,6 +119,7 @@ pub use format::{
 pub use group::{DatabaseGroupBucket, group_database_rows_with_titles};
 pub use group_label::GroupLabel;
 pub(crate) use group_label::{MONTH_SHORT, month_abbr};
+pub use kanban_keyboard::KanbanHitGeometry;
 pub use popover_overlay::{
     DatabasePopoverGeometry, DatabasePopoverOverlay, DatabasePopoverSnapshotNode, PopoverTarget,
     layout_database_popover_overlay,
@@ -137,9 +138,7 @@ pub use search::row_matches_search;
 pub use select_popover::{
     SELECT_POPOVER_MAX_HEIGHT, SELECT_POPOVER_WIDTH, keep_select_active_row_visible,
 };
-pub use table_selection::{
-    CellRange, DatabaseNavKey, ROW_SELECT_GUTTER_W, delete_rows, handle_navigation_key,
-};
+pub use table_selection::{CellRange, ROW_SELECT_GUTTER_W, delete_rows, handle_navigation_key};
 pub use view_action::{DatabaseViewAction, handle_view_popover_key};
 pub use view_config::set_database_view_stat_calc;
 
@@ -232,6 +231,8 @@ pub struct DatabaseUiState {
     pub collapsed_groups: BTreeSet<String>,
     /// Rows checked in the Table view (`0.27.5` row selection). Zero CRDT writeback.
     pub selected_rows: BTreeSet<String>,
+    /// Cards selected in the Kanban view as `(bucket_key, row_id)`. Zero CRDT writeback.
+    pub selected_kanban_cards: BTreeSet<(String, String)>,
     /// Table cell `(row_id, column_id)` that keyboard navigation moves and `Enter` edits.
     pub focused_cell: Option<(String, String)>,
     /// Group of [`Self::focused_cell`] in a grouped Table, where a multi-select row shows in
@@ -375,9 +376,8 @@ impl DatabaseFlowState {
             entry.active_view_id = Some(next_id);
             entry.reveal_active_tab = true;
             entry.selected_rows.clear();
-            if let Some(order) = self.row_selection_order.get_mut(block_id) {
-                order.clear();
-            }
+            entry.selected_kanban_cards.clear();
+            let _ = self.row_selection_order.get_mut(block_id).map(Vec::clear);
             entry.focused_cell = None;
             entry.cell_range = None;
             entry.focused_group = None;

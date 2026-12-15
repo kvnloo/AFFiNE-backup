@@ -561,7 +561,7 @@ impl PlaygroundView {
         let Some(block_id) = self.active_database_authoring_block() else {
             return false;
         };
-        if !self.database_navigation_ready(&block_id) {
+        if !self.database_navigation_ready(&block_id) || !self.is_database_table_view(&block_id) {
             return false;
         }
         let ui = self.flow.database_state.state_for(&block_id);

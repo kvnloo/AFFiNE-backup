@@ -101,12 +101,13 @@ impl PlaygroundView {
             {
                 return self.database_clipboard_key(&block_id, key, cx);
             }
-            // `0.27.5` `hotkeys.ts` `/`: select the row of the focused cell and open its menu.
+            // `0.27.5` `hotkeys.ts` `/` (Table only): select the row of the focused cell and open its menu.
             if key == "/"
                 && !cmd
                 && !m.alt
                 && !m.control
                 && !self.is_database_write_readonly()
+                && self.is_database_table_view(&block_id)
                 && database::open_focused_row_menu(&mut self.flow.database_state, &block_id)
             {
                 self.overlays.hide_hover();
@@ -407,8 +408,15 @@ impl PlaygroundView {
             && !a.search_open
     }
 
-    /// Run a navigation key on the focused Table cell of `block_id` (see
-    /// [`database::handle_navigation_key`]); `Enter` opens the inline editor of the cell.
+    pub(super) fn is_database_table_view(&self, block_id: &str) -> bool {
+        self.database_data(block_id).is_some_and(|data| {
+            self.flow.database_state.active_view_mode(block_id, data)
+                == Some(blocksuite_playground_doc::read::DatabaseViewMode::Table)
+        })
+    }
+
+    /// Run a navigation key on the focused Table or Kanban cell/card of `block_id` (see
+    /// [`database::handle_navigation_key_with_hits`]); `Enter` opens the inline editor of the cell.
     pub(super) fn dispatch_database_navigation(
         &mut self,
         block_id: &str,
@@ -420,6 +428,64 @@ impl PlaygroundView {
         let Some(db_data) = snap.as_deref().and_then(|s| snapshot_database(s, block_id)) else {
             return false;
         };
+        self.flow.database_state.write_readonly = self.is_database_write_readonly();
+        let kanban_hits = (self
+            .flow
+            .database_state
+            .active_view_mode(block_id, &db_data)
+            == Some(blocksuite_playground_doc::read::DatabaseViewMode::Kanban))
+        .then(|| {
+            let mut geom = database::KanbanHitGeometry::default();
+            let auth_hits = self.flow.database_authoring_hits(block_id);
+            for hit in auth_hits {
+                if let database::DatabaseAuthoringHitKind::KanbanCardDragRegion {
+                    row_id,
+                    origin_bucket_key,
+                    ..
+                } = &hit.kind
+                {
+                    geom.cards
+                        .insert((origin_bucket_key.clone(), row_id.clone()), hit.rect);
+                }
+            }
+            let mut insert_cell =
+                |row_id: &str, col_id: &str, rect: blocksuite_editor::block_flow::FlowRect| {
+                    let cx = rect.x + rect.w * 0.5;
+                    let cy = rect.y + rect.h * 0.5;
+                    if let Some(((bucket_key, _), _)) = geom.cards.iter().find(|((_, r), cr)| {
+                        r == row_id
+                            && cx >= cr.x
+                            && cx <= cr.right()
+                            && cy >= cr.y
+                            && cy <= cr.bottom()
+                    }) {
+                        geom.cells.insert(
+                            (bucket_key.clone(), row_id.to_string(), col_id.to_string()),
+                            rect,
+                        );
+                    }
+                };
+            for hit in auth_hits {
+                match &hit.kind {
+                    database::DatabaseAuthoringHitKind::EditCell {
+                        row_id, column_id, ..
+                    }
+                    | database::DatabaseAuthoringHitKind::SetProgress {
+                        row_id, column_id, ..
+                    } => insert_cell(row_id, column_id, hit.rect),
+                    _ => {}
+                }
+            }
+            for hit in self.flow.database_hits(block_id) {
+                if let database::DatabaseHitKind::ToggleCheckbox {
+                    row_id, column_id, ..
+                } = &hit.kind
+                {
+                    insert_cell(row_id, column_id, hit.rect);
+                }
+            }
+            geom
+        });
         let now_ms = self.now_ms(cx) as u64;
         let offset_at = self.utc_offset_resolver();
         let before_sv = self.page().and_then(|p| p.encode_state_vector_v1().ok());
@@ -439,6 +505,7 @@ impl PlaygroundView {
                 &db_data,
                 &self.page_titles,
                 key,
+                kanban_hits.as_ref(),
                 &offset_at,
                 now_ms,
             );
@@ -651,7 +718,8 @@ fn navigation_key(key: &str, shift: bool) -> Option<DatabaseNavKey> {
         "tab" => DatabaseNavKey::Tab,
         "enter" if shift => DatabaseNavKey::InsertBelow,
         "enter" => DatabaseNavKey::Enter,
-        "backspace" | "delete" => DatabaseNavKey::Delete,
+        "backspace" => DatabaseNavKey::Backspace,
+        "delete" => DatabaseNavKey::Delete,
         "escape" => DatabaseNavKey::Escape,
         _ => return None,
     })

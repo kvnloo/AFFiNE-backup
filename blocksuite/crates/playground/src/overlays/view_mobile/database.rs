@@ -476,6 +476,12 @@ impl PlaygroundView {
                 cx.notify();
                 return true;
             }
+            if self.flow.database_state.has_table_focus(block_id)
+                && let Some(db) = self.database_snapshot_data(block_id)
+                && self.flow.database_state.clear_kanban_focus(block_id, &db)
+            {
+                cx.notify();
+            }
             return false;
         };
         // A Table checkbox click also selects its cell, so `Enter` flips it again.

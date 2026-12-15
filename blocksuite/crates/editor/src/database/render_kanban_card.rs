@@ -301,10 +301,32 @@ pub(super) fn render_kanban_card<'a>(
         radius: 2.0,
         dashed: false,
     });
+    let card_selected = !ctx.mobile_readonly
+        && ctx.ui_state.authoring.active_cell.is_none()
+        && ctx
+            .ui_state
+            .selected_kanban_cards
+            .iter()
+            .any(|(gk, rid)| gk == bucket_key && rid == &row.row_id);
+    let focused_cell_col = (!ctx.mobile_readonly && ctx.ui_state.authoring.active_cell.is_none())
+        .then_some(())
+        .and_then(|_| {
+            let (r, c) = ctx.ui_state.focused_cell.as_ref()?;
+            let group_matches = ctx
+                .ui_state
+                .focused_group
+                .as_deref()
+                .is_none_or(|g| g == bucket_key);
+            (r == &row.row_id && group_matches).then_some(c.as_str())
+        });
     prims.push(DatabasePrim::Quad {
         rect: card_rect,
         fill: Some(card_bg),
-        border: Some(ctx.inside_border()),
+        border: Some(if card_selected {
+            ctx.palette.brand
+        } else {
+            ctx.inside_border()
+        }),
         radius: 8.0,
         dashed: false,
     });
@@ -345,8 +367,19 @@ pub(super) fn render_kanban_card<'a>(
             prims.push(prim);
             *active_cell = Some(active);
         }
-    } else if let Some(laid) = title_laid {
-        prims.push(kanban_rich_cell_prim(laid, title_content));
+    } else {
+        if focused_cell_col == Some(title_col_id) {
+            prims.push(DatabasePrim::Quad {
+                rect: title_rect,
+                fill: None,
+                border: Some(ctx.palette.brand),
+                radius: 4.0,
+                dashed: false,
+            });
+        }
+        if let Some(laid) = title_laid {
+            prims.push(kanban_rich_cell_prim(laid, title_content));
+        }
     }
     if show_type_icon {
         let icon_x = if rtl {
@@ -409,6 +442,14 @@ pub(super) fn render_kanban_card<'a>(
                 fill: Some(ctx.palette.background),
                 border: Some(ctx.palette.brand),
                 radius: 3.0,
+                dashed: false,
+            });
+        } else if active_property.is_none() && focused_cell_col == Some(col_id.as_str()) {
+            prims.push(DatabasePrim::Quad {
+                rect: prop_rect,
+                fill: None,
+                border: Some(ctx.palette.brand),
+                radius: 4.0,
                 dashed: false,
             });
         }

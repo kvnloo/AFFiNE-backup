@@ -47,6 +47,8 @@ mod tests_inline_and_popovers;
 #[cfg(test)]
 mod tests_kanban_and_richtext;
 #[cfg(test)]
+mod tests_kanban_keyboard;
+#[cfg(test)]
 mod tests_kanban_picker;
 #[cfg(test)]
 mod tests_keyboard_reveal;

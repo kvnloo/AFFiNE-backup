@@ -297,7 +297,7 @@ macro_rules! impl_shash_enum {
 }
 
 impl_shash_leaf!(bits: f32, f64);
-impl_shash_leaf!(std: bool, u32, usize, i32, i64, String, (i32, u32), (String, String), BTreeSet<String>, BlockAlign, doc::ExternalEmbedKind, doc::DatabaseViewMode);
+impl_shash_leaf!(std: bool, u32, usize, i32, i64, String, (i32, u32), (String, String), BTreeSet<String>, BTreeSet<(String, String)>, BlockAlign, doc::ExternalEmbedKind, doc::DatabaseViewMode);
 impl_shash_leaf!(unit: ParagraphType, ListType, doc::NoteDisplayMode, doc::ShapeType, doc::StrokeStyle, doc::ShapeStyle, doc::VerticalAlign, doc::EndpointStyle, doc::ConnectorMode, doc::MindmapLayoutType, doc::MindmapStyle);
 
 impl<T: StructuralHash + ?Sized> StructuralHash for &T {
@@ -476,7 +476,7 @@ impl_shash_struct! {
         active_view_id, calendar_month, calendar_selected_day, calendar_empty_hint_dismissed_views,
         view_tabs_scroll_px,
         reveal_active_tab, more_views_open, mobile_readonly_notice, collapsed_groups,
-        selected_rows, focused_cell, focused_group, cell_range, search_query, authoring,
+        selected_rows, selected_kanban_cards, focused_cell, focused_group, cell_range, search_query, authoring,
     };
     doc::ConnectorEndpoint { id, position };
     doc::ConnectorLabelOffset { distance, anchor };

@@ -253,3 +253,40 @@ pub struct DatabaseAuthoringHit {
     pub kind: DatabaseAuthoringHitKind,
     pub scrolls_x: bool,
 }
+
+/// Navigation key for a focused Table or Kanban cell/card (no inline editor open).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DatabaseNavKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Tab,
+    ShiftTab,
+    ExtendUp,
+    ExtendDown,
+    ExtendLeft,
+    ExtendRight,
+    InsertBelow,
+    SelectAll,
+    Enter,
+    Backspace,
+    Delete,
+    Escape,
+}
+
+pub(super) fn edit_cell_hit(
+    row_id: String,
+    column_id: String,
+    col_type: String,
+) -> DatabaseAuthoringHit {
+    DatabaseAuthoringHit {
+        rect: FlowRect::new(0.0, 0.0, 1.0, 1.0),
+        kind: DatabaseAuthoringHitKind::EditCell {
+            row_id,
+            column_id,
+            col_type,
+        },
+        scrolls_x: false,
+    }
+}
