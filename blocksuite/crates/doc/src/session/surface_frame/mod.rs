@@ -268,7 +268,7 @@ impl PageDocSession {
         if add_ids.is_empty() && remove_ids.is_empty() {
             return Ok(());
         }
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let group_target = TypeTarget::Path(
             TypePath::root("blocks")
                 .key(surface_block_id)
@@ -379,7 +379,7 @@ impl PageDocSession {
         if path.is_empty() || path.len() > 2 {
             return Ok(());
         }
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let block_target = TypeTarget::Path(TypePath::root("blocks").key(block_id));
         let edgeless_target = match self.session.get_map_value(&block_target, "prop:edgeless")? {
             Some(SessionReadValue::Map(map_id)) => TypeTarget::Identity(map_id),

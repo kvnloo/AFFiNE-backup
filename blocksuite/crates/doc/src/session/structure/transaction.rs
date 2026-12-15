@@ -3,12 +3,22 @@ use y_octo::{
 };
 
 use super::{DocResult, PageCommit, PageDocSession, SelectionSnapshot};
-use crate::{DocError, session::ValidationShadow};
+use crate::{
+    DocError,
+    session::{HistoryGroupId, ValidationShadow},
+};
 
 const MAX_VALIDATION_DOC_BYTES: usize = 2 * 1024 * 1024;
 
 type ValidationCheck<'a> =
     dyn FnMut(&PageDocSession, &SessionCommit<SelectionSnapshot>) -> DocResult + 'a;
+
+#[derive(Clone, Copy)]
+enum Capture {
+    Tracked { start: bool, end: bool },
+    Group(HistoryGroupId),
+    Untracked,
+}
 
 impl PageDocSession {
     /// Current nesting depth of open local transactions (`0` when idle).
@@ -58,9 +68,11 @@ impl PageDocSession {
     /// `check` before the live transaction opens. `check` runs only when the copy changed.
     /// When `check` returns an error, the document stays unchanged. The live pass runs only
     /// after `check` returns, so `check` is the last place where a host can refuse the edit.
+    /// Give consecutive edits the same `group` to put them in one undo step.
     pub fn structural_edit_checked(
         &mut self,
         now_ms: u64,
+        group: Option<HistoryGroupId>,
         apply: impl FnOnce(&mut Self) -> DocResult + Clone,
         check: impl FnOnce(&Self, &SessionCommit<SelectionSnapshot>) -> DocResult,
     ) -> DocResult<PageCommit> {
@@ -70,11 +82,15 @@ impl PageDocSession {
             ));
         }
         let mut check = Some(check);
-        self.compound_edit_with_origin(
-            SessionTxOrigin::Tracked,
+        self.compound_edit_with_capture(
             now_ms,
-            true,
-            true,
+            group.map_or(
+                Capture::Tracked {
+                    start: true,
+                    end: true,
+                },
+                Capture::Group,
+            ),
             apply,
             Some(&mut |page, commit| check.take().map_or(Ok(()), |check| check(page, commit))),
         )
@@ -87,11 +103,12 @@ impl PageDocSession {
         close_capture_after: bool,
         apply: impl FnOnce(&mut Self) -> DocResult + Clone,
     ) -> DocResult<PageCommit> {
-        self.compound_edit_with_origin(
-            SessionTxOrigin::Tracked,
+        self.compound_edit_with_capture(
             now_ms,
-            start_capture,
-            close_capture_after,
+            Capture::Tracked {
+                start: start_capture,
+                end: close_capture_after,
+            },
             apply,
             None,
         )
@@ -106,7 +123,7 @@ impl PageDocSession {
         &mut self,
         apply: impl FnOnce(&mut Self) -> DocResult + Clone,
     ) -> DocResult<PageCommit> {
-        self.compound_edit_with_origin(SessionTxOrigin::Untracked, 0, false, false, apply, None)
+        self.compound_edit_with_capture(0, Capture::Untracked, apply, None)
     }
 
     /// Apply inline formatting attributes to a range in a block's `Y.Text` property without
@@ -146,22 +163,18 @@ impl PageDocSession {
         Ok(())
     }
 
-    fn compound_edit_with_origin(
+    fn compound_edit_with_capture(
         &mut self,
-        origin: SessionTxOrigin,
         now_ms: u64,
-        start_capture: bool,
-        close_capture_after: bool,
+        capture: Capture,
         apply: impl FnOnce(&mut Self) -> DocResult + Clone,
         check: Option<&mut ValidationCheck<'_>>,
     ) -> DocResult<PageCommit> {
         // Validation consumes a copy. The live edit consumes the original closure.
         let mut apply = Some(apply);
         self.apply_compound_edit(
-            origin,
             now_ms,
-            start_capture,
-            close_capture_after,
+            capture,
             &mut |page, validate| {
                 let apply = if validate {
                     apply.as_ref().cloned()
@@ -184,14 +197,17 @@ impl PageDocSession {
     #[inline(never)]
     fn apply_compound_edit(
         &mut self,
-        origin: SessionTxOrigin,
         now_ms: u64,
-        start_capture: bool,
-        close_capture_after: bool,
+        capture: Capture,
         apply: &mut dyn FnMut(&mut Self, bool) -> DocResult,
         check: Option<&mut ValidationCheck<'_>>,
     ) -> DocResult<PageCommit> {
-        let untracked = matches!(origin, SessionTxOrigin::Untracked);
+        let untracked = matches!(capture, Capture::Untracked);
+        let origin = if untracked {
+            SessionTxOrigin::Untracked
+        } else {
+            SessionTxOrigin::Tracked
+        };
         if self.session.tx_depth() > 0 {
             if untracked {
                 return Err(DocError::InvalidState(
@@ -233,7 +249,7 @@ impl PageDocSession {
             .set(self.order_key_counter.get());
         validation.last_text_deletion = None;
         if !untracked {
-            validation.advance_time(now_ms);
+            validation.advance_time(now_ms)?;
         }
         validation.session.begin_tx(origin.clone())?;
         validation.in_untracked_tx.set(untracked);
@@ -247,20 +263,36 @@ impl PageDocSession {
         if let (Some(check), Some(commit)) = (check, &val_commit) {
             check(validation, commit)?;
         }
-        if !untracked {
-            if start_capture {
-                self.stop_capturing()?;
+        match capture {
+            Capture::Group(_) if val_commit.is_none() => {
+                if shadow.approx_doc_bytes <= MAX_VALIDATION_DOC_BYTES {
+                    *self.validation_shadow.get_mut() = Some(shadow);
+                }
+                return Ok(None);
             }
-            self.advance_time(now_ms);
+            Capture::Group(group) if !self.is_history_group_open(group) => {
+                self.stop_capturing()?;
+                self.advance_time(now_ms)?;
+            }
+            Capture::Tracked { start, .. } => {
+                if start {
+                    self.stop_capturing()?;
+                }
+                self.advance_time(now_ms)?;
+            }
+            _ => {}
         }
         self.session.begin_tx(origin)?;
+        if let Capture::Group(group) = capture {
+            self.open_history_group = Some(group);
+        }
         self.in_untracked_tx.set(untracked);
         let guard = TxChildGraphGuard::enter(self, true);
         let result = apply(guard.page, false);
         drop(guard);
         self.in_untracked_tx.set(false);
         let commit = self.session.commit_tx();
-        let stop_result = if !untracked && close_capture_after {
+        let stop_result = if matches!(capture, Capture::Tracked { end: true, .. }) {
             self.stop_capturing()
         } else {
             Ok(())
@@ -343,11 +375,150 @@ impl Drop for TxChildGraphGuard<'_> {
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    use super::{DocError, DocResult};
+    use super::{DocError, DocResult, HistoryGroupId, PageDocSession};
     use crate::{
         schema::{BlockSpec, DatabaseSpec},
         session::validation_tests::{insert, page},
     };
+
+    fn history_page() -> DocResult<PageDocSession> {
+        let mut page = page()?;
+        page.session
+            .clear_stack_history(page.undo_stack_id, true, true)?;
+        Ok(page)
+    }
+
+    fn grouped_insert(
+        page: &mut PageDocSession,
+        group: HistoryGroupId,
+        at: usize,
+        text: &str,
+        time: u64,
+    ) -> DocResult {
+        assert!(
+            page.structural_edit_checked(
+                time,
+                Some(group),
+                |p| insert(p, at, text, time),
+                |_, _| Ok(()),
+            )?
+            .is_some()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn history_group_undo_and_redo_all_edits_across_capture_timeout() -> DocResult {
+        let mut page = history_page()?;
+        let group = HistoryGroupId::next();
+        grouped_insert(&mut page, group, 1, "B", 2)?;
+        grouped_insert(&mut page, group, 2, "C", 2000)?;
+        assert_eq!(page.read_page_title()?.as_deref(), Some("ABC"));
+        assert!(page.undo()?.is_some());
+        assert_eq!(page.read_page_title()?.as_deref(), Some("A"));
+        assert!(!page.can_undo());
+        assert!(page.redo()?.is_some());
+        assert_eq!(page.read_page_title()?.as_deref(), Some("ABC"));
+        assert!(!page.can_redo());
+        Ok(())
+    }
+
+    #[test]
+    fn history_group_starts_a_new_undo_step_after_a_user_edit_or_undo() -> DocResult {
+        for (undo_first, resume_at, undo_titles) in [
+            (false, None, &["ABC", "A"][..]),
+            (false, Some(4), &["ABCD", "ABC", "A"]),
+            (true, Some(1), &["A"]),
+        ] {
+            let mut page = history_page()?;
+            let group = HistoryGroupId::next();
+            grouped_insert(&mut page, group, 1, "B", 2)?;
+            grouped_insert(&mut page, group, 2, "C", 3)?;
+            if undo_first {
+                assert!(page.undo()?.is_some());
+                assert_eq!(page.read_page_title()?.as_deref(), Some("A"));
+                assert!(page.can_redo());
+            } else {
+                insert(&mut page, 3, "D", 4)?;
+            }
+            assert!(!page.is_history_group_open(group));
+            if let Some(at) = resume_at {
+                grouped_insert(&mut page, group, at, "E", 5)?;
+                assert!(!page.can_redo());
+            }
+            for title in undo_titles {
+                assert!(page.undo()?.is_some());
+                assert_eq!(page.read_page_title()?.as_deref(), Some(*title));
+            }
+            assert!(!page.can_undo());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn history_group_failed_or_empty_last_edit_leaves_document_and_undo_intact() -> DocResult {
+        for fails in [false, true] {
+            let mut page = history_page()?;
+            let group = HistoryGroupId::next();
+            grouped_insert(&mut page, group, 1, "B", 2)?;
+            grouped_insert(&mut page, group, 2, "C", 3)?;
+            let before = page.encode_update_v1()?;
+            let result = page.structural_edit_checked(
+                1000,
+                Some(group),
+                |p| {
+                    if fails {
+                        insert(p, 3, "X", 1000)?;
+                        return Err(DocError::InvalidState("Reject edit.".into()));
+                    }
+                    Ok(())
+                },
+                |_, _| Ok(()),
+            );
+            if fails {
+                assert!(result.is_err());
+            } else {
+                assert!(result?.is_none());
+            }
+            assert_eq!(page.encode_update_v1()?, before);
+            assert!(page.is_history_group_open(group));
+            insert(&mut page, 3, "D", 1001)?;
+            assert!(page.undo()?.is_some());
+            assert_eq!(page.read_page_title()?.as_deref(), Some("ABC"));
+            assert!(page.undo()?.is_some());
+            assert_eq!(page.read_page_title()?.as_deref(), Some("A"));
+            assert!(!page.can_undo());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn history_group_keeps_adjacent_groups_separate_and_empty_edit_preserves_redo() -> DocResult {
+        let mut page = history_page()?;
+        let first_group = HistoryGroupId::next();
+        let second_group = HistoryGroupId::next();
+        grouped_insert(&mut page, first_group, 1, "B", 2)?;
+        grouped_insert(&mut page, second_group, 2, "C", 3)?;
+        assert!(page.undo()?.is_some());
+        assert_eq!(page.read_page_title()?.as_deref(), Some("AB"));
+        assert!(
+            page.structural_edit_checked(
+                4,
+                Some(HistoryGroupId::next()),
+                |_| Ok(()),
+                |_, _| Ok(()),
+            )?
+            .is_none()
+        );
+        assert!(page.redo()?.is_some());
+        assert_eq!(page.read_page_title()?.as_deref(), Some("ABC"));
+        for title in ["AB", "A"] {
+            assert!(page.undo()?.is_some());
+            assert_eq!(page.read_page_title()?.as_deref(), Some(title));
+        }
+        assert!(!page.can_undo());
+        Ok(())
+    }
 
     #[test]
     fn validation_replays_text_edits_and_rebuilds_after_undo_and_redo() -> DocResult {
@@ -376,6 +547,7 @@ mod tests {
         let mut page = page()?;
         page.structural_edit_checked(
             2,
+            None,
             |p| insert(p, 1, "B", 2),
             |p, _| {
                 let snapshot = p.read_page_snapshot()?;
@@ -388,6 +560,7 @@ mod tests {
         let before = page.encode_update_v1()?;
         let result = page.structural_edit_checked(
             3,
+            None,
             |p| {
                 let db = BlockSpec::Database(DatabaseSpec::default());
                 p.add_block("db", db, None, None, 3)?;

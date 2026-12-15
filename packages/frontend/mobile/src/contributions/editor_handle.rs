@@ -7,7 +7,11 @@ use std::{
     sync::Arc,
 };
 
-use blocksuite_playground_doc::{DocResult, read::PageSnapshot, session::PageDocSession};
+use blocksuite_playground_doc::{
+    DocResult,
+    read::PageSnapshot,
+    session::{HistoryGroupId, PageDocSession},
+};
 use playground::{EditRejected, EditorSelection, PageEdit, PlaygroundView};
 use ui::{App, Entity, EntityId, WeakEntity, Window};
 
@@ -255,6 +259,25 @@ impl MobileEditorHandle {
         cx: &mut App,
         edit: impl FnOnce(&mut PageDocSession) -> DocResult<R> + Clone,
     ) -> Result<PageEdit<R>, EditorError> {
+        self.edit_page_with_group(None, cx, edit)
+    }
+
+    /// Put consecutive edits with this group ID in one undo step.
+    pub fn edit_page_in_group<R>(
+        &self,
+        group: HistoryGroupId,
+        cx: &mut App,
+        edit: impl FnOnce(&mut PageDocSession) -> DocResult<R> + Clone,
+    ) -> Result<PageEdit<R>, EditorError> {
+        self.edit_page_with_group(Some(group), cx, edit)
+    }
+
+    fn edit_page_with_group<R>(
+        &self,
+        group: Option<HistoryGroupId>,
+        cx: &mut App,
+        edit: impl FnOnce(&mut PageDocSession) -> DocResult<R> + Clone,
+    ) -> Result<PageEdit<R>, EditorError> {
         let selection = self.selection_snapshot(cx)?;
         if selection.readonly {
             return Err(EditorError::ReadOnly);
@@ -263,7 +286,7 @@ impl MobileEditorHandle {
             return Err(EditorError::Composing);
         }
         let (view, _) = self.view(cx)?;
-        view.update(cx, |view, cx| view.edit_page(cx, edit))
+        view.update(cx, |view, cx| view.edit_page_with_group(group, cx, edit))
             .map_err(EditorError::Rejected)
     }
 

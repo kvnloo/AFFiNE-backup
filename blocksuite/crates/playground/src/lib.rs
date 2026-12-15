@@ -67,6 +67,7 @@ mod wasm_preview;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use block_flow::ensure_native_preview_providers_installed;
+pub use blocksuite_playground_doc::session::HistoryGroupId;
 pub use doc_panel::{DocPanelTab, DocStats, TocHeading, compute_doc_stats, extract_toc_headings};
 pub use editor_session::{EditRejected, PageEdit};
 pub use image_cache::{BlobDownloadFn, DownloadOrigin, DownloadedBlob};

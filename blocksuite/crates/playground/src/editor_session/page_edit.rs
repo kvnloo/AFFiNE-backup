@@ -10,7 +10,7 @@ use blocksuite_playground_doc::{
     DocError, DocResult,
     read::{BlockContent, BlockNode, PageSnapshot},
     schema::BlockSpec,
-    session::{PageDocSession, SelectionSnapshot},
+    session::{HistoryGroupId, PageDocSession, SelectionSnapshot},
 };
 use ui::{Context, Modifiers, Window};
 use y_octo::{PathSegment, SessionCommit};
@@ -130,6 +130,26 @@ impl PlaygroundView {
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut PageDocSession) -> DocResult<R> + Clone,
     ) -> Result<PageEdit<R>, EditRejected> {
+        self.edit_page_with_group(None, cx, edit)
+    }
+
+    /// Run a page edit in the same undo step as consecutive edits with this group ID.
+    pub fn edit_page_in_group<R>(
+        &mut self,
+        group: HistoryGroupId,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut PageDocSession) -> DocResult<R> + Clone,
+    ) -> Result<PageEdit<R>, EditRejected> {
+        self.edit_page_with_group(Some(group), cx, edit)
+    }
+
+    /// Run a page edit with an optional undo group.
+    pub fn edit_page_with_group<R>(
+        &mut self,
+        group: Option<HistoryGroupId>,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut PageDocSession) -> DocResult<R> + Clone,
+    ) -> Result<PageEdit<R>, EditRejected> {
         if self.page_readonly || (self.mode == PlaygroundMode::Edgeless && self.edgeless_readonly) {
             return Err(EditRejected::ReadOnly);
         }
@@ -152,6 +172,7 @@ impl PlaygroundView {
             .workspace
             .page_mut(&page_id)
             .ok_or(EditRejected::MissingPage)?;
+        let continuing_group = group.is_some_and(|id| page.is_history_group_open(id));
         let previous_title = read_root_title(page, root_id.as_deref())?;
         let restore_title = cached_title.unwrap_or_else(|| previous_title.clone());
         // A view without a snapshot yet reads the page, so the gate never fails open.
@@ -170,6 +191,7 @@ impl PlaygroundView {
         let slot = Rc::clone(&output);
         let result = page.structural_edit_checked(
             now_ms,
+            group,
             move |page| {
                 *slot.borrow_mut() = Some(edit(page)?);
                 Ok(())
@@ -210,8 +232,6 @@ impl PlaygroundView {
                 }
                 self.preflight_renamed_title = None;
                 return match failed {
-                    // A successful `structural_edit_checked` ran the live pass, which stored
-                    // the value.
                     Ok(_) => match output.borrow_mut().take() {
                         Some(value) => Ok(PageEdit {
                             value,
@@ -242,7 +262,9 @@ impl PlaygroundView {
             let selection = page.resolve_selection_snapshot(&before).ok().flatten();
             // The commit is in the document: a missing undo selection only loses the caret
             // that undo restores, so it must not turn the committed edit into an error.
-            let _ = page.set_undo_selection_snapshot(before);
+            if !continuing_group {
+                let _ = page.set_undo_selection_snapshot(before);
+            }
             self.editor.selection = selection.map(|selection| DocumentSelection {
                 anchor: DocPoint::new(selection.anchor.0, selection.anchor.1),
                 focus: DocPoint::new(selection.focus.0, selection.focus.1),
@@ -737,6 +759,40 @@ mod tests {
                 .iter()
                 .any(|(id, t)| id == &first_id && t == &first_text)
         );
+    }
+
+    #[test]
+    fn history_group_survives_caret_move_and_restores_initial_text_and_selection() {
+        let session = open(1280, 800, PlaygroundOptions::default());
+        let _ = session.frame();
+        let (block, initial) = session.view(|view, _| page_paragraph_ids(view).remove(0));
+        let group = HistoryGroupId::next();
+
+        for (text, offset) in [("B", 1), ("C", 3)] {
+            set_caret(&session, &block, offset);
+            session.view(|view, cx| {
+                view.edit_page_in_group(group, cx, |page| {
+                    page.insert_text(&block, "prop:text", 0, text, 0).map(drop)
+                })
+                .unwrap();
+            });
+            session.advance_clock(Duration::from_millis(1000));
+        }
+        session.view(|view, _| {
+            let page = view.page_mut().unwrap();
+            assert_eq!(
+                page.read_editable_text(&block).unwrap().0.plain,
+                format!("CB{initial}")
+            );
+            let undo = page.undo().unwrap().unwrap();
+            assert_eq!(page.read_editable_text(&block).unwrap().0.plain, initial);
+            let selection = page
+                .resolve_selection_snapshot(&undo.selection_meta.unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(selection.focus, (block, 1));
+            assert!(!page.can_undo());
+        });
     }
 
     #[test]

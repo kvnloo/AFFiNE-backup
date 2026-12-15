@@ -69,7 +69,7 @@ impl PageDocSession {
             return Ok(None);
         };
         if let ResolvedCellValue::LiveText(identity) = resolved {
-            self.advance_time(now_ms);
+            self.advance_time(now_ms)?;
             let commit = self
                 .session
                 .text_apply_delta(&TypeTarget::Identity(identity), delta)?;
@@ -413,7 +413,7 @@ impl PageDocSession {
             // An edit without writes still ends the undo capture.
             if self.session.tx_depth() == 0 {
                 self.stop_capturing()?;
-                self.advance_time(now_ms);
+                self.advance_time(now_ms)?;
             }
             return Ok(None);
         }

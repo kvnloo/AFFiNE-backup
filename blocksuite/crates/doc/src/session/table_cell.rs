@@ -213,7 +213,7 @@ impl PageDocSession {
             }]
         };
 
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let commit = match write_target {
             CellWriteTarget::Flat {
                 block_target,

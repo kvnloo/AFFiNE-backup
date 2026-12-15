@@ -32,7 +32,7 @@ impl PageDocSession {
         {
             return Err(DocError::BlockNotFound(block_id.to_string()));
         }
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let val = if let Ok(v) = i32::try_from(size_bytes) {
             Any::Integer(v)
         } else {
@@ -162,6 +162,7 @@ impl PageDocSession {
 
     pub fn undo(&mut self) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
         self.sync_raw_registration();
+        self.close_history_group()?;
         let res = self.session.undo_stack(self.undo_stack_id)?;
         self.refresh_all_surface_orders();
         Ok(self.record_commit(res))
@@ -169,6 +170,7 @@ impl PageDocSession {
 
     pub fn redo(&mut self) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
         self.sync_raw_registration();
+        self.close_history_group()?;
         let res = self.session.redo_stack(self.undo_stack_id)?;
         self.refresh_all_surface_orders();
         Ok(self.record_commit(res))
@@ -183,6 +185,10 @@ impl PageDocSession {
     }
 
     pub fn stop_capturing(&mut self) -> DocResult {
+        // An open history group ends at the next tracked edit, undo, redo, or raw write.
+        if self.open_history_group.is_some() {
+            return Ok(());
+        }
         Ok(self.session.stop_capturing_stack(self.undo_stack_id)?)
     }
 

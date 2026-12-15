@@ -55,7 +55,7 @@ impl PageDocSession {
                         format: None,
                     }]
                 };
-                self.advance_time(now_ms);
+                self.advance_time(now_ms)?;
                 let commit = self.session.map_set(
                     &elem_target,
                     field.to_string(),
@@ -88,7 +88,7 @@ impl PageDocSession {
         let field = self.session.get_map_value(&elem, "text")?;
         match field {
             Some(SessionReadValue::Text(identity)) => {
-                self.advance_time(now_ms);
+                self.advance_time(now_ms)?;
                 let target = TypeTarget::Identity(identity);
                 let commit = self.session.text_format(
                     &target,
@@ -115,7 +115,7 @@ impl PageDocSession {
                 }
                 head.extend(selected);
                 head.extend(tail);
-                self.advance_time(now_ms);
+                self.advance_time(now_ms)?;
                 let commit =
                     self.session
                         .map_set(&elem, "text".into(), SessionValue::Text(head))?;

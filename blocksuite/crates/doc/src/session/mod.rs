@@ -53,6 +53,17 @@ use crate::{
 /// Default Undo capture merge timeout (500ms) driven by explicit `now_ms`.
 pub const DEFAULT_UNDO_CAPTURE_TIMEOUT_MS: u64 = 500;
 
+/// Identifies consecutive structural edits that share one undo step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryGroupId(u64);
+
+impl HistoryGroupId {
+    pub fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// Relative-position selection snapshot stored on the page's undo stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionSnapshot {
@@ -249,6 +260,7 @@ pub struct PageDocSession {
     instance_id: u64,
     session: DocSession<SelectionSnapshot>,
     undo_stack_id: UndoStackId,
+    open_history_group: Option<HistoryGroupId>,
     blocks_target: TypeTarget,
     registration_order: RefCell<order::RegistrationOrder>,
     surface_element_order: RefCell<BTreeMap<String, Vec<String>>>,
@@ -348,6 +360,7 @@ impl PageDocSession {
             tx_child_graph: RefCell::new(None),
             last_text_deletion: None,
             validation_shadow: RefCell::new(None),
+            open_history_group: None,
             unclaimed_commits: Vec::new(),
         })
     }
@@ -469,6 +482,7 @@ impl PageDocSession {
         self.last_text_deletion = None;
         self.clear_tx_child_graph();
         if self.session.tx_depth() == 0 {
+            let _ = self.close_history_group();
             self.sync_raw_registration();
             self.registration_order.get_mut().raw_mutation = true;
         }
@@ -501,9 +515,26 @@ impl PageDocSession {
         Ok(true)
     }
 
-    pub fn advance_time(&self, now_ms: u64) {
-        // Zero is the undo manager's stop-capturing sentinel. Preserve clock differences at scheduler startup.
+    /// An open group lets the next edit with the same ID extend its undo step.
+    pub fn is_history_group_open(&self, group: HistoryGroupId) -> bool {
+        self.open_history_group == Some(group)
+    }
+
+    fn close_history_group(&mut self) -> DocResult {
+        if self.open_history_group.take().is_some() {
+            self.session.stop_capturing_stack(self.undo_stack_id)?;
+        }
+        Ok(())
+    }
+
+    pub fn advance_time(&mut self, now_ms: u64) -> DocResult {
+        if self.session.tx_depth() > 0 && self.open_history_group.is_some() {
+            return Ok(());
+        }
+        self.close_history_group()?;
+        // The undo manager reserves zero as its stop-capture value.
         self.session.advance_time(now_ms.saturating_add(1));
+        Ok(())
     }
 
     pub fn encode_state_vector_v1(&self) -> DocResult<Vec<u8>> {
@@ -750,7 +781,7 @@ mod validation_tests {
                     p.add_block(&id, BlockSpec::Divider, None, None, time)
                         .map(drop)
                 };
-                let commit = live.structural_edit_checked(time, add_divider, |p, _| {
+                let commit = live.structural_edit_checked(time, None, add_divider, |p, _| {
                     assert_eq!(p.read_page_snapshot()?.title(), title);
                     Ok(())
                 })?;

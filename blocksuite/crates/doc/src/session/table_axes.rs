@@ -153,7 +153,7 @@ impl PageDocSession {
             return self.structural_edit(now_ms, apply);
         }
         self.stop_capturing()?;
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         self.session.begin_tx(SessionTxOrigin::Tracked)?;
         let result = apply(self);
         let commit = self.session.commit_tx();

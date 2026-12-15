@@ -26,6 +26,7 @@ pub use contributions::{
     PickedMediaInput, SheetHandle, ShellConfigure, ShellDocDirectory, ShellLocale, ShellNavigation,
     ShellPreferencesStore, ShellTheme, StreamPorts, TagDirectoryEntry, WindowContributions,
 };
+pub use playground::HistoryGroupId;
 #[cfg(not(target_family = "wasm"))]
 mod connected_workspace;
 mod editor_awareness;

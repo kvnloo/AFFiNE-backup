@@ -51,7 +51,7 @@ impl PageDocSession {
         spec: SurfaceElementSpec,
         now_ms: u64,
     ) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let element_id = element_id.into();
         let entries = spec.into_ymap_entries(&element_id, index);
         let elements_value_target = TypeTarget::Path(
@@ -194,7 +194,7 @@ impl PageDocSession {
         value: SessionValue,
         now_ms: u64,
     ) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let target = TypeTarget::Path(
             TypePath::root("blocks")
                 .key(surface_block_id)
@@ -257,7 +257,7 @@ impl PageDocSession {
         element_id: &str,
         now_ms: u64,
     ) -> DocResult<PageCommit> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let elements_value_target = TypeTarget::Path(
             TypePath::root("blocks")
                 .key(surface_block_id)
@@ -564,7 +564,7 @@ impl PageDocSession {
                 now_ms,
             );
         }
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let elem_target = connector_label_target(surface_block_id, element_id);
         self.session.begin_tx(SessionTxOrigin::Tracked)?;
         for key in ["text", "labelXYWH", "labelOffset"] {
@@ -582,7 +582,7 @@ impl PageDocSession {
         label_xywh: [f64; 4],
         now_ms: u64,
     ) -> DocResult<PageCommit> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let elem_target = connector_label_target(surface_block_id, element_id);
         let has_offset = self
             .session
@@ -630,7 +630,7 @@ impl PageDocSession {
         text: &str,
         now_ms: u64,
     ) -> DocResult<PageCommit> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let elem_target = TypeTarget::Path(
             TypePath::root("blocks")
                 .key(surface_block_id)
@@ -680,7 +680,7 @@ impl PageDocSession {
         text: &str,
         now_ms: u64,
     ) -> DocResult<PageCommit> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let target = TypeTarget::Path(TypePath::root("blocks").key(block_id).key("prop:title"));
         let len = self.session.read_text_len(&target).unwrap_or(0);
         let text = text.to_string();

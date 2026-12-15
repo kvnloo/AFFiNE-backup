@@ -364,7 +364,7 @@ impl PageDocSession {
             }
         }
 
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         // Writes that fail part way leave the graph out of date, so the graph returns only
         // after all writes.
         let graph = self.tx_child_graph.take();
@@ -421,7 +421,7 @@ impl PageDocSession {
             .ok_or_else(|| DocError::BlockNotFound(child_id.to_string()))?;
         let clamped_index = new_index.min((unique.len().saturating_sub(1)) as u64);
 
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let children_target =
             TypeTarget::Path(TypePath::root("blocks").key(parent_id).key("sys:children"));
 
@@ -449,7 +449,7 @@ impl PageDocSession {
         text: &str,
         now_ms: u64,
     ) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let target = TypeTarget::Path(TypePath::root("blocks").key(block_id).key(prop_key));
         let commit = self.session.text_insert(&target, index, text)?;
         Ok(self.record_commit(commit))
@@ -464,7 +464,7 @@ impl PageDocSession {
         len: u64,
         now_ms: u64,
     ) -> DocResult<PageCommit> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let target = TypeTarget::Path(TypePath::root("blocks").key(block_id).key(prop_key));
         let commit = self.session.text_remove(&target, index, len)?;
         Ok(self.record_text_change(commit, block_id, prop_key, true, now_ms))
@@ -480,7 +480,7 @@ impl PageDocSession {
         attrs: TextAttributes,
         now_ms: u64,
     ) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let target = TypeTarget::Path(TypePath::root("blocks").key(block_id).key(prop_key));
         let commit = self.session.text_format(&target, index, len, attrs)?;
         Ok(self.record_commit(commit))
@@ -494,7 +494,7 @@ impl PageDocSession {
         delta: &[TextDeltaOp],
         now_ms: u64,
     ) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let target = TypeTarget::Path(TypePath::root("blocks").key(block_id).key(prop_key));
         let commit = self.session.text_apply_delta(&target, delta)?;
         let deleted = delta
@@ -539,7 +539,7 @@ impl PageDocSession {
                 format: (!marks.is_empty()).then_some(marks),
             });
         }
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let commit = self.session.text_apply_delta(target, &ops)?;
         Ok(self.record_commit(commit))
     }
@@ -552,7 +552,7 @@ impl PageDocSession {
         value: SessionValue,
         now_ms: u64,
     ) -> DocResult<Option<SessionCommit<SelectionSnapshot>>> {
-        self.advance_time(now_ms);
+        self.advance_time(now_ms)?;
         let target = TypeTarget::Path(TypePath::root("blocks").key(block_id));
         let commit = self.session.map_set(&target, prop_key.into(), value)?;
         Ok(self.record_commit(commit))
