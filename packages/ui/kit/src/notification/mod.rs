@@ -26,7 +26,7 @@ pub use layer::{DesktopNotificationEvent, DesktopNotificationLayer};
 pub use line_toast::{
     LINE_TOAST_BOTTOM_PX, LINE_TOAST_DURATION_MS, LINE_TOAST_EDGE_PX, LINE_TOAST_ENTER_DELAY_MS,
     LINE_TOAST_MAX_WIDTH_PX, LineToastLayer, LineToastPalette, LineToastState, LineToastView,
-    line_toast_max_width, line_toast_surface,
+    line_toast_bottom, line_toast_max_width, line_toast_surface,
 };
 pub use pill::{
     MobileNotificationDetailView, MobileNotificationState, MobilePillView, PILL_COLLAPSED_WIDTH_PX,

@@ -6,6 +6,7 @@
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 use affine_client::Scope;
+use playground::overlays::KEYBOARD_TOOLBAR_HEIGHT;
 use playground::{HostNotice, NOTICE_ACTION_VIEW_IN_TOC, PlaygroundView, UndoNotice};
 use ui::{
     App, Context, Direction, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
@@ -16,7 +17,7 @@ use ui_kit::{
     notification::{
         ClosedNotice, LineToastLayer, LineToastPalette, MobileNotificationEvent,
         MobileNotificationLayer, MobileNotificationPalette, Notification, NotificationAction,
-        NotificationId, NotificationPalette,
+        NotificationId, NotificationPalette, line_toast_bottom,
     },
 };
 use ui_tokens::{Rgba, ThemeMode};
@@ -343,9 +344,14 @@ impl MobileShellView {
     }
 
     /// The pill, its detail dialog, and the line toasts, above every sheet.
+    ///
+    /// `bottom_insets` holds the height of the bars at the window bottom
+    /// ([`notice_bottom_chrome`]) and the keyboard height. The line toasts stay clear of both
+    /// ([`line_toast_bottom`]).
     pub(super) fn render_notice_layers(
         &self,
         safe_area: (f32, f32),
+        bottom_insets: (f32, f32),
         direction: Direction,
         now_ms: f64,
         cx: &mut Context<Self>,
@@ -383,6 +389,7 @@ impl MobileShellView {
             },
             now_ms,
         )
+        .bottom(line_toast_bottom(bottom_insets.0, bottom_insets.1))
         .snapshot("mobile.line_toast", Some("mobile.shell.root"));
         let mut layers = div().absolute().inset_0();
         if self.notice_detail_mounted(now_ms) {
@@ -431,6 +438,23 @@ impl MobileShellView {
             self.schedule_notice_wakeup(now_ms, cx);
             cx.notify();
         }
+    }
+}
+
+/// Height of the bars at the window bottom that a line toast keeps clear of: the tab bar over the
+/// bottom safe area, and the keyboard toolbar of a document over the bottom safe area or the
+/// keyboard while it shows.
+pub(super) fn notice_bottom_chrome(
+    safe_bottom: f32,
+    tab_h: f32,
+    keyboard: f32,
+    keyboard_toolbar: bool,
+) -> f32 {
+    let tab_bar = safe_bottom + tab_h;
+    if keyboard_toolbar {
+        tab_bar.max(safe_bottom.max(keyboard) + KEYBOARD_TOOLBAR_HEIGHT)
+    } else {
+        tab_bar
     }
 }
 
@@ -492,13 +516,14 @@ mod tests {
         Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
         TouchEvent, TouchId, TouchPhase, WindowHandle, WindowOptions, point, px,
     };
-    use ui_kit::notification::{CloseCause, NotificationAction, PressSource};
+    use ui::{Edges, WindowInsets};
+    use ui_kit::notification::{CloseCause, LINE_TOAST_EDGE_PX, NotificationAction, PressSource};
     use ui_tokens::ThemeMode;
 
     use super::*;
     use crate::{
         BackOutcome, Locale, MobileBackCoordinator, MobileSheet, seed_showcase_state,
-        state::DocMode,
+        state::{DocMode, TAB_BAR_HEIGHT},
     };
 
     struct Shell {
@@ -576,6 +601,19 @@ mod tests {
                         let snapshot = window.frame_snapshot();
                         let b = snapshot.elements.get(id)?.bounds;
                         Some((b.x + b.width / 2.0, b.y + b.height / 2.0))
+                    })
+                })
+                .unwrap()
+        }
+
+        /// Bounds `(x, y, width, height)` of a painted element.
+        fn rect(&self, id: &str) -> Option<(f32, f32, f32, f32)> {
+            self.app
+                .update(|cx| {
+                    self.view.update(cx, |_, window, _| {
+                        let snapshot = window.frame_snapshot();
+                        let b = snapshot.elements.get(id)?.bounds;
+                        Some((b.x, b.y, b.width, b.height))
                     })
                 })
                 .unwrap()
@@ -725,6 +763,103 @@ mod tests {
             shell.advance(500);
             assert!(shell.bounds("mobile.notify.detail").is_none());
         }
+    }
+
+    #[test]
+    fn a_line_toast_clears_the_tab_bar_and_keeps_the_js_offset_without_it() {
+        let long =
+            "Removed from favourites, and the workspace sync status is waiting for a network";
+        let above_tab_bar = |safe: f32| (safe + TAB_BAR_HEIGHT + LINE_TOAST_EDGE_PX).max(78.0);
+        // (route, bottom safe area, keyboard, message, expected toast bottom from window bottom)
+        let cases = [
+            (
+                MobileRoute::Home,
+                34.0,
+                0.0,
+                "Removed from favourites",
+                above_tab_bar(34.0),
+            ),
+            (
+                MobileRoute::Home,
+                0.0,
+                0.0,
+                "Removed from favourites",
+                above_tab_bar(0.0),
+            ),
+            (MobileRoute::Home, 34.0, 0.0, long, above_tab_bar(34.0)),
+            (
+                MobileRoute::Explorer,
+                34.0,
+                0.0,
+                "Moved to trash",
+                above_tab_bar(34.0),
+            ),
+            (MobileRoute::Home, 34.0, 336.0, "Moved to trash", 414.0),
+            (MobileRoute::Settings, 34.0, 0.0, "Moved to trash", 78.0),
+            (MobileRoute::Settings, 0.0, 0.0, long, 78.0),
+        ];
+        for (route, safe_bottom, keyboard, message, expected) in cases {
+            let shell = Shell::new();
+            shell.update(|view, cx| {
+                view.set_insets_override(Some(WindowInsets {
+                    safe_area: Edges {
+                        top: px(47.0),
+                        bottom: px(safe_bottom),
+                        ..Default::default()
+                    },
+                    ime: Edges {
+                        bottom: px(keyboard),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }));
+                view.state.route = route.clone();
+                view.show_line_toast(message, cx);
+            });
+            shell.advance(400);
+            let case = format!("{route:?} safe {safe_bottom} keyboard {keyboard} {message}");
+            let (_, y, _, h) = shell.rect("mobile.line_toast").expect(&case);
+            assert!(
+                (844.0 - (y + h) - expected).abs() < 0.5,
+                "{case}: {y} + {h}"
+            );
+            let tab_bar = shell.rect("mobile.tabbar");
+            assert_eq!(
+                tab_bar.is_some(),
+                route.shows_tabbar(keyboard > 0.0),
+                "{case}"
+            );
+            if let Some((_, tab_top, _, _)) = tab_bar {
+                assert!(y + h + LINE_TOAST_EDGE_PX <= tab_top + 0.5, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_bottom_bars_of_a_line_toast_hold_the_tab_bar_or_the_keyboard_toolbar() {
+        let toolbar = KEYBOARD_TOOLBAR_HEIGHT;
+        // (safe area, tab bar, keyboard, keyboard toolbar, bars)
+        for (safe, tab, keyboard, shows_toolbar, bars) in [
+            (34.0, TAB_BAR_HEIGHT, 0.0, false, 34.0 + TAB_BAR_HEIGHT),
+            (34.0, 0.0, 0.0, false, 34.0),
+            (34.0, 0.0, 0.0, true, 34.0 + toolbar),
+            (0.0, 0.0, 0.0, true, toolbar),
+            (34.0, 0.0, 336.0, true, 336.0 + toolbar),
+        ] {
+            let chrome = notice_bottom_chrome(safe, tab, keyboard, shows_toolbar);
+            assert_eq!(chrome, bars, "{safe} {tab} {keyboard} {shows_toolbar}");
+            let bottom = line_toast_bottom(chrome, keyboard);
+            assert!(bottom >= chrome + LINE_TOAST_EDGE_PX, "{chrome} {bottom}");
+        }
+        // A document toolbar that stays after `Dismiss` over a 34 px safe area.
+        assert_eq!(
+            line_toast_bottom(notice_bottom_chrome(34.0, 0.0, 0.0, true), 0.0),
+            34.0 + toolbar + LINE_TOAST_EDGE_PX
+        );
+        assert_eq!(
+            line_toast_bottom(notice_bottom_chrome(34.0, 0.0, 336.0, true), 336.0),
+            414.0
+        );
     }
 
     #[test]

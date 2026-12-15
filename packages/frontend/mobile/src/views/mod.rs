@@ -759,6 +759,16 @@ impl Render for MobileShellView {
 
         root = root.child(self.render_notice_layers(
             (safe_metrics.top, safe_metrics.bottom),
+            (
+                notices::notice_bottom_chrome(
+                    safe_metrics.bottom,
+                    tab_h,
+                    keyboard,
+                    matches!(self.state.route, MobileRoute::Page(_))
+                        && self.state.page_session.keyboard_toolbar_visible,
+                ),
+                keyboard,
+            ),
             dir,
             now_ms,
             cx,

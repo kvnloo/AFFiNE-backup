@@ -4,6 +4,8 @@
 //! removes the oldest when two are already mounted. A toast fades and slides in 100 ms after it is
 //! shown, stays for 3000 ms from the show, and fades out over 300 ms. It has no hover pause, no
 //! close button, and no action. Its text wraps inside `min(480, viewport width - 32)` px.
+//! It sits `78` px above the window bottom or the keyboard, and at least `16` px above the bars
+//! that a host fixes to the window bottom ([`line_toast_bottom`]).
 
 use ui::{
     AnyElement, App, BoxShadow, Direction, Hsla, IntoElement, Motion, ParentElement, RenderOnce,
@@ -29,6 +31,24 @@ pub const LINE_TOAST_EDGE_PX: f32 = 16.0;
 pub const LINE_TOAST_BOTTOM_PX: f32 = 78.0;
 /// Most toasts that stay mounted at the same time.
 const LINE_TOAST_LIMIT: usize = 2;
+
+/// Distance from the bottom of the window to the bottom of the toasts.
+///
+/// `bottom_chrome` is the height of the bars that the host fixes to the window bottom, with the
+/// bottom safe area under them. `keyboard` is the height of the software keyboard. The toasts stay
+/// [`LINE_TOAST_BOTTOM_PX`] above the keyboard or the window bottom, as the fixed `0.27.5`
+/// container does, and move up to keep [`LINE_TOAST_EDGE_PX`] above higher bars.
+/// A negative or non-finite input counts as `0`.
+pub fn line_toast_bottom(bottom_chrome: f32, keyboard: f32) -> f32 {
+    let inset = |value: f32| {
+        if value.is_finite() {
+            value.max(0.0)
+        } else {
+            0.0
+        }
+    };
+    (LINE_TOAST_BOTTOM_PX + inset(keyboard)).max(inset(bottom_chrome) + LINE_TOAST_EDGE_PX)
+}
 
 /// Width limit of a toast in a window of `viewport_width` px.
 pub fn line_toast_max_width(viewport_width: f32) -> f32 {
@@ -406,6 +426,29 @@ mod tests {
         assert_eq!(instant.message(3_000.0), None);
         assert!(!instant.is_animating(0.0));
         assert!(instant.advance(3_000.0));
+    }
+
+    #[test]
+    fn the_bottom_keeps_the_js_offset_and_clears_the_bottom_bars() {
+        // (bars with the safe area under them, keyboard, bottom)
+        for (chrome, keyboard, bottom) in [
+            (0.0, 0.0, 78.0),
+            (34.0, 0.0, 78.0),
+            (49.0, 0.0, 78.0),
+            (62.0, 0.0, 78.0),
+            (49.0 + 34.0, 0.0, 99.0),
+            (62.0 + 24.0, 0.0, 102.0),
+            (34.0, 336.0, 414.0),
+            (0.0, -5.0, 78.0),
+            (f32::NAN, f32::NAN, 78.0),
+            (f32::INFINITY, f32::INFINITY, 78.0),
+        ] {
+            assert_eq!(
+                line_toast_bottom(chrome, keyboard),
+                bottom,
+                "{chrome} {keyboard}"
+            );
+        }
     }
 
     #[test]

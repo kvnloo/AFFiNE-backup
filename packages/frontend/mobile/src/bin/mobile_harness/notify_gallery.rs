@@ -1,10 +1,14 @@
 //! Offscreen `390x844` Light & Dark evidence for the notification pill, its detail dialog, the
-//! line toast, and the editor toast of a presentation without frames.
+//! line toasts with and without the tab bar, and the editor toast of a presentation without
+//! frames.
 
 use std::time::Duration;
 
 use affine_client::{DirectKind, Origin};
-use affine_mobile::{Locale, seed_showcase_state, state::DocMode};
+use affine_mobile::{
+    Locale, seed_showcase_state,
+    state::{DocMode, MobileRoute},
+};
 use anyhow::{Context as _, Result, ensure};
 use ui::{Edges, WindowInsets, px};
 use ui_kit::notification::{Notification, NotificationAction};
@@ -152,14 +156,36 @@ pub(super) fn run_notify_gallery(args: GalleryArgs) -> Result<()> {
             args.fast_png,
         )?;
 
-        // A line toast of the shell.
-        let session = open_session(theme, None)?;
-        session.update_view(|shell, cx| shell.show_line_toast("Moved to trash", cx))?;
-        session.platform.advance_clock(Duration::from_millis(400));
-        session.render_png(
-            &args.out_dir.join(format!("line-toast-{tag}.png")),
-            args.fast_png,
-        )?;
+        // Line toasts of the shell above the tab bar of a document and of Home, and on a route
+        // without the tab bar.
+        for (name, doc, route, message) in [
+            (
+                "line-toast-page",
+                Some(("doc-arch", DocMode::Page)),
+                None,
+                "Removed from favourites",
+            ),
+            ("line-toast", None, None, "Moved to trash"),
+            (
+                "line-toast-no-tabbar",
+                None,
+                Some(MobileRoute::Settings),
+                "Moved to trash",
+            ),
+        ] {
+            let session = open_session(theme, doc)?;
+            session.update_view(|shell, cx| {
+                if let Some(route) = route {
+                    shell.state.route = route;
+                }
+                shell.show_line_toast(message, cx);
+            })?;
+            session.platform.advance_clock(Duration::from_millis(400));
+            session.render_png(
+                &args.out_dir.join(format!("{name}-{tag}.png")),
+                args.fast_png,
+            )?;
+        }
     }
     Ok(())
 }
