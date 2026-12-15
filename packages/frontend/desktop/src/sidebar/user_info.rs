@@ -767,6 +767,7 @@ pub(super) fn workspace_list(
                 this.open_cloud_sign_in(None, None, String::new(), cx);
             }))
         }))
+        .children(super::import_workspace::menu_row(locale, palette, cx))
         .child(
             menu_action_row(
                 "desktop.sidebar.create_workspace",
@@ -971,18 +972,37 @@ mod tests {
         }
     }
 
+    struct TestImportPort;
+
+    impl crate::sidebar::import_workspace::ImportWorkspacePort for TestImportPort {
+        fn import_workspace(
+            &self,
+            _: &'static str,
+            _: &ui::App,
+        ) -> crate::sidebar::import_workspace::ImportWorkspaceFuture {
+            Box::pin(std::future::ready(Ok(None)))
+        }
+    }
+
     #[test]
     fn signed_out_workspace_menu_follows_the_0275_rows_and_enables_cloud_from_the_active_row() {
-        for (tag, theme, native) in [
-            ("light-web", ThemeMode::Light, false),
-            ("dark-web", ThemeMode::Dark, false),
-            ("light-native", ThemeMode::Light, true),
-            ("dark-native", ThemeMode::Dark, true),
+        for (tag, theme, native, import) in [
+            ("light-web", ThemeMode::Light, false, false),
+            ("dark-web", ThemeMode::Dark, false, false),
+            ("native-without-import", ThemeMode::Light, true, false),
+            ("light-native", ThemeMode::Light, true, true),
+            ("dark-native", ThemeMode::Dark, true, true),
         ] {
             let platform = HeadlessPlatform::new(1280, 800, 1.0);
             let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
             let shell = app.update(|cx| {
                 register_desktop_fonts(cx).unwrap();
+                if import {
+                    crate::sidebar::import_workspace::set_import_workspace_port(
+                        cx,
+                        std::rc::Rc::new(TestImportPort),
+                    );
+                }
                 cx.open_window(WindowOptions::default(), |_, cx| {
                     cx.new(|cx| {
                         let state = DesktopAppState::seed_showcase(theme, "2026-12-14");
@@ -1043,6 +1063,16 @@ mod tests {
                     && button.y + button.height <= row.y + row.height,
                 "{tag}: the button sits inside the active row"
             );
+            let import_row = snapshot.elements.get("desktop.sidebar.import_workspace");
+            assert_eq!(import_row.is_some(), import, "{tag}");
+            if let Some(row) = import_row {
+                assert_eq!(row.text.as_deref(), Some("Import workspace"), "{tag}");
+                let create = snapshot.elements["desktop.sidebar.create_workspace"].bounds;
+                assert!(
+                    row.bounds.y < create.y,
+                    "{tag}: Import workspace comes first"
+                );
+            }
             if native {
                 let server = snapshot.elements["desktop.sidebar.add_server"].bounds;
                 let create = snapshot.elements["desktop.sidebar.create_workspace"].bounds;

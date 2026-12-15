@@ -33,6 +33,10 @@ It builds the `affine-desktop` binary: AppKit windows, each with an `affine-desk
 - The first window reads each allowlisted database independently. If a database fails to open or decode, the host records the error and drops queued writes for that workspace. It rejects new document and blob writes and keeps the original file, allowlist, and registry entry. The next process can open the workspace after the database is repaired.
 - `src/compat_electron_storage.rs` starts copying Electron workspaces (`workspaces/local/<id>/storage.db`) after the first window mounts. It skips workspaces in `deleted-workspaces` and native tombstones. The SQLite runtime uses `VACUUM INTO` on a read-only connection and checks each copy with the native reader. It also checks an unregistered copy left by an earlier process. The host publishes a complete copy, writes the index, and adds the workspace to the open windows. A start link opens the imported workspace only while its original visit is current. A locked Electron workspace can retry while the windows stay open.
 
+- `src/backup_archive/file_import/` connects `ImportWorkspacePort` to the native file prompt. It accepts one `.affine` or `.db` file. It checks the extension after selection. The prompt needs support for extension filters, a title, and a message in `ui::PathPromptOptions`.
+  The host checks the source schema and copies the chosen file into a staging database. It converts the old SQLite schema to the current schema and copies its documents and blobs.
+  The restore and import paths share document checks, workspace ID rebinding, and file and index publication. The import always gets a new ID. A failed import removes its staged or unpublished database.
+
 ## Verification
 
 Run inside `packages/frontend/` with root NAPI flags cleared:

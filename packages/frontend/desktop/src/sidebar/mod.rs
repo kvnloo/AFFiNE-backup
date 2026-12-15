@@ -26,6 +26,7 @@ use crate::{
 mod collection_confirm;
 mod controls;
 pub(crate) mod icon_picker;
+pub mod import_workspace;
 mod link_picker;
 mod name_input;
 mod new_pages;

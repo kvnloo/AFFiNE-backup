@@ -454,9 +454,16 @@ impl SqliteLocalStore {
             let path = self.data_dir.join(INDEX_FILE);
             let temp = path.with_extension("json.tmp");
             let mut file = fs::File::create(&temp)?;
-            file.write_all(&after)?;
-            file.sync_all()?;
-            fs::rename(&temp, &path)
+            let result = (|| {
+                file.write_all(&after)?;
+                file.sync_all()?;
+                drop(file);
+                fs::rename(&temp, &path)
+            })();
+            if result.is_err() {
+                let _ = fs::remove_file(&temp);
+            }
+            result
         })();
         match written {
             Ok(()) => {

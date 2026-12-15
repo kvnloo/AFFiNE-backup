@@ -264,6 +264,13 @@ impl WorkspaceSessionPool {
         }
     }
 
+    pub(crate) fn register_workspace_copy(&self, id: &str, name: &str) -> Result<()> {
+        self.store.register_import(id, name)?;
+        self.remember_registry_baseline(id, name);
+        self.notify_registry_changed();
+        Ok(())
+    }
+
     pub(crate) fn notify_registry_changed(&self) {
         self.publish(None, LOCAL_REGISTRY_WORKSPACE_ID, Change::Registry);
     }

@@ -6,7 +6,8 @@
 //! - `theme`: `light` (default) or `dark`.
 //! - `fixture`: `showcase` (default), `cloud-collab` (the showcase signed in to the gallery
 //!   cloud, with members, publication, and history data), `cloud-signed-out` (the showcase
-//!   with the gallery cloud of a native host and no account), or `sqlite:<path>` (a
+//!   with the gallery cloud of a native host and no account), `native-import` (that gallery
+//!   with the workspace import port), or `sqlite:<path>` (a
 //!   `.affine` file opened read-only; the run fails when the file changed).
 //! - `route`: one route or a list of routes of `affine_desktop::route_spec`, applied in order.
 //! - `admin_setup`: with `cloud-collab`, the gallery server reports that it has no account
@@ -15,9 +16,15 @@
 //!
 //! `compare` puts two screenshots side by side (`ui_harness::run_compare_cli`).
 
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
-use affine_desktop::{ContentHash, DesktopAppState, DesktopDocStore, route_spec::RouteSpec};
+use affine_desktop::{
+    ContentHash, DesktopAppState, DesktopDocStore,
+    route_spec::RouteSpec,
+    sidebar::import_workspace::{
+        ImportWorkspaceFuture, ImportWorkspacePort, set_import_workspace_port,
+    },
+};
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde::Deserialize;
 use ui_harness::{DumpFields, ShotHost, ShotTarget};
@@ -102,6 +109,14 @@ impl ShotHost for DesktopSession {
     }
 }
 
+struct CancelWorkspaceImport;
+
+impl ImportWorkspacePort for CancelWorkspaceImport {
+    fn import_workspace(&self, _: &'static str, _: &ui::App) -> ImportWorkspaceFuture {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+}
+
 pub(super) fn run_shot(args: &[String]) -> Result<()> {
     let mut sqlite: Option<(PathBuf, ContentHash)> = None;
     ui_harness::run_shot_cli(args, |config| {
@@ -123,16 +138,25 @@ pub(super) fn run_shot(args: &[String]) -> Result<()> {
                 let (store, _) = DesktopDocStore::open_sqlite_file(&path)?;
                 DesktopAppState::from_doc_store_in_memory(store, theme, SHOT_TODAY)
             }
-            None if matches!(fixture, "showcase" | "cloud-collab" | "cloud-signed-out") => {
+            None if matches!(
+                fixture,
+                "showcase" | "cloud-collab" | "cloud-signed-out" | "native-import"
+            ) =>
+            {
                 DesktopAppState::seed_showcase(theme, SHOT_TODAY)
             }
             _ => bail!(
-                "unknown fixture {fixture:?} (showcase|cloud-collab|cloud-signed-out|sqlite:<path>)"
+                "unknown fixture {fixture:?} (showcase|cloud-collab|cloud-signed-out|native-import|sqlite:<path>)"
             ),
         };
         let session = start_session(config.width, config.height, config.scale, state)?;
-        if fixture == "cloud-signed-out" {
+        if matches!(fixture, "cloud-signed-out" | "native-import") {
             attach_signed_out_cloud(&session)?;
+        }
+        if fixture == "native-import" {
+            session
+                .app
+                .update(|cx| set_import_workspace_port(cx, Rc::new(CancelWorkspaceImport)));
         }
         if fixture == "cloud-collab" {
             let admin = GalleryAdmin::default();

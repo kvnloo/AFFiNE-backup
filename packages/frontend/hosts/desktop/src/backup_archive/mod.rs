@@ -1,6 +1,7 @@
 //! Local workspace archive, restore, and permanent deletion under `<data_dir>/deleted-workspaces`.
 
 mod disk;
+pub(crate) mod file_import;
 mod recovery;
 mod restore;
 mod snapshot;
@@ -199,13 +200,9 @@ impl WorkspaceArchivePort for DesktopWorkspaceArchive {
             let Some(owner) = pool.upgrade() else {
                 anyhow::bail!("desktop session pool closed");
             };
-            owner
-                .store
-                .register_import(&prepared.new_id, &prepared.name)?;
+            owner.register_workspace_copy(&prepared.new_id, &prepared.name)?;
             prepared.committed = true;
-            owner.remember_registry_baseline(&prepared.new_id, &prepared.name);
             owner.bump_archive_revision();
-            owner.notify_registry_changed();
             let restored_at_ms = (owner.clock)();
             drop(owner);
 

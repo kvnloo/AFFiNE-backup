@@ -215,6 +215,14 @@ impl Boot {
         );
         let mut shell = self.options.mount_shell(self.state, cx);
         shell.set_clock(self.pool.clock.clone(), cx);
+        if self.pool.window_count() == 0 {
+            affine_desktop::sidebar::import_workspace::set_import_workspace_port(
+                cx,
+                Rc::new(crate::backup_archive::file_import::NativeWorkspaceImport(
+                    Rc::downgrade(&self.pool),
+                )),
+            );
+        }
         let (window, store) = self.pool.window_store();
         let workspaces = shell.bind_local_workspaces(self.sessions, store.clone(), self.now_ms, cx);
         if let Some(cloud) = self.pool.cloud()
