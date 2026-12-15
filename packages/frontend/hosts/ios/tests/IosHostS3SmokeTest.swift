@@ -875,16 +875,24 @@ struct IosHostS3SmokeTest {
     // UIKit single-handle cross-block drag (`textRange(from: selectedTextRange.start, to: closestPosition(to:))`)
     // AND cross-block selection ending on an empty paragraph (`end <= endOfDocument`).
     let vcCross = makeEmptyEditorVC()
-    vcCross.textHostView.insertText("First block\nSecond block\n")
     if let crossPtr = vcCross.hostPointer {
+      vcCross.textHostView.insertText("First block")
+      _ = affine_ios_host_render_frame(crossPtr, 1.0)
+      let p1Caret = affine_ios_host_document_selection_snapshot(crossPtr).start_caret
+      let p1MidY = CGFloat(p1Caret.y + p1Caret.height * 0.5)
+      vcCross.textHostView.insertText("\nSecond block")
+      _ = affine_ios_host_render_frame(crossPtr, 1.0)
+      let p2Caret = affine_ios_host_document_selection_snapshot(crossPtr).start_caret
+      let p2MidY = CGFloat(p2Caret.y + p2Caret.height * 0.5)
+      vcCross.textHostView.insertText("\n")
       _ = affine_ios_host_render_frame(crossPtr, 1.0)
       let snapP3 = affine_ios_host_document_selection_snapshot(crossPtr)
       let baseX = CGFloat(snapP3.start_caret.x)
       let p3MidY = CGFloat(snapP3.start_caret.y + snapP3.start_caret.height * 0.5)
       // Select "First" from offset 0 of paragraph 1 via two-point viewport selection, then drag ONLY the End handle into paragraph 2!
-      let p1Pt = CGPoint(x: baseX, y: p3MidY - 68.0)
-      let p1EndPt = CGPoint(x: baseX + 46.0, y: p3MidY - 68.0)
-      let p2Pt = CGPoint(x: baseX + 70.0, y: p3MidY - 34.0)
+      let p1Pt = CGPoint(x: baseX, y: p1MidY)
+      let p1EndPt = CGPoint(x: baseX + 46.0, y: p1MidY)
+      let p2Pt = CGPoint(x: baseX + 70.0, y: p2MidY)
       let p3EmptyPt = CGPoint(x: baseX + 4.0, y: p3MidY)
       let initRange = vcCross.textHostView.textRange(
         from: vcCross.textHostView.closestPosition(to: p1Pt)!,
@@ -945,14 +953,21 @@ struct IosHostS3SmokeTest {
       wrapSelRects.count >= 2 && wrapSelRects.first!.containsStart && wrapSelRects.last!.containsEnd,
       "multi-line soft-wrap selectionRects must return >=2 per-line rects with start/end flags (got \(wrapSelRects.count))"
     )
-    let endYPortrait = affine_ios_host_document_selection_snapshot(vcWrap.hostPointer!).end_caret.y
+    let snapPortrait = affine_ios_host_document_selection_snapshot(vcWrap.hostPointer!)
+    let spanPortrait = snapPortrait.end_caret.y - snapPortrait.start_caret.y
+    requireS3(
+      spanPortrait > 10.0,
+      "portrait 390px soft-wrap selection must span multiple lines (start=\(snapPortrait.start_caret.y), end=\(snapPortrait.end_caret.y))"
+    )
     vcWrap.view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
     vcWrap.view.setNeedsLayout()
     vcWrap.view.layoutIfNeeded()
-    let endYLandscape = affine_ios_host_document_selection_snapshot(vcWrap.hostPointer!).end_caret.y
+    let wrapSelRectsLandscape = vcWrap.textHostView.selectionRects(for: AffineTextRange(utf16Range: NSRange(location: 10, length: 60)))
+    let snapLandscape = affine_ios_host_document_selection_snapshot(vcWrap.hostPointer!)
+    let spanLandscape = snapLandscape.end_caret.y - snapLandscape.start_caret.y
     requireS3(
-      endYLandscape < endYPortrait - 10.0,
-      "widening viewport 390->844 must move wrapped end caret up (portrait=\(endYPortrait), landscape=\(endYLandscape))"
+      wrapSelRectsLandscape.count < wrapSelRects.count && spanLandscape < spanPortrait - 10.0,
+      "widening viewport 390->844 must unwrap selection lines (portrait_lines=\(wrapSelRects.count), landscape_lines=\(wrapSelRectsLandscape.count), portrait_span=\(spanPortrait), landscape_span=\(spanLandscape))"
     )
 
     // 5d. Keyboard auto-scroll keeps bottom selection visible and copyable.
@@ -986,14 +1001,16 @@ struct IosHostS3SmokeTest {
 
     // 5e. Unfocused CJK/Emoji `closestPosition` + dual `endpointToken` `selectedTextRange` read-write roundtrip + ordinary-scroll menu restore.
     let vcCjk = makeEmptyEditorVC()
-    vcCjk.textHostView.insertText("甲乙丙丁🚀")
-    vcCjk.textHostView.insertText("\n")
-    vcCjk.textHostView.insertText("Second")
     if let cjkPtr = vcCjk.hostPointer {
+      vcCjk.textHostView.insertText("甲乙丙丁🚀")
+      _ = affine_ios_host_render_frame(cjkPtr, 1.0)
+      let p1Caret = affine_ios_host_document_selection_snapshot(cjkPtr).start_caret
+      let p1Y = CGFloat(p1Caret.y + p1Caret.height * 0.5)
+      vcCjk.textHostView.insertText("\n")
+      vcCjk.textHostView.insertText("Second")
       _ = affine_ios_host_render_frame(cjkPtr, 1.0)
       let snapP2 = affine_ios_host_document_selection_snapshot(cjkPtr)
       let baseX = CGFloat(snapP2.start_caret.x)
-      let p1Y = CGFloat(snapP2.start_caret.y + snapP2.start_caret.height * 0.5) - 34.0
       let p2Y = CGFloat(snapP2.start_caret.y + snapP2.start_caret.height * 0.5)
       // Focus starts in paragraph 2 ("Second"); hit-testing unfocused CJK paragraph 1 must return identical UTF-16 offset on 1st and 2nd call.
       let probeCjkPt = CGPoint(x: baseX + 48.0, y: p1Y)
@@ -2720,18 +2737,22 @@ extension IosHostS3SmokeTest {
   }
 }
 
-/// A local WebSocket server that sends text messages of exact sizes to the cloud bridge.
+/// A local Socket.IO server that joins the test workspace and sends text messages of exact sizes.
 final class SmokeSocketServer: @unchecked Sendable {
   private let listener: NWListener
   private let queue = DispatchQueue(label: "affine.cloud.smoke-socket-server")
+  private let heartbeat: DispatchSourceTimer
   private let accepted = DispatchSemaphore(value: 0)
   private let lock = NSLock()
   private var connections: [NWConnection] = []
+  // Only the server queue reads or changes the active connections.
+  private var active: [NWConnection] = []
 
   init() throws {
     let parameters = NWParameters.tcp
     parameters.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
     listener = try NWListener(using: parameters, on: .any)
+    heartbeat = DispatchSource.makeTimerSource(queue: queue)
     let ready = DispatchSemaphore(value: 0)
     listener.stateUpdateHandler = { state in
       if case .ready = state {
@@ -2739,6 +2760,14 @@ final class SmokeSocketServer: @unchecked Sendable {
       }
     }
     listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+    heartbeat.schedule(deadline: .now() + 25, repeating: 25)
+    heartbeat.setEventHandler { [weak self] in
+      guard let self else { return }
+      for connection in active {
+        send(Data("2".utf8), on: connection)
+      }
+    }
+    heartbeat.resume()
     listener.start(queue: queue)
     ready.wait()
   }
@@ -2746,25 +2775,42 @@ final class SmokeSocketServer: @unchecked Sendable {
   var port: UInt16 { listener.port?.rawValue ?? 0 }
 
   private func accept(_ connection: NWConnection) {
-    connection.stateUpdateHandler = { [weak self] state in
-      guard let self, case .ready = state else {
-        return
+    connection.stateUpdateHandler = { [weak self, weak connection] state in
+      guard let self, let connection else { return }
+      switch state {
+      case .ready:
+        active.append(connection)
+        send(Data(#"0{"sid":"eio","upgrades":[],"pingInterval":25000,"pingTimeout":20000}"#.utf8), on: connection)
+        lock.lock()
+        connections.append(connection)
+        lock.unlock()
+        accepted.signal()
+      case .failed, .cancelled:
+        active.removeAll { $0 === connection }
+      default:
+        break
       }
-      lock.lock()
-      connections.append(connection)
-      lock.unlock()
-      accepted.signal()
     }
     connection.start(queue: queue)
     drain(connection)
   }
 
-  /// Read and drop the frames of the client.
+  /// Answer the connect packet and acknowledge the join with the ID from the request.
   private func drain(_ connection: NWConnection) {
-    connection.receiveMessage { [weak self] _, _, _, error in
-      if error == nil {
-        self?.drain(connection)
+    connection.receiveMessage { [weak self] data, _, _, error in
+      guard let self, error == nil, let data else { return }
+      let text = String(decoding: data, as: UTF8.self)
+      if text.hasPrefix("40") {
+        send(Data(#"40{"sid":"sio"}"#.utf8), on: connection)
+      } else if text.hasPrefix("42") {
+        let packet = text.dropFirst(2)
+        let ack = packet.prefix { $0.isASCII && $0.isNumber }
+        if !ack.isEmpty, packet.dropFirst(ack.count).hasPrefix(#"["space:join-batch","#) {
+          let response = #"43\#(ack)[{"data":{"clientId":"smoke","success":true,"protocolVersion":1}}]"#
+          send(Data(response.utf8), on: connection)
+        }
       }
+      drain(connection)
     }
   }
 
@@ -2788,12 +2834,11 @@ final class SmokeSocketServer: @unchecked Sendable {
   }
 
   func stop() {
-    lock.lock()
-    let open = connections
-    connections.removeAll()
-    lock.unlock()
-    open.forEach { $0.cancel() }
-    listener.cancel()
+    queue.sync {
+      heartbeat.cancel()
+      active.forEach { $0.cancel() }
+      listener.cancel()
+    }
   }
 }
 
@@ -2960,12 +3005,24 @@ extension IosHostS3SmokeTest {
         type != "peerEvent" || name != "disconnected",
         "the socket ended before the peer event \(event) (got \(object["message"] ?? object), skipped \(skipped))"
       )
-      skipped.append(type == "peerEvent" ? "peerEvent:\(name)" : type)
+      switch type {
+      case "peerEvent":
+        skipped.append("peerEvent:\(name)")
+      case "workspaceSync":
+        skipped.append("workspaceSync:\(object["connection"] ?? "?"):\(object["state"] ?? "?")")
+      default:
+        skipped.append(type)
+      }
     }
   }
 
   @MainActor
   static func testCloudHostBridgeSocketMessagesUpTo64MiB() throws {
+    let oversizedSize = CloudHostBridge.maxSocketMessageBytes + 1
+    var oversized = Data(#"42["space:broadcast-doc-updates",{"spaceType":"workspace","spaceId":"ws","docId":"page-1","updates":["AA=="],"timestamp":1}"#.utf8)
+    oversized.append(Data(repeating: 0x20, count: oversizedSize - oversized.count - 1))
+    oversized.append(0x5D)
+    requireS3(oversized.count == oversizedSize, "the oversized test message must be \(oversizedSize) B")
     let server = try SmokeSocketServer()
     defer { server.stop() }
     let origin = "http://127.0.0.1:\(server.port)"
@@ -2991,11 +3048,10 @@ extension IosHostS3SmokeTest {
     requireS3(bridge.connectWorkspace(origin: origin, userId: "u1", workspaceId: "ws"), "connect must reach the cloud runtime")
     requireS3(inbox.next("syncPeers")["count"] as? Int == 1, "one workspace must connect")
     let connection = server.nextConnection()
-    server.send(Data(#"0{"sid":"eio","upgrades":[],"pingInterval":25000,"pingTimeout":20000}"#.utf8), on: connection)
-    server.send(Data(#"40{"sid":"sio"}"#.utf8), on: connection)
+    var skipped: [String] = []
+    _ = nextPeerEvent(inbox, "ready", skipped: &skipped)
 
     // A message above the 1 MiB default of URLSessionWebSocketTask reaches Rust byte for byte.
-    var skipped: [String] = []
     for size in [1024 * 1024 + 1, 2 * 1024 * 1024] {
       let (message, update) = broadcastDocUpdate(size: size)
       requireS3(message.count == size, "the test message must be \(size) B (got \(message.count) B)")
@@ -3011,12 +3067,16 @@ extension IosHostS3SmokeTest {
 
     // A message above 64 MiB ends the socket with one error and releases it. Rust then opens
     // the next socket after its reconnect delay, so the bridge holds only that one.
-    let oversized = broadcastDocUpdate(size: CloudHostBridge.maxSocketMessageBytes + 1).message
+    skipped.removeAll()
     server.send(oversized, on: connection)
     _ = nextPeerEvent(inbox, "disconnected", skipped: &skipped)
-    _ = server.nextConnection()
-    requireS3(bridge.openSocketCount == 1, "an oversized message must release its socket before the reconnect")
-    skipped.removeAll()
+    requireS3(
+      skipped.last?.contains(":ReconnectScheduled") == true,
+      "the oversized message must end the transport (skipped \(skipped))"
+    )
+    _ = nextPeerEvent(inbox, "ready", skipped: &skipped)
+    let openSocketCount = bridge.openSocketCount
+    requireS3(openSocketCount == 1, "an oversized message must release its socket before the reconnect (got \(openSocketCount), skipped \(skipped))")
     requireS3(bridge.disconnectWorkspace(origin: origin, userId: "u1", workspaceId: "ws"), "disconnect must reach the cloud runtime")
     while true {
       let (type, object) = inbox.next()

@@ -413,6 +413,54 @@ mod tests {
     }
 
     #[test]
+    fn missing_join_ack_and_reconnect_handshake_close_both_sockets() {
+        let host = Arc::new(HostCalls::default());
+        let mut bridge = WsBridge::new(host.clone());
+        let key = key("a");
+        let mut peer = connected_peer(&key, "token");
+        bridge.pump(&key, &mut peer);
+        let first = opened(&calls(&host))[0];
+
+        bridge
+            .deliver(first, &WsFrame::Opened, &mut peer, 2)
+            .unwrap();
+        for text in [HANDSHAKE, r#"40{"sid":"sio"}"#] {
+            bridge
+                .deliver(first, &WsFrame::Text(text.into()), &mut peer, 3)
+                .unwrap();
+        }
+        assert!(calls(&host).iter().any(|call| matches!(
+            call,
+            HostCallKind::WsSendText { connection, text }
+                if *connection == first && text.starts_with(r#"420["space:join-batch","#)
+        )));
+
+        let join_deadline = 15_003;
+        bridge.tick(&key, &mut peer, join_deadline - 1).unwrap();
+        assert!(calls(&host).is_empty());
+        bridge.tick(&key, &mut peer, join_deadline).unwrap();
+        assert_eq!(calls(&host), [HostCallKind::WsClose { connection: first }]);
+        assert_eq!(bridge.owner(first), None);
+
+        let reconnect_at = join_deadline + 1_000;
+        bridge.tick(&key, &mut peer, reconnect_at).unwrap();
+        let second = opened(&calls(&host))[0];
+        bridge
+            .deliver(second, &WsFrame::Opened, &mut peer, reconnect_at + 1)
+            .unwrap();
+        assert!(calls(&host).is_empty());
+
+        let handshake_deadline = reconnect_at + 1 + 15_000;
+        bridge
+            .tick(&key, &mut peer, handshake_deadline - 1)
+            .unwrap();
+        assert!(calls(&host).is_empty());
+        bridge.tick(&key, &mut peer, handshake_deadline).unwrap();
+        assert_eq!(calls(&host), [HostCallKind::WsClose { connection: second }]);
+        assert_eq!(bridge.owner(second), None);
+    }
+
+    #[test]
     fn socket_urls_follow_the_origin_scheme() {
         for (origin, url) in [
             (
