@@ -481,7 +481,8 @@ jobs:
           wc -c < "$raw" | tr -d ' ' > "${RUNNER_TEMP:-/tmp}/webgl-raw-bytes.txt"
           (
             t_opt=$(date +%s)
-            wasm-opt -Oz --converge --strip-debug --strip-producers \
+            # Run -Oz once to save CI time. Check the result against the same 5 MiB Brotli budget.
+            wasm-opt -Oz --strip-debug --strip-producers \
               --enable-bulk-memory --enable-nontrapping-float-to-int \
               --enable-sign-ext --enable-mutable-globals --enable-simd \
               "$raw" -o "$opt"
@@ -881,7 +882,8 @@ jobs:
 
           raw="$desktop_pkg/affine_desktop_bg.wasm"
           opt="$desktop_pkg/affine_desktop_bg.opt.wasm"
-          wasm-opt -Oz --converge --strip-debug --strip-producers \
+          # Run -Oz once to save CI time. Check the result against the same 5 MiB Brotli budget.
+          wasm-opt -Oz --strip-debug --strip-producers \
             --enable-bulk-memory --enable-nontrapping-float-to-int \
             --enable-sign-ext --enable-mutable-globals --enable-simd \
             "$raw" -o "$opt"
