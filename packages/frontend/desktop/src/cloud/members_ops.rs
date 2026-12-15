@@ -45,6 +45,8 @@ impl DesktopShellView {
         self.public_reader_runtime.set_reader(ports.public_reader);
         self.apply_cached_workspace_names();
         self.observe_collab_changes(cx);
+        // A share menu that opened before the host gave a publication port reads now.
+        self.start_pending_share_load(cx);
         cx.notify();
     }
 
@@ -66,8 +68,8 @@ impl DesktopShellView {
         }
         self.collab_runtime.catalog_observer = Some(cx.observe(&cx.entity(), |shell, _, cx| {
             let catalog_changed = shell.apply_collab_catalog_changes();
-            let facts_changed = shell.sync_cloud_doc_facts(cx);
-            if shell.sync_actor_member_label() || catalog_changed || facts_changed {
+            shell.sync_cloud_doc_facts(cx);
+            if shell.sync_actor_member_label() || catalog_changed {
                 cx.notify();
             }
         }));

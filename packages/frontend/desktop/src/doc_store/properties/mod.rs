@@ -119,6 +119,17 @@ impl DesktopDocStore {
         (*id == workspace.id).then(|| docs.clone())
     }
 
+    /// Whether the active workspace publishes `doc_id`: never for a local workspace, the last list
+    /// of the server for a cloud one, or `None` before the server answered.
+    pub(crate) fn is_doc_shared(&self, doc_id: &str) -> Option<bool> {
+        let workspace = self.active_workspace();
+        if workspace.kind == super::WorkspaceKind::Local {
+            return Some(false);
+        }
+        let (id, docs) = self.derived.shared_docs.as_ref()?;
+        (*id == workspace.id).then(|| docs.contains(doc_id))
+    }
+
     /// Keep the published documents that the server listed for the active cloud workspace
     /// `workspace_id`, and give them to the filters of its collections in memory. The stored
     /// navigation is not read again, so an edit that a connected session holds stays.

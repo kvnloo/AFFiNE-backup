@@ -27,14 +27,12 @@ pub(super) fn render_publish_to_web_section(
     if !shell.collab.has_publication_port {
         return None;
     }
-    let (account, workspace_id, _, _) = shell.active_cloud_workspace()?;
-    let binding = (account, workspace_id);
-    let share = &shell.collab.share;
-    let matches_doc = share.workspace.as_ref() == Some(&binding)
-        && share.doc_id.as_deref() == Some(target.doc.as_str());
-    let state = matches_doc.then(|| share.doc_share_state()).flatten();
-    let is_public = state.is_some_and(|state| state.public);
-    let enabled = matches_doc && share.can_toggle();
+    shell.active_cloud_workspace()?;
+    let share = shell.active_share_slot(&target.doc);
+    let is_public = share
+        .and_then(|share| share.doc_share_state())
+        .is_some_and(|state| state.public);
+    let enabled = share.is_some_and(|share| share.can_toggle());
     let locale = shell.state.locale();
     let label = if is_public {
         Key::ShellSurfaceReadOnly.t(locale)
@@ -119,7 +117,6 @@ pub(super) fn render_publish_to_web_section(
             let open = bounds.access_open.clone();
             let area = bounds.access_panel.clone();
             let target = target.clone();
-            let binding = binding.clone();
             button(
                 ControlId::new(
                     ("share-access-option", usize::from(public)),
@@ -130,13 +127,10 @@ pub(super) fn render_publish_to_web_section(
                 cx.listener(move |shell, _, _, cx| {
                     open.set(false);
                     area.set(None);
-                    if shell.collab.share.workspace.as_ref() == Some(&binding)
-                        && shell.collab.share.doc_id.as_deref() == Some(target.doc.as_str())
-                        && shell
-                            .collab
-                            .share
-                            .doc_share_state()
-                            .is_some_and(|state| state.public != public)
+                    if shell
+                        .active_share_slot(&target.doc)
+                        .and_then(|share| share.doc_share_state())
+                        .is_some_and(|state| state.public != public)
                         && let Some(pane) = target.pane_index(shell)
                     {
                         let mode = match shell.state.split.panes[pane].active_mode() {
@@ -187,7 +181,7 @@ pub(super) fn render_publish_to_web_section(
     } else {
         bounds.access_panel.set(None);
     }
-    if matches_doc && let Some(error) = &share.error {
+    if let Some(error) = share.and_then(|share| share.error.as_ref()) {
         panel = panel.child(
             div()
                 .snapshot(

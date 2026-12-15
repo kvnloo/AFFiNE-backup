@@ -639,6 +639,7 @@ pub(in crate::workbench) fn render_detail_header(
             share_button(
                 id("share"),
                 Key::ShellWorkbenchShare.t(locale),
+                shell.doc_is_published(&target.doc),
                 target,
                 palette,
                 cx,
@@ -664,10 +665,12 @@ pub(in crate::workbench) fn render_detail_header(
 }
 
 /// The primary web `Button` of the share menu: 32px tall, an 8px radius, 6px 8px padding,
-/// a 16px icon and 12px medium text.
+/// a 16px icon and 12px medium text. The icon is `PublishIcon` for a published document, else
+/// `LockIcon`.
 fn share_button(
     id: ControlId,
     label: &'static str,
+    published: bool,
     target: DocTarget,
     palette: DesktopPalette,
     cx: &mut Context<DesktopShellView>,
@@ -693,7 +696,15 @@ fn share_button(
     .text_color(ui::white())
     .child(
         svg()
-            .data(ui_tokens::icons::LOCK.svg.as_bytes())
+            .data(
+                if published {
+                    ui_tokens::icons::PUBLISH
+                } else {
+                    ui_tokens::icons::LOCK
+                }
+                .svg
+                .as_bytes(),
+            )
             .size(px(16.0))
             .text_color(ui::white()),
     )

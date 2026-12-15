@@ -17,7 +17,7 @@ use ui::{Context, EntityId};
 use super::{
     collab::{
         DocFactsRequests, FactsKey, FactsRead, FilterMemberCancel, FilterMemberPhase,
-        FilterMemberRead, ShareMarker, list_doc_fact_members,
+        FilterMemberRead, list_doc_fact_members,
     },
     members_ops::member_label,
 };
@@ -43,7 +43,7 @@ impl DesktopShellView {
         })
     }
 
-    pub(super) fn sync_cloud_doc_facts(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn sync_cloud_doc_facts(&mut self, cx: &mut Context<Self>) {
         let key = self.doc_facts_key();
         let facts = &mut self.cloud.doc_facts;
         if facts
@@ -63,7 +63,7 @@ impl DesktopShellView {
         {
             facts.clear_filter_members();
         }
-        let Some(key) = key else { return false };
+        let Some(key) = key else { return };
         if self.cloud.doc_facts.shared.is_none()
             && let Some(port) = self.collab_runtime.doc_facts_publication.take()
         {
@@ -73,42 +73,8 @@ impl DesktopShellView {
         if self.cloud.doc_facts.members.is_none()
             && let Some(port) = self.collab_runtime.doc_facts_members.take()
         {
-            self.read_member_names(key.clone(), port, cx);
+            self.read_member_names(key, port, cx);
         }
-        self.apply_share_state(&key)
-    }
-
-    fn share_marker(&self, key: &FactsKey) -> Option<ShareMarker> {
-        let share = &self.collab.share;
-        let (scope, workspace) = share.workspace.as_ref()?;
-        let state = share.state.as_ref()?;
-        (scope == &key.scope
-            && workspace == &key.workspace_id
-            && share.doc_id.as_ref() == Some(&state.doc_id))
-        .then(|| (share.generation, state.doc_id.clone(), state.public))
-    }
-
-    fn apply_share_state(&mut self, key: &FactsKey) -> bool {
-        if self.collab.share.is_busy() {
-            return false;
-        }
-        let Some(marker) = self.share_marker(key) else {
-            return false;
-        };
-        let facts = &mut self.cloud.doc_facts;
-        if facts.shared.is_none() || facts.share_state.as_ref() == Some(&marker) {
-            return false;
-        }
-        let (_, doc_id, public) = &marker;
-        if let Some(overrides) = &mut facts.in_flight_share_overrides {
-            overrides.insert(doc_id.clone(), *public);
-        }
-        let changed = self
-            .state
-            .store
-            .set_doc_shared(&key.shell_id, doc_id, *public);
-        facts.share_state = Some(marker);
-        changed
     }
 
     fn read_shared_docs(
@@ -117,7 +83,6 @@ impl DesktopShellView {
         mut port: Box<dyn DocPublicationPort>,
         cx: &mut Context<Self>,
     ) {
-        self.cloud.doc_facts.share_state = self.share_marker(&key);
         let facts = &mut self.cloud.doc_facts;
         facts.in_flight_share_overrides = Some(BTreeMap::new());
         facts.shared = Some(FactsRead {
@@ -135,7 +100,6 @@ impl DesktopShellView {
                 if this.doc_facts_key().as_ref() == Some(&key)
                     && this.cloud.doc_facts.shared.is_some()
                 {
-                    this.apply_share_state(&key);
                     let overrides = this.cloud.doc_facts.in_flight_share_overrides.take();
                     if let Ok(docs) = result {
                         let mut docs: BTreeSet<_> =

@@ -157,8 +157,6 @@ pub(super) struct FactsRead {
     pub(super) _retry: Option<ui::Task<()>>,
 }
 
-pub(super) type ShareMarker = (u64, String, bool);
-
 pub(super) struct FilterMemberRead {
     pub(super) key: FactsKey,
     pub(super) owner: ui::EntityId,
@@ -191,7 +189,6 @@ pub(crate) struct DocFactsRequests {
     pub(super) refresh: u64,
     // A response must not return a port that the host has replaced.
     pub(super) ports_generation: u64,
-    pub(super) share_state: Option<ShareMarker>,
     // Keep the changes that the share menu saw after the list request started.
     pub(super) in_flight_share_overrides: Option<BTreeMap<String, bool>>,
 }
@@ -360,7 +357,8 @@ pub struct SharePublishState {
     pub(crate) busy: bool,
     pub(crate) copied_public: bool,
     pub(crate) error: Option<String>,
-    pub(crate) generation: u64,
+    /// The session epoch of the account sign-in that `workspace` belongs to.
+    pub(crate) epoch: u64,
 }
 
 impl SharePublishState {
@@ -443,7 +441,9 @@ pub struct DesktopCollabState {
     pub(crate) invite_confirmations: BTreeMap<(AccountScope, String), String>,
     pub(crate) pending_invite_preview: Option<(AccountScope, InviteToken, u64)>,
     pub share: SharePublishState,
-    pub(crate) pending_share_doc: Option<String>,
+    /// The share menu asked for a read of its document while a request ran or before the
+    /// shell had a publication port.
+    pub(crate) pending_share_load: bool,
     pub history: Option<HistoryModalState>,
     pub(crate) next_history_generation: u64,
     pub(crate) pending_history_list: bool,

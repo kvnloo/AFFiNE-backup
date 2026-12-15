@@ -471,27 +471,11 @@ fn document_facts_ports_alone_read_published_docs_and_members_once_per_sign_in()
     });
     assert_eq!(shell.reads(), (3, 1));
 
-    // Another frame reads nothing again, and a confirmed publication change applies at once.
-    shell.update(|view, cx| {
-        view.collab.share.workspace = Some((scope(), "remote-a".into()));
-        view.collab.share.doc_id = Some("doc-b".into());
-        view.collab.share.state = Some(DocShareState {
-            doc_id: "doc-b".into(),
-            public: true,
-            mode: PublicDocViewMode::Page,
-            can_publish: true,
-            can_unpublish: true,
-        });
-        cx.notify();
-    });
-    shell.update(|view, _| {
-        let expected = shared(&["doc-a", "doc-b"]);
-        assert_eq!(view.state.store.shared_doc_ids(), expected);
-    });
+    // Another frame reads nothing again.
+    shell.update(|_, cx| cx.notify());
     assert_eq!(shell.reads(), (3, 1));
 
-    // A new sign-in reads the facts again. The share menu state that the shell read before the
-    // new list stays out of it.
+    // A new sign-in reads the facts again.
     shell.update(|view, cx| {
         view.cloud.session_epochs.insert(scope(), 1);
         cx.notify();
