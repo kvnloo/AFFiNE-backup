@@ -12,8 +12,8 @@ use std::{
 };
 
 use affine_mobile::{
-    BackOutcome, MobileBackCoordinator, MobileRoute, MobileShellView, MobileTab, NativeSelectionUi,
-    ThemePreference,
+    BackOutcome, MobileA11yAction, MobileBackCoordinator, MobileRoute, MobileShellView, MobileTab,
+    NativeSelectionUi, ThemePreference,
     host_sync_bridge::{
         DeepLink, HostSyncBridge, LocalWorkspace, open_reader_link, parse_deep_link,
     },
@@ -315,6 +315,39 @@ impl IosEditorRuntime {
     pub(crate) fn shell_accessibility_json(&self) -> Option<String> {
         let tree = self.shell.as_ref()?.a11y.latest_tree()?;
         serde_json::to_string(&tree).ok()
+    }
+
+    pub(crate) fn shell_accessibility_publish_count(&self) -> u64 {
+        self.shell
+            .as_ref()
+            .map_or(0, |shell| shell.a11y.publish_count() as u64)
+    }
+
+    pub(crate) fn shell_perform_accessibility_action(&mut self, node_id: &str, focus: bool) -> i32 {
+        let Some(shell) = self.root.shell() else {
+            return 0;
+        };
+        let action = if focus {
+            MobileA11yAction::Focus
+        } else {
+            MobileA11yAction::Activate
+        };
+        match self.app.update(|cx| {
+            shell.update(cx, |shell, window, cx| {
+                let node = shell.published_a11y_tree().node(node_id);
+                if !node.is_some_and(|n| !n.state.hidden && (focus || !n.state.disabled)) {
+                    return Some(false);
+                }
+                shell.perform_platform_a11y_action(node_id, action, window, cx)
+            })
+        }) {
+            Ok(Some(true)) => {
+                self.window.request_frame_now();
+                1
+            }
+            Ok(Some(false)) | Err(_) => 0,
+            Ok(None) => -1,
+        }
     }
 
     /// Run `f` with the shell's workspace bridge, the shell, and the host time in Unix epoch

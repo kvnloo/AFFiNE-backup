@@ -1679,6 +1679,18 @@ final class MetalHostView: UIView, UITextInput {
     UInt64(max(0.0, (timestamp * 1000.0).rounded()))
   }
 
+  func dispatchAccessibilityTap(at point: CGPoint) -> Bool {
+    guard let handle = hostHandle, window != nil, bounds.contains(point) else { return false }
+    let id = nextTouchId
+    nextTouchId &+= 1
+    let timestamp = Self.touchTimestampMs(CACurrentMediaTime())
+    affine_ios_host_touch_event(handle, id, 0, Float(point.x), Float(point.y), timestamp)
+    affine_ios_host_touch_event(handle, id, 2, Float(point.x), Float(point.y), timestamp + 16)
+    handleForwardedTouchCompletion()
+    onInteractionWake?()
+    return true
+  }
+
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     guard let handle = hostHandle else { return }
     let now = CACurrentMediaTime()
@@ -1930,6 +1942,7 @@ final class MetalHostViewController:
     return cloudBridgeStorage
   }
   private var editorMetalLayer: CAMetalLayer?
+  private(set) var shellAccessibilityBridge: ShellAccessibilityBridge?
   private var textInteraction: UITextInteraction?
   private var textInteractionIsReadonly = false
   var isTextInteractionReadonlyForTesting: Bool { textInteractionIsReadonly }
@@ -2116,6 +2129,7 @@ final class MetalHostViewController:
     let handle: OpaquePointer?
     switch root {
     case .shell:
+      shellAccessibilityBridge = ShellAccessibilityBridge(controller: self)
       let language = Locale.preferredLanguages.first ?? "en"
       edgeBack.install(on: view, content: hostView, languageTag: language)
       handle = language.withCString { tag in
@@ -2173,6 +2187,7 @@ final class MetalHostViewController:
 
     hostView.onDidMoveToWindow = { [weak self] in
       self?.attachSystemGestureObservers()
+      self?.shellAccessibilityBridge?.refresh()
       if let self, self.view.window != nil {
         self.retryBootstrapIfNeeded()
       }
@@ -2387,6 +2402,7 @@ final class MetalHostViewController:
         AffineClipboardProvider(write_json: nil, read_json: nil, user_data: nil)
       )
       MainActor.assumeIsolated {
+        shellAccessibilityBridge?.clear()
         paywallBridge.detach()
       }
       textRenderingBridge.detach()
@@ -2456,6 +2472,7 @@ final class MetalHostViewController:
     if clearRgba != 0 {
       applyClearColor(clearRgba)
     }
+    shellAccessibilityBridge?.refresh()
     return clearRgba
   }
 
@@ -2772,10 +2789,7 @@ final class MetalHostViewController:
       return
     }
     if affine_ios_host_is_dirty(handle) {
-      let clearRgba = affine_ios_host_render_frame(handle, link.timestamp)
-      if clearRgba != 0 {
-        applyClearColor(clearRgba)
-      }
+      renderFrameNow(timestamp: link.timestamp)
       syncDocumentSelectionFromEditor(suppressInputDelegateNotification: false)
       let pattern = affine_ios_host_take_shell_haptic(handle)
       if pattern != 0 { _ = affine_ios_host_trigger_haptic(handle, pattern) }

@@ -237,6 +237,13 @@ bool affine_ios_host_handle_back(AffineIosHost *host);
 /* Free with affine_ios_string_free. */
 char *affine_ios_host_shell_accessibility_json(const AffineIosHost *host);
 
+/* Number of distinct accessibility trees published. Zero before publication. */
+uint64_t affine_ios_host_shell_accessibility_publish_count(const AffineIosHost *host);
+
+/* Focus or activate by node ID. Return 1 if handled, 0 if refused, or -1 if host-owned. */
+int32_t affine_ios_host_shell_perform_accessibility_action(AffineIosHost *host,
+                                                         const char *node_id, bool focus);
+
 bool affine_ios_host_shell_mount_workspaces(
     AffineIosHost *host,
     const char *base_dir,

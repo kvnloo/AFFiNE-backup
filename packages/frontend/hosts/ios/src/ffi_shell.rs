@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-//! C-ABI entry points of the mobile shell's workspaces and links.
+//! C-ABI entry points of the mobile shell's workspaces, links, and tree revision.
 
 use std::{
     ffi::{CString, c_char},
@@ -345,4 +345,21 @@ pub unsafe extern "C" fn affine_ios_host_finish_export(
     {
         editor.finish_native_export(generation, affine_mobile::ExportOutcome::from_host(outcome));
     }
+}
+
+/// Return the number of distinct shell accessibility trees published. Return zero before publication.
+///
+/// # Safety
+/// `host` must be null or live. Call on the host thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn affine_ios_host_shell_accessibility_publish_count(
+    host: *const AffineIosHost,
+) -> u64 {
+    let Some(host) = (unsafe { host.as_ref() }) else {
+        return 0;
+    };
+    host.editor
+        .borrow()
+        .as_ref()
+        .map_or(0, IosEditorRuntime::shell_accessibility_publish_count)
 }

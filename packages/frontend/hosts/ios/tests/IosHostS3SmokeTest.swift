@@ -378,6 +378,7 @@ struct IosHostS3SmokeTest {
       try await test0275SameSignatureWebViewAndSqliteUpgradeRollbackDrill()
       smokeLog("START [8/12]: mobile shell root routes, UITextInput, Search, back, and SQLite reopen")
       try testMobileShellRootRoutesTextInputSearchBackAndSqliteReopen()
+      try testShellAccessibilityElementsAndActions()
       smokeLog("START [9/12]: cloud host bridge Keychain lock, sign-in callback routing, and sign-out")
       testCloudHostBridgeKeychainLockCallbackRoutingAndSignOut()
       smokeLog("START [10/12]: cloud host bridge socket messages up to 64 MiB")
@@ -2146,6 +2147,161 @@ struct IosHostS3SmokeTest {
       affine_ios_host_copy_utf16(host, buf.baseAddress, len)
     }
     return String(decoding: units.prefix(copied), as: UTF16.self)
+  }
+
+  @MainActor
+  static func testShellAccessibilityElementsAndActions() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("shell-accessibility-\(UUID())")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let workspaceID = try prepareLocalWorkspace(directory)
+    let key = "affine-local-workspace"
+    let bootstrap = HostBootstrapCoordinator(documentsDirectory: directory)
+    _ = try bootstrap.applySnapshot(LegacyLocalStorageSnapshot(
+      origin: "capacitor://localhost",
+      length: 1,
+      keys: [key],
+      entries: [key: "[\"\(workspaceID)\"]"],
+      idbAccessCount: 0
+    ))
+    let controller = MetalHostViewController(bootstrapCoordinator: bootstrap)
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.rootViewController = controller
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+    controller.view.layoutIfNeeded()
+    controller.retryBootstrapIfNeeded()
+    let host = controller.hostPointer!
+    let canvas = controller.textHostView
+    let bridge = controller.shellAccessibilityBridge!
+    bridge.accessibilityEnabled = { false }
+    controller.renderFrameNow()
+    requireS3(shellNodeCenter(host, "mobile.home.doc.") != nil,
+      "Accessibility smoke fixture must mount its local workspace")
+    requireS3(canvas.accessibilityElements == nil, "Disabled services must leave the canvas alone")
+
+    func elements() -> [UIAccessibilityElement] {
+      canvas.accessibilityElements as? [UIAccessibilityElement] ?? []
+    }
+    func element(_ prefix: String) -> UIAccessibilityElement {
+      guard let element = elements().first(where: {
+        $0.accessibilityIdentifier?.hasPrefix(prefix) == true
+      }) else {
+        fatalError("Missing accessibility element \(prefix)")
+      }
+      return element
+    }
+    func recordTree(_ route: String) {
+      requireS3(!canvas.isAccessibilityElement, "The canvas must expose its child elements")
+      let viewport = canvas.bounds
+      let details = elements().map { element in
+        let id = element.accessibilityIdentifier ?? ""
+        let frame = element.accessibilityFrameInContainerSpace
+        requireS3(!id.isEmpty && !frame.isEmpty && viewport.contains(frame),
+          "Accessibility element \(id) must have visible bounds")
+        requireS3(element.accessibilityLabel == shellNodeName(host, id),
+          "Accessibility element \(id) must use the published name")
+        return "\(id)=\(element.accessibilityLabel ?? "") traits=\(element.accessibilityTraits.rawValue) frame=\(frame)"
+      }
+      requireS3(!details.isEmpty, "\(route) must expose accessibility elements")
+      smokeLog("Accessibility \(route): \(details.joined(separator: " | "))")
+    }
+
+    let viewport = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let clippingCases: [(CGRect, CGRect?, CGPoint?)] = [
+      (CGRect(x: 10, y: 10, width: 20, height: 20),
+        CGRect(x: 10, y: 10, width: 20, height: 20), CGPoint(x: 20, y: 20)),
+      (CGRect(x: 10, y: 80, width: 20, height: 40),
+        CGRect(x: 10, y: 80, width: 20, height: 20), CGPoint(x: 20, y: 90)),
+      (CGRect(x: 10, y: 90, width: 20, height: 40),
+        CGRect(x: 10, y: 90, width: 20, height: 10), CGPoint(x: 20, y: 95)),
+      (CGRect(x: 10, y: 110, width: 20, height: 40), nil, nil),
+    ]
+    for (original, frame, center) in clippingCases {
+      let visible = ShellAccessibilityBridge.visibleFrameAndTapPoint(original: original, viewport: viewport)
+      requireS3(visible?.frame == frame && visible?.tapPoint == center, "Clip the activation target \(original)")
+    }
+
+    let notifications = NotificationCenter.default
+    bridge.accessibilityEnabled = { true }
+    notifications.post(name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
+    requireS3(!elements().isEmpty, "VoiceOver status must publish elements without a new frame")
+    bridge.accessibilityEnabled = { false }
+    notifications.post(name: UIAccessibility.switchControlStatusDidChangeNotification, object: nil)
+    requireS3(canvas.accessibilityElements == nil, "Switch Control status must clear the elements")
+    bridge.accessibilityEnabled = { true }
+    notifications.post(name: UIAccessibility.switchControlStatusDidChangeNotification, object: nil)
+    recordTree("Home")
+    requireS3(element("mobile.tab.home").accessibilityTraits.contains(.selected)
+      && !element("mobile.tab.explorer").accessibilityTraits.contains(.selected),
+      "Only the current Home tab must be selected")
+    let settings = element("mobile.home.settings_btn")
+    requireS3(settings.accessibilityTraits.contains(.button), "Settings must have the button trait")
+    requireS3(shellNodeCenter(host, "mobile.home.settings_btn") == CGPoint(
+      x: settings.accessibilityFrameInContainerSpace.midX,
+      y: settings.accessibilityFrameInContainerSpace.midY
+    ), "Settings must use shell coordinates in points")
+    controller.renderFrameNow()
+    requireS3(element("mobile.home.settings_btn") === settings, "An unchanged frame must keep its element")
+    requireS3(settings.accessibilityActivate(), "Host-owned Settings must accept activation")
+    controller.renderFrameNow()
+    requireS3(affine_ios_host_shell_route(host) == 6, "Accessibility activation must open Settings")
+    recordTree("Settings")
+
+    let appearance = element("mobile.settings.row.appearance")
+    let before = appearance.accessibilityValue
+    appearance.accessibilityElementDidBecomeFocused()
+    controller.renderFrameNow()
+    let raw = affine_ios_host_shell_accessibility_json(host)!
+    let data = Data(bytes: raw, count: strlen(raw))
+    affine_ios_string_free(raw)
+    let tree = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    let nodes = tree?["nodes"] as? [String: [String: Any]]
+    requireS3(nodes?[appearance.accessibilityIdentifier!]?["focused"] as? Bool == true,
+      "The Focus callback must update the shell node")
+    requireS3(appearance.accessibilityActivate(), "The shell must handle Appearance activation")
+    controller.renderFrameNow()
+    requireS3(element("mobile.settings.row.appearance") === appearance
+      && appearance.accessibilityValue != before, "Appearance must update in place")
+    smokeLog("Accessibility Focus Appearance=true, Activate Appearance=true, value=\(appearance.accessibilityValue ?? "")")
+
+    requireS3(element("mobile.settings.back_btn").accessibilityActivate(), "Host-owned Back must activate")
+    requireS3(!appearance.accessibilityActivate(), "The shell must refuse a Settings action after Back")
+    controller.renderFrameNow()
+    requireS3(affine_ios_host_shell_route(host) == 1, "A refused action must leave Home in place")
+    smokeLog("Accessibility Activate Settings Back=true, stale Appearance=false")
+
+    requireS3(element("mobile.home.doc.").accessibilityActivate(), "A Home document must open")
+    controller.renderFrameNow()
+    requireS3(affine_ios_host_shell_route(host) == 5, "Document activation must open the Page route")
+    recordTree("Page")
+    requireS3(element("mobile.page.title").accessibilityTraits.contains(.header),
+      "The document title must have the header trait")
+    let readonly = element("mobile.page.readonly_toggle")
+    requireS3(readonly.accessibilityValue == "Off"
+      && element("mobile.page.more_btn").accessibilityValue == "Collapsed",
+      "Page must expose its editing and disclosure states")
+    requireS3(readonly.accessibilityActivate(), "The Page toggle must switch to read-only")
+    controller.renderFrameNow()
+    requireS3(readonly.accessibilityValue == "On", "The toggle value must reflect read-only mode")
+    requireS3(readonly.accessibilityActivate(), "The Page toggle must return to editing")
+    controller.renderFrameNow()
+    shellTap(host, canvas, 1, "mobile.page.block.")
+    canvas.insertText("VoiceOver 世界")
+    requireS3(shellText(host).contains("VoiceOver 世界"), "UITextInput must edit while services run")
+    requireS3(canvas.selectedTextRange != nil, "UITextInput must retain the caret")
+    let wasReadonly = affine_ios_host_is_surface_readonly(host)
+    canvas.removeFromSuperview()
+    requireS3(canvas.window == nil && canvas.accessibilityElements == nil,
+      "Detaching the canvas must clear its virtual elements")
+    requireS3(!readonly.accessibilityActivate() && affine_ios_host_is_surface_readonly(host) == wasReadonly
+      && affine_ios_host_shell_route(host) == 5,
+      "A retained active control must leave the Page and its state unchanged after detach")
+    smokeLog("PASS: iOS shell accessibility tree, action ownership, element reuse, and UITextInput")
   }
 
   /// 8. Mobile shell root: launch on the 4-TabBar `Home`, open a document into the `Page` route,

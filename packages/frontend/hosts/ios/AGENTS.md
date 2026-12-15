@@ -23,6 +23,14 @@ It bridges `UIKit`, `CAMetalLayer`, ProMotion `CADisplayLink`, `UITextInput`, sy
 - Keep `PdfRendererBridge.swift` backed by Apple's system `PDFKit` framework (zero C++ PDFium) with explicit `affine_ios_host_pdf_open`/`close` document handles (zero persistent cache) and enforce the shared Rust header, page-bounds, and pixel-budget limits in `src/pdf.rs`.
 - Pin Rust builds in `scripts/build-rust-ios.sh` to `rustup run 1.98.1`, `--manifest-path packages/frontend/Cargo.toml`, and `CARGO_ENCODED_RUSTFLAGS=""`. Never modify `packages/frontend/apps/ios/` (`1.97.1`).
 
+## Shell accessibility
+
+`ShellAccessibilityBridge` exposes the painted shell tree as virtual elements on `MetalHostView`. It uses shell bounds in points and keeps elements by node ID. It reads tree JSON only while VoiceOver or Switch Control is on. A new tree revision or viewport triggers a read. Layout changes follow changes to the visible element list.
+
+The bridge leaves `UITextInput` and `UITextInteraction` on the canvas.
+
+Focus and Activate use `affine_ios_host_shell_perform_accessibility_action`. A result of 1 means the shell accepted the action. A result of 0 means the action failed. Only an Activate result of -1 allows a tap at a visible node center.
+
 ## Verification
 
 On macOS with Xcode installed, build `libaffine_ios_host.a` and link the Swift host executable against the iOS Simulator SDK:

@@ -759,3 +759,126 @@ pub unsafe extern "C" fn affine_ios_host_shell_accessibility_json(
         .and_then(|json| CString::new(json).ok())
         .map_or(core::ptr::null_mut(), CString::into_raw)
 }
+
+/// Focus or activate a shell control. Return 1 if handled, 0 if refused, or -1 if host-owned.
+///
+/// # Safety
+/// Call on the host thread. `host` must be null or live.
+/// `node_id` must be null or point to a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn affine_ios_host_shell_perform_accessibility_action(
+    host: *mut AffineIosHost,
+    node_id: *const c_char,
+    focus: bool,
+) -> i32 {
+    let (Some(host), Some(node_id)) = (unsafe { host.as_mut() }, unsafe { c_str_opt(node_id) })
+    else {
+        return 0;
+    };
+    let result = host.editor.borrow_mut().as_mut().map_or(0, |editor| {
+        editor.shell_perform_accessibility_action(node_id, focus)
+    });
+    if result == 1 {
+        flush_text_input_changes(host);
+        host.state.request_frame();
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi::{
+        affine_ios_host_create, affine_ios_host_destroy, affine_ios_host_render_frame,
+        affine_ios_string_free,
+    };
+    use crate::ffi_shell::affine_ios_host_shell_accessibility_publish_count;
+
+    #[test]
+    fn shell_accessibility_ffi_focus_activate_refuse_delegate_and_validate_input() {
+        let settings = c"mobile.home.settings_btn";
+        let back = c"mobile.settings.back_btn";
+        let appearance = c"mobile.settings.row.appearance";
+        let perform = |host, id: &CStr, focus| unsafe {
+            affine_ios_host_shell_perform_accessibility_action(host, id.as_ptr(), focus)
+        };
+        assert_eq!(perform(core::ptr::null_mut(), settings, false), 0);
+        let bare = affine_ios_host_create(core::ptr::null_mut(), 390.0, 844.0, 3.0);
+        assert_eq!(perform(bare, settings, false), 0);
+        assert_eq!(
+            unsafe { affine_ios_host_shell_accessibility_publish_count(bare) },
+            0
+        );
+        unsafe { affine_ios_host_destroy(bare) };
+
+        let host = unsafe {
+            create_shell(
+                core::ptr::null_mut(),
+                390.0,
+                844.0,
+                3.0,
+                c"en-US".as_ptr(),
+                1_764_000_000_000,
+                0,
+                false,
+                None,
+            )
+        };
+        let frame = |time| unsafe {
+            affine_ios_host_render_frame(host, time);
+            let json = affine_ios_host_shell_accessibility_json(host);
+            assert!(!json.is_null());
+            let tree: affine_client::AccessibilityTree =
+                serde_json::from_slice(CStr::from_ptr(json).to_bytes()).expect("shell tree");
+            affine_ios_string_free(json);
+            tree
+        };
+        unsafe {
+            assert_eq!(
+                affine_ios_host_shell_perform_accessibility_action(host, core::ptr::null(), false),
+                0
+            );
+            let invalid = [0xff_u8, 0];
+            assert_eq!(
+                affine_ios_host_shell_perform_accessibility_action(
+                    host,
+                    invalid.as_ptr().cast(),
+                    false
+                ),
+                0
+            );
+        }
+        let _ = frame(0.1);
+        for (id, focus, expected) in [
+            (c"", false, 0),
+            (c"unknown.id", false, 0),
+            (appearance, false, 0),
+            (settings, false, -1),
+            (settings, true, -1),
+        ] {
+            assert_eq!(perform(host, id, focus), expected, "{id:?}");
+        }
+        let center = frame(0.2).nodes[settings.to_str().unwrap()].bounds;
+        let x = center.x + center.width / 2.0;
+        let y = center.y + center.height / 2.0;
+        unsafe {
+            affine_ios_host_touch_event(host, 1, 0, x, y, 250);
+            affine_ios_host_touch_event(host, 1, 2, x, y, 266);
+        }
+        let _ = frame(0.3);
+        assert_eq!(unsafe { affine_ios_host_shell_route(host) }, 6);
+        assert_eq!(perform(host, back, false), -1);
+        let before_focus = unsafe { affine_ios_host_shell_accessibility_publish_count(host) };
+        assert_eq!(perform(host, appearance, true), 1);
+        let tree = frame(0.4);
+        assert!(unsafe { affine_ios_host_shell_accessibility_publish_count(host) } > before_focus);
+        let id = appearance.to_str().unwrap();
+        assert!(tree.nodes[id].focused);
+        let value_before = tree.nodes[id].value.clone();
+        assert_eq!(perform(host, appearance, false), 1);
+        assert_ne!(frame(0.5).nodes[id].value, value_before);
+        assert!(unsafe { affine_ios_host_handle_back(host) });
+        assert_eq!(perform(host, appearance, false), 0);
+        unsafe { affine_ios_host_destroy(host) };
+    }
+}
