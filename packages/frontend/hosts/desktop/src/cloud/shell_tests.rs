@@ -11,7 +11,10 @@ use affine_client::{auth::AccountAccess, remote::RemoteError};
 use affine_compat_v027::http::RawHttpResponse;
 use affine_desktop::{DesktopShellView, cloud::DesktopSignInAction};
 use affine_store::{AccountScope, CanonicalOrigin};
-use futures::channel::mpsc::{self, UnboundedSender};
+use futures::{
+    StreamExt as _,
+    channel::mpsc::{self, UnboundedReceiver, UnboundedSender},
+};
 use serde_json::{Value, json};
 use ui::{
     AppContext as _, Application, Bounds, HeadlessPlatform, WindowBounds, WindowHandle,
@@ -41,6 +44,7 @@ const NOW_MS: i64 = 1_764_400_000_000;
 #[derive(Default)]
 struct Server {
     requests: Mutex<Vec<String>>,
+    code_emails: Mutex<Vec<String>>,
     /// The user that the last code or link signed in, else `alice`.
     user: Mutex<Option<String>>,
 }
@@ -89,6 +93,10 @@ impl ByteHttp for Server {
         } else if has("state") || has("token") {
             json!({"id":user,"exchangeCode":"exchange-code"})
         } else if has("email") && has("client_nonce") {
+            self.code_emails
+                .lock()
+                .expect("code_emails")
+                .push(email.clone());
             json!({"email":email})
         } else if has("email") {
             json!({"registered":true,"methods":{
@@ -144,6 +152,7 @@ struct Harness {
     opened: Rc<RefCell<Vec<String>>>,
     server: Arc<Server>,
     pool: Rc<WorkspaceSessionPool>,
+    notify_rx: RefCell<UnboundedReceiver<()>>,
 }
 
 impl Harness {
@@ -168,9 +177,11 @@ impl Harness {
             .expect("cloud"),
         );
         let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        platform.scheduler().allow_parking();
         let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
         app.update(|cx| affine_desktop::register_desktop_fonts(cx))
             .expect("fonts");
+        let (notify_tx, notify_rx) = mpsc::unbounded();
         let shells = (0..windows)
             .map(|_| {
                 let boot = pool.boot(None, ThemeMode::Light).expect("boot");
@@ -179,8 +190,21 @@ impl Harness {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 };
-                app.update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| boot.mount(cx).0)))
-                    .expect("open a window")
+                let notify_tx = notify_tx.clone();
+                app.update(|cx| {
+                    cx.open_window(options, |_, cx| {
+                        cx.new(|cx| {
+                            let view = boot.mount(cx).0;
+                            let entity = cx.entity();
+                            cx.observe(&entity, move |_, _, _| {
+                                let _ = notify_tx.unbounded_send(());
+                            })
+                            .detach();
+                            view
+                        })
+                    })
+                })
+                .expect("open a window")
             })
             .collect();
         platform.run_until_parked();
@@ -191,6 +215,7 @@ impl Harness {
             opened,
             server,
             pool,
+            notify_rx: RefCell::new(notify_rx),
         }
     }
 
@@ -240,27 +265,95 @@ impl Harness {
         self.until(
             "the sign-in dialog opens",
             |harness| {
-                harness.update(shell, |view, cx| {
-                    view.open_cloud_sign_in(None, None, email.to_owned(), cx)
-                })
+                if !harness.shows(shell, "desktop.shell.cloud_dialog") {
+                    harness.update(shell, |view, cx| {
+                        view.open_cloud_sign_in(None, None, email.to_owned(), cx)
+                    });
+                }
             },
-            |harness| harness.shows(shell, "desktop.shell.cloud_dialog"),
+            |harness| {
+                harness.shows(shell, "desktop.shell.cloud_dialog")
+                    && harness.shows(shell, "desktop.shell.cloud_oauth.0")
+            },
         );
     }
 
-    /// Run `step` and the UI until `done` holds. The vault answers on the store runtime, so the
-    /// shell waits for it outside the UI scheduler.
+    /// Run `step` and block on the test scheduler until `done` holds or the watchdog expires.
     fn until(&self, what: &str, mut step: impl FnMut(&Self), done: impl Fn(&Self) -> bool) {
-        for _ in 0..100_000 {
-            step(self);
-            self.platform.run_until_parked();
-            if done(self) {
-                return;
-            }
-            std::thread::yield_now();
+        wait_until(
+            what,
+            &self.notify_rx,
+            ui::clock_now,
+            || self.platform.run_until_parked(),
+            || step(self),
+            || done(self),
+            |wait, remaining| {
+                ui::Scheduler::block(
+                    self.platform.scheduler().as_ref(),
+                    None,
+                    wait,
+                    Some(remaining),
+                )
+            },
+            || {
+                format!(
+                    "requests: {:?}",
+                    self.server.requests.lock().expect("requests")
+                )
+            },
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wait_until(
+    what: &str,
+    notify_rx: &RefCell<UnboundedReceiver<()>>,
+    mut now: impl FnMut() -> std::time::Instant,
+    mut pump: impl FnMut(),
+    mut step: impl FnMut(),
+    done: impl Fn() -> bool,
+    mut block: impl FnMut(
+        std::pin::Pin<&mut dyn std::future::Future<Output = ()>>,
+        std::time::Duration,
+    ) -> bool,
+    on_timeout: impl FnOnce() -> String,
+) {
+    let start = now();
+    let timeout = std::time::Duration::from_secs(10);
+    let mut should_step = true;
+    let mut notifications = 0usize;
+    loop {
+        while notify_rx.borrow_mut().try_recv().is_ok() {
+            should_step = true;
         }
-        let requests = self.server.requests.lock().expect("requests").clone();
-        panic!("the shell never reached: {what}; requests: {requests:?}");
+        pump();
+        if should_step {
+            step();
+            should_step = false;
+            pump();
+        }
+        if done() {
+            return;
+        }
+        let elapsed = now().saturating_duration_since(start);
+        let Some(remaining) = timeout.checked_sub(elapsed) else {
+            let detail = on_timeout();
+            panic!(
+                "the shell never reached: {what} after {elapsed:?} ({notifications} notifications); {detail}"
+            );
+        };
+        let mut rx = notify_rx.borrow_mut();
+        let wait = async {
+            let _ = rx.next().await;
+        };
+        let mut wait = std::pin::pin!(wait);
+        let got_event = block(wait.as_mut(), remaining);
+        drop(rx);
+        if got_event {
+            notifications += 1;
+            should_step = true;
+        }
     }
 }
 
@@ -303,15 +396,12 @@ fn a_browser_sign_in_returns_to_its_window_behind_another_and_an_expired_session
     // A callback before any sign-in belongs to no window.
     assert!(!harness.route(&oauth_link("s-1"), [1, 0]));
     harness.open_sign_in(0, "");
+    harness.update(0, |shell, cx| {
+        shell.submit_cloud_sign_in(DesktopSignInAction::OAuth("Google".into()), cx)
+    });
     harness.until(
         "the browser opens",
-        |harness| {
-            if harness.opened.borrow().is_empty() {
-                harness.update(0, |shell, cx| {
-                    shell.submit_cloud_sign_in(DesktopSignInAction::OAuth("Google".into()), cx)
-                });
-            }
-        },
+        |_| {},
         |harness| !harness.opened.borrow().is_empty(),
     );
     assert_eq!(
@@ -351,19 +441,24 @@ fn a_magic_link_goes_to_the_window_that_waits_for_its_email() {
     let harness = Harness::new(&dir, 2);
     for (shell, email) in [(0, "alice@example.com"), (1, "bob@example.com")] {
         harness.open_sign_in(shell, email);
+        harness.update(shell, |view, cx| {
+            view.submit_cloud_sign_in(DesktopSignInAction::Email(email.into()), cx)
+        });
         harness.until(
             "the code goes out",
-            |harness| {
-                harness.update(shell, |view, cx| {
-                    view.submit_cloud_sign_in(DesktopSignInAction::Email(email.into()), cx)
-                });
-                harness.update(shell, |view, cx| {
-                    view.submit_cloud_sign_in(DesktopSignInAction::SendCode, cx)
-                });
-            },
+            |_| {},
             |harness| harness.read(shell, |view| view.accepts_magic_link(email)),
         );
     }
+    assert_eq!(
+        harness
+            .server
+            .code_emails
+            .lock()
+            .expect("code_emails")
+            .as_slice(),
+        ["alice@example.com", "bob@example.com"]
+    );
     let bob_link = link(
         "magic-link",
         json!({"email": "Bob@Example.com ", "token": "123456"}),
@@ -386,4 +481,84 @@ fn a_magic_link_goes_to_the_window_that_waits_for_its_email() {
     harness.pool.close().expect("close");
     drop(harness);
     std::fs::remove_dir_all(dir).expect("clean up");
+}
+
+#[test]
+fn wait_until_keeps_notification_emitted_during_pump_after_step_returns_early() {
+    let (tx, rx) = mpsc::unbounded();
+    let rx = RefCell::new(rx);
+    let base = ui::clock_now();
+    let pump_calls = std::cell::Cell::new(0usize);
+    let step_calls = std::cell::Cell::new(0usize);
+    let ready = std::cell::Cell::new(false);
+    wait_until(
+        "ready",
+        &rx,
+        || base,
+        || {
+            let n = pump_calls.get() + 1;
+            pump_calls.set(n);
+            if n == 2 {
+                tx.unbounded_send(()).expect("send");
+            }
+        },
+        || {
+            let n = step_calls.get() + 1;
+            step_calls.set(n);
+            if n == 2 {
+                ready.set(true);
+            }
+        },
+        || ready.get(),
+        |wait, _| {
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(wait.poll(&mut cx).is_ready());
+            true
+        },
+        || String::new(),
+    );
+    assert_eq!(step_calls.get(), 2);
+    assert!(ready.get());
+}
+
+#[test]
+fn wait_until_ignores_early_false_blocks_without_replaying_step_until_clock_expires() {
+    let (_tx, rx) = mpsc::unbounded();
+    let rx = RefCell::new(rx);
+    let base = ui::clock_now();
+    let elapsed = std::cell::Cell::new(std::time::Duration::ZERO);
+    let step_calls = std::cell::Cell::new(0usize);
+    let block_calls = std::cell::Cell::new(0usize);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        wait_until(
+            "never",
+            &rx,
+            || base + elapsed.get(),
+            || {},
+            || step_calls.set(step_calls.get() + 1),
+            || false,
+            |_, _| {
+                let n = block_calls.get() + 1;
+                block_calls.set(n);
+                let delta = if n < 3 {
+                    std::time::Duration::from_secs(1)
+                } else {
+                    std::time::Duration::from_secs(9)
+                };
+                elapsed.set(elapsed.get() + delta);
+                false
+            },
+            || "detail".into(),
+        );
+    }));
+    let err = result.expect_err("must time out");
+    let msg = err
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| err.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(msg.contains("the shell never reached: never"), "{msg}");
+    assert!(msg.contains("(0 notifications)"), "{msg}");
+    assert_eq!(step_calls.get(), 1);
+    assert_eq!(block_calls.get(), 3);
 }
