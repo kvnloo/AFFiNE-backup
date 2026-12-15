@@ -247,7 +247,7 @@ impl TableCells {
     /// `ink_reach` is the largest distance above or below its row box at which any row
     /// can draw into a content mask. The cells must come row by row with finite boxes
     /// whose tops and bottoms never decrease; otherwise every row paints.
-    pub(super) fn new(cells: Vec<TableCellHit>, ink_reach: f32) -> Self {
+    pub(crate) fn new(cells: Vec<TableCellHit>, ink_reach: f32) -> Self {
         if cells.is_empty() {
             return Self(None);
         }
@@ -327,6 +327,20 @@ impl TableCells {
     #[cfg(test)]
     pub(crate) fn ink_reach(&self) -> Option<f32> {
         self.0.as_ref().and_then(|inner| inner.ink_reach)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_row_index(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|inner| inner.row_runs.get().is_some())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_index_ptr(&self) -> Option<*const usize> {
+        self.0
+            .as_ref()
+            .and_then(|inner| inner.row_runs.get().map(|runs| runs.as_ptr()))
     }
 
     /// Cells whose rows can draw into the block-local band `top..bottom`: every cell
@@ -767,6 +781,9 @@ mod tests {
             assert_eq!(cells.row("row").count(), 0, "{label}");
             assert!(cells.find("row", "column").is_none(), "{label}");
             assert_eq!(cells.ink_reach(), None, "{label}");
+            assert!(!cells.has_row_index(), "{label}");
+            let cloned = cells.clone();
+            assert!(!cloned.has_row_index(), "{label}: warm/empty clone");
             for (top, bottom) in [(0.0, 10.0), (10.0, 0.0), (f32::NAN, 10.0)] {
                 assert_eq!(cells.in_band(top, bottom), 0..0, "{label}: {top}..{bottom}");
             }

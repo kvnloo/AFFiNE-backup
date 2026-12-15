@@ -526,11 +526,7 @@ impl Overlays {
     ) -> Option<FlowRect> {
         if let Some((row_id, col_id)) = table_cell {
             let block = scene.layout.block(block_id)?;
-            let hit = block
-                .body
-                .table_cells
-                .iter()
-                .find(|c| c.row_id == *row_id && c.column_id == *col_id)?;
+            let hit = block.body.table_cells.find(row_id, col_id)?;
             let scroll_x = self.code_scroll_x(block_id);
             let (cx, line) = hit.text.caret(utf16_offset);
             let lh = hit.text.line_height();

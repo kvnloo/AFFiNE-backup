@@ -401,7 +401,9 @@ impl Overlays {
                 // A pointer beside the grid hovers the cell it is level with: its row on the
                 // start or end side, its column above or below.
                 let (lx, ly) = grid.cell_point(pointer);
-                let cell = b.body.table_cells.iter().find(|c| {
+                let pad = 1.0_f32.max(2.0 * f32::EPSILON * ly.abs());
+                let cells = &b.body.table_cells;
+                let cell = cells[cells.in_band(ly - pad, ly + pad)].iter().find(|c| {
                     (c.rect.x..=c.rect.right()).contains(&lx)
                         && (c.rect.y..=c.rect.bottom()).contains(&ly)
                 });
@@ -975,5 +977,177 @@ mod tests {
         );
         overlays.sync_hover_affordances(&img_scene, 10.0, top + 10.0, 200.0);
         assert_eq!(overlays.image_hover.entering_target(), None);
+    }
+
+    #[test]
+    fn table_hover_band_lookup_matches_full_scan_across_ordered_and_unindexed_tables() {
+        use crate::block_flow::TableCells;
+
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|_| {});
+        let win = app
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| ui::EmptyView))
+            })
+            .expect("open window");
+        let empty_text = app.update(|cx| {
+            win.update(cx, |_, window, _| {
+                let style = InlineStyle::new(FONT_SANS, 14.0, 400.0, ui::black());
+                FlowTextLayout::Plain(Rc::new(layout_inline(
+                    "",
+                    &style,
+                    120.0,
+                    20.0,
+                    InlineBaseline::At(15.0),
+                    InlineAlign::Left,
+                    window,
+                )))
+            })
+            .expect("window")
+        });
+
+        let (rows, cols) = (2_000usize, 3usize);
+        let mut cells = Vec::with_capacity(rows * cols);
+        for r in 0..rows {
+            for c in 0..cols {
+                cells.push(TableCellHit {
+                    row_id: format!("r{r}"),
+                    column_id: format!("c{c}"),
+                    rect: FlowRect::new(c as f32 * 120.0, r as f32 * 36.0, 120.0, 36.0),
+                    text_origin: (c as f32 * 120.0 + 8.0, r as f32 * 36.0 + 8.0),
+                    text: empty_text.clone(),
+                });
+            }
+        }
+        let make_layout = |table_cells: TableCells| {
+            let mut body = BlockBody::test_paragraph(400.0, rows as f32 * 36.0);
+            body.kind = FlowKind::Table;
+            body.table_cells = table_cells;
+            Rc::new(FlowLayout {
+                blocks: vec![FlowBlock {
+                    block_id: "tbl-large".into(),
+                    is_title_block: false,
+                    x: 0.0,
+                    y: 100.0,
+                    has_gutter_chevron: false,
+                    args: Default::default(),
+                    body: Rc::new(body),
+                }],
+                width: 752.0,
+                height: rows as f32 * 36.0 + 200.0,
+                direction: Direction::Ltr,
+                stats: FlowStats::default(),
+                lookup: Default::default(),
+            })
+        };
+
+        let indexed_layout = make_layout(TableCells::new(cells.clone(), 4.0));
+        let full_scan_layout = make_layout(TableCells::from(cells));
+        let snapshot = PageSnapshot {
+            doc_id: "doc".into(),
+            surface_ref_registration: Default::default(),
+            root: None,
+            detached: Vec::new(),
+            lookup: Default::default(),
+        };
+        let local_collapsed = BTreeSet::new();
+        let mid_scroll = 100.0 + 1000.0 * 36.0 - 200.0;
+        let end_scroll = 100.0 + rows as f32 * 36.0 - 500.0;
+        for (label, scroll_y, x, y, expected_cell) in [
+            ("top row interior", 0.0, 150.0, 170.0, Some(("r0", "c0"))),
+            (
+                "top column pill clamps to first row",
+                0.0,
+                280.0,
+                140.0,
+                Some(("r0", "c1")),
+            ),
+            (
+                "mid table row boundary",
+                mid_scroll,
+                350.0,
+                52.0 + 200.0 + 36.0,
+                Some(("r1000", "c2")),
+            ),
+            (
+                "mid table left pill clamps to col 0",
+                mid_scroll,
+                88.0,
+                52.0 + 218.0,
+                Some(("r1000", "c0")),
+            ),
+            (
+                "bottom add-row bar clamps to last row",
+                end_scroll,
+                280.0,
+                52.0 + 510.0,
+                Some(("r1999", "c1")),
+            ),
+            (
+                "bottom-right add corner clamps to last cell",
+                end_scroll,
+                470.0,
+                52.0 + 510.0,
+                Some(("r1999", "c2")),
+            ),
+        ] {
+            let indexed_scene = OverlayScene {
+                snapshot: &snapshot,
+                surface_ref_owner: None,
+                layout: &indexed_layout,
+                geometry: PageGeometry {
+                    viewport_width: 1280.0,
+                    side_padding: 76.0,
+                    column_x: 100.0,
+                    column_width: 752.0,
+                },
+                window: (1280.0, 800.0),
+                pane_origin: point(px(0.0), px(0.0)),
+                bottom_inset: 0.0,
+                bottom_toolbar_inset: 0.0,
+                scroll_y,
+                direction: Direction::Ltr,
+                locale: ui_i18n::Locale::En,
+                form_factor: FormFactor::Desktop,
+                default_code_line_numbers: None,
+                is_touch: false,
+                focused_code_block: None,
+                selected_image_block: None,
+                can_download_blobs: false,
+                can_reload_attachment: false,
+                selected_attachment_block: None,
+                selected_bookmark_block: None,
+                selected_embed_block: None,
+                selected_callout_block: None,
+                selected_latex_block: None,
+                selection: None,
+                selection_inside_callout: false,
+                screen_transform: None,
+                suppress_floating_format_buttons: false,
+                page_readonly: false,
+                local_collapsed: &local_collapsed,
+                topbar_height: 52.0,
+            };
+            let mut full_scene = indexed_scene.clone();
+            full_scene.layout = &full_scan_layout;
+            let mut indexed_overlays = Overlays::default();
+            let mut full_overlays = Overlays::default();
+            let indexed_redraw =
+                indexed_overlays.sync_hover_affordances(&indexed_scene, x, y, 10.0);
+            let full_redraw = full_overlays.sync_hover_affordances(&full_scene, x, y, 10.0);
+            assert_eq!(indexed_redraw, full_redraw, "{label}: redraw");
+            assert_eq!(
+                indexed_overlays.table_hover, full_overlays.table_hover,
+                "{label}: hover state"
+            );
+            assert_eq!(
+                (
+                    indexed_overlays.table_hover.row_id.as_deref(),
+                    indexed_overlays.table_hover.column_id.as_deref(),
+                ),
+                (expected_cell.map(|(r, _)| r), expected_cell.map(|(_, c)| c)),
+                "{label}: expected cell"
+            );
+        }
     }
 }

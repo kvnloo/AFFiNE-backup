@@ -36,19 +36,14 @@ fn linked_doc_input_mask_elements(
     let end = start + 1 + menu.query.encode_utf16().count();
     let spans_and_origin = if let Some((row_id, col_id)) = &menu.table_cell {
         let scroll_x = overlays.code_scroll_x(&menu.block_id);
-        block
-            .body
-            .table_cells
-            .iter()
-            .find(|c| c.row_id == *row_id && c.column_id == *col_id)
-            .map(|hit| {
-                (
-                    hit.text.selection_spans(start, end),
-                    block.x + hit.text_origin.0 - scroll_x,
-                    block.y + hit.text_origin.1,
-                    hit.text.line_height(),
-                )
-            })
+        block.body.table_cells.find(row_id, col_id).map(|hit| {
+            (
+                hit.text.selection_spans(start, end),
+                block.x + hit.text_origin.0 - scroll_x,
+                block.y + hit.text_origin.1,
+                hit.text.line_height(),
+            )
+        })
     } else {
         block.body.text.as_ref().map(|text| {
             (

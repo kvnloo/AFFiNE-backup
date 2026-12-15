@@ -119,6 +119,8 @@ fn large_table_cell_candidates_keep_intersections_and_limit_work() {
                 (table, midpoint - 1.0, height, 2.0, false),
                 (table, table.bottom() - height, height, 2.0, false),
                 (table, midpoint, height, 0.75, true),
+                (table, midpoint, height, 0.5, true),
+                (table, midpoint, height, 0.1875, true),
                 (table, midpoint + 1.0, 0.0, 1.0, true),
                 (
                     table.translated(0.0, 67_108_864.0),
@@ -254,7 +256,7 @@ impl ui::Render for OverlayPage {
 
 #[test]
 fn table_overlay_frames_match_the_full_scan_across_scroll_and_scale() {
-    for scale in [0.75, 1.0, 1.5, 2.0] {
+    for scale in [0.1875, 0.5, 0.75, 1.0, 1.5, 2.0] {
         let platform = HeadlessPlatform::new(WIDTH, HEIGHT, scale);
         let app = Application::with_platform(platform.clone())
             .run_embedded(|cx| register_bundled_fonts(cx).expect("fonts"));
@@ -286,10 +288,20 @@ fn table_overlay_frames_match_the_full_scan_across_scroll_and_scale() {
             })
             .expect("window")
         });
-        let max_scroll = app
-            .update(|cx| win.update(cx, |view, _, _| view.indexed.height - HEIGHT as f32))
+        let (max_scroll, reach_edge_scroll) = app
+            .update(|cx| {
+                win.update(cx, |view, _, _| {
+                    let table = view.indexed.block("table").expect("table");
+                    let first_row_bottom = table.y + table.body.table_cells[0].rect.bottom();
+                    let reach = table.body.table_cells.ink_reach().unwrap_or(2.0);
+                    (
+                        view.indexed.height - HEIGHT as f32,
+                        first_row_bottom + reach,
+                    )
+                })
+            })
             .expect("read layout");
-        for scroll_y in [0.0, max_scroll / 2.0 + 0.375, max_scroll] {
+        for scroll_y in [0.0, reach_edge_scroll, max_scroll / 2.0 + 0.375, max_scroll] {
             let capture = |use_index| {
                 app.update(|cx| {
                     win.update(cx, |view, _, cx| {

@@ -394,9 +394,9 @@ impl PlaygroundView {
             .find(|b| !b.body.table_cells.is_empty() && b.rect().contains(wx, wy))?;
         let local_x = wx - block.x + self.overlays.code_scroll_x(&block.block_id);
         let local_y = wy - block.y;
-        let hit = block
-            .body
-            .table_cells
+        let cells = &block.body.table_cells;
+        let pad = 1.0_f32.max(2.0 * f32::EPSILON * local_y.abs());
+        let hit = cells[cells.in_band(local_y - pad, local_y + pad)]
             .iter()
             .find(|c| c.rect.contains(local_x, local_y))?;
         let keep_sel = self.table_cell.as_ref().is_some_and(|c| {

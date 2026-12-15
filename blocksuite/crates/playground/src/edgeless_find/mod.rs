@@ -193,8 +193,7 @@ fn hit_rect(
         block
             .body
             .table_cells
-            .iter()
-            .find(|cell| &cell.row_id == row && &cell.column_id == column)
+            .find(row, column)
             .map(|cell| (&cell.text, cell.text_origin))
     } else {
         block

@@ -482,9 +482,9 @@ impl PlaygroundView {
                     let scroll_x = self.overlays.code_scroll_x(&block.block_id);
                     let lx = wx - block.x + scroll_x;
                     let ly = wy - block.y;
-                    if let Some(hit) = block
-                        .body
-                        .table_cells
+                    let cells = &block.body.table_cells;
+                    let pad = 1.0_f32.max(2.0 * f32::EPSILON * ly.abs());
+                    if let Some(hit) = cells[cells.in_band(ly - pad, ly + pad)]
                         .iter()
                         .find(|c| c.rect.contains(lx, ly))
                     {

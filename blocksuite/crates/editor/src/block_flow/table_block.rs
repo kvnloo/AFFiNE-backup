@@ -1030,4 +1030,181 @@ mod tests {
             assert!(render(false) == render(true), "{label}");
         }
     }
+
+    #[test]
+    fn warm_cloned_table_cells_keep_independent_index_and_matching_lookups() {
+        with_table(table_page(plain_rows(40), &[], &[]), |body, _| {
+            let laid_out = body.table_cells.to_vec();
+            let reach = body.table_cells.ink_reach().expect("ordered rows");
+            let mut reversed = laid_out.clone();
+            reversed.reverse();
+            let mut repeated = laid_out.clone();
+            for (from, to) in [(0, 20), (8, 10)] {
+                for col in 0..3 {
+                    repeated[to * 3 + col].row_id = laid_out[from * 3].row_id.clone();
+                }
+            }
+            let mut empty_ids = laid_out.clone();
+            for col in 0..3 {
+                empty_ids[col].row_id.clear();
+            }
+            let mid = laid_out[60].rect.y;
+            let bands = [
+                (0.0, 0.0),
+                (f32::NAN, mid),
+                (mid, mid + 240.0),
+                (mid + reach, mid + 320.0),
+                (-100.0, 1e6),
+            ];
+
+            for (label, cells, expect_indexed) in [
+                ("laid out", TableCells::new(laid_out.clone(), reach), true),
+                ("reversed", TableCells::new(reversed, reach), true),
+                ("repeated row IDs", TableCells::new(repeated, reach), true),
+                ("empty row IDs", TableCells::new(empty_ids, reach), true),
+                ("empty", TableCells::default(), false),
+            ] {
+                assert!(!cells.has_row_index(), "{label}: starts cold");
+                let cold_clone = cells.clone();
+                assert!(
+                    !cold_clone.has_row_index(),
+                    "{label}: cold clone starts cold"
+                );
+
+                let warm_probe_row = cells.first().map_or("", |c| c.row_id.as_str());
+                let _ = cells.row(warm_probe_row).count();
+                assert_eq!(cells.has_row_index(), expect_indexed, "{label}: warmed");
+                assert!(
+                    !cold_clone.has_row_index(),
+                    "{label}: warming original leaves cold clone cold"
+                );
+
+                let orig_ptr = cells.row_index_ptr();
+                let warm_clone = cells.clone();
+                assert_eq!(
+                    warm_clone.has_row_index(),
+                    expect_indexed,
+                    "{label}: warm clone stays warm"
+                );
+                if expect_indexed {
+                    assert_ne!(
+                        warm_clone.row_index_ptr(),
+                        orig_ptr,
+                        "{label}: warm clone owns its own row index"
+                    );
+                    assert_ne!(
+                        warm_clone.as_ptr(),
+                        cells.as_ptr(),
+                        "{label}: warm clone owns its own cell storage"
+                    );
+                }
+
+                let expected_bands: Vec<_> = bands
+                    .iter()
+                    .map(|&(top, bottom)| cells.in_band(top, bottom))
+                    .collect();
+                let mut query_rows: Vec<String> = cells.iter().map(|c| c.row_id.clone()).collect();
+                query_rows.push("missing".into());
+                let mut query_cols: Vec<String> =
+                    cells.iter().map(|c| c.column_id.clone()).collect();
+                query_cols.push("missing".into());
+                query_rows.sort();
+                query_rows.dedup();
+                query_cols.sort();
+                query_cols.dedup();
+
+                let expected_extent = cells.extent();
+                let expected_last_col = cells
+                    .last_column_cell()
+                    .map(|c| (c.row_id.clone(), c.column_id.clone(), c.rect));
+                let expected_last_row = cells
+                    .last_row_cell()
+                    .map(|c| (c.row_id.clone(), c.column_id.clone(), c.rect));
+                drop(cells);
+
+                assert_eq!(warm_clone.extent(), expected_extent, "{label}: extent");
+                assert_eq!(
+                    warm_clone.last_column_cell().map(|c| (
+                        c.row_id.clone(),
+                        c.column_id.clone(),
+                        c.rect
+                    )),
+                    expected_last_col,
+                    "{label}: last_column_cell"
+                );
+                assert_eq!(
+                    warm_clone.last_row_cell().map(|c| (
+                        c.row_id.clone(),
+                        c.column_id.clone(),
+                        c.rect
+                    )),
+                    expected_last_row,
+                    "{label}: last_row_cell"
+                );
+                for (&(top, bottom), expected_range) in bands.iter().zip(&expected_bands) {
+                    assert_eq!(
+                        warm_clone.in_band(top, bottom),
+                        *expected_range,
+                        "{label}: in_band({top}, {bottom})"
+                    );
+                }
+                for row in &query_rows {
+                    let scan_row: Vec<_> = warm_clone
+                        .iter()
+                        .filter(|c| &c.row_id == row)
+                        .map(|c| (c.row_id.as_str(), c.column_id.as_str(), c.rect))
+                        .collect();
+                    let got_row: Vec<_> = warm_clone
+                        .row(row)
+                        .map(|c| (c.row_id.as_str(), c.column_id.as_str(), c.rect))
+                        .collect();
+                    assert_eq!(got_row, scan_row, "{label}: warm row {row:?}");
+                    assert_eq!(
+                        cold_clone
+                            .row(row)
+                            .map(|c| (c.row_id.as_str(), c.column_id.as_str(), c.rect))
+                            .collect::<Vec<_>>(),
+                        scan_row,
+                        "{label}: cold row {row:?}"
+                    );
+                    for col in &query_cols {
+                        let scan_cell = warm_clone
+                            .iter()
+                            .find(|c| &c.row_id == row && &c.column_id == col)
+                            .map(|c| c as *const TableCellHit);
+                        assert_eq!(
+                            warm_clone.find(row, col).map(|c| c as *const TableCellHit),
+                            scan_cell,
+                            "{label}: find({row:?}, {col:?})"
+                        );
+                    }
+                }
+            }
+
+            // Cloning an `Rc<BlockBody>` via `Rc::make_mut` while `table_cells` is warm keeps
+            // the row index warm and preserves `table_prims` band slicing.
+            let _ = body.table_cells.find(
+                &body.table_cells[15].row_id,
+                &body.table_cells[15].column_id,
+            );
+            assert!(body.table_cells.has_row_index());
+            let mut shared = std::rc::Rc::new(body.clone());
+            let sibling = std::rc::Rc::clone(&shared);
+            let mut_body = std::rc::Rc::make_mut(&mut shared);
+            assert!(mut_body.table_cells.has_row_index());
+            assert_ne!(
+                mut_body.table_cells.row_index_ptr(),
+                sibling.table_cells.row_index_ptr()
+            );
+            let band = (laid_out[30].rect.y, laid_out[30].rect.y + 180.0);
+            assert_eq!(
+                mut_body.table_prims(Some(band)).len(),
+                sibling.table_prims(Some(band)).len()
+            );
+            assert_eq!(
+                mut_body.table_cells.in_band(band.0, band.1),
+                sibling.table_cells.in_band(band.0, band.1)
+            );
+        });
+    }
 }
