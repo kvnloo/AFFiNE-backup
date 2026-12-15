@@ -17,7 +17,11 @@ import {
   formatParitySummary,
   loadDeviations,
 } from './compare-parity.mjs';
-import { createVirtualClockDriver, resolveJsSnapshot } from './js-driver.mjs';
+import {
+  createVirtualClockDriver,
+  DEFAULT_WAIT_READY_TIMEOUT_MS,
+  resolveJsSnapshot,
+} from './js-driver.mjs';
 import {
   hostToBinaryName,
   loadScenario,
@@ -31,6 +35,35 @@ const DEFAULT_CACHE_DIR = '/var/tmp/affine-riir-oracle-cache';
 
 const ALLOWED_DRIVERS = new Set(['auto', 'cdp', 'playwright']);
 
+const NON_DOM_STEP_OPS = new Set([
+  'dump_ids',
+  'wait_frames',
+  'advance_ms',
+  'shot',
+]);
+
+export function inferWaitReadySelector(scenario) {
+  for (const step of scenario?.steps ?? []) {
+    if (!step || NON_DOM_STEP_OPS.has(step.op)) continue;
+    const sel =
+      typeof step.js_selector === 'string' ? step.js_selector.trim() : '';
+    if (sel.length > 0 && !sel.includes('{{')) {
+      return sel;
+    }
+    return null;
+  }
+  return null;
+}
+
+export function resolveWaitReadySelector(scenario, explicitWaitReady) {
+  if (explicitWaitReady === null) return null;
+  if (typeof explicitWaitReady === 'string') {
+    const trimmed = explicitWaitReady.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  return inferWaitReadySelector(scenario);
+}
+
 export function parseCliArgs(argv) {
   const opts = {
     scenario: null,
@@ -43,6 +76,8 @@ export function parseCliArgs(argv) {
     cdpUrl: null,
     chromium: null,
     driverMode: 'auto',
+    waitReady: undefined,
+    waitReadyTimeoutMs: DEFAULT_WAIT_READY_TIMEOUT_MS,
     cacheDir: DEFAULT_CACHE_DIR,
     v0275Sha: 'v0.27.5',
     deviations: DEFAULT_DEVIATIONS_PATH,
@@ -83,6 +118,27 @@ export function parseCliArgs(argv) {
       opts.reportAll = true;
     } else if (arg === '--allow-native-fixture') {
       opts.allowNativeFixture = true;
+    } else if (arg === '--wait-ready') {
+      const value = argv[++i];
+      if (!value || value.trim().length === 0 || value.startsWith('-')) {
+        throw new Error('--wait-ready requires a CSS selector or "none"');
+      }
+      const trimmed = value.trim();
+      opts.waitReady = trimmed.toLowerCase() === 'none' ? null : trimmed;
+    } else if (arg === '--wait-ready-timeout') {
+      const raw = argv[++i];
+      if (!raw || !/^\d+$/.test(raw)) {
+        throw new Error(
+          '--wait-ready-timeout must be a positive integer (milliseconds)'
+        );
+      }
+      const parsed = Number.parseInt(raw, 10);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+        throw new Error(
+          '--wait-ready-timeout must be a positive integer (milliseconds)'
+        );
+      }
+      opts.waitReadyTimeoutMs = parsed;
     } else if (arg === '--js-bind') {
       const value = argv[++i] ?? '';
       const eq = value.indexOf('=');
@@ -106,7 +162,7 @@ export function parseCliArgs(argv) {
   }
   if (!opts.scenario) {
     throw new Error(
-      'usage: run-parity.mjs --scenario <file> [--native-bin <path>] [--oracle <file>] [--js-url <url>] [--cdp-url <url>] [--chromium <path>] [--driver auto|cdp|playwright] [--record-oracle <file>] [--allow-native-fixture] [--out-dir <dir>] [--gate] [--report-all] [--left-label <text>] [--right-label <text>] [--js-image <png>] [--js-bind <name>=<value>]...'
+      'usage: run-parity.mjs --scenario <file> [--native-bin <path>] [--oracle <file>] [--js-url <url>] [--cdp-url <url>] [--chromium <path>] [--driver auto|cdp|playwright] [--wait-ready <css-selector|none>] [--wait-ready-timeout <ms>] [--record-oracle <file>] [--allow-native-fixture] [--out-dir <dir>] [--gate] [--report-all] [--left-label <text>] [--right-label <text>] [--js-image <png>] [--js-bind <name>=<value>]...'
     );
   }
   return opts;
@@ -159,7 +215,13 @@ async function importPlaywright() {
 
 function createPlaywrightDriverForUrl(
   scenario,
-  { bindingOverrides = {}, chromiumPath = null, env = process.env } = {}
+  {
+    bindingOverrides = {},
+    chromiumPath = null,
+    env = process.env,
+    waitReady = null,
+    waitReadyTimeoutMs = DEFAULT_WAIT_READY_TIMEOUT_MS,
+  } = {}
 ) {
   return {
     async run(targetScenario, runOpts) {
@@ -180,7 +242,11 @@ function createPlaywrightDriverForUrl(
           colorScheme: scenario.theme,
         });
         const page = await context.newPage();
-        const baseDriver = createVirtualClockDriver(page, { bindingOverrides });
+        const baseDriver = createVirtualClockDriver(page, {
+          bindingOverrides,
+          waitReady,
+          waitReadyTimeoutMs,
+        });
         return await baseDriver.run(targetScenario, runOpts);
       } finally {
         await browser.close();
@@ -198,14 +264,19 @@ export function createLiveDriverForUrl(
     driverMode = 'auto',
     env = process.env,
     openCdpBrowserImpl = openCdpBrowser,
+    waitReady,
+    waitReadyTimeoutMs = DEFAULT_WAIT_READY_TIMEOUT_MS,
   } = {}
 ) {
   const effectiveCdpUrl = cdpUrl ?? env?.RIIR_CDP_URL ?? null;
+  const effectiveWaitReady = resolveWaitReadySelector(scenario, waitReady);
   if (driverMode === 'playwright') {
     return createPlaywrightDriverForUrl(scenario, {
       bindingOverrides,
       chromiumPath,
       env,
+      waitReady: effectiveWaitReady,
+      waitReadyTimeoutMs,
     });
   }
 
@@ -232,6 +303,8 @@ export function createLiveDriverForUrl(
         try {
           const baseDriver = createVirtualClockDriver(page, {
             bindingOverrides,
+            waitReady: effectiveWaitReady,
+            waitReadyTimeoutMs,
           });
           return await baseDriver.run(targetScenario, runOpts);
         } finally {
@@ -272,7 +345,11 @@ export function createLiveDriverForUrl(
           colorScheme: scenario.theme,
         });
         const page = await context.newPage();
-        const baseDriver = createVirtualClockDriver(page, { bindingOverrides });
+        const baseDriver = createVirtualClockDriver(page, {
+          bindingOverrides,
+          waitReady: effectiveWaitReady,
+          waitReadyTimeoutMs,
+        });
         return await baseDriver.run(targetScenario, runOpts);
       } finally {
         await browser.close();
@@ -315,6 +392,8 @@ export async function runParityOrchestration(opts) {
       cdpUrl: opts.cdpUrl ?? null,
       chromiumPath: opts.chromium ?? null,
       driverMode,
+      waitReady: opts.waitReady,
+      waitReadyTimeoutMs: opts.waitReadyTimeoutMs,
     });
     if (!jsImagePath) {
       jsImagePath = join(outDir, 'js.png');

@@ -17,7 +17,13 @@ import {
   resolveChromiumExecutable,
 } from './cdp-driver.mjs';
 import { createVirtualClockDriver, resolveJsSnapshot } from './js-driver.mjs';
-import { createLiveDriverForUrl, parseCliArgs } from './run-parity.mjs';
+import { loadScenario } from './parity-schema.mjs';
+import {
+  createLiveDriverForUrl,
+  inferWaitReadySelector,
+  parseCliArgs,
+  resolveWaitReadySelector,
+} from './run-parity.mjs';
 
 function createMockWebSocketClass({ onSend, failConnect = false } = {}) {
   const sent = [];
@@ -675,4 +681,646 @@ void test('goto produces zero unhandledRejection when event waiter times out bef
     await page.close();
     await conn.close();
   }
+});
+
+void test('waitReady installs virtual clock before goto, pumps hydration, freezes intervals at epochMs, and preserves legacy default', async () => {
+  const scenario = {
+    schema_version: 1,
+    id: 'spa-hydration-order',
+    host: 'bs',
+    viewport: { width: 1280, height: 800 },
+    scale_factor: 1,
+    theme: 'light',
+    steps: [
+      { op: 'hover_id', id: 'db', js_selector: 'affine-database' },
+      { op: 'advance_ms', ms: 100 },
+    ],
+    checks: [
+      {
+        id: 'c1',
+        target: 'db',
+        js_selector: 'affine-database',
+        metrics: ['exists'],
+      },
+    ],
+  };
+
+  // Use Node VM running the real virtual clock script to prove hydration setInterval is frozen.
+  const makeVmPage = () => {
+    const events = [];
+    let now = 0;
+    let clockCtx = null;
+    let hydrated = false;
+    let intervalTicks = 0;
+    let ticksAtFreeze = null;
+
+    const page = {
+      clock: {
+        async install({ time }) {
+          events.push(`clock.install:${time}`);
+          const win = { performance: { now: () => 0 }, console };
+          win.window = win;
+          clockCtx = vm.createContext(win);
+          vm.runInContext(buildVirtualClockInitScript(time), clockCtx);
+        },
+        async pauseAt(time) {
+          events.push(`clock.pauseAt:${time}`);
+          clockCtx.__riirClock.pauseAt(time);
+        },
+        async setSystemTime(time) {
+          events.push(`clock.setSystemTime:${time}`);
+          clockCtx.__riirClock.setSystemTime(time);
+          if (hydrated && ticksAtFreeze === null) {
+            ticksAtFreeze = intervalTicks;
+          }
+        },
+        async runFor(ms) {
+          events.push(`clock.runFor:${ms}`);
+          await clockCtx.__riirClock.runFor(ms);
+        },
+      },
+      async setViewportSize() {
+        events.push('setViewportSize');
+      },
+      async goto(url) {
+        events.push(`goto:${url}`);
+        clockCtx.markHydrated = () => {
+          hydrated = true;
+        };
+        clockCtx.onIntervalTick = () => {
+          intervalTicks += 1;
+        };
+        vm.runInContext(
+          `
+          setInterval(() => onIntervalTick(), 40);
+          setTimeout(() => markHydrated(), 80);
+          `,
+          clockCtx
+        );
+      },
+      locator(selector) {
+        return {
+          first() {
+            return {
+              async hover() {
+                events.push(`hover:${selector}:ticks=${intervalTicks}`);
+              },
+            };
+          },
+        };
+      },
+      async evaluate(_fn, arg) {
+        if (typeof arg === 'string') {
+          events.push(`readyCheck:${arg}:${hydrated}`);
+          return hydrated;
+        }
+        events.push(`snapshot:now=${clockCtx.Date.now()}`);
+        return {
+          viewport: { x: 0, y: 0, width: 1280, height: 800 },
+          scale_factor: 1,
+          elements: {},
+          hit_probes: [],
+        };
+      },
+    };
+    return {
+      page,
+      events,
+      nowImpl: () => now,
+      sleepImpl: async ms => {
+        now += ms;
+      },
+      getTicks: () => ({ intervalTicks, ticksAtFreeze }),
+      getClockNow: () => clockCtx.Date.now(),
+    };
+  };
+
+  const epochMs = 1_700_000_000_000;
+  const withReady = makeVmPage();
+  const driver = createVirtualClockDriver(withReady.page, {
+    epochMs,
+    waitReady: 'affine-database',
+    waitReadyTimeoutMs: 5000,
+    pollIntervalMs: 50,
+    nowImpl: withReady.nowImpl,
+    sleepImpl: withReady.sleepImpl,
+  });
+  await driver.run(scenario, { url: 'https://affine.fail/' });
+
+  const installIdx = withReady.events.indexOf(`clock.install:${epochMs}`);
+  const initialPauseIdx = withReady.events.indexOf(`clock.pauseAt:${epochMs}`);
+  const gotoIdx = withReady.events.indexOf('goto:https://affine.fail/');
+  const readyFalseIdx = withReady.events.indexOf(
+    'readyCheck:affine-database:false'
+  );
+  const readyTrueIdx = withReady.events.indexOf(
+    'readyCheck:affine-database:true'
+  );
+  const setTimeIdx = withReady.events.indexOf(`clock.setSystemTime:${epochMs}`);
+  const hoverIdx = withReady.events.findIndex(e =>
+    e.startsWith('hover:affine-database:')
+  );
+  assert.ok(installIdx >= 0);
+  assert.equal(initialPauseIdx, installIdx + 1);
+  assert.ok(gotoIdx > initialPauseIdx);
+  assert.ok(readyFalseIdx > gotoIdx);
+  assert.ok(readyTrueIdx > readyFalseIdx);
+  assert.ok(setTimeIdx > readyTrueIdx);
+  assert.ok(hoverIdx > setTimeIdx);
+  // Hydration interval fired during hydration, stayed frozen across hover, then advanced only via advance_ms.
+  const { intervalTicks, ticksAtFreeze } = withReady.getTicks();
+  assert.ok(ticksAtFreeze >= 1);
+  assert.equal(
+    withReady.events[hoverIdx],
+    `hover:affine-database:ticks=${ticksAtFreeze}`
+  );
+  assert.ok(intervalTicks > ticksAtFreeze);
+  assert.equal(withReady.getClockNow(), epochMs + 117);
+
+  // Without waitReady: legacy order install(epochMs) -> pauseAt(epochMs) -> goto.
+  const withoutReady = makeVmPage();
+  const legacyDriver = createVirtualClockDriver(withoutReady.page, {
+    epochMs,
+    nowImpl: withoutReady.nowImpl,
+    sleepImpl: withoutReady.sleepImpl,
+  });
+  await legacyDriver.run(scenario, { url: 'https://affine.fail/' });
+  assert.equal(withoutReady.events.indexOf(`clock.install:${epochMs}`), 1);
+  assert.equal(withoutReady.events.indexOf(`clock.pauseAt:${epochMs}`), 2);
+  assert.equal(withoutReady.events.indexOf('goto:https://affine.fail/'), 3);
+  assert.equal(
+    withoutReady.events.some(e => e.startsWith('readyCheck:')),
+    false
+  );
+});
+
+void test('waitReady retries transient navigation errors, fails fast on invalid selector, and enforces deadline budget', async () => {
+  const scenario = {
+    schema_version: 1,
+    id: 'spa-hydration-errors',
+    host: 'bs',
+    viewport: { width: 1280, height: 800 },
+    scale_factor: 1,
+    theme: 'light',
+    steps: [{ op: 'wait_frames', n: 1 }],
+    checks: [{ id: 'c1', target: 'db', metrics: ['exists'] }],
+  };
+
+  // (1) Transient "Execution context was destroyed" retries and succeeds.
+  let transientCalls = 0;
+  let now1 = 0;
+  const transientPage = {
+    clock: { async install() {}, async pauseAt() {}, async runFor() {} },
+    async setViewportSize() {},
+    async goto() {},
+    async evaluate(_fn, arg) {
+      if (typeof arg === 'string') {
+        transientCalls += 1;
+        if (transientCalls === 1) {
+          throw new Error(
+            'Execution context was destroyed, most likely because of a navigation.'
+          );
+        }
+        if (transientCalls === 2) {
+          throw new Error('Promise was collected');
+        }
+        return true;
+      }
+      return {
+        viewport: { x: 0, y: 0, width: 1280, height: 800 },
+        scale_factor: 1,
+        elements: {},
+        hit_probes: [],
+      };
+    },
+  };
+  await createVirtualClockDriver(transientPage, {
+    waitReady: 'affine-database',
+    waitReadyTimeoutMs: 500,
+    pollIntervalMs: 50,
+    nowImpl: () => now1,
+    sleepImpl: async ms => {
+      now1 += ms;
+    },
+  }).run(scenario, { url: 'https://affine.fail/' });
+  assert.equal(transientCalls, 3);
+
+  // (2) Invalid CSS selector throws immediately on first attempt (no polling).
+  let syntaxCalls = 0;
+  let sleepCalls = 0;
+  const syntaxPage = {
+    clock: { async install() {}, async pauseAt() {}, async runFor() {} },
+    async setViewportSize() {},
+    async goto() {},
+    async evaluate() {
+      syntaxCalls += 1;
+      throw new SyntaxError(
+        "Failed to execute 'querySelector': '[[[' is not a valid selector."
+      );
+    },
+  };
+  await assert.rejects(
+    () =>
+      createVirtualClockDriver(syntaxPage, {
+        waitReady: '[[[',
+        waitReadyTimeoutMs: 5000,
+        pollIntervalMs: 50,
+        nowImpl: () => 0,
+        sleepImpl: async () => {
+          sleepCalls += 1;
+        },
+      }).run(scenario, { url: 'https://affine.fail/' }),
+    /not a valid selector/
+  );
+  assert.equal(syntaxCalls, 1);
+  assert.equal(sleepCalls, 0);
+
+  // (3) Timeout rejects with selector, URL, and last transient error; late true after deadline is rejected.
+  let now3 = 0;
+  const slowPage = {
+    clock: { async install() {}, async pauseAt() {}, async runFor() {} },
+    async setViewportSize() {},
+    async goto() {},
+    async evaluate() {
+      now3 += 120;
+      return true;
+    },
+  };
+  await assert.rejects(
+    () =>
+      createVirtualClockDriver(slowPage, {
+        waitReady: 'affine-database',
+        waitReadyTimeoutMs: 100,
+        pollIntervalMs: 50,
+        nowImpl: () => now3,
+        sleepImpl: async ms => {
+          now3 += ms;
+        },
+      }).run(scenario, { url: 'https://affine.fail/' }),
+    /Timed out after 100ms waiting for ready selector "affine-database" on https:\/\/affine\.fail\//
+  );
+});
+
+void test('waitReady waits for late row_title and column_name bindings without pre-waiting for tag_option, and rejects ambiguous matches', async () => {
+  const scenario = {
+    schema_version: 1,
+    id: 'spa-late-bindings',
+    host: 'bs',
+    viewport: { width: 1280, height: 800 },
+    scale_factor: 1,
+    theme: 'light',
+    js_bindings: {
+      row: { row_title: 'Native Database Views' },
+      tags: { column_name: 'Tags' },
+      tag_mobile: { tag_option: 'Mobile' },
+    },
+    steps: [{ op: 'wait_frames', n: 1 }],
+    checks: [{ id: 'c1', target: 'db', metrics: ['exists'] }],
+  };
+
+  let now = 0;
+  let pumpCount = 0;
+  const queriedKinds = [];
+  let setSystemTimeCalled = false;
+  const epochMs = 1_700_000_000_000;
+
+  const page = {
+    clock: {
+      async install() {},
+      async pauseAt() {},
+      async setSystemTime(t) {
+        if (t === epochMs) setSystemTimeCalled = true;
+      },
+      async runFor() {
+        pumpCount += 1;
+      },
+    },
+    async setViewportSize() {},
+    async goto() {},
+    async evaluate(_fn, arg) {
+      if (typeof arg === 'string') {
+        // Root element mounts immediately on first pump.
+        return pumpCount >= 1;
+      }
+      if (arg && typeof arg === 'object' && 'kind' in arg) {
+        queriedKinds.push(arg.kind);
+        // Row and column hydrate on pump 3 (after root mounted on pump 1).
+        if (pumpCount < 3) return [];
+        return [arg.kind === 'row_title' ? 'row-1' : 'col-tags'];
+      }
+      return {
+        viewport: { x: 0, y: 0, width: 1280, height: 800 },
+        scale_factor: 1,
+        elements: {},
+        hit_probes: [],
+      };
+    },
+  };
+
+  await createVirtualClockDriver(page, {
+    epochMs,
+    waitReady: 'affine-database',
+    waitReadyTimeoutMs: 5000,
+    pollIntervalMs: 50,
+    nowImpl: () => now,
+    sleepImpl: async ms => {
+      now += ms;
+    },
+  }).run(scenario, { url: 'https://affine.fail/' });
+
+  assert.equal(setSystemTimeCalled, true);
+  assert.ok(queriedKinds.includes('row_title'));
+  assert.ok(queriedKinds.includes('column_name'));
+  assert.equal(queriedKinds.includes('tag_option'), false);
+
+  // Ambiguous (>1 match) page binding fails immediately without waiting out timeout.
+  let ambiguousSleeps = 0;
+  const ambiguousPage = {
+    clock: { async install() {}, async pauseAt() {}, async runFor() {} },
+    async setViewportSize() {},
+    async goto() {},
+    async evaluate(_fn, arg) {
+      if (typeof arg === 'string') return true;
+      if (arg && typeof arg === 'object' && 'kind' in arg) {
+        return ['dup-1', 'dup-2'];
+      }
+      return {
+        viewport: { x: 0, y: 0, width: 1280, height: 800 },
+        scale_factor: 1,
+        elements: {},
+        hit_probes: [],
+      };
+    },
+  };
+  await assert.rejects(
+    () =>
+      createVirtualClockDriver(ambiguousPage, {
+        epochMs,
+        waitReady: 'affine-database',
+        waitReadyTimeoutMs: 5000,
+        pollIntervalMs: 50,
+        nowImpl: () => 0,
+        sleepImpl: async () => {
+          ambiguousSleeps += 1;
+        },
+      }).run(scenario, { url: 'https://affine.fail/' }),
+    /matched 2 elements/
+  );
+  assert.equal(ambiguousSleeps, 0);
+});
+
+void test('setSystemTime calibrates Date.now() without shifting pending timer due times', async () => {
+  const win = { performance: { now: () => 0 }, console };
+  win.window = win;
+  const ctx = vm.createContext(win);
+  vm.runInContext(buildVirtualClockInitScript(10000), ctx);
+  ctx.__riirClock.pauseAt(10000);
+
+  let fired = 0;
+  ctx.onFire = () => {
+    fired += 1;
+  };
+  vm.runInContext(`setTimeout(() => onFire(), 5000);`, ctx);
+
+  await ctx.__riirClock.runFor(100);
+  assert.equal(ctx.Date.now(), 10100);
+  assert.equal(fired, 0);
+
+  ctx.__riirClock.setSystemTime(10000);
+  assert.equal(ctx.Date.now(), 10000);
+  assert.equal(ctx.performance.now(), 100);
+  assert.equal(fired, 0);
+
+  await ctx.__riirClock.runFor(4899);
+  assert.equal(fired, 0);
+  await ctx.__riirClock.runFor(1);
+  assert.equal(fired, 1);
+  assert.equal(ctx.Date.now(), 14900);
+});
+
+void test('waitReady enforces hard deadline when page.evaluate never resolves', async () => {
+  const scenario = {
+    schema_version: 1,
+    id: 'spa-hydration-hang',
+    host: 'bs',
+    viewport: { width: 1280, height: 800 },
+    scale_factor: 1,
+    theme: 'light',
+    steps: [{ op: 'wait_frames', n: 1 }],
+    checks: [{ id: 'c1', target: 'db', metrics: ['exists'] }],
+  };
+  const hangingPage = {
+    clock: { async install() {}, async pauseAt() {}, async runFor() {} },
+    async setViewportSize() {},
+    async goto() {},
+    evaluate() {
+      return new Promise(() => {});
+    },
+  };
+  const startedAt = Date.now();
+  await assert.rejects(
+    () =>
+      createVirtualClockDriver(hangingPage, {
+        waitReady: 'affine-database',
+        waitReadyTimeoutMs: 25,
+        pollIntervalMs: 10,
+      }).run(scenario, { url: 'https://affine.fail/' }),
+    /Timed out after 25ms waiting for ready selector "affine-database" on https:\/\/affine\.fail\//
+  );
+  assert.ok(Date.now() - startedAt < 2000);
+});
+
+void test('waitReady does not start a new call at exact deadline and emits zero unhandledRejection', async () => {
+  const unhandled = [];
+  const onUnhandled = reason => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const scenario = {
+      schema_version: 1,
+      id: 'spa-hydration-exact-deadline',
+      host: 'bs',
+      viewport: { width: 1280, height: 800 },
+      scale_factor: 1,
+      theme: 'light',
+      steps: [{ op: 'wait_frames', n: 1 }],
+      checks: [{ id: 'c1', target: 'db', metrics: ['exists'] }],
+    };
+
+    // Case 1: first probe returns false, sleep advances to exact deadline (50); second pump must not run.
+    let now1 = 0;
+    let pumpCalls1 = 0;
+    const page1 = {
+      clock: {
+        async install() {},
+        async pauseAt() {},
+        async runFor() {
+          pumpCalls1 += 1;
+        },
+      },
+      async setViewportSize() {},
+      async goto() {},
+      async evaluate() {
+        return false;
+      },
+    };
+    await assert.rejects(
+      () =>
+        createVirtualClockDriver(page1, {
+          waitReady: 'affine-database',
+          waitReadyTimeoutMs: 50,
+          pollIntervalMs: 50,
+          nowImpl: () => now1,
+          sleepImpl: async ms => {
+            now1 += ms;
+          },
+        }).run(scenario, { url: 'https://affine.fail/' }),
+      /Timed out after 50ms waiting for ready selector "affine-database"/
+    );
+    assert.equal(pumpCalls1, 1);
+
+    // Case 2: pump finishes at exact deadline (50); evaluate thunk must never be invoked.
+    let now2 = 0;
+    let pumpCalls2 = 0;
+    let evalCalls2 = 0;
+    const page2 = {
+      clock: {
+        async install() {},
+        async pauseAt() {},
+        async runFor() {
+          pumpCalls2 += 1;
+          now2 = 50;
+        },
+      },
+      async setViewportSize() {},
+      async goto() {},
+      evaluate() {
+        evalCalls2 += 1;
+        return Promise.reject(new Error('should never be started'));
+      },
+    };
+    await assert.rejects(
+      () =>
+        createVirtualClockDriver(page2, {
+          waitReady: 'affine-database',
+          waitReadyTimeoutMs: 50,
+          pollIntervalMs: 50,
+          nowImpl: () => now2,
+          sleepImpl: async ms => {
+            now2 += ms;
+          },
+        }).run(scenario, { url: 'https://affine.fail/' }),
+      /Timed out after 50ms waiting for ready selector "affine-database"/
+    );
+    assert.equal(pumpCalls2, 1);
+    assert.equal(evalCalls2, 0);
+    await new Promise(r => setTimeout(r, 10));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+void test('parseCliArgs parses --wait-ready and --wait-ready-timeout, rejects flag swallowing, and infers from first DOM step only', () => {
+  const cases = [
+    {
+      name: 'default leaves waitReady undefined and timeout 30000',
+      argv: ['--scenario', 'scripts/riir/scenarios/db-481-multiselect.json'],
+      waitReady: undefined,
+      waitReadyTimeoutMs: 30000,
+    },
+    {
+      name: 'explicit selector and custom timeout',
+      argv: [
+        '--scenario',
+        'scripts/riir/scenarios/db-481-multiselect.json',
+        '--wait-ready',
+        'affine-database',
+        '--wait-ready-timeout',
+        '45000',
+      ],
+      waitReady: 'affine-database',
+      waitReadyTimeoutMs: 45000,
+    },
+    {
+      name: '--wait-ready none disables hydration wait',
+      argv: [
+        '--scenario',
+        'scripts/riir/scenarios/db-481-multiselect.json',
+        '--wait-ready',
+        'none',
+      ],
+      waitReady: null,
+      waitReadyTimeoutMs: 30000,
+    },
+  ];
+  for (const tc of cases) {
+    const parsed = parseCliArgs(tc.argv);
+    assert.equal(parsed.waitReady, tc.waitReady, tc.name);
+    assert.equal(parsed.waitReadyTimeoutMs, tc.waitReadyTimeoutMs, tc.name);
+  }
+
+  // Rejects missing value or flag-swallowing like `--wait-ready --gate`.
+  for (const badArgv of [
+    [
+      '--scenario',
+      'scripts/riir/scenarios/db-481-multiselect.json',
+      '--wait-ready',
+      '--gate',
+    ],
+    [
+      '--scenario',
+      'scripts/riir/scenarios/db-481-multiselect.json',
+      '--wait-ready',
+    ],
+  ]) {
+    assert.throws(
+      () => parseCliArgs(badArgv),
+      /--wait-ready requires a CSS selector or "none"/
+    );
+  }
+
+  for (const badTimeout of ['0', '-5', 'abc', '12.5']) {
+    assert.throws(
+      () =>
+        parseCliArgs([
+          '--scenario',
+          'scripts/riir/scenarios/db-481-multiselect.json',
+          '--wait-ready-timeout',
+          badTimeout,
+        ]),
+      /--wait-ready-timeout must be a positive integer/
+    );
+  }
+
+  const dbScenario = loadScenario(
+    new URL('./scenarios/db-481-multiselect.json', import.meta.url)
+  );
+  assert.equal(inferWaitReadySelector(dbScenario), 'affine-database');
+  assert.equal(resolveWaitReadySelector(dbScenario), 'affine-database');
+  assert.equal(resolveWaitReadySelector(dbScenario, null), null);
+  assert.equal(
+    resolveWaitReadySelector(dbScenario, '.custom-root'),
+    '.custom-root'
+  );
+  // Must NOT skip past a first DOM step with placeholders to wait for a later menu selector.
+  assert.equal(
+    inferWaitReadySelector({
+      steps: [
+        { op: 'dump_ids', prefix: 'x', out: 'a.json' },
+        { op: 'click_id', id: 'a', js_selector: '[data-row-id="{{row}}"]' },
+        { op: 'click_id', id: 'b', js_selector: '.opened-menu-item' },
+      ],
+    }),
+    null
+  );
+  // Must NOT skip past a first DOM step without js_selector.
+  assert.equal(
+    inferWaitReadySelector({
+      steps: [
+        { op: 'click_id', id: 'a' },
+        { op: 'click_id', id: 'b', js_selector: '.opened-menu-item' },
+      ],
+    }),
+    null
+  );
 });

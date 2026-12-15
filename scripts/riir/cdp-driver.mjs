@@ -150,6 +150,7 @@ export function buildVirtualClockInitScript(epochMs) {
   const OrigDate = Date;
   const origPerf = window.performance;
   let currentMs = ${JSON.stringify(epochMs)};
+  let dateOffsetMs = 0;
   const originMs = currentMs;
   let nextFrameAt = currentMs + 16;
   let nextTimerId = 1;
@@ -159,14 +160,14 @@ export function buildVirtualClockInitScript(epochMs) {
 
   function FakeDate(...args) {
     if (!(this instanceof FakeDate)) {
-      return new OrigDate(currentMs).toString();
+      return new OrigDate(currentMs + dateOffsetMs).toString();
     }
-    if (args.length === 0) return new OrigDate(currentMs);
+    if (args.length === 0) return new OrigDate(currentMs + dateOffsetMs);
     return new OrigDate(...args);
   }
   FakeDate.prototype = OrigDate.prototype;
   Object.setPrototypeOf(FakeDate, OrigDate);
-  FakeDate.now = () => currentMs;
+  FakeDate.now = () => currentMs + dateOffsetMs;
   FakeDate.parse = OrigDate.parse;
   FakeDate.UTC = OrigDate.UTC;
   window.Date = FakeDate;
@@ -226,9 +227,13 @@ export function buildVirtualClockInitScript(epochMs) {
   };
 
   window.__riirClock = {
-    now: () => currentMs,
+    now: () => currentMs + dateOffsetMs,
+    setSystemTime(ms) {
+      dateOffsetMs = Number(ms) - currentMs;
+    },
     pauseAt(ms) {
       currentMs = Number(ms);
+      dateOffsetMs = 0;
       if (nextFrameAt <= currentMs) {
         nextFrameAt = currentMs + 16;
       }
@@ -753,7 +758,6 @@ export async function launchChromiumProcess({
             resolve();
           }
         }, killGraceMs + 1500);
-        hardTimer.unref?.();
       });
     }
     removeProfile();
@@ -1105,6 +1109,12 @@ export async function createCdpPage(
       }
       await evalExpression(
         `(() => { if (!window.__riirClock) throw new Error('Virtual clock is not installed'); window.__riirClock.pauseAt(${JSON.stringify(time)}); })()`,
+        { awaitPromise: false }
+      );
+    },
+    async setSystemTime(time) {
+      await evalExpression(
+        `(() => { if (!window.__riirClock) throw new Error('Virtual clock is not installed'); window.__riirClock.setSystemTime(${JSON.stringify(time)}); })()`,
         { awaitPromise: false }
       );
     },

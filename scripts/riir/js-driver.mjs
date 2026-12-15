@@ -8,7 +8,11 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { createJsBindings } from './js-bindings.mjs';
+import {
+  buildJsBindingLookup,
+  createJsBindings,
+  JsBindingError,
+} from './js-bindings.mjs';
 import {
   canonicalizeJson,
   computeScenarioHash,
@@ -18,7 +22,10 @@ import {
 export const ORACLE_CACHE_SCHEMA_VERSION = 1;
 export const ORACLE_KINDS = new Set(['js-0.27.5', 'native-fixture']);
 export const DEFAULT_VIRTUAL_EPOCH_MS = Date.UTC(2026, 10, 28, 12, 0, 0);
+export const DEFAULT_WAIT_READY_TIMEOUT_MS = 30000;
 const FRAME_STEP_MS = 17;
+const READY_POLL_INTERVAL_MS = 50;
+const PAGE_READY_BINDING_KINDS = new Set(['row_title', 'column_name']);
 
 const PLAYWRIGHT_KEY_MAP = new Map([
   ['enter', 'Enter'],
@@ -523,6 +530,196 @@ export function collectJsTargetSpecs(scenario) {
   return Array.from(byKey.values());
 }
 
+function isTransientNavigationError(err) {
+  const msg = String(err?.message ?? err ?? '');
+  return (
+    /Execution context was destroyed/i.test(msg) ||
+    /Cannot find context/i.test(msg) ||
+    /Target\.frameNavigated/i.test(msg) ||
+    /Inspected target navigated or closed/i.test(msg) ||
+    /Frame was detached/i.test(msg) ||
+    /Promise was collected/i.test(msg)
+  );
+}
+
+function defaultSleep(ms) {
+  return new Promise(resolve => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function withDeadline(start, remainingMs, onTimeout) {
+  if (remainingMs <= 0) {
+    return Promise.reject(onTimeout());
+  }
+  const promise = Promise.resolve().then(start);
+  promise.catch(() => {});
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(onTimeout());
+    }, remainingMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+/**
+ * Polls until `selector` mounts with a non-zero bounding box, pumping the
+ * virtual clock when `clockPump` is provided.
+ */
+export async function waitForReadySelector(
+  page,
+  selector,
+  {
+    timeoutMs = DEFAULT_WAIT_READY_TIMEOUT_MS,
+    pollIntervalMs = READY_POLL_INTERVAL_MS,
+    url = '',
+    deadline = null,
+    clockPump = null,
+    nowImpl = Date.now,
+    sleepImpl = defaultSleep,
+  } = {}
+) {
+  const effectiveDeadline = deadline ?? nowImpl() + timeoutMs;
+  const formatTimeout = lastErr => {
+    const target = url ? ` on ${url}` : '';
+    const detail = lastErr ? ` (last transient error: ${lastErr})` : '';
+    return new Error(
+      `Timed out after ${timeoutMs}ms waiting for ready selector "${selector}"${target}${detail}`
+    );
+  };
+  let lastTransientError = null;
+  while (true) {
+    if (nowImpl() >= effectiveDeadline) {
+      throw formatTimeout(lastTransientError);
+    }
+    try {
+      if (clockPump) {
+        await withDeadline(
+          () => clockPump(pollIntervalMs),
+          effectiveDeadline - nowImpl(),
+          () => formatTimeout(lastTransientError)
+        );
+        if (nowImpl() > effectiveDeadline) {
+          throw formatTimeout(lastTransientError);
+        }
+      }
+      const ready = await withDeadline(
+        () =>
+          page.evaluate(sel => {
+            const el = document.querySelector(sel);
+            if (!el) return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          }, selector),
+        effectiveDeadline - nowImpl(),
+        () => formatTimeout(lastTransientError)
+      );
+      if (nowImpl() > effectiveDeadline) {
+        throw formatTimeout(lastTransientError);
+      }
+      if (ready) return;
+    } catch (err) {
+      if (!isTransientNavigationError(err)) throw err;
+      lastTransientError = err?.message ?? String(err);
+    }
+    const remaining = effectiveDeadline - nowImpl();
+    if (remaining <= 0) {
+      throw formatTimeout(lastTransientError);
+    }
+    await sleepImpl(Math.min(pollIntervalMs, remaining));
+  }
+}
+
+async function waitForPageBindings(
+  page,
+  bindings,
+  {
+    bindingOverrides = {},
+    timeoutMs = DEFAULT_WAIT_READY_TIMEOUT_MS,
+    pollIntervalMs = READY_POLL_INTERVAL_MS,
+    url = '',
+    deadline,
+    clockPump = null,
+    nowImpl = Date.now,
+    sleepImpl = defaultSleep,
+  }
+) {
+  const required = [];
+  for (const [name, entry] of Object.entries(bindings ?? {})) {
+    if (Object.hasOwn(bindingOverrides, name)) continue;
+    const [kind, value] = Object.entries(entry)[0] ?? [];
+    if (PAGE_READY_BINDING_KINDS.has(kind)) {
+      required.push([name, { kind, value }]);
+    }
+  }
+  if (required.length === 0) return;
+
+  let lastUnresolved = required;
+  const formatTimeout = (lastErr, unresolved = lastUnresolved) => {
+    const names = unresolved
+      .map(([n, s]) => `${n}(${s.kind}=${JSON.stringify(s.value)})`)
+      .join(', ');
+    const target = url ? ` on ${url}` : '';
+    const detail = lastErr ? ` (last transient error: ${lastErr})` : '';
+    return new Error(
+      `Timed out after ${timeoutMs}ms waiting for page bindings [${names}]${target}${detail}`
+    );
+  };
+
+  let lastTransientError = null;
+  let firstAttempt = true;
+  while (true) {
+    if (nowImpl() >= deadline) {
+      throw formatTimeout(lastTransientError);
+    }
+    try {
+      if (!firstAttempt && clockPump) {
+        await withDeadline(
+          () => clockPump(pollIntervalMs),
+          deadline - nowImpl(),
+          () => formatTimeout(lastTransientError)
+        );
+        if (nowImpl() > deadline) {
+          throw formatTimeout(lastTransientError);
+        }
+      }
+      firstAttempt = false;
+      const unresolved = [];
+      for (const [name, spec] of required) {
+        const found = await withDeadline(
+          () => page.evaluate(buildJsBindingLookup(), spec),
+          deadline - nowImpl(),
+          () => formatTimeout(lastTransientError)
+        );
+        if (nowImpl() > deadline) {
+          throw formatTimeout(lastTransientError);
+        }
+        if (found.length > 1) {
+          throw new JsBindingError(
+            `js binding "${name}" (${spec.kind} ${JSON.stringify(spec.value)}) matched ${found.length} elements: ${JSON.stringify(found)}`
+          );
+        }
+        if (found.length === 0) {
+          unresolved.push([name, spec]);
+        }
+      }
+      if (unresolved.length === 0) return;
+      lastUnresolved = unresolved;
+    } catch (err) {
+      if (!isTransientNavigationError(err)) throw err;
+      lastTransientError = err?.message ?? String(err);
+    }
+    const remaining = deadline - nowImpl();
+    if (remaining <= 0) {
+      throw formatTimeout(lastTransientError);
+    }
+    await sleepImpl(Math.min(pollIntervalMs, remaining));
+  }
+}
+
 /**
  * Drives a Playwright page with a frozen virtual clock (zero wall-clock sleeps).
  */
@@ -532,10 +729,23 @@ export function createVirtualClockDriver(
     epochMs = DEFAULT_VIRTUAL_EPOCH_MS,
     platform = process.platform,
     bindingOverrides = {},
+    waitReady = null,
+    waitReadyTimeoutMs = DEFAULT_WAIT_READY_TIMEOUT_MS,
+    pollIntervalMs = READY_POLL_INTERVAL_MS,
+    nowImpl = Date.now,
+    sleepImpl = defaultSleep,
   } = {}
 ) {
   return {
-    async run(scenario, { url, imageOut }) {
+    async run(
+      scenario,
+      {
+        url,
+        imageOut,
+        waitReady: runWaitReady = waitReady,
+        waitReadyTimeoutMs: runWaitReadyTimeoutMs = waitReadyTimeoutMs,
+      }
+    ) {
       const normalized = validateScenario(scenario);
       if (
         !page.clock ||
@@ -547,11 +757,41 @@ export function createVirtualClockDriver(
           'Playwright page.clock.install, pauseAt, and runFor are required for virtual clock execution'
         );
       }
+      const effectiveWaitReady =
+        typeof runWaitReady === 'string' && runWaitReady.trim().length > 0
+          ? runWaitReady.trim()
+          : null;
       await page.setViewportSize(normalized.viewport);
       await page.clock.install({ time: epochMs });
       await page.clock.pauseAt(epochMs);
       if (url) {
         await page.goto(url, { waitUntil: 'domcontentloaded' });
+      }
+      if (url && effectiveWaitReady) {
+        const deadline = nowImpl() + runWaitReadyTimeoutMs;
+        const clockPump = stepMs => page.clock.runFor(stepMs);
+        await waitForReadySelector(page, effectiveWaitReady, {
+          timeoutMs: runWaitReadyTimeoutMs,
+          pollIntervalMs,
+          url,
+          deadline,
+          clockPump,
+          nowImpl,
+          sleepImpl,
+        });
+        await waitForPageBindings(page, normalized.js_bindings, {
+          bindingOverrides,
+          timeoutMs: runWaitReadyTimeoutMs,
+          pollIntervalMs,
+          url,
+          deadline,
+          clockPump,
+          nowImpl,
+          sleepImpl,
+        });
+        if (typeof page.clock.setSystemTime === 'function') {
+          await page.clock.setSystemTime(epochMs);
+        }
       }
       const bindings = createJsBindings(
         page,

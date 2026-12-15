@@ -31,6 +31,8 @@ Driver options:
 - `--chromium <path>` (or `RIIR_CHROMIUM_EXECUTABLE` / `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`): select a specific Chromium binary.
 - `--cdp-url <ws://...|http://...>` (or `RIIR_CDP_URL`): attach to an already-running Chromium DevTools endpoint.
 - `--driver playwright`: force `playwright` / `playwright-core` (passing `executablePath` when a system binary is resolved).
+- `--wait-ready <css-selector|none>`: install the virtual clock before navigation, pump virtual time until the selector mounts with a non-zero box and page-level `row_title`/`column_name` bindings resolve, then reset `Date` to the target epoch via `setSystemTime`. Defaults to the first DOM step's static `js_selector` (no `{{...}}` placeholder) for `--js-url` runs. Pass `none` to skip hydration pumping.
+- `--wait-ready-timeout <ms>`: positive integer timeout for `--wait-ready` (default `30000`).
 
 ## JS selectors and `js_bindings`
 
