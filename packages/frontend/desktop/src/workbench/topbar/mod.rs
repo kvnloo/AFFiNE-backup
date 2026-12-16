@@ -13,8 +13,9 @@ pub(super) use tabs::{SavedTabs, ThreePaneDrag, render_app_tabs, render_split_di
 pub(super) use title::TitleEdit;
 
 use ui::{
-    Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, svg,
+    AppContext as _, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px, svg,
 };
 
 use super::{DesktopShellView, backdrop, interaction};
@@ -141,21 +142,33 @@ fn icon_button(
     icon_frame(id, disabled, palette, on_click).child(glyph(icon, palette.text_secondary))
 }
 
-fn render_readonly_sqlite_badge(
+fn readonly_badge(
     ControlId { element, snapshot }: ControlId,
     label: &'static str,
     palette: DesktopPalette,
-    journal_width: Option<f32>,
-) -> impl IntoElement {
+) -> Stateful<ui::Div> {
     div()
         .id(element)
         .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench.topbar")))
+        .snapshot_text(label)
         .flex_shrink(0.0)
         .rounded(px(4.0))
-        .px(px(8.0))
         .py(px(2.0))
         .bg(palette.bg_pill)
         .text_size(px(12.0))
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(20.0))
+        .text_color(palette.text_secondary)
+}
+
+fn render_readonly_sqlite_badge(
+    id: ControlId,
+    label: &'static str,
+    palette: DesktopPalette,
+    journal_width: Option<f32>,
+) -> Stateful<ui::Div> {
+    readonly_badge(id, label, palette)
+        .px(px(8.0))
         .when_some(journal_width, |badge, width| {
             let tight = width == TIGHT_SPLIT_JOURNAL_BADGE_WIDTH;
             badge
@@ -165,10 +178,45 @@ fn render_readonly_sqlite_badge(
                 .flex()
                 .justify_center()
         })
-        .font_weight(FontWeight::MEDIUM)
-        .line_height(px(20.0))
-        .text_color(palette.text_secondary)
         .child(label)
+}
+
+fn render_explorer_readonly_badge(
+    id: ControlId,
+    label: &'static str,
+    palette: DesktopPalette,
+    theme: ui_tokens::ThemeMode,
+    width: f32,
+) -> Stateful<ui::Div> {
+    if width >= 64.0 {
+        let mut badge = render_readonly_sqlite_badge(id, label, palette, None).truncate();
+        badge.style().max_size.width = Some(px(width).into());
+        return badge;
+    }
+    let mut badge = readonly_badge(id, label, palette)
+        .w(px(width))
+        .h(px(24.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            svg()
+                .data(ui_tokens::icons::LOCK.svg.as_bytes())
+                .size(px(14.0))
+                .text_color(palette.text_secondary),
+        );
+    badge
+        .interactivity()
+        .tooltip(move |_, app| app.new(|_| ReadonlyTooltip(label, theme)).into());
+    badge
+}
+
+struct ReadonlyTooltip(&'static str, ui_tokens::ThemeMode);
+
+impl ui::Render for ReadonlyTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::peek_view::tooltip_bubble(self.0, self.1)
+    }
 }
 
 fn render_template_badge(
@@ -269,6 +317,7 @@ mod tests {
                     crate::palette_for(ThemeMode::Light),
                     cx,
                 )
+                .0
             })
         }
     }

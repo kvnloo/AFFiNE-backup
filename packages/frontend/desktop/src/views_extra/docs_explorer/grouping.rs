@@ -533,9 +533,8 @@ fn header_icon(icon: GroupHeaderIcon, palette: DesktopPalette) -> Option<AnyElem
 }
 
 /// `DocGroupHeader` of `0.27.5`: `<label> · <count>`, the `selected/total` count in select mode,
-/// and the collapse toggle and `Select all` that show while the pointer is over the header. As in
-/// `0.27.5`, only the toggle collapses the group, so a press on `Select all` before it shows lands
-/// on a header that does nothing. Both controls keep a 24 px hit target.
+/// and two 24 px targets for the collapse toggle and `Select all`.
+/// Hover shows their glyph and label. The targets take clicks on the first frame.
 pub(super) fn render_group_header(
     group: &ExplorerGroup,
     collapsed: bool,
@@ -547,10 +546,9 @@ pub(super) fn render_group_header(
 ) -> AnyElement {
     let key = group.key.clone();
     let hover_group = "desktop-explorer-group-hdr";
-    let show_on_hover = |mut element: ui::Stateful<Div>| {
-        element.style().visibility = Some(ui::Visibility::Hidden);
-        element.group_hover(hover_group, |mut style| {
-            style.visibility = Some(ui::Visibility::Visible);
+    let show_on_hover = |element: Div| {
+        element.opacity(0.0).group_hover(hover_group, |mut style| {
+            style.opacity = Some(1.0);
             style
         })
     };
@@ -571,8 +569,6 @@ pub(super) fn render_group_header(
             .count()
     };
     let all_selected = !group.doc_ids.is_empty() && selected_count == group.doc_ids.len();
-    // Evidence for the harness. The `Select all` button paints no children while it is hidden,
-    // so the header, in the same snapshot surfaces, carries the markers of both.
     let meta = |states: Vec<(&'static str, bool)>| ui_kit::SnapshotMeta {
         fit: None,
         states: states
@@ -615,11 +611,18 @@ pub(super) fn render_group_header(
         .text_color(palette.text_secondary)
         .cursor_pointer()
         .hover(move |s| s.bg(palette.hover_overlay))
-        .child(if all_selected {
-            Key::ShellWorkbenchClearSelection.t(locale)
-        } else {
-            Key::ShellWorkbenchSelectAll.t(locale)
-        })
+        .child(show_on_hover(
+            div()
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.group_select_label.{key}"),
+                    Some(ui::snap_id!("desktop.explorer.group_select.{key}")),
+                )
+                .child(if all_selected {
+                    Key::ShellWorkbenchClearSelection.t(locale)
+                } else {
+                    Key::ShellWorkbenchSelectAll.t(locale)
+                }),
+        ))
         .on_click({
             let state = controls.state.clone();
             let focus = controls.focus.clone();
@@ -689,7 +692,7 @@ pub(super) fn render_group_header(
                     .child(format!("{selected_count}/{}", group.doc_ids.len())),
             )
         })
-        .child(show_on_hover(
+        .child(
             div()
                 .id(("desktop.explorer.group_toggle", ui::hash(&group.key)))
                 .snapshot(
@@ -718,19 +721,26 @@ pub(super) fn render_group_header(
                         });
                     }
                 })
-                .child(
-                    svg()
-                        .data(chevron)
-                        .size(px(16.0))
-                        .text_color(crate::theme_color(
-                            crate::theme_tokens_for(theme),
-                            "--affine-v2-icon-primary",
-                            crate::theme_tokens_for(theme).icon,
-                        )),
-                ),
-        ))
+                .child(show_on_hover(
+                    div()
+                        .snapshot(
+                            ui::snap_id!("desktop.explorer.group_toggle_icon.{key}"),
+                            Some(ui::snap_id!("desktop.explorer.group_toggle.{key}")),
+                        )
+                        .child(
+                            svg()
+                                .data(chevron)
+                                .size(px(16.0))
+                                .text_color(crate::theme_color(
+                                    crate::theme_tokens_for(theme),
+                                    "--affine-v2-icon-primary",
+                                    crate::theme_tokens_for(theme).icon,
+                                )),
+                        ),
+                )),
+        )
         .child(div().flex_1())
-        .when(writable, |row| row.child(show_on_hover(select_btn)))
+        .when(writable, |row| row.child(select_btn))
         .children(markers.into_iter().flatten())
         .into_any_element()
 }

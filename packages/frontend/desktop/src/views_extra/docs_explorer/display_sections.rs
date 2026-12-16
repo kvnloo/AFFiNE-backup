@@ -21,10 +21,82 @@ use super::{
 };
 use crate::{
     DesktopFlexExt, DesktopPalette,
-    doc_store::{DisplayPreference, ExplorerGroupBy, ExplorerOrder, ExplorerRouteScope},
+    doc_store::{
+        DisplayPreference, ExplorerGroupBy, ExplorerOrder, ExplorerRouteScope, ExplorerViewMode,
+    },
 };
 
 pub(super) const SUBMENU_ROOT: &str = "desktop.explorer.submenu";
+
+/// `ViewToggle`: one icon button for each view of the list.
+pub(super) fn view_toggle(
+    controls: &Controls,
+    gap: f32,
+    palette: DesktopPalette,
+    app: &mut App,
+    stops: Option<[StopSlot; 3]>,
+) -> Div {
+    let scope = ExplorerRouteScope::from_route(&controls.location.route);
+    let (view, _) = controls.read_prefs(scope, app);
+    let tokens = crate::theme_tokens_for(controls.shell.read(app).state.theme);
+    let color = crate::theme_color(tokens, "--affine-v2-icon-primary", tokens.icon);
+    div().flex().items_center().gap(px(gap)).children(
+        [
+            (
+                "desktop.explorer.masonry",
+                ui::snap_id!("desktop.explorer.masonry"),
+                icons::AUTO_TIDY_UP.svg.as_bytes(),
+                ExplorerViewMode::Masonry,
+            ),
+            (
+                "desktop.explorer.grid",
+                ui::snap_id!("desktop.explorer.grid"),
+                icons::RESIZE_TIDY_UP.svg.as_bytes(),
+                ExplorerViewMode::Grid,
+            ),
+            (
+                "desktop.explorer.list",
+                ui::snap_id!("desktop.explorer.list"),
+                icons::PROPERTY.svg.as_bytes(),
+                ExplorerViewMode::List,
+            ),
+        ]
+        .into_iter()
+        .zip(stops.map_or([None, None, None], |stops| stops.map(Some)))
+        .map(|((id, snapshot, icon, target), stop)| {
+            let controls = controls.clone();
+            let button = div()
+                .id(id)
+                .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
+                .block_mouse_except_scroll()
+                .size(px(24.0))
+                .flex()
+                .flex_shrink(0.0)
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .when(view == target, |button| button.bg(palette.hover_overlay))
+                .hover(move |style| style.bg(palette.hover_overlay))
+                .child(svg().data(icon).size(px(16.0)).text_color(color));
+            let activate = move |window: &mut Window, app: &mut App| {
+                window.focus(&controls.focus, app);
+                controls.update_route_prefs(scope, app, |route| route.view = target);
+                controls.state.update(app, |state, cx| {
+                    state.popup = None;
+                    cx.notify();
+                });
+            };
+            match stop {
+                Some(stop) => attach_stop(button, stop, activate),
+                None => button.tab_stop(true).on_click(move |_, window, app| {
+                    app.stop_propagation();
+                    activate(window, app);
+                }),
+            }
+        }),
+    )
+}
 
 pub(super) fn supported_custom_property_defs(
     custom_defs: &[DocCustomPropertyInfoRow],

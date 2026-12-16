@@ -9,10 +9,10 @@ use ui::{
 use ui_i18n::Locale;
 use ui_tokens::{ThemeMode, icons};
 
-use super::{Controls, DocAction, Menu, Popup, button, vertical_scroll};
+use super::{Controls, Destination, DocAction, Menu, Popup, button, vertical_scroll};
 use crate::{
     DOC_ICON_SVG, DesktopFlexExt, DesktopPalette, EDGELESS_ICON_SVG, STAR_FILLED_SVG,
-    STAR_ICON_SVG, TRASH_ICON_SVG,
+    STAR_ICON_SVG, TAG_ICON_SVG, TRASH_ICON_SVG,
     doc_store::DocViews,
     split_view::DesktopRoute,
     widgets::menu_item::{MenuRowStyle, menu_row, menu_surface},
@@ -181,6 +181,55 @@ pub(super) fn render_menu(
         tinted(id, label, (icon, palette.text_secondary), enabled)
     };
     match &popup.menu {
+        Menu::Navigation { display, create } => {
+            for (id, label, icon, target) in [
+                (
+                    "nav.docs",
+                    Key::ShellWorkbenchDocsHeader,
+                    DOC_ICON_SVG,
+                    Destination::Docs,
+                ),
+                (
+                    "nav.collections",
+                    Key::ShellWorkbenchCollections,
+                    crate::COLLECTION_ICON_SVG,
+                    Destination::Collections,
+                ),
+                (
+                    "nav.tags",
+                    Key::ShellWorkbenchTags,
+                    TAG_ICON_SVG,
+                    Destination::Tags,
+                ),
+            ] {
+                menu = menu.child(
+                    item(id, label.t(locale), icon, true)
+                        .on_click(controls.navigate(DesktopRoute::AllDocs, Some(target))),
+                );
+            }
+            if *display {
+                menu = menu.child(
+                    item(
+                        "nav.display",
+                        Key::ShellLabelsDisplay.t(locale),
+                        icons::SETTINGS.svg.as_bytes(),
+                        true,
+                    )
+                    .on_click(controls.open_menu(Menu::Display, false)),
+                );
+            }
+            if *create {
+                menu = menu.child(
+                    item(
+                        "nav.new_doc",
+                        Key::ShellWorkbenchNewDoc.t(locale),
+                        crate::PLUS_ICON_SVG,
+                        true,
+                    )
+                    .on_click(controls.open_menu(Menu::NewDoc, false)),
+                );
+            }
+        }
         Menu::Row(id) => {
             let info_label = Key::ShellWorkbenchViewInfo.t(locale);
             let one = || vec![id.clone()];

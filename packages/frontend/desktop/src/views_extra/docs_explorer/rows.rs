@@ -189,24 +189,30 @@ fn doc_item(
         })
         .min_w_0()
         .cursor_pointer();
-    let mut base = base.on_click(controls.row_click(id.clone(), order.clone(), writable));
-    let begin_drag = (writable && !selecting).then(|| {
+    let click = controls.row_click(id.clone(), order.clone(), writable);
+    let can_drag = writable && !selecting;
+    let press = {
         let shell = controls.shell.clone();
         let id = id.clone();
         move |event: &ui::MouseDownEvent, window: &mut ui::Window, app: &mut App| {
-            let source = DragSource::doc(id.as_str(), DragOrigin::List);
-            shell.update(app, |shell, _| {
-                shell.begin_drag(source, event.position, window)
-            });
+            if matches!(event.button, MouseButton::Left | MouseButton::Middle) {
+                shell.update(app, |shell, _| {
+                    shell.keep_focus_for_doc_press(window);
+                    if can_drag && event.button == MouseButton::Left {
+                        let source = DragSource::doc(id.as_str(), DragOrigin::List);
+                        shell.begin_drag(source, event.position, window);
+                    }
+                });
+                app.stop_propagation();
+            }
         }
-    });
-    if let Some(ref on_drag) = begin_drag {
-        base = base.on_mouse_down(MouseButton::Left, on_drag.clone());
-    }
-    base.interactivity()
-        .on_aux_click(controls.row_aux_click(id.clone()));
+    };
+    let mut base = base
+        .on_any_mouse_down(press.clone())
+        .on_click(click.clone());
+    base.interactivity().on_aux_click(click.clone());
 
-    let drag_handle = begin_drag.filter(|_| !grid && !compact).map(|on_drag| {
+    let drag_handle = (can_drag && !grid && !compact).then(|| {
         let handle_group = "desktop-explorer-drag-handle";
         let mut handle = div()
             .id(("DesktopExplorerDragHandle", identity))
@@ -224,8 +230,8 @@ fn doc_item(
             .flex()
             .items_center()
             .cursor_grab()
-            .on_mouse_down(MouseButton::Left, on_drag)
-            .on_click(controls.row_click(id.clone(), order.clone(), writable))
+            .on_any_mouse_down(press)
+            .on_click(click.clone())
             .child(
                 div()
                     .rounded(px(8.0))
@@ -240,9 +246,7 @@ fn doc_item(
                             .text_color(palette.icon_secondary),
                     ),
             );
-        handle
-            .interactivity()
-            .on_aux_click(controls.row_aux_click(id.clone()));
+        handle.interactivity().on_aux_click(click);
         handle.style().visibility = Some(ui::Visibility::Hidden);
         handle.group_hover(row_group, |mut style| {
             style.visibility = Some(ui::Visibility::Visible);
@@ -490,6 +494,15 @@ fn build_quick_actions(
     app: &App,
 ) -> Vec<AnyElement> {
     let mut actions = Vec::new();
+    let action_press = {
+        let focus = controls.focus.clone();
+        move |event: &ui::MouseDownEvent, window: &mut ui::Window, app: &mut App| {
+            if matches!(event.button, MouseButton::Left | MouseButton::Middle) {
+                window.focus(&focus, app);
+                app.stop_propagation();
+            }
+        }
+    };
 
     if prefs.quick_favorite && actions.len() < quick_limit {
         let star = div()
@@ -507,6 +520,7 @@ fn build_quick_actions(
             .when(writable, |star| {
                 star.cursor_pointer()
                     .hover(move |style| style.bg(palette.hover_overlay))
+                    .on_any_mouse_down(action_press.clone())
                     .on_click(controls.doc_one_action(id.clone(), DocAction::Favorite))
             })
             .child(
@@ -541,6 +555,7 @@ fn build_quick_actions(
             .rounded(px(4.0))
             .cursor_pointer()
             .hover(move |style| style.bg(palette.hover_overlay))
+            .on_any_mouse_down(action_press.clone())
             .on_click(controls.doc_one_action(id.clone(), DocAction::Split))
             .child(
                 svg()
@@ -566,6 +581,7 @@ fn build_quick_actions(
             .rounded(px(4.0))
             .cursor_pointer()
             .hover(move |style| style.bg(palette.hover_overlay))
+            .on_any_mouse_down(action_press.clone())
             .on_click(controls.doc_one_action(id.clone(), DocAction::NewTab))
             .child(
                 svg()
@@ -591,6 +607,7 @@ fn build_quick_actions(
             .rounded(px(4.0))
             .cursor_pointer()
             .hover(move |style| style.bg(palette.hover_overlay))
+            .on_any_mouse_down(action_press.clone())
             .on_click(controls.trash_one(id.clone()))
             .child(
                 svg()
@@ -619,6 +636,7 @@ fn build_quick_actions(
             .rounded(px(4.0))
             .cursor_pointer()
             .hover(move |style| style.bg(palette.hover_overlay))
+            .on_any_mouse_down(action_press.clone())
             .on_click(move |_, window, app| {
                 app.stop_propagation();
                 window.focus(&focus, app);
@@ -657,7 +675,11 @@ fn build_quick_actions(
                 .size(px(18.0))
                 .text_color(palette.text_secondary),
         );
-    let more = controls.popup_button(more, super::Menu::Row(id.clone()), app);
+    let more = controls.popup_button(
+        more.on_any_mouse_down(action_press),
+        super::Menu::Row(id.clone()),
+        app,
+    );
     actions.push(more.into_any_element());
     actions
 }

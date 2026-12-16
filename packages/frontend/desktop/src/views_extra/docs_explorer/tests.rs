@@ -318,6 +318,566 @@ impl ExplorerShell {
     }
 }
 
+#[cfg(test)]
+mod input_and_narrow_header {
+    use super::*;
+
+    fn click_at_with_button(
+        shell: &ExplorerShell,
+        pos: Point<ui::Pixels>,
+        button: MouseButton,
+        modifiers: Modifiers,
+    ) {
+        shell
+            .window
+            .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position: pos,
+                modifiers,
+                ..Default::default()
+            }));
+        shell
+            .window
+            .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button,
+                position: pos,
+                modifiers,
+                click_count: 1,
+                ..Default::default()
+            }));
+        shell
+            .window
+            .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button,
+                position: pos,
+                modifiers,
+                click_count: 1,
+            }));
+        shell.window.request_frame();
+    }
+
+    #[test]
+    fn document_row_clicks_select_before_opening_a_background_tab() {
+        let shell = ExplorerShell::open(
+            1280,
+            900,
+            DesktopAppState::seed_showcase(ThemeMode::Light, "2026-11-28"),
+        );
+        let route = |shell: &ExplorerShell| {
+            shell.update(|view, _, _| {
+                (
+                    view.state.split.active().active_route().clone(),
+                    view.state.split.panes[0].tabs.len(),
+                )
+            })
+        };
+        let click_row = |id, button, modifiers| {
+            let bounds = shell.bounds(id);
+            click_at_with_button(
+                &shell,
+                point(px(bounds.x + bounds.width / 2.0), px(bounds.center_y())),
+                button,
+                modifiers,
+            );
+        };
+        let initial = route(&shell);
+        let first = "desktop.list.doc.doc-arch";
+        let second = "desktop.list.doc.doc-sync";
+        let first_checked = "desktop.explorer.selected.doc-arch";
+        let second_checked = "desktop.explorer.selected.doc-sync";
+        assert!(!shell.contains("desktop.explorer.selection.toolbar"));
+        shell.shift_click(first);
+        assert!(shell.contains(first_checked));
+        assert!(shell.contains("desktop.explorer.selection.toolbar"));
+
+        for (button, modifiers) in [
+            (MouseButton::Middle, Modifiers::default()),
+            (
+                MouseButton::Left,
+                Modifiers {
+                    platform: true,
+                    alt: true,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            click_row(second, button, modifiers);
+            assert!(shell.contains(second_checked));
+            click_row(second, button, modifiers);
+            assert!(!shell.contains(second_checked));
+            assert!(shell.contains(first_checked));
+            assert_eq!(route(&shell), initial);
+        }
+
+        shell.key("escape");
+        assert!(!shell.contains("desktop.explorer.selection.toolbar"));
+        click_row(second, MouseButton::Middle, Modifiers::default());
+        assert_eq!(route(&shell), (DesktopRoute::AllDocs, initial.1 + 1));
+        shell.update(|view, _, _| {
+            let pane = &view.state.split.panes[0];
+            let new_tab = pane.tabs.last().expect("background tab");
+            assert_eq!(new_tab.route, DesktopRoute::Doc("doc-sync".into()));
+            assert_ne!(new_tab.id, pane.active_tab().id);
+        });
+    }
+
+    fn docs_with_inactive_left_pane() -> ExplorerShell {
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-11-28");
+        state.open_doc_in_split("doc-arch");
+        state.split.focus_pane(0);
+        ExplorerShell::open(1280, 900, state)
+    }
+
+    fn focus_right_editor(shell: &ExplorerShell) -> ui::FocusHandle {
+        let editor = shell.update(|view, window, cx| {
+            view.state.split.focus_pane(1);
+            let editor = view
+                .editor_host()
+                .pane_entity(view.state.split.active().id)
+                .expect("right editor");
+            editor.update(cx, |editor, cx| editor.focus_editor(window, cx));
+            cx.notify();
+            editor
+        });
+        shell.window.request_frame();
+        shell.update(|_, window, cx| {
+            assert!(editor.read(cx).editor_input_is_focused(window));
+            window.focused(cx).expect("right editor focus")
+        })
+    }
+
+    fn center(shell: &ExplorerShell, id: &str) -> Point<ui::Pixels> {
+        let bounds = shell.bounds(id);
+        point(px(bounds.x + bounds.width / 2.0), px(bounds.center_y()))
+    }
+
+    #[test]
+    fn document_row_uses_release_modifiers_and_keeps_focus_for_background_tabs() {
+        let plain = Modifiers::default();
+        let cmd = Modifiers {
+            platform: true,
+            ..plain
+        };
+        for (button, down, up, background) in [
+            (MouseButton::Middle, plain, plain, true),
+            (MouseButton::Left, plain, cmd, true),
+            (MouseButton::Left, cmd, plain, false),
+        ] {
+            let shell = docs_with_inactive_left_pane();
+            let original_focus = focus_right_editor(&shell);
+            let position = center(&shell, "desktop.list.doc.doc-sync");
+            shell
+                .window
+                .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position,
+                    modifiers: down,
+                    click_count: 1,
+                    ..Default::default()
+                }));
+            shell.window.request_frame();
+            shell.update(|view, window, cx| {
+                assert_eq!(view.state.split.active_pane, 1);
+                assert_eq!(window.focused(cx).as_ref(), Some(&original_focus));
+            });
+            shell
+                .window
+                .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position,
+                    modifiers: up,
+                    click_count: 1,
+                }));
+            shell.window.request_frame();
+            shell.update(|view, window, cx| {
+                let split = &view.state.split;
+                if background {
+                    assert_eq!(split.active_pane, 1);
+                    assert_eq!(
+                        split.active().active_route(),
+                        &DesktopRoute::Doc("doc-arch".into())
+                    );
+                    assert_eq!(split.panes[0].active_route(), &DesktopRoute::AllDocs);
+                    assert_eq!(split.panes[0].tabs.len(), 2);
+                    assert_eq!(
+                        split.panes[0].tabs[1].route,
+                        DesktopRoute::Doc("doc-sync".into())
+                    );
+                    assert_eq!(window.focused(cx).as_ref(), Some(&original_focus));
+                } else {
+                    assert_eq!(split.active_pane, 0);
+                    assert_eq!(
+                        split.active().active_route(),
+                        &DesktopRoute::Doc("doc-sync".into())
+                    );
+                    assert_eq!(split.panes[0].tabs.len(), 1);
+                    assert!(
+                        view.peek_focus
+                            .active_pane_focus
+                            .contains_focused(window, cx)
+                    );
+                    assert_ne!(window.focused(cx).as_ref(), Some(&original_focus));
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn dragging_a_document_from_its_row_or_handle_does_not_open_it() {
+        for cancel in [false, true] {
+            let shell = docs_with_inactive_left_pane();
+            let focus = focus_right_editor(&shell);
+            let row = center(&shell, "desktop.list.doc.doc-sync");
+            shell
+                .window
+                .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: row,
+                    ..Default::default()
+                }));
+            shell.window.request_frame();
+            let position = if cancel {
+                center(&shell, "desktop.explorer.drag_handle.doc-sync")
+            } else {
+                row
+            };
+            shell
+                .window
+                .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    click_count: 1,
+                    ..Default::default()
+                }));
+            shell
+                .window
+                .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(position.x + px(36.0), position.y),
+                    pressed_button: Some(MouseButton::Left),
+                    ..Default::default()
+                }));
+            assert!(shell.update(|view, _, _| view.dnd.is_dragging()));
+            if cancel {
+                shell.key("escape");
+                assert!(!shell.update(|view, _, _| view.dnd.is_dragging()));
+            }
+            shell
+                .window
+                .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers {
+                        platform: true,
+                        ..Default::default()
+                    },
+                    click_count: 1,
+                }));
+            shell.window.request_frame();
+            shell.update(|view, window, cx| {
+                assert_eq!(view.state.split.active_pane, 1);
+                assert_eq!(
+                    view.state.split.panes[0].active_route(),
+                    &DesktopRoute::AllDocs
+                );
+                assert_eq!(view.state.split.panes[0].tabs.len(), 1);
+                assert_eq!(window.focused(cx).as_ref(), Some(&focus));
+            });
+        }
+    }
+
+    #[test]
+    fn group_controls_overviews_and_row_actions_activate_the_pressed_pane() {
+        let cmd = Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        for (nav, target, button, opened) in [
+            (
+                None,
+                "desktop.explorer.group_select.2026-11-28",
+                MouseButton::Left,
+                Some("desktop.explorer.selection.toolbar"),
+            ),
+            (
+                None,
+                "desktop.explorer.doc_menu.doc-sync",
+                MouseButton::Left,
+                Some("desktop.explorer.menu.info"),
+            ),
+            (
+                Some("desktop.explorer.nav.collections"),
+                "desktop.explorer.group.0",
+                MouseButton::Middle,
+                None,
+            ),
+            (
+                Some("desktop.explorer.nav.tags"),
+                "desktop.explorer.group.0",
+                MouseButton::Middle,
+                None,
+            ),
+        ] {
+            let shell = docs_with_inactive_left_pane();
+            if let Some(nav) = nav {
+                shell.click(nav);
+            }
+            let original_focus = focus_right_editor(&shell);
+            click_at_with_button(&shell, center(&shell, target), button, cmd);
+            shell.update(|view, window, cx| {
+                assert_eq!(view.state.split.active_pane, 0, "{target}");
+                assert!(
+                    view.peek_focus
+                        .active_pane_focus
+                        .contains_focused(window, cx),
+                    "{target}"
+                );
+                assert_ne!(
+                    window.focused(cx).as_ref(),
+                    Some(&original_focus),
+                    "{target}"
+                );
+                assert_eq!(
+                    view.state.split.panes[0].tabs.len(),
+                    if nav.is_some() { 2 } else { 1 }
+                );
+            });
+            if let Some(id) = opened {
+                assert!(shell.contains(id), "{id}");
+            }
+        }
+    }
+
+    fn right_docs_pane() -> DesktopAppState {
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-11-28");
+        state.open_doc_in_split("doc-arch");
+        state.split.focus_pane(1);
+        state.split.set_split_ratio(0.75);
+        state
+    }
+
+    #[test]
+    fn narrow_right_header_keeps_navigation_and_creation_with_docked_inspector() {
+        use crate::{state::DocInspectorTab, views_extra::WORKBENCH_SIDEBAR_WIDTH};
+
+        for width in [100, 128] {
+            let mut state = right_docs_pane();
+            state.sidebar.open = false;
+            state.inspector_tab = Some(DocInspectorTab::Info);
+            let shell = ExplorerShell::open(width * 4 + WORKBENCH_SIDEBAR_WIDTH as u32, 900, state);
+            let pane = shell.bounds("desktop.pane.1");
+            let nav = shell.bounds("pane.1/desktop.explorer.nav.menu");
+            let display = shell.bounds("pane.1/desktop.explorer.display");
+            assert_eq!(pane.width, width as f32);
+            assert!((24.0..=48.0).contains(&nav.width) && nav.height >= 24.0);
+            assert!(nav.x >= pane.x && nav.right() <= display.x && display.right() <= pane.right());
+            shell.click("pane.1/desktop.explorer.nav.menu");
+            if width == 100 {
+                shell.click("pane.1/desktop.explorer.menu.nav.new_doc");
+                assert!(shell.contains("pane.1/desktop.explorer.menu.new_page"));
+                shell.key("escape");
+                shell.click("pane.1/desktop.explorer.nav.menu");
+            }
+            shell.click("pane.1/desktop.explorer.menu.nav.tags");
+            assert!(shell.contains("pane.1/desktop.explorer.overview.sort"));
+        }
+    }
+
+    #[test]
+    fn narrow_readonly_right_header_fits_badge_and_inspector_and_opens_display() {
+        const NAV: &str = "pane.1/desktop.explorer.nav.menu";
+        const BADGE: &str = "pane.1/desktop.pane.1.topbar.readonly_sqlite_badge";
+        const INSPECTOR: &str = "pane.1/desktop.pane.1.topbar.inspector_toggle";
+        for (sidebar, viewport, width) in [
+            (Some(360.0), 760, 100.0),
+            (Some(248.0), 760, 128.0),
+            (None, 800, 200.0),
+        ] {
+            let mut state = right_docs_pane();
+            state.sidebar.open = sidebar.is_some();
+            if let Some(width) = sidebar {
+                state.sidebar.width = width;
+            }
+            state
+                .store
+                .set_workspace_frozen(Some(state.store.active_workspace().id.clone()));
+            let shell = ExplorerShell::open(viewport, 900, state);
+            let pane = shell.bounds("desktop.pane.1");
+            assert_eq!(pane.width, width);
+            let nav = shell.bounds(NAV);
+            let badge = shell.bounds(BADGE);
+            let inspector = shell.bounds(INSPECTOR);
+            assert!(
+                nav.x >= pane.x && nav.right() <= badge.x,
+                "{nav:?} {badge:?}"
+            );
+            assert!(
+                badge.width > 0.0 && badge.right() <= inspector.x,
+                "{badge:?} {inspector:?}"
+            );
+            assert!(inspector.right() <= pane.right(), "{pane:?} {inspector:?}");
+            assert!((24.0..=48.0).contains(&nav.width) && nav.height >= 24.0);
+            assert!(inspector.width >= 24.0 && inspector.height >= 24.0);
+            shell.update(|view, window, _| {
+                let badge = &window.frame_snapshot().elements[BADGE];
+                assert_eq!(
+                    badge.text.as_deref(),
+                    Some(affine_i18n::Key::ShellWorkbenchReadOnly.t(view.state.locale()))
+                );
+            });
+            if width < 200.0 {
+                let image = shell
+                    .update(|_, window, _| window.render_to_image().expect("read-only header"));
+                let cx = (badge.x + badge.width / 2.0) as u32;
+                let cy = badge.center_y() as u32;
+                let background = image.get_pixel(badge.x as u32 + 3, cy)[0];
+                let ink = (cy - 7..cy + 7).any(|y| {
+                    (cx - 7..cx + 7)
+                        .any(|x| image.get_pixel(x, y)[0] < background.saturating_sub(16))
+                });
+                assert!(ink, "the compact badge must draw its lock at {width} px");
+            }
+            shell.click(NAV);
+            assert!(!shell.contains("pane.1/desktop.explorer.menu.nav.new_doc"));
+            shell.click("pane.1/desktop.explorer.menu.nav.display");
+            assert!(shell.contains("pane.1/desktop.explorer.list"));
+        }
+    }
+
+    #[test]
+    fn widening_with_overflow_display_open_keeps_one_clickable_view_picker() {
+        let mut state = right_docs_pane();
+        state.sidebar.open = false;
+        state
+            .store
+            .set_workspace_frozen(Some(state.store.active_workspace().id.clone()));
+        let shell = ExplorerShell::open(800, 900, state);
+        assert_eq!(shell.bounds("desktop.pane.1").width, 200.0);
+        shell.click("pane.1/desktop.explorer.nav.menu");
+        shell.click("pane.1/desktop.explorer.menu.nav.display");
+        assert!(shell.contains("pane.1/desktop.explorer.list"));
+
+        ui::PlatformWindow::resize(&mut shell.window.clone(), size(px(1920.0), px(900.0)));
+        shell.window.request_frame();
+        assert_eq!(shell.bounds("desktop.pane.1").width, 480.0);
+        shell.update(|_, window, _| {
+            let frame = window.frame_snapshot();
+            assert!(
+                frame.repeated_ids().is_empty(),
+                "{:?}",
+                frame.repeated_ids()
+            );
+            for id in ["masonry", "grid", "list"] {
+                let key = format!("pane.1/desktop.explorer.{id}");
+                assert_eq!(frame.record_count(&key), 1, "{key}");
+            }
+        });
+        use crate::doc_store::{ExplorerRouteScope, ExplorerViewMode};
+        for (id, mode) in [
+            ("grid", ExplorerViewMode::Grid),
+            ("list", ExplorerViewMode::List),
+        ] {
+            shell.click(&format!("pane.1/desktop.explorer.{id}"));
+            shell.update(|view, _, cx| {
+                let workspace = view.state.store.active_workspace().id.clone();
+                let active = view.explorer_prefs.update(cx, |store, _| {
+                    store
+                        .workspace_prefs(&workspace)
+                        .active_prefs(ExplorerRouteScope::AllDocs)
+                        .0
+                });
+                assert_eq!(active, mode);
+            });
+        }
+    }
+
+    #[test]
+    fn two_hundred_pixel_docs_header_keeps_navigation_display_creation_and_filter_targets() {
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-11-28");
+        state.sidebar.open = false;
+        let scope = state.current_scope();
+        state.split.open_in_split(
+            scope,
+            DesktopRoute::Doc("doc-sync".into()),
+            crate::DocViewMode::Page,
+        );
+        state.split.focus_pane(0);
+        state.split.set_split_ratio(0.25);
+        let shell = ExplorerShell::open(800, 900, state);
+        let pane = shell.bounds("desktop.pane.0");
+        assert_eq!(pane.width, 200.0);
+
+        let check_target = |id| {
+            let bounds = shell.bounds(id);
+            assert!(
+                bounds.width >= 24.0 && bounds.height >= 24.0,
+                "{id}: {bounds:?}"
+            );
+            assert!(
+                bounds.x >= pane.x && bounds.right() <= pane.right(),
+                "{id}: {bounds:?}"
+            );
+            bounds
+        };
+        let nav = check_target("desktop.explorer.nav.menu");
+        assert!(nav.width <= 48.0, "{nav:?}");
+        let display = check_target("desktop.explorer.display");
+        let create = check_target("desktop.explorer.new_doc.menu");
+        assert!(nav.right() <= display.x && display.right() <= create.x);
+        assert_eq!(nav.center_y(), display.center_y());
+        assert_eq!(display.center_y(), create.center_y());
+        check_target("desktop.explorer.pinned.add");
+
+        shell.click("desktop.explorer.display");
+        for id in [
+            "desktop.explorer.masonry",
+            "desktop.explorer.grid",
+            "desktop.explorer.list",
+        ] {
+            let bounds = shell.bounds(id);
+            assert!(
+                bounds.width >= 24.0 && bounds.height >= 24.0,
+                "{id}: {bounds:?}"
+            );
+        }
+        shell.click("desktop.explorer.grid");
+        assert!(!shell.contains("desktop.explorer.menu"));
+        shell.click("desktop.explorer.new_doc.menu");
+        assert!(shell.contains("desktop.explorer.menu.new_page"));
+        shell.key("escape");
+        shell.click("desktop.explorer.pinned.add");
+        shell.click("desktop.explorer.pinned.filter");
+        let add_filter = check_target("desktop.explorer.filters.add_filter");
+        let cancel = check_target("desktop.explorer.filters.cancel");
+        let save = check_target("desktop.explorer.filters.save");
+        assert!(add_filter.bottom() <= cancel.y);
+        assert_eq!(cancel.y, save.y);
+        shell.key("escape");
+        shell.click("desktop.explorer.filters.cancel");
+        shell.click("desktop.explorer.nav.menu");
+        shell.click("desktop.explorer.menu.nav.tags");
+        assert!(shell.contains("desktop.explorer.overview.sort"));
+        shell.click("desktop.explorer.nav.menu");
+        shell.click("desktop.explorer.menu.nav.docs");
+
+        shell.click("desktop.explorer.pinned.add");
+        shell.click("desktop.explorer.pinned.add_option.col-whiteboards");
+        shell.click("desktop.explorer.pinned.item.col-whiteboards");
+        assert!(shell.contains("desktop.explorer.pinned.remove.col-whiteboards"));
+        ui::PlatformWindow::resize(&mut shell.window.clone(), size(px(800.0), px(260.0)));
+        shell.window.request_frame();
+        assert!(!shell.contains("desktop.explorer.pinned.item.col-whiteboards"));
+        shell.click("desktop.explorer.nav.menu");
+        shell.click("desktop.explorer.menu.nav.docs");
+        shell.update(|view, _, cx| {
+            let workspace = view.state.store.active_workspace().id.clone();
+            assert!(view.explorer_prefs.update(cx, |store, _| {
+                store
+                    .workspace_prefs(&workspace)
+                    .active_pinned_collection
+                    .is_none()
+            }));
+        });
+    }
+}
+
 #[test]
 fn document_selection_toolbar_draws_action_icons_and_closes_at_desktop_and_narrow_widths() {
     const ROW: &str = "desktop.list.doc.doc-arch";

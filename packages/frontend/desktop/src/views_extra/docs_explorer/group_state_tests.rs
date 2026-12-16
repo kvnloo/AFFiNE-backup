@@ -20,64 +20,92 @@ fn state(shell: &ExplorerShell, id: &str) -> String {
     })
 }
 
-/// Moves the pointer to `id` and draws the hover frame that shows the hover-only controls of the
-/// group header, as a person does, then clicks `id`.
-fn hover_click(shell: &ExplorerShell, id: &str) {
-    let b = shell.bounds(id);
-    let position = point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0));
+fn hover(shell: &ExplorerShell, x: f32, y: f32) {
     shell
         .window
         .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
-            position,
+            position: point(px(x), px(y)),
             ..Default::default()
         }));
     shell.window.request_frame();
-    shell.click(id);
 }
 
 #[test]
-fn group_header_and_select_all_report_collapse_and_selection_states() {
+fn group_controls_take_clicks_with_and_without_a_hover_frame() {
     let shell = ExplorerShell::open(
         1280,
-        800,
-        DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-03"),
+        900,
+        DesktopAppState::seed_showcase(ThemeMode::Light, "2026-11-28"),
     );
-    shell.click("desktop.explorer.display");
-    shell.click("desktop.explorer.display.grouping");
-    shell.click("desktop.explorer.display.group.tags");
-    shell.key("escape");
-
-    let header = "desktop.explorer.group_header.rust";
-    let select = "desktop.explorer.group_select.rust";
-    let toggle = "desktop.explorer.group_toggle.rust";
-    // (action, header states, `Select all` states)
-    let cases: [(Option<&str>, &str, &str); 4] = [
+    let header = "desktop.explorer.group_header.2026-11-28";
+    let select = "desktop.explorer.group_select.2026-11-28";
+    let toggle = "desktop.explorer.group_toggle.2026-11-28";
+    let label = "desktop.explorer.group_select_label.2026-11-28";
+    let icon = "desktop.explorer.group_toggle_icon.2026-11-28";
+    let opacity = |id| shell.update(|_, window, _| window.frame_snapshot().elements[id].opacity);
+    shell.update(|_, window, _| {
+        let elements = &window.frame_snapshot().elements;
+        for id in [label, icon] {
+            assert!(!elements[id].interactive, "{id}");
+        }
+        for id in [select, toggle] {
+            assert!(elements[id].interactive, "{id}");
+            assert_eq!(elements[id].opacity, 1.0, "{id}");
+        }
+    });
+    // (action, hover first, header states, Select all states)
+    let cases = [
         (
             None,
+            false,
             "expanded=true",
             "checked=false expanded=true select_mode=false",
         ),
         (
             Some(toggle),
+            false,
             "expanded=false",
             "checked=false expanded=false select_mode=false",
         ),
         (
             Some(toggle),
+            true,
             "expanded=true",
             "checked=false expanded=true select_mode=false",
         ),
         (
             Some(select),
+            false,
             "expanded=true",
             "checked=true expanded=true select_mode=true",
         ),
+        (
+            Some(select),
+            true,
+            "expanded=true",
+            "checked=false expanded=true select_mode=true",
+        ),
     ];
-    for (click, header_states, select_states) in cases {
+    for (click, hover_first, header_states, select_states) in cases {
+        hover(&shell, 4.0, 400.0);
+        assert_eq!(opacity(label), 0.0);
+        assert_eq!(opacity(icon), 0.0);
         if let Some(id) = click {
-            hover_click(&shell, id);
+            if hover_first {
+                let bounds = shell.bounds(id);
+                hover(&shell, bounds.x + bounds.width * 0.5, bounds.center_y());
+                assert_eq!(opacity(label), 1.0);
+                assert_eq!(opacity(icon), 1.0);
+            }
+            shell.click(id);
         }
         assert_eq!(state(&shell, header), header_states, "after {click:?}");
         assert_eq!(state(&shell, select), select_states, "after {click:?}");
+        if select_states.starts_with("checked=true") {
+            for doc in ["doc-arch", "doc-journal-today"] {
+                assert!(shell.contains(&format!("desktop.explorer.selected.{doc}")));
+            }
+            assert!(shell.contains("desktop.explorer.selection.toolbar"));
+        }
     }
 }

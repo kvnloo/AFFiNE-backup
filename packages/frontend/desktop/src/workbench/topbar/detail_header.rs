@@ -11,8 +11,8 @@ use ui::{
 use super::{
     ControlId, DesktopShellView, DocTarget, HEADER_HEIGHT, HeaderOverlay, HeaderPosition,
     TIGHT_SPLIT_JOURNAL_BADGE_WIDTH, button, button_with_hover, glyph, icon_button, icon_frame,
-    render_readonly_sqlite_badge, render_template_badge, render_topbar_lock_control,
-    sidebar_switch,
+    render_explorer_readonly_badge, render_readonly_sqlite_badge, render_template_badge,
+    render_topbar_lock_control, sidebar_switch,
 };
 use crate::{
     DOC_ICON_SVG, DesktopFlexExt, DesktopPalette, EDGELESS_ICON_SVG, INFO_ICON_SVG,
@@ -35,7 +35,7 @@ pub(in crate::workbench) fn render_detail_header(
     position: HeaderPosition,
     palette: DesktopPalette,
     cx: &mut Context<DesktopShellView>,
-) -> AnyElement {
+) -> (AnyElement, bool) {
     let HeaderPosition {
         index,
         first,
@@ -57,9 +57,14 @@ pub(in crate::workbench) fn render_detail_header(
     let tight_journal = journal && width < if split_visible { 400.0 } else { 340.0 };
     let tight_split_journal = tight_journal && split_visible;
     let hide_doc_actions = width < 300.0;
+    let readonly = shell.is_workspace_readonly();
+    let explorer = matches!(
+        route,
+        DesktopRoute::AllDocs | DesktopRoute::Collection(_) | DesktopRoute::Tag(_)
+    );
     let show_sidebar_switch =
         first && !shell.state.sidebar.open && !shell.tab_strip_has_sidebar_switch();
-    let inset = if tight_split_journal {
+    let inset = if tight_split_journal || (explorer && readonly && width < 160.0) {
         4.0
     } else if compact_journal {
         5.0
@@ -171,7 +176,6 @@ pub(in crate::workbench) fn render_detail_header(
         u8::from(show_sidebar_switch) + u8::from(split_visible) + u8::from(show_inspector_toggle);
     let control_width = icon_width + gap;
     let remaining = width - 2.0 * inset - control_width * f32::from(outer_controls);
-    let readonly = shell.is_workspace_readonly();
     let journal_badge_width = if tight_split_journal {
         TIGHT_SPLIT_JOURNAL_BADGE_WIDTH
     } else if compact_journal {
@@ -235,34 +239,50 @@ pub(in crate::workbench) fn render_detail_header(
         } else {
             let title = SharedString::from(shell.route_title(route));
             header = header.snapshot_text(title.clone());
-            if matches!(
-                route,
-                DesktopRoute::AllDocs
-                    | DesktopRoute::Collection(_)
-                    | DesktopRoute::Tag(_)
-                    | DesktopRoute::Trash
-            ) {
+            if route == &DesktopRoute::Trash {
                 let trailing = [
                     readonly.then(|| readonly_badge().into_any_element()),
                     inspector_toggle.map(IntoElement::into_any_element),
                     None,
                     None,
                 ];
-                if route == &DesktopRoute::Trash {
-                    return DesktopShellView::trash_header(
-                        header.snapshot_text(Key::ShellWorkbenchTrash.t(locale)),
-                        trailing,
-                        index,
-                        palette,
-                        cx,
-                    );
-                }
-                let badge_width = if readonly { 84.0 } else { 0.0 };
+                let header = DesktopShellView::trash_header(
+                    header.snapshot_text(Key::ShellWorkbenchTrash.t(locale)),
+                    trailing,
+                    index,
+                    palette,
+                    cx,
+                );
+                return (header, false);
+            }
+            if explorer {
+                // The split indicator is absolute and takes no space in the row.
+                let inline_width = remaining + control_width * f32::from(u8::from(split_visible));
+                let badge_budget = (inline_width - gap - 24.0).clamp(0.0, 84.0);
+                let badge_width = if badge_budget < 64.0 {
+                    badge_budget.min(24.0)
+                } else {
+                    badge_budget
+                };
+                let trailing = [
+                    readonly.then(|| {
+                        render_explorer_readonly_badge(
+                            id("readonly_sqlite_badge"),
+                            Key::ShellWorkbenchReadOnly.t(locale),
+                            palette,
+                            shell.state.theme,
+                            badge_width,
+                        )
+                        .into_any_element()
+                    }),
+                    inspector_toggle.map(IntoElement::into_any_element),
+                ];
+                let reserved = if readonly { badge_width + gap } else { 0.0 };
                 return DesktopShellView::docs_explorer_header(
                     header,
                     trailing.into_iter().flatten().collect(),
                     index,
-                    remaining - badge_width,
+                    (remaining - reserved, inline_width - reserved),
                     palette,
                     cx,
                 );
@@ -271,10 +291,11 @@ pub(in crate::workbench) fn render_detail_header(
                 .child(title_label(title))
                 .children(readonly.then(readonly_badge))
         };
-        return header
+        let header = header
             .child(content)
             .children(inspector_toggle)
             .into_any_element();
+        return (header, false);
     };
     let share_width = 72.0;
     let mode_button_width = if tight_split_journal {
@@ -660,7 +681,7 @@ pub(in crate::workbench) fn render_detail_header(
                 .bg(palette.border),
         );
     }
-    header.children(inspector_toggle).into_any_element()
+    (header.children(inspector_toggle).into_any_element(), false)
 }
 
 /// The primary web `Button` of the share menu: 32px tall, an 8px radius, 6px 8px padding,

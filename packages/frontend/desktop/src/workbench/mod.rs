@@ -13,6 +13,7 @@ mod motion;
 mod notifications;
 pub(crate) mod page_footer;
 pub(crate) mod page_header;
+mod pane_press;
 pub(crate) mod preferences;
 mod registry;
 mod retained;
@@ -92,6 +93,7 @@ pub struct DesktopShellView {
     pub(crate) explorer_prefs: ui::Entity<crate::doc_store::ExplorerPrefsStore>,
     pub(crate) editor_host: DesktopEditorHost,
     pending_block: Option<PendingBlockLink>,
+    pending_pane_press: Option<crate::split_view::PaneId>,
     pub(crate) sidebar_rows: SidebarRowIndex,
     pub(crate) retained_sidebars: retained::RetainedSidebars,
     pub(crate) dnd: crate::dnd::DndState,
@@ -177,6 +179,7 @@ impl DesktopShellView {
             explorer_prefs: Self::new_explorer_prefs(cx),
             editor_host: DesktopEditorHost::new(),
             pending_block: None,
+            pending_pane_press: None,
             sidebar_rows: SidebarRowIndex::default(),
             retained_sidebars,
             dnd: crate::dnd::DndState::new(cx),
@@ -523,7 +526,7 @@ impl Render for DesktopShellView {
             let pane_w = workbench_w * if folded { 1.0 } else { widths[idx] };
             let first = idx == visible_panes.start;
             let last = idx + 1 == visible_panes.end;
-            let header = render_detail_header(
+            let (header, explorer_view_picker) = render_detail_header(
                 self,
                 HeaderPosition {
                     index: idx,
@@ -561,7 +564,7 @@ impl Render for DesktopShellView {
                 palette,
                 pane_origin_x,
                 pane_origin_y + banner_height,
-                pane_w,
+                (pane_w, explorer_view_picker),
                 (pane_body_h - banner_height).max(0.0),
                 self.state.inspector_tab.is_none(),
                 page_header,
@@ -589,6 +592,7 @@ impl Render for DesktopShellView {
             }
             pane_origin_x += pane_w;
 
+            let pane_id = self.state.split.panes[idx].id;
             let mut pane_el = div()
                 .snapshot_surface(ui::snap_id!("pane.{idx}"))
                 .id(ui::SharedString::from(format!("desktop.pane.{idx}")))
@@ -605,10 +609,7 @@ impl Render for DesktopShellView {
                 .min_w_0()
                 .min_h_0()
                 .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
-                    if this.state.split.active_pane != idx {
-                        this.state.split.focus_pane(idx);
-                        cx.notify();
-                    }
+                    this.activate_pane_after_press(idx, pane_id, cx);
                 }))
                 .child(header)
                 .children((pane_count > 1).then(|| {
@@ -628,7 +629,6 @@ impl Render for DesktopShellView {
                         .child(content),
                 );
 
-            let pane_id = self.state.split.panes[idx].id;
             self.connect_comment_editor(pane_id, cx);
             self.connect_editor_actions(pane_id, cx);
             pane_el = pane_el.child(crate::dnd::pane_drop_zone(&self.dnd, pane_id));

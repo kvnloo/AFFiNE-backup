@@ -89,6 +89,27 @@ pub(crate) fn link_open_mode(event: &ClickEvent, window: &ui::Window) -> OpenMod
     click_open_mode(event.modifiers(), split_allowed, false).unwrap_or(OpenMode::ActiveView)
 }
 
+/// The document list follows `WorkbenchLink` and leaves new browser tabs to the browser.
+pub(crate) fn doc_list_open_mode(
+    modifiers: ui::Modifiers,
+    button: MouseButton,
+    split_allowed: bool,
+    browser_tabs: bool,
+) -> OpenMode {
+    let browser_new_view = browser_tabs
+        && modifiers.alt
+        && (modifiers.platform || modifiers.control)
+        && !modifiers.shift;
+    match button {
+        MouseButton::Middle => OpenMode::NewTab,
+        MouseButton::Left if browser_new_view => OpenMode::NewTab,
+        MouseButton::Left => {
+            click_open_mode(modifiers, split_allowed, false).unwrap_or(OpenMode::ActiveView)
+        }
+        _ => OpenMode::ActiveView,
+    }
+}
+
 /// Whether a secondary click pressed and released the middle button, which opens a new tab.
 pub(crate) fn is_middle_click(event: &ClickEvent) -> bool {
     matches!(
@@ -251,6 +272,34 @@ mod tests {
                 expected,
                 "{modifiers:?} split={split_allowed} peek={allow_peek}"
             );
+        }
+    }
+
+    #[test]
+    fn doc_list_command_alt_uses_a_browser_tab_and_a_native_split() {
+        for modifiers in [
+            Modifiers {
+                platform: true,
+                alt: true,
+                ..Default::default()
+            },
+            Modifiers {
+                control: true,
+                alt: true,
+                ..Default::default()
+            },
+        ] {
+            for (split_allowed, browser_tabs, expected) in [
+                (true, true, OpenMode::NewTab),
+                (false, true, OpenMode::NewTab),
+                (true, false, OpenMode::SplitView),
+                (false, false, OpenMode::ActiveView),
+            ] {
+                assert_eq!(
+                    doc_list_open_mode(modifiers, MouseButton::Left, split_allowed, browser_tabs),
+                    expected
+                );
+            }
         }
     }
 

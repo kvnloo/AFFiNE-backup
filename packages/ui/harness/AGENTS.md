@@ -131,8 +131,8 @@ such as `desktop.explorer.menu.favorite`.
 A group header of a grouped list (`desktop.explorer.group_header.<key>`) has the state
 `expanded`. Its `Select all` button (`desktop.explorer.group_select.<key>`) has `expanded`,
 `select_mode` (the list selects documents), and `checked` (every document of the group is
-selected). The header carries the markers of both, because the hidden button paints no
-children.
+selected). The header carries both state markers. The label and glyph have their own snapshots
+for hover opacity.
 
 ### Database popovers
 

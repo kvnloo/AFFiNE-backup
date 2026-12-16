@@ -19,7 +19,7 @@ use super::{
     display_sections::{
         SUBMENU_ROOT, StopSlot, menu_divider, order_direction_icon, property_pill,
         render_grouping_list, render_ordering_list, render_quick_actions_list, section_label,
-        submenu_trigger, supported_custom_property_defs,
+        submenu_trigger, supported_custom_property_defs, view_toggle,
     },
     popup_anchor::TriggerBounds,
 };
@@ -289,7 +289,7 @@ fn build_menu_panel(
 
 pub(super) fn render_display_menu(
     controls: &Controls,
-    scope: ExplorerRouteScope,
+    (scope, view_picker): (ExplorerRouteScope, bool),
     (palette, theme, writable, can_split): (DesktopPalette, ThemeMode, bool, bool),
     custom_defs: &[DocCustomPropertyInfoRow],
     menu_entity: &Entity<DisplayMenuState>,
@@ -365,6 +365,7 @@ pub(super) fn render_display_menu(
         ),
     ];
     let stop_count = 3
+        + 3 * usize::from(view_picker)
         + system_properties.len()
         + workspace_builtin_properties.len()
         + custom_defs.len()
@@ -386,6 +387,21 @@ pub(super) fn render_display_menu(
     };
 
     let mut content = div().flex().flex_col().gap(px(2.0)).p(px(6.0)).w_full();
+    if view_picker {
+        content = content
+            .child(section_label(
+                Key::ShellWorkbenchDisplayView.t(locale),
+                palette,
+            ))
+            .child(view_toggle(
+                controls,
+                4.0,
+                palette,
+                app,
+                Some([next_stop(), next_stop(), next_stop()]),
+            ))
+            .child(menu_divider(palette));
+    }
     let group_label = prefs
         .group_by
         .as_ref()

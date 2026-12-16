@@ -198,49 +198,60 @@ impl Controls {
         let (cancel, save) = (self.clone(), self.clone());
         let area = div()
             .flex()
+            .flex_wrap()
             .items_start()
             .gap(px(8.0))
             .w_full()
             .min_w_0()
-            .child(div().flex_1().min_w_0().child(bar))
+            .child(div().flex_1().flex_basis(px(160.0)).min_w_0().child(bar))
             .child(
-                button(
-                    ElementId::Name(SharedString::new_static("desktop.explorer.filters.cancel")),
-                    Key::ShellWorkbenchCancel.t(fcx.locale),
-                    palette,
-                    true,
-                )
-                .snapshot(
-                    ui::snap_id!("desktop.explorer.filters.cancel"),
-                    Some(ui::snap_id!("{ALL_DOCS_ROOT}")),
-                )
-                .h(px(32.0))
-                .on_click(move |_, _, app| {
-                    app.stop_propagation();
-                    cancel.clear_filters(app);
-                }),
-            )
-            .child(
-                button(
-                    ElementId::Name(SharedString::new_static("desktop.explorer.filters.save")),
-                    Key::ShellWorkbenchSave.t(fcx.locale),
-                    palette,
-                    writable,
-                )
-                .snapshot(
-                    ui::snap_id!("desktop.explorer.filters.save"),
-                    Some(ui::snap_id!("{ALL_DOCS_ROOT}")),
-                )
-                .h(px(32.0))
-                .border_1()
-                .border_color(palette.border)
-                // A read-only workspace keeps the button and writes nothing.
-                .when(writable, |button| {
-                    button.on_click(move |_, _, app| {
-                        app.stop_propagation();
-                        save.open_save_filters(app);
-                    })
-                }),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(
+                        button(
+                            ElementId::Name(SharedString::new_static(
+                                "desktop.explorer.filters.cancel",
+                            )),
+                            Key::ShellWorkbenchCancel.t(fcx.locale),
+                            palette,
+                            true,
+                        )
+                        .snapshot(
+                            ui::snap_id!("desktop.explorer.filters.cancel"),
+                            Some(ui::snap_id!("{ALL_DOCS_ROOT}")),
+                        )
+                        .h(px(32.0))
+                        .on_click(move |_, _, app| {
+                            app.stop_propagation();
+                            cancel.clear_filters(app);
+                        }),
+                    )
+                    .child(
+                        button(
+                            ElementId::Name(SharedString::new_static(
+                                "desktop.explorer.filters.save",
+                            )),
+                            Key::ShellWorkbenchSave.t(fcx.locale),
+                            palette,
+                            writable,
+                        )
+                        .snapshot(
+                            ui::snap_id!("desktop.explorer.filters.save"),
+                            Some(ui::snap_id!("{ALL_DOCS_ROOT}")),
+                        )
+                        .h(px(32.0))
+                        .border_1()
+                        .border_color(palette.border)
+                        // A read-only workspace keeps the button and writes nothing.
+                        .when(writable, |button| {
+                            button.on_click(move |_, _, app| {
+                                app.stop_propagation();
+                                save.open_save_filters(app);
+                            })
+                        }),
+                    ),
             );
         Some((
             div()

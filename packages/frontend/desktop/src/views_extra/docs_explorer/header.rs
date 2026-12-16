@@ -10,10 +10,12 @@ use ui::{
 use ui_i18n::Locale;
 use ui_tokens::{FONT_SANS, ThemeMode, icons, icons::ARROW_DOWN_SMALL};
 
-use super::{Controls, Destination, Menu, PaneLocation, compact_height, text_field::TextField};
+use super::{
+    Controls, Destination, Menu, PaneLocation, display_sections::view_toggle, text_field::TextField,
+};
 use crate::{
-    COLLECTION_ICON_SVG, DesktopFlexExt, DesktopPalette, PLUS_ICON_SVG,
-    doc_store::{DesktopDocStore, ExplorerRouteScope, ExplorerViewMode},
+    COLLECTION_ICON_SVG, DOC_ICON_SVG, DesktopFlexExt, DesktopPalette, PLUS_ICON_SVG, TAG_ICON_SVG,
+    doc_store::DesktopDocStore,
     split_view::DesktopRoute,
     views_extra::{button, resolve_tag_color},
     workbench::DesktopShellView,
@@ -28,6 +30,8 @@ pub(super) enum Density {
     Compact,
     /// `Display` is an icon too, and `New doc` keeps only its menu.
     Tight,
+    /// Navigation uses a menu and `Display` holds the view buttons.
+    Narrow,
 }
 
 impl Density {
@@ -35,32 +39,36 @@ impl Density {
         match width {
             width if width >= 520.0 => Self::Full,
             width if width >= 400.0 => Self::Compact,
-            _ => Self::Tight,
+            width if width >= 230.0 => Self::Tight,
+            _ => Self::Narrow,
         }
     }
 }
 
 impl DesktopShellView {
     /// The navigation and the actions of the document list in pane `pane_idx`, inside the pane
-    /// header `frame` and before its `trailing` controls. `width` is the space that the other
-    /// controls leave.
+    /// header `frame` and before its `trailing` controls.
     pub(crate) fn docs_explorer_header(
         frame: Stateful<Div>,
         trailing: Vec<AnyElement>,
         pane_idx: usize,
-        width: f32,
+        (density_width, inline_width): (f32, f32),
         palette: DesktopPalette,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        ui::ViewElement::new(super::DocsExplorerPart::Header(DocsExplorerTopbarHeader {
-            frame,
-            trailing,
-            pane_idx,
-            density: Density::for_width(width),
-            palette,
-            shell: cx.entity(),
-        }))
-        .into_any_element()
+    ) -> (AnyElement, bool) {
+        let density = Density::for_width(density_width);
+        let header =
+            ui::ViewElement::new(super::DocsExplorerPart::Header(DocsExplorerTopbarHeader {
+                frame,
+                trailing,
+                pane_idx,
+                density,
+                inline_width,
+                palette,
+                shell: cx.entity(),
+            }))
+            .into_any_element();
+        (header, density == Density::Narrow)
     }
 }
 
@@ -70,6 +78,7 @@ pub(super) struct DocsExplorerTopbarHeader {
     trailing: Vec<AnyElement>,
     pane_idx: usize,
     density: Density,
+    inline_width: f32,
     palette: DesktopPalette,
     shell: ui::Entity<DesktopShellView>,
 }
@@ -88,42 +97,62 @@ impl RenderOnce for DocsExplorerTopbarHeader {
             &controls.shell.read(app).state.store,
         );
         let show_view_toggle = !matches!(controls.location.route, DesktopRoute::Tag(_));
-        let actions =
-            (!placeholder && (!all_docs || destination == Destination::Docs)).then(|| {
-                let writable = !controls.shell.read(app).is_workspace_readonly();
-                div()
-                    .flex()
-                    .flex_shrink(0.0)
-                    .items_center()
-                    .gap(px(match density {
-                        Density::Full => 16.0,
-                        Density::Compact => 8.0,
-                        Density::Tight => 6.0,
-                    }))
-                    .when(show_view_toggle, |actions| {
-                        actions.child(view_toggle(&controls, density, palette, app))
-                    })
-                    .child(display_button(&controls, density, palette, app))
-                    .when(all_docs, |actions| {
-                        actions.child(new_doc_button(&controls, density, palette, writable, app))
-                    })
-            });
+        let writable = !controls.shell.read(app).is_workspace_readonly();
+        let has_actions = !placeholder && (!all_docs || destination == Destination::Docs);
+        let narrow = density == Density::Narrow;
+        // Navigation takes 38 px. Display adds 28 px and a 4 px gap. New doc adds
+        // 30 px including its border, and a 4 px gap.
+        let display = has_actions && (!narrow || self.inline_width >= 70.0);
+        let can_create = has_actions && all_docs && (!narrow || writable);
+        let create = can_create && (!narrow || self.inline_width >= 104.0);
+        let actions = (display || create).then(|| {
+            div()
+                .flex()
+                .flex_shrink(0.0)
+                .items_center()
+                .gap(px(match density {
+                    Density::Full => 16.0,
+                    Density::Compact => 8.0,
+                    Density::Tight | Density::Narrow => 4.0,
+                }))
+                .when(show_view_toggle && !narrow, |actions| {
+                    let gap = if density == Density::Full { 8.0 } else { 4.0 };
+                    actions.child(view_toggle(&controls, gap, palette, app, None))
+                })
+                .when(display, |actions| {
+                    actions.child(display_button(&controls, density, palette, app))
+                })
+                .when(create, |actions| {
+                    actions.child(new_doc_button(&controls, density, palette, writable, app))
+                })
+        });
+        let nav_menu = Menu::Navigation {
+            display: has_actions && !display,
+            create: can_create && !create,
+        };
         self.frame
             .font_family(FONT_SANS)
             .on_key_down(controls.escape_key())
             .child(if placeholder {
                 placeholder_breadcrumb(&controls, palette, app)
             } else {
-                navigation(&controls, destination, density, palette, window, app)
+                navigation(
+                    &controls,
+                    destination,
+                    (density, self.inline_width),
+                    nav_menu,
+                    palette,
+                    app,
+                )
             })
             .children(actions)
             .children(
                 (all_docs
                     && destination == Destination::Collections
+                    && (!narrow || self.inline_width >= 70.0)
                     && controls.state.read(app).navigation_list.show_header_create
                     && !controls.shell.read(app).state.store.collections.is_empty())
                 .then(|| {
-                    let writable = !controls.shell.read(app).is_workspace_readonly();
                     super::overview::header_create(&controls, palette, writable)
                         .when(writable, |button| button.block_mouse_except_scroll())
                         .into_any_element()
@@ -197,23 +226,63 @@ fn placeholder_breadcrumb(controls: &Controls, palette: DesktopPalette, app: &Ap
 fn navigation(
     controls: &Controls,
     destination: Destination,
-    density: Density,
+    (density, width): (Density, f32),
+    menu: Menu,
     palette: DesktopPalette,
-    window: &Window,
-    app: &mut App,
+    app: &App,
 ) -> Div {
-    // A short window hides the pinned collections, so `Docs` also drops a selected one.
-    let clear_pinned = compact_height(window)
-        && controls.location.route == DesktopRoute::AllDocs
-        && controls.update_ws_prefs(app, |prefs, ws, _| {
-            prefs.workspace_prefs(ws).active_pinned_collection.is_some()
-        });
     let locale = controls.shell.read(app).state.locale();
     let (size, gap, inset) = match density {
         Density::Full => (18.0, 12.0, 8.0),
         Density::Compact => (14.0, 8.0, 0.0),
-        Density::Tight => (13.0, 6.0, 0.0),
+        Density::Tight | Density::Narrow => (13.0, 4.0, 0.0),
     };
+    if density == Density::Narrow {
+        let (icon, label) = match destination {
+            Destination::Docs => (DOC_ICON_SVG, Key::ShellWorkbenchDocsHeader),
+            Destination::Collections => (COLLECTION_ICON_SVG, Key::ShellWorkbenchCollections),
+            Destination::Tags => (TAG_ICON_SVG, Key::ShellWorkbenchTags),
+        };
+        let trigger = div()
+            .id("desktop.explorer.nav.menu")
+            .snapshot(
+                ui::snap_id!("desktop.explorer.nav.menu"),
+                Some(ui::snap_id!("desktop.workbench")),
+            )
+            .snapshot_text(label.t(locale))
+            .tab_stop(true)
+            .block_mouse_except_scroll()
+            .h(px(28.0))
+            .min_w(px(24.0))
+            .px(px(4.0))
+            .flex()
+            .flex_shrink(0.0)
+            .items_center()
+            .gap(px(2.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(palette.hover_overlay))
+            .child(
+                svg()
+                    .data(icon)
+                    .size(px(16.0))
+                    .text_color(palette.text_primary),
+            )
+            .when(width >= 38.0, |trigger| {
+                trigger.child(
+                    svg()
+                        .data(ARROW_DOWN_SMALL.svg.as_bytes())
+                        .size(px(12.0))
+                        .text_color(palette.text_secondary),
+                )
+            });
+        return div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .flex_1()
+            .child(controls.popup_button(trigger, menu, app));
+    }
     div()
         .flex()
         .flex_1()
@@ -246,15 +315,13 @@ fn navigation(
                 ),
             ]
             .map(|(id, snapshot, label, target)| {
-                let navigate = controls.navigate(DesktopRoute::AllDocs, Some(target));
-                let controls = controls.clone();
                 div()
                     .id(id)
                     .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
                     .snapshot_text(label)
                     .tab_stop(true)
                     .block_mouse_except_scroll()
-                    .min_w_0()
+                    .min_w(px(24.0))
                     .truncate()
                     .cursor_pointer()
                     .text_color(if destination == target {
@@ -264,78 +331,7 @@ fn navigation(
                     })
                     .hover(move |style| style.text_color(palette.text_primary))
                     .child(label)
-                    .on_click(move |event, window, app| {
-                        if clear_pinned && target == Destination::Docs {
-                            controls.set_active_pinned(None, app);
-                        }
-                        navigate(event, window, app);
-                    })
-            }),
-        )
-}
-
-/// `ViewToggle`: one icon button for each view of the list.
-fn view_toggle(
-    controls: &Controls,
-    density: Density,
-    palette: DesktopPalette,
-    app: &mut App,
-) -> Div {
-    let scope = ExplorerRouteScope::from_route(&controls.location.route);
-    let (view, _) = controls.read_prefs(scope, app);
-    let tokens = crate::theme_tokens_for(controls.shell.read(app).state.theme);
-    let color = crate::theme_color(tokens, "--affine-v2-icon-primary", tokens.icon);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(if density == Density::Full { 8.0 } else { 4.0 }))
-        .children(
-            [
-                (
-                    "desktop.explorer.masonry",
-                    ui::snap_id!("desktop.explorer.masonry"),
-                    icons::AUTO_TIDY_UP.svg.as_bytes(),
-                    ExplorerViewMode::Masonry,
-                ),
-                (
-                    "desktop.explorer.grid",
-                    ui::snap_id!("desktop.explorer.grid"),
-                    icons::RESIZE_TIDY_UP.svg.as_bytes(),
-                    ExplorerViewMode::Grid,
-                ),
-                (
-                    "desktop.explorer.list",
-                    ui::snap_id!("desktop.explorer.list"),
-                    icons::PROPERTY.svg.as_bytes(),
-                    ExplorerViewMode::List,
-                ),
-            ]
-            .map(|(id, snapshot, icon, target)| {
-                let controls = controls.clone();
-                div()
-                    .id(id)
-                    .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
-                    .tab_stop(true)
-                    .block_mouse_except_scroll()
-                    .size(px(24.0))
-                    .flex()
-                    .flex_shrink(0.0)
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .when(view == target, |button| button.bg(palette.hover_overlay))
-                    .hover(move |style| style.bg(palette.hover_overlay))
-                    .child(svg().data(icon).size(px(16.0)).text_color(color))
-                    .on_click(move |_, window, app| {
-                        app.stop_propagation();
-                        window.focus(&controls.focus, app);
-                        controls.update_route_prefs(scope, app, |route| route.view = target);
-                        controls.state.update(app, |state, cx| {
-                            state.popup = None;
-                            cx.notify();
-                        });
-                    })
+                    .on_click(controls.navigate(DesktopRoute::AllDocs, Some(target)))
             }),
         )
 }
@@ -376,7 +372,7 @@ fn display_button(
     let button = match density {
         Density::Full => button.px(px(12.0)).child(label),
         Density::Compact => button.px(px(8.0)).child(label),
-        Density::Tight => button.w(px(28.0)).child(
+        Density::Tight | Density::Narrow => button.w(px(28.0)).child(
             svg()
                 .data(icons::SETTINGS.svg.as_bytes())
                 .size(px(16.0))
@@ -400,6 +396,7 @@ fn new_doc_button(
             .id(id)
             .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
             .h_full()
+            .min_w(px(24.0))
             .flex()
             .items_center()
             .when(writable, |segment| {
@@ -440,16 +437,25 @@ fn new_doc_button(
         "desktop.explorer.new_doc.menu",
         ui::snap_id!("desktop.explorer.new_doc.menu"),
     )
-    .pl(px(if density == Density::Tight { 6.0 } else { 4.0 }))
-    .pr(px(if density == Density::Tight { 6.0 } else { 10.0 }))
+    .pl(px(if density <= Density::Compact {
+        4.0
+    } else {
+        6.0
+    }))
+    .pr(px(if density <= Density::Compact {
+        10.0
+    } else {
+        6.0
+    }))
     .justify_center()
     .child(
         div()
             .rounded(px(4.0))
             .when(writable, |icon| icon.hover(move |s| s.bg(arrow_hover)))
-            .child(icon(match density {
-                Density::Tight => PLUS_ICON_SVG,
-                _ => ARROW_DOWN_SMALL.svg.as_bytes(),
+            .child(icon(if density <= Density::Compact {
+                ARROW_DOWN_SMALL.svg.as_bytes()
+            } else {
+                PLUS_ICON_SVG
             })),
     )
     .when(writable, |arrow| {
@@ -469,7 +475,7 @@ fn new_doc_button(
         .text_color(palette.text_primary)
         .when(writable, |button| button.hover(move |s| s.bg(hover)))
         .when(!writable, |button| button.opacity(0.55))
-        .when(density != Density::Tight, |button| {
+        .when(density <= Density::Compact, |button| {
             button
                 .child(label)
                 .child(ui_kit::hairline_v(token("--affine-divider-color")).length(px(16.0)))

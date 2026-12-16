@@ -33,7 +33,7 @@ pub(crate) fn render_pane_content(
     palette: DesktopPalette,
     origin_x: f32,
     origin_y: f32,
-    pane_width: f32,
+    (pane_width, view_picker): (f32, bool),
     pane_height: f32,
     show_outline_rail: bool,
     page_header: PanePageHeader,
@@ -130,7 +130,7 @@ pub(crate) fn render_pane_content(
         DesktopRoute::AllDocs => render_doc_list_view(
             pane_idx,
             "All Docs",
-            "All active collaborative documents in this workspace.",
+            view_picker,
             Arc::clone(&store.views().explorer),
             pane_width,
             palette,
@@ -148,7 +148,7 @@ pub(crate) fn render_pane_content(
             render_doc_list_view(
                 pane_idx,
                 name,
-                "Smart collection filtered dynamically by rules.",
+                view_picker,
                 store.collection_doc_ids(&col_id),
                 pane_width,
                 palette,
@@ -164,7 +164,7 @@ pub(crate) fn render_pane_content(
             render_doc_list_view(
                 pane_idx,
                 views.tag_label(&tag),
-                "Documents carrying this workspace tag.",
+                view_picker,
                 ids,
                 pane_width,
                 palette,
@@ -186,7 +186,7 @@ pub(crate) fn render_pane_content(
             None => render_doc_list_view(
                 pane_idx,
                 "All Docs",
-                "All active collaborative documents in this workspace.",
+                view_picker,
                 Arc::clone(&store.views().explorer),
                 pane_width,
                 palette,

@@ -82,7 +82,7 @@ use crate::{
 pub(crate) fn render_doc_list_view(
     pane_idx: usize,
     heading: &str,
-    _subtitle: &str,
+    view_picker: bool,
     ids: Arc<[String]>,
     pane_width: f32,
     palette: DesktopPalette,
@@ -91,6 +91,7 @@ pub(crate) fn render_doc_list_view(
     ui::ViewElement::new(DocsExplorerPart::Body(DocsExplorer {
         pane_idx,
         pane_width,
+        view_picker,
         heading: heading.into(),
         ids,
         palette,
@@ -118,6 +119,7 @@ impl RenderOnce for DocsExplorerPart {
 struct DocsExplorer {
     pane_idx: usize,
     pane_width: f32,
+    view_picker: bool,
     heading: SharedString,
     ids: Arc<[String]>,
     palette: DesktopPalette,
@@ -348,7 +350,10 @@ impl RenderOnce for DocsExplorer {
                         .unwrap_or_default();
                     let (menu, submenu) = render_display_menu(
                         &controls,
-                        scope,
+                        (
+                            scope,
+                            self.view_picker && !matches!(on_route, DesktopRoute::Tag(_)),
+                        ),
                         (palette, theme, writable, can_split),
                         &custom_defs,
                         &controls.display_menu,

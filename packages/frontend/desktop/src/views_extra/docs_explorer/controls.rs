@@ -21,7 +21,7 @@ use crate::{
         DesktopDocStore, DisplayPreference, ExplorerPrefsStore, ExplorerRouteScope,
         ExplorerViewMode, RouteExplorerState,
     },
-    open_mode::{OpenMode, is_middle_click, link_open_mode, open_route},
+    open_mode::{OpenMode, SPLIT_BREAKPOINT, doc_list_open_mode, is_middle_click, open_route},
     split_view::DesktopRoute,
     workbench::DesktopShellView,
 };
@@ -38,6 +38,7 @@ pub(crate) enum Destination {
 pub(super) enum Menu {
     Row(SharedString),
     Display,
+    Navigation { display: bool, create: bool },
     AddPinnedCollection,
     Tag,
     TagSwitch(String, Entity<TextField>),
@@ -395,25 +396,33 @@ impl Controls {
         menu: Menu,
         app: &App,
     ) -> ui::Stateful<Div> {
+        let press = self.open_menu(menu.clone(), true);
+        self.track_popup_button(button, &menu, app).on_click(press)
+    }
+
+    pub(super) fn open_menu(
+        &self,
+        menu: Menu,
+        track: bool,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static + use<> {
         let focus = if menu == Menu::AddPinnedCollection {
             self.pinned_menu_focus.clone()
         } else {
             self.focus.clone()
         };
         let state = self.state.clone();
-        let display = (menu == Menu::Display).then(|| self.display_menu.clone());
-        self.track_popup_button(button, &menu, app)
-            .on_click(move |event, window, app| {
-                app.stop_propagation();
-                window.focus(&focus, app);
-                if let Some(display) = &display {
-                    display.update(app, |display, _| display.reset_on_open());
-                }
-                state.update(app, |state, cx| {
-                    state.open_popup(menu.clone(), event, true);
-                    cx.notify();
-                });
-            })
+        let display = matches!(menu, Menu::Display).then(|| self.display_menu.clone());
+        move |event, window, app| {
+            app.stop_propagation();
+            window.focus(&focus, app);
+            if let Some(display) = &display {
+                display.update(app, |display, _| display.reset_on_open());
+            }
+            state.update(app, |state, cx| {
+                state.open_popup(menu.clone(), event, track);
+                cx.notify();
+            });
+        }
     }
 
     pub(super) fn navigate(
@@ -430,7 +439,17 @@ impl Controls {
         overview: Option<Destination>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let this = self.clone();
-        move |_, _, app| {
+        move |_, window, app| {
+            // The pinned collections row hides in a short window.
+            if overview == Some(Destination::Docs)
+                && super::compact_height(window)
+                && this.location.route == DesktopRoute::AllDocs
+                && this.update_ws_prefs(app, |prefs, ws, _| {
+                    prefs.workspace_prefs(ws).active_pinned_collection.is_some()
+                })
+            {
+                this.set_active_pinned(None, app);
+            }
             this.shell.update(app, |shell, cx| {
                 if let Some(index) = this.location.pane_index(shell) {
                     shell.state.split.focus_pane(index);
@@ -597,20 +616,47 @@ impl Controls {
         });
     }
 
-    /// A primary click on a row: toggles the row while selecting, enters selection on
-    /// `Shift+Click`, and otherwise opens the document as `link_open_mode` tells.
+    /// Left and middle clicks share selection rules. Right clicks and long presses open the menu.
     pub(super) fn row_click(
         &self,
         id: SharedString,
         order: Rc<Vec<String>>,
         writable: bool,
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static {
         let this = self.clone();
         move |event, window, app| {
+            let middle = is_middle_click(event);
+            let menu = match event {
+                ClickEvent::Mouse(click) if click.down.button != click.up.button => return,
+                ClickEvent::Mouse(click) => match click.down.button {
+                    ui::MouseButton::Right => true,
+                    ui::MouseButton::Left => false,
+                    _ if middle => false,
+                    _ => return,
+                },
+                ClickEvent::Touch(touch) => touch.long_press,
+                ClickEvent::Keyboard(_) => false,
+            };
             app.stop_propagation();
+            if menu {
+                window.focus(&this.focus, app);
+                this.state.update(app, |state, cx| {
+                    state.open_popup(Menu::Row(id.clone()), event, false);
+                    cx.notify();
+                });
+                return;
+            }
             let modifiers = event.modifiers();
             let selecting = this.state.read(app).selecting;
             if writable && (selecting || modifiers.shift) {
+                this.shell.update(app, |shell, cx| {
+                    if let Some(index) = this.location.pane_index(shell)
+                        && shell.state.split.active_pane != index
+                    {
+                        shell.state.split.focus_pane(index);
+                        cx.notify();
+                    }
+                });
                 if !selecting {
                     this.start_selection(&id, window, app);
                 } else {
@@ -626,13 +672,24 @@ impl Controls {
                     });
                 }
             } else {
-                this.open_doc(&id, link_open_mode(event, window), app);
+                let web_chrome = this.shell.read(app).state.web_chrome;
+                let mode = doc_list_open_mode(
+                    modifiers,
+                    if middle {
+                        ui::MouseButton::Middle
+                    } else {
+                        ui::MouseButton::Left
+                    },
+                    window.viewport_size().width >= SPLIT_BREAKPOINT,
+                    cfg!(target_family = "wasm") && web_chrome,
+                );
+                this.open_doc(&id, mode, window, app);
             }
         }
     }
 
     /// Opens a document of a row in `mode` from the pane of the list.
-    fn open_doc(&self, id: &str, mode: OpenMode, app: &mut App) {
+    fn open_doc(&self, id: &str, mode: OpenMode, window: &mut Window, app: &mut App) {
         self.shell.update(app, |shell, cx| {
             let Some(index) = self.location.pane_index(shell) else {
                 return;
@@ -645,35 +702,13 @@ impl Controls {
             {
                 return;
             }
-            shell.state.split.focus_pane(index);
+            if mode != OpenMode::NewTab {
+                shell.state.split.focus_pane(index);
+                window.focus(&shell.peek_focus.active_pane_focus, cx);
+            }
             open_route(shell, &DesktopRoute::Doc(id.to_owned()), mode, cx);
             cx.notify();
         });
-    }
-
-    /// A secondary click: the middle button opens a background tab, and the right button or a
-    /// long press opens the row menu.
-    pub(super) fn row_aux_click(
-        &self,
-        id: SharedString,
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        let this = self.clone();
-        move |event, window, app| match event {
-            ClickEvent::Mouse(_) if is_middle_click(event) => {
-                app.stop_propagation();
-                this.open_doc(&id, OpenMode::NewTab, app);
-            }
-            // The browser back and forward buttons keep their navigation meaning.
-            ClickEvent::Mouse(click) if click.down.button != ui::MouseButton::Right => {}
-            _ => {
-                app.stop_propagation();
-                window.focus(&this.focus, app);
-                this.state.update(app, |state, cx| {
-                    state.open_popup(Menu::Row(id.clone()), event, false);
-                    cx.notify();
-                });
-            }
-        }
     }
 }
 
