@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Install Ubuntu packages in CI with fast mirror failover.
-# Probe mirrors in parallel, bound downloads to 45 seconds, and unpack separately.
+# Probe mirrors in parallel, bound update and download phases separately, and unpack offline.
 
 if [ "$#" -eq 0 ]; then
   echo "Usage: $0 <pkg1> [pkg2 ...]" >&2
@@ -67,6 +67,14 @@ if [ "${#ready[@]}" -gt 0 ]; then ordered+=("${ready[@]}"); fi
 if [ "${#fallback[@]}" -gt 0 ]; then ordered+=("${fallback[@]}"); fi
 
 need_dpkg_recover=1
+apt_net_opts=(
+  -o Acquire::ForceIPv4=true
+  -o Acquire::http::Timeout=15
+  -o Acquire::https::Timeout=15
+  -o Acquire::Retries=1
+  -o Acquire::Languages=none
+  -o DPkg::Lock::Timeout=30
+)
 
 for mirror in "${ordered[@]}"; do
   attempt_start=$SECONDS
@@ -97,30 +105,28 @@ Components: main universe
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
 
-  if sudo timeout --kill-after=10 45 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 bash -euo pipefail -c '
-    apt_opts=(
-      -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15
-      -o Acquire::Retries=1 -o Acquire::Languages=none
-      -o DPkg::Lock::Timeout=30
-    )
-    apt-get "${apt_opts[@]}" update
-    apt-get "${apt_opts[@]}" install -y --no-install-recommends --download-only "$@"
-  ' _ "${missing[@]}"; then
+  if ! sudo timeout --kill-after=10 30 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
+    apt-get "${apt_net_opts[@]}" update; then
+    echo "apt-install: ${mirror} update failed after $((SECONDS - attempt_start))s, trying next mirror" >&2
+    continue
+  fi
+
+  if sudo timeout --kill-after=10 90 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
+    apt-get "${apt_net_opts[@]}" install -y --no-install-recommends --download-only "${missing[@]}"; then
     need_dpkg_recover=1
-    if sudo timeout --kill-after=10 120 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 bash -euo pipefail -c '
-      apt_opts=(
-        -o DPkg::Lock::Timeout=60 -o Dpkg::Use-Pty=0 -o Dpkg::Options::=--force-unsafe-io
-      )
-      apt-get "${apt_opts[@]}" install -y --no-install-recommends --no-download "$@"
-    ' _ "${missing[@]}"; then
+    if sudo timeout --kill-after=10 120 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
+      apt-get -o DPkg::Lock::Timeout=60 -o Dpkg::Use-Pty=0 -o Dpkg::Options::=--force-unsafe-io \
+        install -y --no-install-recommends --no-download "${missing[@]}"; then
       echo "apt-install: installed (${missing[*]}) from ${mirror} in ${SECONDS}s"
       exit 0
     fi
     sudo timeout --kill-after=10 30 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
       apt-get -o DPkg::Lock::Timeout=15 clean 2>/dev/null || true
+    echo "apt-install: ${mirror} unpack failed after $((SECONDS - attempt_start))s, trying next mirror" >&2
+    continue
   fi
 
-  echo "apt-install: ${mirror} failed after $((SECONDS - attempt_start))s, trying next mirror" >&2
+  echo "apt-install: ${mirror} download failed after $((SECONDS - attempt_start))s, trying next mirror" >&2
 done
 
 echo "apt-install: all mirrors failed for (${missing[*]}) after ${SECONDS}s" >&2
