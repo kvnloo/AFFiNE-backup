@@ -1,10 +1,7 @@
 //! The path of keys from the root of the element tree that matches an element to the layout node it had last frame.
 
 use crate::collections::FxHasher;
-use crate::{
-    AnyElement, App, AvailableSpace, ElementId, Pixels, SharedString, Size, Window,
-    fast::stats::FramePhaseTimes,
-};
+use crate::{ElementId, Window, fast::stats::FramePhaseTimes};
 use smallvec::SmallVec;
 use std::{
     hash::{Hash, Hasher},
@@ -102,26 +99,6 @@ impl Window {
         });
         let result = f(self);
         self.fast_layout.key_stack = saved;
-        result
-    }
-
-    /// Lays out whatever `f` lays out under a step of the layout key path
-    /// that names the list item at `index`, as though an element identified by
-    /// it enclosed them. No such element exists, so the element id stack, and
-    /// the element state keyed by it, are untouched. See
-    /// [`layout_as_list_item`].
-    pub(crate) fn with_list_item_layout_key<R>(
-        &mut self,
-        index: usize,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        // Named so that it cannot stand for an item that was given the same
-        // index as its id.
-        let key =
-            ElementId::NamedInteger(SharedString::new_static("crate::list_item"), index as u64);
-        push_layout_key(self, Some(&key));
-        let result = f(self);
-        pop_layout_key(self);
         result
     }
 
@@ -235,35 +212,4 @@ pub(crate) fn exit_prepaint_scope(window: &mut Window, enclosing: (u64, u32)) {
 #[inline(always)]
 pub(crate) fn pop_layout_key(window: &mut Window) {
     window.fast_layout.key_stack.pop();
-}
-
-/// Lays this element out as the item at `index` of a list, the way
-/// [`AnyElement::layout_as_root`] does.
-///
-/// A list lays out only the items in view, so an item without an
-/// [`ElementId`] is otherwise matched to last frame's nodes by where it
-/// comes among the items laid out this frame, and scrolling by a single
-/// row hands every item the nodes of its neighbour. Keyed by its index
-/// instead, an item keeps its nodes while it stays in view. Only the
-/// layout is keyed: element state, which nothing here claims to identify,
-/// is left as it was. An item with an id of its own keeps being matched by
-/// that, so one keyed by its data still keeps its nodes when items are
-/// inserted ahead of it.
-#[inline(always)]
-pub(crate) fn layout_as_list_item(
-    element: &mut AnyElement,
-    index: usize,
-    available_space: Size<AvailableSpace>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Size<Pixels> {
-    let size = crate::fast::layout::laying_out_list_row(window, |window| {
-        if element.0.fast_element_id().is_some() {
-            return element.layout_as_root(available_space, window, cx);
-        }
-        window.with_list_item_layout_key(index, |window| {
-            element.layout_as_root(available_space, window, cx)
-        })
-    });
-    size
 }

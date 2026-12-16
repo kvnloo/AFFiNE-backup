@@ -1,58 +1,6 @@
-//! Compact storage for an element's rarely used interactivity: lazily allocated listener lists and accessibility properties.
+//! Compact storage for an element's rarely used interactivity: lazily allocated listener lists.
 
-use crate::AriaProperties;
-use std::{
-    mem,
-    ops::{Deref, DerefMut},
-};
-
-/// An element's accessibility properties, allocated once one of them is set.
-///
-/// Most elements set none, and an [`Interactivity`] moves with its element
-/// through every call of its builder, so the properties' 300-odd bytes are
-/// kept out of it until they are needed.
-///
-/// [`Interactivity`]: crate::Interactivity
-#[derive(Default)]
-pub(crate) struct Aria(Option<Box<AriaProperties>>);
-
-static NO_ARIA: AriaProperties = AriaProperties {
-    author_id: None,
-    label: None,
-    description: None,
-    keyshortcuts: None,
-    selected: None,
-    expanded: None,
-    toggled: None,
-    numeric_value: None,
-    min_numeric_value: None,
-    max_numeric_value: None,
-    numeric_value_step: None,
-    value: None,
-    placeholder: None,
-    orientation: None,
-    level: None,
-    position_in_set: None,
-    size_of_set: None,
-    row_index: None,
-    column_index: None,
-    row_count: None,
-    column_count: None,
-};
-
-impl Deref for Aria {
-    type Target = AriaProperties;
-
-    fn deref(&self) -> &AriaProperties {
-        self.0.as_deref().unwrap_or(&NO_ARIA)
-    }
-}
-
-impl DerefMut for Aria {
-    fn deref_mut(&mut self) -> &mut AriaProperties {
-        self.0.get_or_insert_with(Default::default)
-    }
-}
+use std::{mem, ops::Deref};
 
 /// A part of an element's interactivity that few elements set, such as a drag
 /// listener, a tooltip or a group's hover style, boxed to one pointer.
@@ -99,11 +47,6 @@ impl<T: Clone> Clone for LazyVec<T> {
 impl<T> LazyVec<T> {
     pub(crate) fn push(&mut self, item: T) {
         self.0.get_or_insert_with(Default::default).push(item);
-    }
-
-    /// Takes every item out, leaving the list empty.
-    pub(crate) fn drain(&mut self, _: std::ops::RangeFull) -> std::vec::IntoIter<T> {
-        mem::take(self).into_iter()
     }
 }
 

@@ -292,8 +292,6 @@ impl Display for GlobalElementId {
 pub(crate) trait ElementObject {
     fn inner_element(&mut self) -> &mut dyn Any;
 
-    fn fast_element_id(&self) -> Option<ElementId>;
-
     fn request_layout(&mut self, window: &mut Window, cx: &mut App) -> LayoutId;
 
     fn prepaint(&mut self, window: &mut Window, cx: &mut App);
@@ -551,10 +549,6 @@ where
 {
     fn inner_element(&mut self) -> &mut dyn Any {
         &mut self.element
-    }
-
-    fn fast_element_id(&self) -> Option<ElementId> {
-        self.element.id()
     }
 
     #[inline]

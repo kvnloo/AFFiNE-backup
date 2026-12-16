@@ -77,9 +77,6 @@ pub(crate) struct LayoutRetention {
     /// their [`MeasureLog`] vouches for, to be measured with it before they
     /// are laid out. See [`replay_pending_measures`].
     pending_replays: Vec<(LayoutId, Rc<MeasureLog>)>,
-    /// How many list rows are being laid out, nested. See
-    /// [`RetainedNode::lingers`].
-    list_rows: usize,
     /// Nodes another node took a child from. Taffy detaches a child from its
     /// old parent when a new one is given it, so the old parent no longer
     /// holds the tree it was laid out with. Requesting it again writes its
@@ -92,10 +89,6 @@ pub(crate) struct LayoutRetention {
     #[cfg(debug_assertions)]
     reported_double_parent: bool,
 }
-
-/// How many frames a node of a list row is kept unclaimed before it is
-/// released. See [`RetainedNode::lingers`].
-const LIST_ROW_NODE_LINGER_FRAMES: u64 = 240;
 
 /// The leaves a layout computation measured, each with the width it was last
 /// measured at: the width it was given, or the definite width it was offered,
@@ -232,15 +225,6 @@ struct RetainedNode {
     /// The sizes Taffy has taken from the node since it was last dirtied,
     /// for a new measurement to be checked against. See [`MeasureLog`].
     measure_log: Option<Rc<MeasureLog>>,
-    /// Whether the node was claimed laying out a list row, and is kept for
-    /// [`LIST_ROW_NODE_LINGER_FRAMES`] after it goes unclaimed. A list lays
-    /// out only the rows it shows, or, on a scroll layer, those it paints
-    /// ahead of the viewport, so a row scrolled out and back in again would
-    /// otherwise be laid out, and its text shaped, from scratch. It stays
-    /// set when the node is claimed again elsewhere: a view in a row that
-    /// moved is laid out again as the list prepaints the row, outside the
-    /// row's own layout, and its nodes are still the row's.
-    lingers: bool,
 }
 
 /// The measurements Taffy took of one measured node since the node was last
@@ -391,7 +375,6 @@ impl TaffyLayoutEngine {
             return Claim::Unkeyed;
         }
         node.claimed_in_frame = frame;
-        node.lingers |= retention.list_rows > 0;
         retention.claimed_this_frame += 1;
         retention.stats.nodes_reused += 1;
         if retention.open_key_recordings > 0 {
@@ -566,7 +549,6 @@ impl TaffyLayoutEngine {
                 style_fingerprint,
                 measurement: None,
                 measure_log: None,
-                lingers: retention.list_rows > 0,
             },
         );
         retention.claimed_this_frame += 1;
@@ -930,9 +912,7 @@ pub(crate) fn release_unclaimed_nodes(engine: &mut TaffyLayoutEngine) {
         let robbed_parents = &mut retention.robbed_parents;
         let freed = &mut retention.stats.nodes_freed;
         retention.retained.retain(|_, node| {
-            if node.claimed_in_frame == frame
-                || node.lingers && frame - node.claimed_in_frame < LIST_ROW_NODE_LINGER_FRAMES
-            {
+            if node.claimed_in_frame == frame {
                 return true;
             }
             unstretched_styles.remove(&node.id);
@@ -1222,15 +1202,6 @@ pub(crate) fn replay_pending_measures(
     }
     engine.retention.pending_replays = pending;
     engine.retention.pending_replays.clear();
-}
-
-/// Runs `f`, laying out a list row: the nodes it claims linger. See
-/// [`RetainedNode::lingers`].
-pub(crate) fn laying_out_list_row<R>(window: &mut Window, f: impl FnOnce(&mut Window) -> R) -> R {
-    window.layout_engine.as_mut().unwrap().retention.list_rows += 1;
-    let result = f(window);
-    window.layout_engine.as_mut().unwrap().retention.list_rows -= 1;
-    result
 }
 
 /// Treats any `auto` dimension of the given node's style as filling `size`.

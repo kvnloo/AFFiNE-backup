@@ -11,7 +11,6 @@ pub(crate) mod interactivity;
 pub(crate) mod layout;
 pub(crate) mod layout_bounds;
 pub(crate) mod layout_key;
-pub(crate) mod line_break;
 pub(crate) mod misc;
 pub(crate) mod number_shaping;
 pub(crate) mod observers;

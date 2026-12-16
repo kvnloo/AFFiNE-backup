@@ -26,43 +26,6 @@ pub(crate) enum ClipOperation {
     End,
 }
 
-impl ClipOperation {
-    pub(crate) fn translated(self, delta: crate::Point<ScaledPixels>) -> Self {
-        match self {
-            Self::Begin(mut shape) => {
-                shape.bounds.origin += delta;
-                Self::Begin(shape)
-            }
-            Self::End => Self::End,
-        }
-    }
-
-    pub(crate) fn hash(self, hasher: &mut impl std::hash::Hasher) {
-        match self {
-            Self::Begin(shape) => {
-                hasher.write_u8(3);
-                for value in [
-                    shape.bounds.origin.x,
-                    shape.bounds.origin.y,
-                    shape.bounds.size.width,
-                    shape.bounds.size.height,
-                    shape.radii.top_left.width,
-                    shape.radii.top_left.height,
-                    shape.radii.top_right.width,
-                    shape.radii.top_right.height,
-                    shape.radii.bottom_right.width,
-                    shape.radii.bottom_right.height,
-                    shape.radii.bottom_left.width,
-                    shape.radii.bottom_left.height,
-                ] {
-                    hasher.write_u32(value.0.to_bits());
-                }
-            }
-            Self::End => hasher.write_u8(4),
-        }
-    }
-}
-
 impl Shape {
     fn for_style(style: &Style, bounds: Bounds<Pixels>, rem: Pixels, scale: f32) -> Option<Self> {
         // CSS curves overflow's padding edge only when both axes clip.
@@ -203,19 +166,3 @@ pub(crate) fn record(scene: &mut Scene, operation: ClipOperation) {
         .paint_operations
         .push(crate::scene::PaintOperation::FastRoundedClip(operation));
 }
-
-pub(crate) fn track(operation: ClipOperation, active: &mut Vec<Shape>) -> anyhow::Result<()> {
-    match operation {
-        ClipOperation::Begin(shape) => active.push(shape),
-        ClipOperation::End => {
-            anyhow::ensure!(
-                active.pop().is_some(),
-                "source scene closes a rounded clip that is not open"
-            );
-        }
-    }
-    Ok(())
-}
-
-#[cfg(any(test, feature = "harness"))]
-impl Window {}

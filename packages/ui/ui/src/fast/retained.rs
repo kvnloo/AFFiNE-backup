@@ -86,11 +86,6 @@ pub(crate) struct RetainedSubtree {
     /// none of it changed, the subtree can be drawn again around nested
     /// subtrees that are built again. See [`crate::fast::splice`].
     pub(crate) own_dependencies: RenderDependencies,
-    /// The scroll offsets the subtree's render read itself, outside nested
-    /// subtrees, when it was rendered: unlike offsets read while it was
-    /// prepainted or painted, they shape the elements it built, a scroll
-    /// container's content included. `None` when it was laid out without
-    /// being rendered. See [`crate::fast::layers::invalidate`].
     /// What the subtree's view read itself while its `render` ran, before
     /// the elements it built were laid out: unlike what they read as they
     /// are laid out, prepainted or painted, it shapes the closures its render
@@ -1133,12 +1128,11 @@ impl Window {
             let Some(entity) = crate::fast::splice::view_entity(&record.id) else {
                 continue;
             };
-            let changed_alone = || false;
             if record.is_cached() {
                 // A cached view is drawn again for what is notified, not
                 // for what is only updated. See
                 // `App::notified_dependencies_changed`.
-                if cx.notified_dependencies_changed(&record.own_dependencies) || changed_alone() {
+                if cx.notified_dependencies_changed(&record.own_dependencies) {
                     changed.push(entity);
                 }
                 cached.push(index + record.nested);
@@ -1150,9 +1144,7 @@ impl Window {
                     .dispatch_tree
                     .view_path_reversed(entity)
                     .any(|view| notified.contains(&view));
-            if !cx.dependencies_changed(&record.own_dependencies, inside_notified)
-                && !changed_alone()
-            {
+            if !cx.dependencies_changed(&record.own_dependencies, inside_notified) {
                 continue;
             }
             // A view inside a cached view only updated is built again only
@@ -1443,10 +1435,6 @@ enum ViewLayout {
     /// Built and laid out already, for a view around it that was to be drawn
     /// from last frame and could not be.
     Prebuilt(Box<Prebuilt>),
-    /// Laid out as the layer it is drawn in kept it, without being built,
-    /// for a frame expected to composite the layer. See
-    /// [`crate::fast::layers::reuse::KeptLayout`].
-    Kept(Rc<RetainedLayout>),
     /// Moved on to prepaint.
     Taken,
 }
@@ -1611,23 +1599,6 @@ impl ErasedViewElement {
                     }
                     self.build_at_retained_layout(previous, global_id, bounds, window, cx)
                 }
-                ViewLayout::Kept(layout) => {
-                    // The layer is painted afresh after all: the view is
-                    // built at the layout it kept.
-                    window
-                        .layout_engine
-                        .as_mut()
-                        .unwrap()
-                        .release_kept(&layout.keys);
-                    self.build_at_layout(
-                        Some(layout.root),
-                        layout.parent_layout_key,
-                        global_id,
-                        bounds,
-                        window,
-                        cx,
-                    )
-                }
                 ViewLayout::Prebuilt(mut prebuilt) => {
                     let prepaint = prebuilt.prepaint(Some(global_id), bounds, window, cx);
                     ViewPrepaint::Prebuilt(Box::new((*prebuilt, prepaint)))
@@ -1740,21 +1711,6 @@ impl ErasedViewElement {
             .rebuild
             .as_ref()
             .map(|rebuild| rebuild.parent_layout_key());
-        self.build_at_layout(root, parent_layout_key, global_id, bounds, window, cx)
-    }
-
-    /// Builds a view laid out at `root`, whose nodes were given back, as
-    /// [`Self::build_at_retained_layout`] does; `parent_layout_key` keys the
-    /// node of the element it hangs off.
-    fn build_at_layout(
-        &mut self,
-        root: Option<LayoutId>,
-        parent_layout_key: Option<u64>,
-        global_id: &GlobalElementId,
-        bounds: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> ViewPrepaint {
         let mut layout_recording = window.begin_retained_layout(cx);
         let changes_before = window.layout_changes();
         let remeasures_before = window.layout_remeasures();

@@ -480,4 +480,152 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn retained_view_takes_the_new_outer_surface_when_the_surface_changes() {
+        use std::{cell::Cell, rc::Rc};
+
+        struct Leaf(bool);
+        impl Render for Leaf {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size(px(20.0))
+                    .snapshot(crate::snap_id!("row"), None)
+                    .snapshot_focused(self.0)
+                    .child(deferred(
+                        div()
+                            .size(px(10.0))
+                            .snapshot(crate::snap_id!("popup"), None)
+                            .snapshot_focused(self.0),
+                    ))
+            }
+        }
+
+        struct Middle {
+            leaf: crate::Entity<Leaf>,
+            cached: bool,
+            renders: Rc<Cell<usize>>,
+        }
+        impl Render for Middle {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                let leaf = if self.cached {
+                    self.leaf
+                        .clone()
+                        .cached(crate::StyleRefinement::default().size(px(20.0)))
+                        .into_any_element()
+                } else {
+                    self.leaf.clone().into_any_element()
+                };
+                div().size(px(40.0)).child(leaf)
+            }
+        }
+
+        struct Outer {
+            middle: crate::Entity<Middle>,
+            cached: bool,
+            surface_b: bool,
+            renders: Rc<Cell<usize>>,
+        }
+        impl Render for Outer {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                let surface = if self.surface_b {
+                    crate::snap_id!("B")
+                } else {
+                    crate::snap_id!("A")
+                };
+                let middle = if self.cached {
+                    self.middle
+                        .clone()
+                        .cached(crate::StyleRefinement::default().size(px(40.0)))
+                        .into_any_element()
+                } else {
+                    self.middle.clone().into_any_element()
+                };
+                div().size_full().snapshot_surface(surface).child(middle)
+            }
+        }
+
+        // With the leaf unchanged, the middle view is drawn again from last
+        // frame. With the leaf changed, it is spliced around its leaf.
+        for (cached, leaf_changed) in [(false, false), (false, true), (true, false), (true, true)] {
+            let case = format!("cached: {cached}, leaf changed: {leaf_changed}");
+            let platform = HeadlessPlatform::new(400, 300, 1.0);
+            let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+            let outer_renders = Rc::new(Cell::new(0));
+            let middle_renders = Rc::new(Cell::new(0));
+            let (leaf, outer, window) = app.update(|cx| {
+                let leaf = cx.new(|_| Leaf(false));
+                let middle = cx.new(|_| Middle {
+                    leaf: leaf.clone(),
+                    cached,
+                    renders: middle_renders.clone(),
+                });
+                let mut outer = None;
+                let window = cx
+                    .open_window(WindowOptions::default(), |window, cx| {
+                        window.set_view_retention(true);
+                        let view = cx.new(|_| Outer {
+                            middle,
+                            cached,
+                            surface_b: false,
+                            renders: outer_renders.clone(),
+                        });
+                        outer = Some(view.clone());
+                        view
+                    })
+                    .expect("open window");
+                (leaf, outer.unwrap(), window)
+            });
+            platform.run_until_parked();
+            let headless = &platform.windows()[0];
+            headless.request_frame();
+
+            // Each step draws the outer view again on the surface `B` or not,
+            // and sets the leaf to `focused` if the leaf changes.
+            for (step, (surface_b, focused)) in
+                [(false, true), (true, false)].into_iter().enumerate()
+            {
+                let focused = leaf_changed && focused;
+                let case = format!("{case}, step {step}");
+                let outer_before = outer_renders.get();
+                let middle_before = middle_renders.get();
+                app.update(|cx| {
+                    outer.update(cx, |outer, cx| {
+                        outer.surface_b = surface_b;
+                        cx.notify();
+                    });
+                    if leaf_changed {
+                        leaf.update(cx, |leaf, cx| {
+                            leaf.0 = focused;
+                            cx.notify();
+                        });
+                    }
+                });
+                platform.run_until_parked();
+                headless.request_frame();
+
+                assert_eq!(outer_renders.get(), outer_before + 1, "{case}");
+                // The middle view is built again only when the surface changes.
+                assert_eq!(middle_renders.get() > middle_before, surface_b, "{case}");
+                let frame = app
+                    .update(|cx| window.update(cx, |_, window, _| window.frame_snapshot().clone()))
+                    .expect("snapshot");
+                assert!(frame.repeated_ids().is_empty(), "{case}");
+                let (now, before) = if surface_b { ("B", "A") } else { ("A", "B") };
+                for id in ["row", "popup"] {
+                    assert!(
+                        frame.elements.get_key(&format!("{before}/{id}")).is_none(),
+                        "{case}"
+                    );
+                    let snapshot = frame
+                        .elements
+                        .get_key(&format!("{now}/{id}"))
+                        .unwrap_or_else(|| panic!("{case}: {now}/{id}"));
+                    assert_eq!(snapshot.focused, focused, "{case}: {id}");
+                }
+            }
+        }
+    }
 }
