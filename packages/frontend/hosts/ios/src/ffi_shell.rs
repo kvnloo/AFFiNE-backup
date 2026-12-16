@@ -16,18 +16,45 @@ use super::{
     first_workspace::prepare_first_workspace,
 };
 
+/// The Page scroll position after one accessibility scroll, in points.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AffineIosPageScroll {
+    pub offset_y: f32,
+    pub max_offset_y: f32,
+}
+
+/// Returns the Page scroll position when the offset changed. Each value is finite, and the
+/// offsets are in `0..=max`.
+fn page_scroll(before: Option<f32>, after: Option<(f32, f32)>) -> Option<AffineIosPageScroll> {
+    let previous = before?;
+    let (offset, max) = after?;
+    if ![previous, offset, max]
+        .iter()
+        .all(|value| value.is_finite())
+    {
+        return None;
+    }
+    let max = max.max(0.0);
+    let offset = offset.clamp(0.0, max);
+    (previous.clamp(0.0, max) != offset).then_some(AffineIosPageScroll {
+        offset_y: offset,
+        max_offset_y: max,
+    })
+}
+
 /// Send a vertical scroll to the shell at the given point in the canvas.
-/// Return 0 for invalid input, 1 for dispatch, or 2 with the new Page scroll offset.
+/// Return 0 for invalid input, 1 for dispatch, or 2 with the new Page scroll position.
 ///
 /// # Safety
-/// `host` must be a live host or null. `out_offset_y` must be writable or null.
+/// `host` must be a live host or null. `out_page` must be writable or null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn affine_ios_host_shell_accessibility_scroll(
     host: *mut AffineIosHost,
     x: f32,
     y: f32,
     delta_y: f32,
-    out_offset_y: *mut f32,
+    out_page: *mut AffineIosPageScroll,
 ) -> i32 {
     if !x.is_finite() || !y.is_finite() || !delta_y.is_finite() || delta_y == 0.0 {
         return 0;
@@ -35,7 +62,7 @@ pub unsafe extern "C" fn affine_ios_host_shell_accessibility_scroll(
     let Some(host) = (unsafe { host.as_mut() }) else {
         return 0;
     };
-    let new_page_offset = {
+    let page = {
         let mut editor = host.editor.borrow_mut();
         let Some(editor) = editor
             .as_mut()
@@ -43,13 +70,14 @@ pub unsafe extern "C" fn affine_ios_host_shell_accessibility_scroll(
         else {
             return 0;
         };
-        let page_offset = || {
+        let page_position = || {
             editor.app.update(|cx| {
                 let page = editor.root.editor(cx)?;
-                Some(page.read(cx).scroll_offset())
+                let page = page.read(cx);
+                Some((page.scroll_offset(), page.max_scroll_offset()))
             })
         };
-        let before = page_offset();
+        let before = page_position().map(|(offset, _)| offset);
         editor
             .window
             .dispatch_input(PlatformInput::Scroll(ScrollEvent {
@@ -59,18 +87,17 @@ pub unsafe extern "C" fn affine_ios_host_shell_accessibility_scroll(
                 touch_phase: TouchPhase::Moved,
                 source: ui::ScrollSource::Pointer,
             }));
-        page_offset().filter(|&after| before.is_some_and(|before| before != after))
+        page_scroll(before, page_position())
     };
     super::ffi_editor::flush_text_input_changes(host);
     host.state.request_frame();
-    if let Some(offset) = new_page_offset {
-        if let Some(out_offset_y) = unsafe { out_offset_y.as_mut() } {
-            *out_offset_y = offset;
-        }
-        2
-    } else {
-        1
+    let Some(page) = page else {
+        return 1;
+    };
+    if let Some(out_page) = unsafe { out_page.as_mut() } {
+        *out_page = page;
     }
+    2
 }
 
 /// Replaces the launch placeholder with the allowlisted local workspaces `space_ids_json` (a JSON array
@@ -426,7 +453,7 @@ pub unsafe extern "C" fn affine_ios_host_shell_accessibility_publish_count(
 mod tests {
     use std::ptr::null_mut;
 
-    use super::affine_ios_host_shell_accessibility_scroll;
+    use super::{AffineIosPageScroll, affine_ios_host_shell_accessibility_scroll, page_scroll};
     use crate::{
         ffi::{affine_ios_host_create, affine_ios_host_destroy},
         ffi_editor::create_shell,
@@ -454,16 +481,47 @@ mod tests {
             (shell, f32::NAN, -100.0),
             (shell, 100.0, 0.0),
         ] {
-            let mut offset = -1.0;
+            let unwritten = AffineIosPageScroll {
+                offset_y: -1.0,
+                max_offset_y: -1.0,
+            };
+            let mut page = unwritten;
             let result = unsafe {
-                affine_ios_host_shell_accessibility_scroll(host, x, 100.0, delta, &mut offset)
+                affine_ios_host_shell_accessibility_scroll(host, x, 100.0, delta, &mut page)
             };
             assert_eq!(result, 0);
-            assert_eq!(offset, -1.0);
+            assert_eq!(page, unwritten);
         }
         unsafe {
             affine_ios_host_destroy(shell);
             affine_ios_host_destroy(bare);
+        }
+    }
+
+    #[test]
+    fn page_scroll_reports_only_changed_finite_offsets_within_the_maximum() {
+        let page = |offset_y, max_offset_y| AffineIosPageScroll {
+            offset_y,
+            max_offset_y,
+        };
+        for (before, after, expected) in [
+            (Some(0.0), Some((720.0, 900.0)), Some(page(720.0, 900.0))),
+            (Some(720.0), Some((960.0, 900.0)), Some(page(900.0, 900.0))),
+            (Some(-4.0), Some((300.0, 900.0)), Some(page(300.0, 900.0))),
+            (Some(300.0), Some((300.0, 900.0)), None),
+            (Some(0.0), Some((-8.0, 900.0)), None),
+            (Some(0.0), Some((40.0, -1.0)), None),
+            (Some(0.0), Some((f32::NAN, 900.0)), None),
+            (Some(0.0), Some((300.0, f32::INFINITY)), None),
+            (Some(f32::NEG_INFINITY), Some((300.0, 900.0)), None),
+            (None, Some((300.0, 900.0)), None),
+            (Some(0.0), None, None),
+        ] {
+            assert_eq!(
+                page_scroll(before, after),
+                expected,
+                "{before:?} -> {after:?}"
+            );
         }
     }
 }

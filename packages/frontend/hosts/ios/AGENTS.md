@@ -27,9 +27,17 @@ It bridges `UIKit`, `CAMetalLayer`, ProMotion `CADisplayLink`, `UITextInput`, sy
 
 `ShellAccessibilityBridge` exposes the painted shell tree as virtual elements on `MetalHostView`. It uses shell bounds in points and keeps elements by node ID. It reads tree JSON only while VoiceOver or Switch Control is on. A change to the tree revision, viewport, or layout direction triggers a read.
 
-The bridge sorts clipped bounds from top to bottom. Within each row, the bridge uses the controller view layout direction. It posts a layout change when the element order changes or the focused bounds move by at least one point.
+The bridge sorts clipped bounds from top to bottom. Within each row, the bridge uses the controller view layout direction. It posts a layout change at once when the element order changes.
+
+A move of the focused bounds by at least one point also posts a layout change. The bridge posts the first move at once. Moves in the next 100 ms become one trailing change. The trailing change posts only while VoiceOver or Switch Control runs and the same element keeps the focus.
+
+A focus change, an order change, `clear()`, and the end of the bridge cancel it. A frame without automatic notifications cancels it too. An explicit layout change also starts a new 100 ms window.
 
 VoiceOver and Switch Control use the shell scroll input. The bridge draws a frame and posts one page scroll notification when the scroll position changes. Accessibility Escape uses the shell back action. The bridge draws a frame after a successful back action and posts a screen or layout change.
+
+`affine_ios_host_shell_accessibility_scroll` returns the Page position (`AffineIosPageScroll`): the offset after the scroll and the largest offset. A Page scroll announces a percent of the scroll range in the number format of the current locale. The range sets the number of fraction digits, at most three. One unit of the last digit is at most 50 pt for a range up to 5,000,000 pt. Thus, two positions at least 100 pt apart read different percents.
+
+Only the ends read as 0% and 100%. Another shell scroll announces the name or the value of the first element that moved. No announcement contains points.
 
 The bridge leaves `UITextInput` and `UITextInteraction` on the canvas.
 

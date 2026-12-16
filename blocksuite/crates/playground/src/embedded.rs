@@ -530,6 +530,11 @@ impl PlaygroundView {
     pub fn scroll_offset(&self) -> f32 {
         self.scroll_y
     }
+
+    /// The largest Page scroll offset of the last frame.
+    pub fn max_scroll_offset(&self) -> f32 {
+        self.max_scroll
+    }
 }
 
 #[cfg(test)]

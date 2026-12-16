@@ -378,7 +378,8 @@ struct IosHostS3SmokeTest {
       try await test0275SameSignatureWebViewAndSqliteUpgradeRollbackDrill()
       smokeLog("START [8/12]: mobile shell root routes, UITextInput, Search, back, and SQLite reopen")
       try testMobileShellRootRoutesTextInputSearchBackAndSqliteReopen()
-      try testShellAccessibilityElementsAndActions()
+      try testShellAccessibilityElementsActionsScrollAndLayoutThrottle()
+      testShellAccessibilityPageScrollAnnouncements()
       smokeLog("START [9/12]: cloud host bridge Keychain lock, sign-in callback routing, and sign-out")
       testCloudHostBridgeKeychainLockCallbackRoutingAndSignOut()
       smokeLog("START [10/12]: cloud host bridge socket messages up to 64 MiB")
@@ -2167,7 +2168,7 @@ struct IosHostS3SmokeTest {
   }
 
   @MainActor
-  static func testShellAccessibilityElementsAndActions() throws {
+  static func testShellAccessibilityElementsActionsScrollAndLayoutThrottle() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("shell-accessibility-\(UUID())")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -2199,6 +2200,10 @@ struct IosHostS3SmokeTest {
     bridge.switchControlRunning = { false }
     var posted: [(UIAccessibility.Notification, Any?)] = []
     bridge.postNotification = { posted.append(($0, $1)) }
+    var clock: TimeInterval = 1_000
+    var scheduled: [(delay: TimeInterval, work: DispatchWorkItem)] = []
+    bridge.currentTime = { clock }
+    bridge.scheduleLayoutChange = { scheduled.append(($0, $1)) }
     controller.renderFrameNow()
     requireS3(shellNodeCenter(host, "mobile.home.doc.") != nil,
       "Accessibility smoke fixture must mount its local workspace")
@@ -2288,6 +2293,16 @@ struct IosHostS3SmokeTest {
       && appearance.accessibilityValue != before, "Appearance must update in place")
     smokeLog("Accessibility Focus Appearance=true, Activate Appearance=true, value=\(appearance.accessibilityValue ?? "")")
 
+    posted.removeAll()
+    requireS3(canvas.accessibilityScroll(.down), "Switch Control must scroll the Settings list")
+    let settingsNames = Set(elements().flatMap { [$0.accessibilityLabel, $0.accessibilityValue].compactMap { $0 } })
+    let settingsAnnouncement = posted.last?.1 as? String ?? ""
+    requireS3(posted.map { $0.0 } == [.pageScrolled] && settingsNames.contains(settingsAnnouncement)
+      && !settingsAnnouncement.contains("pt"),
+      "A list scroll must announce the name of a moved element: \(settingsAnnouncement)")
+    smokeLog("Accessibility Settings scroll announcement: \(settingsAnnouncement)")
+    requireS3(canvas.accessibilityScroll(.up), "Switch Control must scroll the Settings list back")
+    controller.renderFrameNow()
     requireS3(element("mobile.settings.back_btn").accessibilityActivate(), "Host-owned Back must activate")
     requireS3(!appearance.accessibilityActivate(), "The shell must refuse a Settings action after Back")
     controller.renderFrameNow()
@@ -2358,19 +2373,23 @@ struct IosHostS3SmokeTest {
     posted.removeAll()
     requireS3(!canvas.accessibilityScroll(.up) && posted.isEmpty,
       "The top of the document must refuse an up scroll without a page notification")
+    let percentFormatter = NumberFormatter()
+    percentFormatter.numberStyle = .percent
     var announcements: [String] = []
     for _ in 0..<2 {
       posted.removeAll()
       requireS3(canvas.accessibilityScroll(.down), "VoiceOver must scroll down a long Page")
       requireS3(posted.map { $0.0 } == [.pageScrolled], "Scroll must post only a page notification")
       let announcement = posted.last?.1 as? String ?? ""
-      requireS3(!announcement.isEmpty, "A successful scroll must announce its position")
+      requireS3(!announcement.isEmpty && announcement.contains(percentFormatter.percentSymbol)
+        && !announcement.contains("pt"), "A Page scroll must announce a percent and no points: \(announcement)")
       announcements.append(announcement)
     }
     requireS3(elements().compactMap(\.accessibilityIdentifier) != startIDs,
       "Scroll must publish the visible Page blocks before it returns")
     requireS3(announcements[0] != announcements[1],
       "Successive scrolls over identical paragraphs must announce different positions")
+    smokeLog("Accessibility Page scroll announcements: \(announcements)")
 
     guard let focused = elements().first(where: {
       $0.accessibilityIdentifier?.hasPrefix("mobile.page.block.") == true
@@ -2379,18 +2398,119 @@ struct IosHostS3SmokeTest {
       requireS3(false, "The scrolled Page must expose a body block near the viewport center")
       return
     }
+    clock += 1
     focused.accessibilityElementDidBecomeFocused()
     controller.renderFrameNow()
-    let beforeMove = focused.accessibilityFrameInContainerSpace
+    scheduled.removeAll()
+    func nudge(_ deltaY: Float) {
+      requireS3(affine_ios_host_shell_accessibility_scroll(host, Float(center.x), Float(center.y), deltaY, nil) == 2,
+        "The shell must accept a small scroll after focus")
+      controller.renderFrameNow()
+    }
+    var beforeMove = focused.accessibilityFrameInContainerSpace
     posted.removeAll()
-    requireS3(affine_ios_host_shell_accessibility_scroll(host, Float(center.x), Float(center.y), 4, nil) == 2,
-      "The shell must accept a small scroll after focus")
-    controller.renderFrameNow()
+    nudge(4)
     requireS3(focused.accessibilityFrameInContainerSpace != beforeMove
-      && posted.map { $0.0 } == [.layoutChanged] && posted.last?.1 == nil,
-      "A focused block must update its frame and receive a layout change")
+      && posted.map { $0.0 } == [.layoutChanged] && posted.last?.1 == nil && scheduled.isEmpty,
+      "The first focus move must post a layout change at once")
     controller.renderFrameNow()
     requireS3(posted.count == 1, "An unchanged frame must not announce another layout change")
+
+    clock += 0.03
+    beforeMove = focused.accessibilityFrameInContainerSpace
+    nudge(4)
+    clock += 0.03
+    nudge(-4)
+    requireS3(focused.accessibilityFrameInContainerSpace == beforeMove,
+      "Two opposite moves must return the focused block to its place")
+    requireS3(posted.count == 1 && scheduled.count == 1
+      && abs(scheduled[0].delay - ShellAccessibilityBridge.focusMoveInterval + 0.03) < 1e-9,
+      "Focus moves inside 100 ms must share one trailing change at the window end")
+    clock += 0.04
+    scheduled[0].work.perform()
+    requireS3(posted.map { $0.0 } == [.layoutChanged, .layoutChanged],
+      "The trailing change must post once while the focused block stays")
+    scheduled[0].work.perform()
+    requireS3(posted.count == 2, "A trailing change must post only once")
+
+    clock += 0.01
+    nudge(4)
+    requireS3(scheduled.count == 2 && posted.count == 2, "A focus move after the trailing change must wait")
+    let pending = scheduled[1].work
+    let startOrder = elements().compactMap(\.accessibilityIdentifier)
+    requireS3(affine_ios_host_shell_accessibility_scroll(
+      host, Float(center.x), Float(center.y), -Float(canvas.bounds.height), nil) == 2,
+      "The shell must accept a long scroll")
+    controller.renderFrameNow()
+    requireS3(elements().compactMap(\.accessibilityIdentifier) != startOrder
+      && posted.count == 3 && posted.last?.0 == .layoutChanged && pending.isCancelled,
+      "An order change must post at once and cancel the trailing change")
+
+    func centerBlock(other: UIAccessibilityElement? = nil) -> UIAccessibilityElement {
+      guard let block = elements().first(where: {
+        $0.accessibilityIdentifier?.hasPrefix("mobile.page.block.") == true && $0 !== other
+          && abs($0.accessibilityFrameInContainerSpace.midY - center.y) < 200
+      }) else {
+        requireS3(false, "The scrolled Page must expose a body block near the viewport center")
+        fatalError()
+      }
+      return block
+    }
+    @discardableResult
+    func focusCenterBlock() -> UIAccessibilityElement {
+      let block = centerBlock()
+      block.accessibilityElementDidBecomeFocused()
+      controller.renderFrameNow()
+      return block
+    }
+
+    let first = focusCenterBlock()
+    clock += 1
+    nudge(4)
+    clock += 0.01
+    nudge(-4)
+    requireS3(scheduled.count == 3 && !scheduled[2].work.isCancelled, "A focus move inside the window must wait")
+    let postedBeforeSwitch = posted.count
+    centerBlock(other: first).accessibilityElementDidBecomeFocused()
+    requireS3(scheduled[2].work.isCancelled, "A focus switch must cancel the trailing change of the old element")
+    scheduled[2].work.perform()
+    requireS3(posted.count == postedBeforeSwitch, "A cancelled trailing change must post nothing")
+    clock += 0.02
+    nudge(4)
+    requireS3(posted.count == postedBeforeSwitch && scheduled.count == 4 && !scheduled[3].work.isCancelled
+      && abs(scheduled[3].delay - 0.07) < 1e-9,
+      "A move of the new focused element must wait for the rest of the window")
+    bridge.voiceOverRunning = { false }
+    clock += 0.07
+    scheduled[3].work.perform()
+    bridge.voiceOverRunning = { true }
+    requireS3(posted.count == postedBeforeSwitch, "A trailing change must post nothing after the services stop")
+    scheduled[3].work.perform()
+    requireS3(posted.count == postedBeforeSwitch, "A flushed trailing change must post nothing again")
+
+    focusCenterBlock()
+    clock += 1
+    nudge(4)
+    clock += 0.01
+    nudge(-4)
+    requireS3(scheduled.count == 5 && !scheduled[4].work.isCancelled, "A focus move inside the window must wait")
+    requireS3(canvas.accessibilityScroll(.up) && scheduled[4].work.isCancelled,
+      "A scroll frame without automatic notifications must cancel the trailing change")
+
+    focusCenterBlock()
+    clock += 1
+    posted.removeAll()
+    controller.renderFrameNow(accessibilityNotification: .post(.layoutChanged))
+    requireS3(posted.map { $0.0 } == [.layoutChanged], "An explicit layout change must post on an unchanged tree")
+    clock += 0.01
+    nudge(4)
+    requireS3(posted.count == 1 && scheduled.count == 6 && !scheduled[5].work.isCancelled
+      && abs(scheduled[5].delay - 0.09) < 1e-9,
+      "An explicit layout change must start the focus move window")
+    bridge.clear()
+    requireS3(scheduled[5].work.isCancelled, "Clearing the bridge must cancel the trailing change")
+    bridge.refresh()
+    smokeLog("Accessibility focus move throttle: leading, one trailing, order preemption, and cancellation")
 
     let wasReadonly = affine_ios_host_is_surface_readonly(host)
     canvas.removeFromSuperview()
@@ -2400,6 +2520,47 @@ struct IosHostS3SmokeTest {
       && affine_ios_host_shell_route(host) == 5,
       "A retained active control must leave the Page and its state unchanged after detach")
     smokeLog("PASS: iOS shell accessibility order, focus geometry, scroll, escape, actions, and UITextInput")
+  }
+
+  @MainActor
+  static func testShellAccessibilityPageScrollAnnouncements() {
+    let en = Locale(identifier: "en_US")
+    let cases: [(Float, Float, Locale, String)] = [
+      (720, 900, en, "80%"),
+      (900, 900, en, "100%"),
+      (180, 900, en, "20%"),
+      (0, 900, en, "0%"),
+      (450, 900, en, "50%"),
+      (1, 900, en, "1%"),
+      (899, 900, en, "99%"),
+      (3, 9_000, en, "0.1%"),
+      (8_999, 9_000, en, "99.9%"),
+      (1, 1_000_000, en, "0.001%"),
+      (680, 22_600, en, "3.1%"),
+      (880, 23_100, en, "3.9%"),
+      (720, 900, Locale(identifier: "de_DE"), "80\u{00A0}%"),
+    ]
+    for (offset, maxOffset, locale, expected) in cases {
+      let page = AffineIosPageScroll(offset_y: offset, max_offset_y: maxOffset)
+      let announcement = ShellAccessibilityBridge.pageScrollAnnouncement(page, locale: locale)
+      requireS3(announcement == expected, "Page \(offset) of \(maxOffset) must read \(expected), not \(announcement)")
+    }
+    // Steps of 100 pt or more read new rising percents, and only the ends read 0% and 100%.
+    for (maxOffset, step) in [(900, 100), (22_600, 100), (1_000_000, 720), (5_000_000, 100)] as [(Float, Float)] {
+      var offset: Float = 0
+      var lastValue = -1.0
+      while true {
+        let text = ShellAccessibilityBridge.pageScrollAnnouncement(
+          AffineIosPageScroll(offset_y: offset, max_offset_y: maxOffset), locale: en)
+        let value = Double(text.dropLast()) ?? -1
+        requireS3(value > lastValue && (value == 0) == (offset == 0) && (value == 100) == (offset == maxOffset),
+          "Page \(offset) of \(maxOffset) must read a new rising percent after \(lastValue): \(text)")
+        lastValue = value
+        if offset == maxOffset { break }
+        offset = min(offset + step, maxOffset)
+      }
+    }
+    smokeLog("PASS: Page scroll announcements read locale percents without points")
   }
 
   /// 8. Mobile shell root: launch on the 4-TabBar `Home`, open a document into the `Page` route,

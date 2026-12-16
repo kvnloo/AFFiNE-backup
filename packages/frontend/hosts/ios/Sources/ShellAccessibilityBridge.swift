@@ -15,12 +15,26 @@ final class ShellAccessibilityBridge: NSObject {
   private var lastViewport: CGRect = .null
   private var lastLayoutDirection: UIUserInterfaceLayoutDirection?
   private var scrollViewport: CGRect = .null
-  fileprivate weak var focusedElement: ShellAccessibilityElement?
+  private var lastLayoutChange: TimeInterval?
+  private var pendingLayoutChange: DispatchWorkItem?
+  private var layoutChangeTicket: UInt64 = 0
+  fileprivate weak var focusedElement: ShellAccessibilityElement? {
+    didSet {
+      if oldValue !== focusedElement { cancelPendingLayoutChange() }
+    }
+  }
+
+  /// The shortest time between two layout changes that only move the focused element.
+  static let focusMoveInterval: TimeInterval = 0.1
 
   var voiceOverRunning = { UIAccessibility.isVoiceOverRunning }
   var switchControlRunning = { UIAccessibility.isSwitchControlRunning }
   var postNotification: (UIAccessibility.Notification, Any?) -> Void = {
     UIAccessibility.post(notification: $0, argument: $1)
+  }
+  var currentTime: () -> TimeInterval = { CACurrentMediaTime() }
+  var scheduleLayoutChange: (TimeInterval, DispatchWorkItem) -> Void = {
+    DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
   }
 
   private var accessibilityEnabled: Bool {
@@ -40,6 +54,10 @@ final class ShellAccessibilityBridge: NSObject {
     }
   }
 
+  deinit {
+    pendingLayoutChange?.cancel()
+  }
+
   @objc private func handleAccessibilityStatusChange(_ notification: Notification) {
     refresh()
   }
@@ -55,7 +73,14 @@ final class ShellAccessibilityBridge: NSObject {
     let viewport = view.bounds
     let direction = controller.view.effectiveUserInterfaceLayoutDirection
     defer {
-      if case .post(let notification) = notification { postNotification(notification, nil) }
+      switch notification {
+      case .automatic: break
+      case .suppress: cancelPendingLayoutChange()
+      case .post(.layoutChanged): postLayoutChange()
+      case .post(let notification):
+        cancelPendingLayoutChange()
+        postNotification(notification, nil)
+      }
     }
     let publishCount = affine_ios_host_shell_accessibility_publish_count(host)
     guard publishCount != 0,
@@ -121,20 +146,51 @@ final class ShellAccessibilityBridge: NSObject {
       self.focusedElement = nil
     }
     guard case .automatic = notification else { return }
-    let focusedMoved: Bool
-    if let focusedElement, let oldFocusFrame,
+    if orderChanged {
+      postLayoutChange()
+    } else if let focusedElement, let oldFocusFrame,
       Self.frameMoved(oldFocusFrame, focusedElement.accessibilityFrameInContainerSpace)
     {
-      focusedMoved = true
-    } else {
-      focusedMoved = false
-    }
-    if orderChanged || focusedMoved {
-      postNotification(.layoutChanged, nil)
+      throttleFocusMove()
     }
   }
 
+  private func postLayoutChange() {
+    cancelPendingLayoutChange()
+    lastLayoutChange = currentTime()
+    postNotification(.layoutChanged, nil)
+  }
+
+  /// Posts the first focus move at once and the moves of the next 100 ms as one trailing change.
+  private func throttleFocusMove() {
+    guard pendingLayoutChange == nil else { return }
+    let elapsed = lastLayoutChange.map { currentTime() - $0 } ?? .infinity
+    guard elapsed < Self.focusMoveInterval else { return postLayoutChange() }
+    layoutChangeTicket &+= 1
+    let ticket = layoutChangeTicket
+    let work = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated { self?.flushFocusMove(ticket) }
+    }
+    pendingLayoutChange = work
+    scheduleLayoutChange(Self.focusMoveInterval - elapsed, work)
+  }
+
+  private func flushFocusMove(_ ticket: UInt64) {
+    guard pendingLayoutChange != nil, ticket == layoutChangeTicket else { return }
+    pendingLayoutChange = nil
+    guard accessibilityEnabled, let focusedElement, elements[focusedElement.id] === focusedElement
+    else { return }
+    postLayoutChange()
+  }
+
+  private func cancelPendingLayoutChange() {
+    pendingLayoutChange?.cancel()
+    pendingLayoutChange = nil
+  }
+
   func clear() {
+    cancelPendingLayoutChange()
+    lastLayoutChange = nil
     if !elementOrder.isEmpty {
       controller?.textHostView.accessibilityElements = nil
     }
@@ -159,24 +215,48 @@ final class ShellAccessibilityBridge: NSObject {
     default: return false
     }
     let previous = elements.mapValues(\.accessibilityFrameInContainerSpace)
-    var pageOffset: Float = 0
+    var page = AffineIosPageScroll()
     let result = affine_ios_host_shell_accessibility_scroll(
-      host, Float(scrollViewport.midX), Float(scrollViewport.midY), Float(delta), &pageOffset)
+      host, Float(scrollViewport.midX), Float(scrollViewport.midY), Float(delta), &page)
     guard result > 0 else { return false }
     controller.renderFrameNow(accessibilityNotification: .suppress)
-    let positionFormat = NSLocalizedString("Scrolled to %@ pt", comment: "Accessibility scroll position")
     if result == 2 {
-      postNotification(.pageScrolled, String(format: positionFormat, String(pageOffset)))
+      postNotification(.pageScrolled, Self.pageScrollAnnouncement(page))
       return true
     }
+    // Each element has a name or a value.
     guard let changed = elementOrder.lazy.compactMap({ self.elements[$0] }).first(where: {
       previous[$0.id] != $0.accessibilityFrameInContainerSpace
     }) else { return false }
-    let label = changed.accessibilityLabel.flatMap { $0.isEmpty ? nil : $0 }
-      ?? changed.accessibilityValue ?? ""
-    let position = String(format: positionFormat, String(Float(changed.accessibilityFrameInContainerSpace.minY)))
-    postNotification(.pageScrolled, label.isEmpty ? position : "\(label), \(position)")
+    postNotification(
+      .pageScrolled, changed.accessibilityLabel.flatMap { $0.isEmpty ? nil : $0 } ?? changed.accessibilityValue)
     return true
+  }
+
+  /// The Page position as a percent of the scroll range in the number format of `locale`.
+  static func pageScrollAnnouncement(_ page: AffineIosPageScroll, locale: Locale = .autoupdatingCurrent) -> String {
+    let range = Double(page.max_offset_y)
+    let offset = Double(page.offset_y)
+    // One unit of the last digit spans at most 50 pt of the range, with at most three digits.
+    let digits = range > 0 ? ((0...3).first { pow(10, -Double($0)) * range / 100 <= 50 } ?? 3) : 0
+    let unit = pow(10, -Double(digits))
+    let shown: Double
+    if offset <= 0 || range <= 0 {
+      shown = 0
+    } else if offset >= range {
+      shown = 100
+    } else {
+      let percent = offset / range * 100
+      let units = (percent / unit * 1e6).rounded() / 1e6
+      // A position between the ends rounds toward 50% and never reads as an end.
+      let rounded = (percent > 50 ? units.rounded(.down) : units.rounded(.up)) * unit
+      shown = min(max(rounded, unit), 100 - unit)
+    }
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .percent
+    formatter.locale = locale
+    formatter.maximumFractionDigits = digits
+    return formatter.string(from: NSNumber(value: shown / 100)) ?? ""
   }
 
   func escape() -> Bool {
