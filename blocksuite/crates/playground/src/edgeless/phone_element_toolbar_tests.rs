@@ -132,14 +132,14 @@ fn phone_edgeless_element_toolbar_clears_bottom_bars_and_popovers() {
             "Phone popover `{expected_key}` ({pop:?}) must not overlap zoom ({zoom:?}) or creation ({creation:?})"
         );
         if menu == ElementSubMenu::More {
-            let lock_row = snap
+            let copy_row = snap
                 .elements
-                .get("chrome.edgeless_element_toolbar.more.lock")
-                .expect("More menu must include lock row")
+                .get("chrome.edgeless_element_toolbar.more.copy")
+                .expect("More menu must include copy row")
                 .bounds;
             assert!(
-                lock_row.height >= 44.0,
-                "Phone More menu rows must be >= 44pt tall: {lock_row:?}"
+                copy_row.height >= 44.0,
+                "Phone More menu rows must be >= 44pt tall: {copy_row:?}"
             );
             for key in [
                 "chrome.edgeless_element_toolbar.more.copy",

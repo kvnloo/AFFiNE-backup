@@ -21,8 +21,8 @@ use super::{
     SpatialItemKind,
     bar_items::append_per_type_items,
     color_popover::build_color_picker_pill,
-    placement::{place_element_toolbar_inner, rects_overlap},
-    popovers::{build_sub_menu_pill, frame_title_clear_top},
+    placement::{frame_title_clear_top, place_element_toolbar_inner, rects_overlap},
+    popovers::build_sub_menu_pill,
     summarize_element_toolbar,
     widgets::{
         BAR_GAP, BAR_PAD_X, BAR_RADIUS, ICON_SIZE, SEP_W, ToolbarMetrics, custom_icon_btn,
@@ -145,7 +145,6 @@ fn place_element_toolbar(
         viewport,
         width,
         super::widgets::BAR_HEIGHT,
-        false,
         is_locked,
     )
 }
@@ -211,24 +210,14 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
     let bottom_pad = if has_quick_connect { 38.0 } else { 0.0 };
     let metrics = ToolbarMetrics::for_touch(is_touch);
     let (base_bottom, zoom_bar) = bottom_bounds;
-    let (vp_rect, popover_height, more_bottom_bounds) = if is_touch {
-        let min_h = (metrics.bar_height + 20.0).min(viewport_height);
-        let base_h = base_bottom.clamp(min_h, viewport_height);
-        let safe_h = zoom_bar
-            .map_or(base_h, |z| base_h.min(z.y))
-            .clamp(min_h, viewport_height);
-        (
-            FlowRect::new(0.0, 0.0, viewport_width, safe_h),
-            safe_h,
-            (base_h, zoom_bar),
-        )
-    } else {
-        (
-            FlowRect::new(0.0, 0.0, viewport_width, viewport_height),
-            viewport_height,
-            (base_bottom, None),
-        )
-    };
+    let min_h = (metrics.bar_height + 20.0).min(viewport_height);
+    let base_h = base_bottom.clamp(min_h, viewport_height);
+    let safe_h = zoom_bar
+        .map_or(base_h, |z| base_h.min(z.y))
+        .clamp(min_h, viewport_height);
+    let vp_rect = FlowRect::new(0.0, 0.0, viewport_width, safe_h);
+    let popover_height = safe_h;
+    let more_bottom_bounds = (base_h, zoom_bar);
     let header = selected_page_note_header(snapshot, authoring, camera, vp_rect);
     let unselected_note_header = if header.is_none() {
         primary_page_note_header(snapshot, authoring, camera, vp_rect).map(|(_, rect)| rect)
@@ -252,7 +241,6 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
                 vp_rect,
                 width,
                 metrics.bar_height,
-                is_touch,
                 summary.is_locked,
             )
         };
@@ -1298,5 +1286,161 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn top_clamped_frame_toolbar_clears_external_title_pill_and_bottom_bars() {
+        let camera = EdgelessCamera::new(0.0, 0.0, 1.0);
+        let safe_vp = FlowRect::new(0.0, 0.0, 1280.0, 797.0);
+        let bottom_toolbar = FlowRect::new(453.0, 799.0, 374.0, 36.0);
+        let zoom_bar = FlowRect::new(12.0, 797.0, 154.0, 38.0);
+        let title_pill = WorldRect::new(294.0, 36.5, 146.0, 22.0);
+        let frame_rect = WorldRect::new(294.0, 62.5, 692.0, 736.5);
+        let authoring = EdgelessAuthoringState {
+            selection: ["frame".into()].into(),
+            painted_items: vec![frame_with_title("frame", frame_rect, title_pill)].into(),
+            ..Default::default()
+        };
+        let title_flow = FlowRect::new(title_pill.x, title_pill.y, title_pill.w, title_pill.h);
+
+        for (label, top_pad, bar_w) in
+            [("single_frame", 30.0, 350.0), ("large_marquee", 2.0, 215.0)]
+        {
+            let anchor = FlowRect::new(
+                frame_rect.x,
+                frame_rect.y - top_pad,
+                frame_rect.w,
+                frame_rect.h + top_pad,
+            );
+            let placed =
+                place_element_toolbar(&authoring, camera, anchor, None, safe_vp, bar_w, false)
+                    .unwrap();
+            assert!(
+                !rects_overlap(placed.rect, title_flow),
+                "{label}: toolbar {:?} overlapped frame title pill {:?}",
+                placed.rect,
+                title_flow
+            );
+            assert!(
+                !rects_overlap(placed.rect, bottom_toolbar),
+                "{label}: toolbar {:?} overlapped bottom toolbar {:?}",
+                placed.rect,
+                bottom_toolbar
+            );
+            assert!(
+                !rects_overlap(placed.rect, zoom_bar),
+                "{label}: toolbar {:?} overlapped zoom bar {:?}",
+                placed.rect,
+                zoom_bar
+            );
+            assert!(
+                placed.rect.y >= safe_vp.y + 10.0,
+                "{label}: {:?}",
+                placed.rect
+            );
+            assert!(
+                placed.rect.bottom() <= safe_vp.bottom() - 10.0,
+                "{label}: {:?}",
+                placed.rect
+            );
+        }
+    }
+
+    #[test]
+    fn side_by_side_frames_step_horizontally_and_narrow_split_clears_note_header() {
+        let camera = EdgelessCamera::new(0.0, 0.0, 1.0);
+        // Two side-by-side top-clamped frames: toolbar steps rightward past both title pills.
+        let pill_a = WorldRect::new(40.0, 36.0, 140.0, 22.0);
+        let pill_b = WorldRect::new(220.0, 36.0, 140.0, 22.0);
+        let authoring = EdgelessAuthoringState {
+            selection: ["frame-a".into()].into(),
+            painted_items: vec![
+                frame_with_title("frame-a", WorldRect::new(40.0, 62.0, 170.0, 720.0), pill_a),
+                frame_with_title("frame-b", WorldRect::new(220.0, 62.0, 170.0, 720.0), pill_b),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let anchor = FlowRect::new(40.0, 32.0, 170.0, 750.0);
+        let wide_vp = FlowRect::new(0.0, 0.0, 1280.0, 797.0);
+        let placed =
+            place_element_toolbar(&authoring, camera, anchor, None, wide_vp, 320.0, false).unwrap();
+        let pill_a_flow = FlowRect::new(pill_a.x, pill_a.y, pill_a.w, pill_a.h);
+        let pill_b_flow = FlowRect::new(pill_b.x, pill_b.y, pill_b.w, pill_b.h);
+        assert!(
+            !rects_overlap(placed.rect, pill_a_flow) && !rects_overlap(placed.rect, pill_b_flow),
+            "toolbar {:?} must clear both side-by-side pills",
+            placed.rect
+        );
+        assert!(placed.rect.x >= pill_b.right() + 10.0);
+
+        // Narrow split pane (< 820 px): neither horizontal side fits, so vertical fallback clears
+        // the Frame title pill, its top border band, and an unselected Page Note header.
+        let narrow_vp = FlowRect::new(0.0, 0.0, 480.0, 797.0);
+        let single_frame = EdgelessAuthoringState {
+            selection: ["frame-a".into()].into(),
+            painted_items: vec![frame_with_title(
+                "frame-a",
+                WorldRect::new(40.0, 62.0, 400.0, 720.0),
+                WorldRect::new(40.0, 36.0, 180.0, 22.0),
+            )]
+            .into(),
+            ..Default::default()
+        };
+        let note_hdr = FlowRect::new(60.0, 100.0, 320.0, 32.0);
+        let placed = place_element_toolbar_inner(
+            &single_frame,
+            camera,
+            FlowRect::new(40.0, 32.0, 400.0, 750.0),
+            None,
+            Some(note_hdr),
+            narrow_vp,
+            350.0,
+            BAR_HEIGHT,
+            false,
+        )
+        .unwrap();
+        let narrow_pill = FlowRect::new(40.0, 36.0, 180.0, 22.0);
+        assert!(!rects_overlap(placed.rect, narrow_pill));
+        assert!(!rects_overlap(placed.rect, note_hdr));
+        assert!(
+            placed.rect.y >= note_hdr.bottom() + 10.0,
+            "narrow fallback {:?} should clear unselected note header {:?}",
+            placed.rect,
+            note_hdr
+        );
+    }
+
+    #[test]
+    fn connector_near_safe_bottom_keeps_default_slot_without_phantom_clearance() {
+        let camera = EdgelessCamera::new(0.0, 0.0, 1.0);
+        let safe_vp = FlowRect::new(0.0, 0.0, 1280.0, 797.0);
+        let authoring = EdgelessAuthoringState {
+            selection: ["conn".into()].into(),
+            painted_items: vec![
+                painted_item(
+                    "conn",
+                    SpatialItemKind::Connector,
+                    WorldRect::new(400.0, 760.0, 160.0, 20.0),
+                    1.0,
+                ),
+                // Unrelated distant obstacle so obstacle-avoidance path runs.
+                painted_item(
+                    "other",
+                    SpatialItemKind::Shape,
+                    WorldRect::new(40.0, 40.0, 80.0, 60.0),
+                    1.0,
+                ),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let anchor = FlowRect::new(400.0, 758.0, 160.0, 22.0);
+        let placed =
+            place_element_toolbar(&authoring, camera, anchor, None, safe_vp, 260.0, false).unwrap();
+        // Default above-anchor y = 758 - 10 - 36 = 712 (bottom 748 <= 797 - 10 = 787):
+        // must not be pushed away by a duplicate 68 px bottom clearance.
+        assert_eq!(placed.rect.y, 712.0);
+        assert_eq!(placed.side, PopoverSide::Above);
     }
 }

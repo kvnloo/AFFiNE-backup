@@ -5,13 +5,223 @@ use ui::{point, px};
 
 use crate::{
     block_flow::FlowRect,
-    overlays::{PlacedPopover, PopoverSide},
+    overlays::{PlacedPopover, Placement, PopoverSide, place_popover},
 };
 
-use super::{
-    EdgelessAuthoringState, EdgelessCamera, SpatialItemKind, popovers::frame_title_clear_top,
-    popovers::place_toolbar_rect,
-};
+use super::{EdgelessAuthoringState, EdgelessCamera, SpatialItemKind};
+
+struct ProjectedFrame {
+    top_band: FlowRect,
+    clear_top: f32,
+    pill: Option<FlowRect>,
+}
+
+fn project_frame_obstacles(
+    authoring: &EdgelessAuthoringState,
+    camera: EdgelessCamera,
+    vp_origin: ui::Point<ui::Pixels>,
+) -> Vec<ProjectedFrame> {
+    let mut frames = Vec::new();
+    for item in authoring.painted_items.iter() {
+        if item.kind != SpatialItemKind::Frame {
+            continue;
+        }
+        let ftl = camera.world_to_screen(point(px(item.rect.x), px(item.rect.y)), vp_origin);
+        let fbr = camera.world_to_screen(
+            point(px(item.rect.right()), px(item.rect.bottom())),
+            vp_origin,
+        );
+        let fx0 = f32::from(ftl.x);
+        let fy0 = f32::from(ftl.y);
+        let fx1 = f32::from(fbr.x);
+        let top_band = FlowRect::new(fx0, fy0 - 4.0, (fx1 - fx0).max(0.0), 40.0);
+        let mut clear_top = fy0;
+        let pill = item.title_pill_rect.map(|pill| {
+            let ptl = camera.world_to_screen(point(px(pill.x), px(pill.y)), vp_origin);
+            let pbr = camera.world_to_screen(point(px(pill.right()), px(pill.bottom())), vp_origin);
+            let pill_top = f32::from(ptl.y);
+            clear_top = clear_top.min(pill_top);
+            FlowRect::new(
+                f32::from(ptl.x) - 2.0,
+                pill_top - 2.0,
+                (f32::from(pbr.x) - f32::from(ptl.x) + 4.0).max(0.0),
+                (f32::from(pbr.y) - pill_top + 4.0).max(0.0),
+            )
+        });
+        frames.push(ProjectedFrame {
+            top_band,
+            clear_top,
+            pill,
+        });
+    }
+    frames
+}
+
+fn frame_clear_top_in(frames: &[ProjectedFrame], rect: FlowRect) -> Option<f32> {
+    let mut min_clear_y: Option<f32> = None;
+    for frame in frames {
+        let collides = rects_overlap(rect, frame.top_band)
+            || frame.pill.is_some_and(|pill| rects_overlap(rect, pill));
+        if collides {
+            min_clear_y = Some(min_clear_y.map_or(frame.clear_top, |cur| cur.min(frame.clear_top)));
+        }
+    }
+    min_clear_y
+}
+
+fn colliding_pill_in(frames: &[ProjectedFrame], rect: FlowRect) -> Option<FlowRect> {
+    let mut merged: Option<FlowRect> = None;
+    for frame in frames {
+        let Some(pill) = frame.pill.filter(|pill| rects_overlap(rect, *pill)) else {
+            continue;
+        };
+        merged = Some(match merged {
+            None => pill,
+            Some(cur) => {
+                let x = cur.x.min(pill.x);
+                let y = cur.y.min(pill.y);
+                FlowRect::new(
+                    x,
+                    y,
+                    cur.right().max(pill.right()) - x,
+                    cur.bottom().max(pill.bottom()) - y,
+                )
+            }
+        });
+    }
+    merged
+}
+
+/// Place the floating toolbar with `top-start` horizontal alignment (or centered when `centered`),
+/// flipping below when near the top edge and clearing any colliding Frame title pills.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn place_toolbar_rect(
+    authoring: &EdgelessAuthoringState,
+    camera: EdgelessCamera,
+    vp_origin: ui::Point<ui::Pixels>,
+    anchor: FlowRect,
+    bar_size: (f32, f32),
+    vp_rect: FlowRect,
+    unselected_page_note_header: Option<FlowRect>,
+    centered: bool,
+) -> PlacedPopover {
+    let place = |a: FlowRect| -> PlacedPopover {
+        let mut p = place_popover(a, bar_size, vp_rect, Placement::Above, 10.0, 10.0);
+        if !centered {
+            let max_x = (vp_rect.right() - bar_size.0 - 10.0).max(vp_rect.x + 10.0);
+            p.rect.x = a.x.clamp(vp_rect.x + 10.0, max_x).round();
+        }
+        p
+    };
+    let mut placed = place(anchor);
+    let frames = project_frame_obstacles(authoring, camera, vp_origin);
+    if frames.is_empty() {
+        return placed;
+    }
+    if let Some(clear_top) = frame_clear_top_in(&frames, placed.rect)
+        && clear_top < anchor.y
+    {
+        let lift = anchor.y - clear_top;
+        let lifted = FlowRect::new(anchor.x, clear_top, anchor.w, anchor.h + lift);
+        placed = place(lifted);
+    }
+    let Some(initial_pill) = colliding_pill_in(&frames, placed.rect) else {
+        return placed;
+    };
+
+    const EDGE: f32 = 10.0;
+    const MAX_HORIZONTAL_STEPS: usize = 4;
+    let min_x = vp_rect.x + EDGE;
+    let max_x = (vp_rect.right() - EDGE - bar_size.0).max(min_x);
+    let min_y = vp_rect.y + EDGE;
+    let max_y = (vp_rect.bottom() - EDGE - bar_size.1).max(min_y);
+
+    // Try stepping rightward, then leftward, across up to 4 side-by-side Frame title pills.
+    for step_right in [true, false] {
+        let mut pill = initial_pill;
+        for _ in 0..MAX_HORIZONTAL_STEPS {
+            let rx = if step_right {
+                (pill.right() + EDGE).round()
+            } else {
+                (pill.x - EDGE - bar_size.0).round()
+            };
+            if rx < min_x || rx > max_x {
+                break;
+            }
+            let candidate = FlowRect::new(rx, placed.rect.y, bar_size.0, bar_size.1);
+            match colliding_pill_in(&frames, candidate) {
+                None => {
+                    placed.rect = candidate;
+                    return placed;
+                }
+                Some(next_pill) => pill = next_pill,
+            }
+        }
+    }
+
+    // Narrow viewports where neither side fits: drop below the pill while avoiding Frame top
+    // borders and any unselected Page Note header.
+    let mut y_candidates = [None; 4];
+    let mut count = 0;
+    let mut push_y = |y: f32| {
+        let ry = y.round();
+        if ry >= min_y && ry <= max_y && !y_candidates[..count].contains(&Some(ry)) && count < 4 {
+            y_candidates[count] = Some(ry);
+            count += 1;
+        }
+    };
+    let pill_below = initial_pill.bottom() + EDGE;
+    push_y(pill_below);
+    let probe = FlowRect::new(placed.rect.x, pill_below.round(), bar_size.0, bar_size.1);
+    if let Some(top_band_bottom) = frames
+        .iter()
+        .filter(|f| rects_overlap(probe, f.top_band))
+        .map(|f| f.top_band.bottom())
+        .reduce(f32::max)
+    {
+        push_y(top_band_bottom + EDGE);
+    }
+    if let Some(note_hdr) = unselected_page_note_header {
+        push_y(note_hdr.bottom() + EDGE);
+    }
+
+    let mut pill_only_fallback = None;
+    for ry in y_candidates.into_iter().flatten() {
+        let candidate = FlowRect::new(placed.rect.x, ry, bar_size.0, bar_size.1);
+        if colliding_pill_in(&frames, candidate).is_some() {
+            continue;
+        }
+        let clears_bands = frame_clear_top_in(&frames, candidate).is_none();
+        let clears_note =
+            unselected_page_note_header.is_none_or(|note_hdr| !rects_overlap(candidate, note_hdr));
+        if clears_bands && clears_note {
+            placed.rect = candidate;
+            placed.side = PopoverSide::Below;
+            placed.flipped = true;
+            return placed;
+        }
+        if clears_note {
+            pill_only_fallback.get_or_insert(candidate);
+        }
+    }
+    if let Some(candidate) = pill_only_fallback {
+        placed.rect = candidate;
+        placed.side = PopoverSide::Below;
+        placed.flipped = true;
+    }
+    placed
+}
+
+/// Return the top edge to clear when a toolbar overlaps a Frame title or its top border.
+pub(super) fn frame_title_clear_top(
+    authoring: &EdgelessAuthoringState,
+    camera: EdgelessCamera,
+    vp_origin: ui::Point<ui::Pixels>,
+    rect: FlowRect,
+) -> Option<f32> {
+    let frames = project_frame_obstacles(authoring, camera, vp_origin);
+    frame_clear_top_in(&frames, rect)
+}
 
 pub(super) fn rects_overlap(a: FlowRect, b: FlowRect) -> bool {
     a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
@@ -114,7 +324,6 @@ pub(super) fn place_connector_toolbar_avoiding_obstacles(
 ) -> PlacedPopover {
     const GAP: f32 = 10.0;
     const EDGE: f32 = 10.0;
-    const BOTTOM_CLEAR: f32 = 68.0;
 
     let obstacles =
         connector_avoidance_obstacles(authoring, camera, viewport, unselected_page_note_header);
@@ -123,7 +332,7 @@ pub(super) fn place_connector_toolbar_avoiding_obstacles(
     }
     let total_overlap =
         |r: FlowRect| -> f32 { obstacles.iter().map(|obs| overlap_area(r, *obs)).sum() };
-    let safe_bottom = viewport.bottom() - BOTTOM_CLEAR;
+    let safe_bottom = viewport.bottom() - EDGE;
     if total_overlap(default_placed.rect) == 0.0 && default_placed.rect.bottom() <= safe_bottom {
         return default_placed;
     }
@@ -231,7 +440,6 @@ pub(super) fn place_element_toolbar_inner(
     viewport: FlowRect,
     width: f32,
     bar_height: f32,
-    is_touch: bool,
     is_locked: bool,
 ) -> Option<PlacedPopover> {
     let vp_origin = point(px(0.0), px(0.0));
@@ -242,6 +450,7 @@ pub(super) fn place_element_toolbar_inner(
         anchor,
         (width, bar_height),
         viewport,
+        unselected_page_note_header,
         is_locked,
     );
     if is_connector_only_selection(authoring) {
@@ -278,15 +487,8 @@ pub(super) fn place_element_toolbar_inner(
             ..placed
         });
 
-    const BOTTOM_CONTROLS_CLEARANCE: f32 = 68.0;
     let (positions, side) = match placed.side {
-        PopoverSide::Above => (
-            [
-                (!is_touch).then_some(viewport.bottom() - BOTTOM_CONTROLS_CLEARANCE - bar_height),
-                Some(bottom),
-            ],
-            PopoverSide::Below,
-        ),
+        PopoverSide::Above => ([Some(bottom), None], PopoverSide::Below),
         PopoverSide::Below => ([Some(top), None], PopoverSide::Above),
     };
     let opposite = positions.into_iter().flatten().map(|y| PlacedPopover {

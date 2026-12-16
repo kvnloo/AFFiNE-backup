@@ -10,7 +10,7 @@ use ui::{
 use crate::{
     block_flow::FlowRect,
     i18n::{Key, Locale},
-    overlays::{Placement, place_popover},
+    overlays::{PlacedPopover, Placement, place_popover},
     theme::{IconPaint, Palette, PlaygroundTheme, TYPOGRAPHY},
 };
 
@@ -40,8 +40,8 @@ const MENU_MIN_W: f32 = 220.0;
 const ROW_H: f32 = 30.0;
 const TOUCH_ROW_H: f32 = 44.0;
 const MENU_PAD: f32 = 6.0;
-const ROW_GAP: f32 = 2.0;
-const SEP_H: f32 = 9.0;
+const ROW_GAP: f32 = 0.0;
+const SEP_H: f32 = 8.0;
 const MENU_GAP: f32 = 8.0;
 const MENU_EDGE: f32 = 10.0;
 
@@ -111,44 +111,8 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
             destructive: false,
         });
     }
-    if summary.has_group_actions || summary.has_frame_actions {
-        selection_section.push(MoreMenuItem {
-            id: "ungroup",
-            label: Key::EditorElementToolbarUngroup.t(locale),
-            icon: ui_tokens::icons::UNGROUP.name,
-            shortcut: None,
-            action: EdgelessElementAction::Ungroup,
-            destructive: false,
-        });
-    }
-    selection_section.push(MoreMenuItem {
-        id: "lock",
-        label: Key::EditorElementToolbarLock.t(locale),
-        icon: "LockIcon",
-        shortcut: None,
-        action: EdgelessElementAction::ToggleLock,
-        destructive: false,
-    });
-    sections.push(selection_section);
-
-    if summary.has_frame_actions {
-        sections.push(vec![MoreMenuItem {
-            id: "insert_page",
-            label: Key::EditorElementToolbarInsertIntoPage.t(locale),
-            icon: ui_tokens::icons::INSERT_INTO_PAGE.name,
-            shortcut: None,
-            action: EdgelessElementAction::InsertFrameIntoPage,
-            destructive: false,
-        }]);
-    } else if summary.has_group_actions {
-        sections.push(vec![MoreMenuItem {
-            id: "insert_group_page",
-            label: Key::EditorElementToolbarInsertIntoPage.t(locale),
-            icon: ui_tokens::icons::INSERT_INTO_PAGE.name,
-            shortcut: None,
-            action: EdgelessElementAction::InsertGroupIntoPage,
-            destructive: false,
-        }]);
+    if !selection_section.is_empty() {
+        sections.push(selection_section);
     }
 
     sections.push(vec![
@@ -349,40 +313,22 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
     let row_h = if is_touch { TOUCH_ROW_H } else { ROW_H };
     let total_rows: usize = sections.iter().map(Vec::len).sum();
     let sep_count = sections.len().saturating_sub(1);
-    let menu_h = total_rows as f32 * row_h
+    let full_menu_h = total_rows as f32 * row_h
         + (total_rows + sep_count).saturating_sub(1) as f32 * ROW_GAP
         + sep_count as f32 * SEP_H
         + 2.0 * MENU_PAD
         + 1.0;
 
-    // The menu scrolls inside the larger free side of its button, so it never covers the toolbar
-    // or the bottom canvas controls.
-    let (base_bottom, zoom_bar) = bottom_bounds;
-    let menu_x = trigger_rect.x.clamp(
-        MENU_EDGE,
-        (viewport_width - MENU_MIN_W - MENU_EDGE).max(MENU_EDGE),
-    );
-    let bottom = match zoom_bar {
-        Some(zoom) if menu_x < zoom.right() + 8.0 && menu_x + MENU_MIN_W > zoom.x - 8.0 => {
-            base_bottom.min(zoom.y)
-        }
-        _ => base_bottom,
-    };
-    let room_below = bottom - trigger_rect.bottom() - MENU_GAP - MENU_EDGE;
-    let room_above = trigger_rect.y - MENU_GAP - MENU_EDGE;
-    let max_height = room_below.max(room_above).max(row_h);
-    let max_scroll = (menu_h - max_height).max(0.0);
-    let scroll_y = docs.scroll_y.clamp(0.0, max_scroll);
-    let menu_h = menu_h.min(max_height);
-    let vp_rect = FlowRect::new(0.0, 0.0, viewport_width, bottom);
-    let placed = place_popover(
+    // Place the menu on the larger free side of its trigger (matching BlockSuite 0.27.5
+    // createButtonPopper) so it never covers the toolbar or the bottom canvas controls.
+    let (placed, menu_h, max_scroll) = place_more_menu(
         trigger_rect,
-        (MENU_MIN_W, menu_h),
-        vp_rect,
-        Placement::BelowStart,
-        MENU_GAP,
-        MENU_EDGE,
+        full_menu_h,
+        row_h,
+        viewport_width,
+        bottom_bounds,
     );
+    let scroll_y = docs.scroll_y.clamp(0.0, max_scroll);
 
     // The rows move inside the clipped frame. The wheel over them sets the scroll offset of
     // the host before the frame stops the event from panning the canvas.
@@ -393,6 +339,7 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
         .top(px(-scroll_y))
         .w_full()
         .p(px(MENU_PAD))
+        .when(max_scroll > 0.0, |el| el.pr(px(MENU_PAD + 4.0)))
         .flex()
         .flex_col()
         .gap(px(ROW_GAP));
@@ -503,8 +450,167 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
     }
 
     menu = menu.child(list);
+    if max_scroll > 0.0 {
+        let (thumb_y, thumb_h) =
+            more_menu_scrollbar_thumb(menu_h, full_menu_h, scroll_y, max_scroll);
+        menu = menu.child(
+            div()
+                .absolute()
+                .right(px(2.0))
+                .top(px(thumb_y.round()))
+                .w(px(4.0))
+                .h(px(thumb_h.round()))
+                .rounded(px(2.0))
+                .bg(palette.text_secondary.opacity(0.35)),
+        );
+    }
     if !shadows.is_empty() {
         menu = menu.shadow(shadows.into());
     }
     (menu.into_any_element(), placed.rect)
+}
+
+fn more_menu_scrollbar_thumb(
+    menu_h: f32,
+    full_menu_h: f32,
+    scroll_y: f32,
+    max_scroll: f32,
+) -> (f32, f32) {
+    let track_h = (menu_h - 2.0 * MENU_PAD).max(1.0);
+    let thumb_h = ((menu_h / full_menu_h) * track_h).max(24.0).min(track_h);
+    let thumb_y = MENU_PAD + (scroll_y / max_scroll) * (track_h - thumb_h);
+    (thumb_y, thumb_h)
+}
+
+fn place_more_menu(
+    trigger_rect: FlowRect,
+    full_menu_h: f32,
+    row_h: f32,
+    viewport_width: f32,
+    bottom_bounds: (f32, Option<FlowRect>),
+) -> (PlacedPopover, f32, f32) {
+    let (base_bottom, zoom_bar) = bottom_bounds;
+    let menu_x = trigger_rect.x.clamp(
+        MENU_EDGE,
+        (viewport_width - MENU_MIN_W - MENU_EDGE).max(MENU_EDGE),
+    );
+    let bottom = match zoom_bar {
+        Some(zoom) if menu_x < zoom.right() + 8.0 && menu_x + MENU_MIN_W > zoom.x - 8.0 => {
+            base_bottom.min(zoom.y)
+        }
+        _ => base_bottom,
+    };
+    let room_below = bottom - trigger_rect.bottom() - MENU_GAP - MENU_EDGE;
+    let room_above = trigger_rect.y - MENU_GAP - MENU_EDGE;
+    let max_height = room_below.max(room_above).max(row_h);
+    let max_scroll = (full_menu_h - max_height).max(0.0);
+    let menu_h = full_menu_h.min(max_height);
+    let vp_rect = FlowRect::new(0.0, 0.0, viewport_width, bottom);
+    let placed = place_popover(
+        trigger_rect,
+        (MENU_MIN_W, menu_h),
+        vp_rect,
+        Placement::BelowStart,
+        MENU_GAP,
+        MENU_EDGE,
+    );
+    (placed, menu_h, max_scroll)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{edgeless::element_toolbar::placement::rects_overlap, overlays::PopoverSide};
+
+    #[test]
+    fn more_menu_clears_trigger_flips_above_scrolls_when_tall_and_avoids_zoom_bar() {
+        let zoom = Some(FlowRect::new(12.0, 760.0, 154.0, 38.0));
+        let cases = [
+            // Research workflow Group in 1280x900: 12 rows + 4 seps = 405 px fits below trigger.
+            (
+                "group_fits_below",
+                FlowRect::new(1022.0, 307.0, 24.0, 36.0),
+                405.0,
+                1280.0,
+                799.0,
+                PopoverSide::Below,
+                405.0,
+                0.0,
+            ),
+            // Tall linked-doc menu in mid-viewport: caps to single side (438 px) and scrolls.
+            (
+                "tall_menu_scrolls_below",
+                FlowRect::new(1022.0, 307.0, 24.0, 36.0),
+                546.0,
+                1280.0,
+                799.0,
+                PopoverSide::Below,
+                438.0,
+                108.0,
+            ),
+            // Lower viewport: flips cleanly above trigger with 0 scroll.
+            (
+                "flips_above",
+                FlowRect::new(1022.0, 620.0, 24.0, 36.0),
+                405.0,
+                1280.0,
+                799.0,
+                PopoverSide::Above,
+                405.0,
+                0.0,
+            ),
+            // Horizontally aligned with zoom_bar: respects zoom_bar.y (760) instead of 799.
+            (
+                "avoids_zoom_bar",
+                FlowRect::new(40.0, 307.0, 24.0, 36.0),
+                405.0,
+                1280.0,
+                799.0,
+                PopoverSide::Below,
+                399.0,
+                6.0,
+            ),
+        ];
+        for (label, trigger, full_h, vp_w, bottom, expected_side, expected_h, expected_scroll) in
+            cases
+        {
+            let (placed, menu_h, max_scroll) =
+                place_more_menu(trigger, full_h, ROW_H, vp_w, (bottom, zoom));
+            assert_eq!(placed.side, expected_side, "{label}");
+            assert!((menu_h - expected_h).abs() <= 0.5, "{label}: h={menu_h}");
+            assert!(
+                (max_scroll - expected_scroll).abs() <= 0.5,
+                "{label}: scroll={max_scroll}"
+            );
+            assert!(
+                !rects_overlap(placed.rect, trigger),
+                "{label}: menu {:?} overlapped trigger {:?}",
+                placed.rect,
+                trigger
+            );
+            assert!(
+                placed.rect.y >= MENU_EDGE,
+                "{label}: y={} < {MENU_EDGE}",
+                placed.rect.y
+            );
+            let limit = if label == "avoids_zoom_bar" {
+                760.0 - MENU_EDGE
+            } else {
+                bottom - MENU_EDGE
+            };
+            assert!(
+                placed.rect.bottom() <= limit,
+                "{label}: bottom={} > {limit}",
+                placed.rect.bottom()
+            );
+        }
+
+        // Ultra-short menu (menu_h = 34, track_h = 22 < 24): thumb clamps to track_h without panic.
+        let (thumb_y, thumb_h) = more_menu_scrollbar_thumb(34.0, 405.0, 100.0, 371.0);
+        assert!(thumb_h <= 22.0 && thumb_h >= 1.0, "thumb_h={thumb_h}");
+        assert!(
+            thumb_y >= MENU_PAD && thumb_y + thumb_h <= 34.0 - MENU_PAD + 0.5,
+            "thumb_y={thumb_y}, thumb_h={thumb_h}"
+        );
+    }
 }

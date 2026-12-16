@@ -123,7 +123,7 @@ impl PlaygroundView {
             let host_bottom_top = (viewport_height - self.ime_insets.host_bottom_inset).max(0.0);
             (creation_top.min(ime_top).min(host_bottom_top), zoom_bar)
         } else {
-            (creation_top, None)
+            (creation_top, zoom_bar)
         };
         let host_actions = if self.form_factor == FormFactor::Phone && self.hide_chrome {
             &[][..]

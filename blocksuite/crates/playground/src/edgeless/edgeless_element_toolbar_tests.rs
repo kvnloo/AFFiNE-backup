@@ -801,7 +801,6 @@ mod toolbar_regressions {
                         "group",
                         "align",
                         "lock",
-                        "more.lock",
                         "more.copy",
                         "more.duplicate",
                         "more.delete",
@@ -815,8 +814,11 @@ mod toolbar_regressions {
                             "unexpected {action}"
                         );
                     }
-                    let row = snap.elements[&key("more.lock")].bounds;
-                    point(px(row.x + 15.0), px(row.y + row.height * 0.5))
+                    let lock_btn = snap.elements[&key("lock")].bounds;
+                    point(
+                        px(lock_btn.x + lock_btn.width * 0.5),
+                        px(lock_btn.y + lock_btn.height * 0.5),
+                    )
                 })
             })
             .unwrap();

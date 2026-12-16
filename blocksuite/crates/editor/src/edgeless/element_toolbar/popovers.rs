@@ -7,7 +7,7 @@ use blocksuite_playground_doc::read::{
     ConnectorMode, EndpointStyle, MindmapLayoutType, MindmapStyle, TextAlign,
 };
 use ui::{
-    AnyElement, ClickEvent, Context, FontWeight, MouseButton, SharedString, canvas, div, point,
+    AnyElement, ClickEvent, Context, FontWeight, MouseButton, SharedString, canvas, div,
     prelude::*, px,
 };
 
@@ -17,14 +17,13 @@ use crate::{
         MINDMAP_PREVIEW_SIZE, MINDMAP_STYLES, mindmap_style_preview,
     },
     i18n::{Key, Locale},
-    overlays::{PlacedPopover, Placement, place_popover, text_align_icon},
+    overlays::{Placement, place_popover, text_align_icon},
     theme::{IconPaint, Palette, PlaygroundTheme, TYPOGRAPHY},
 };
 
 use super::{
-    EDGELESS_VIEWPORT_ID, EdgelessAuthoringState, EdgelessCamera, EdgelessElementAction,
-    EdgelessElementToolbarHost, ElementSubMenu, ElementToolbarSummary, ShapePreset,
-    SpatialItemKind,
+    EDGELESS_VIEWPORT_ID, EdgelessElementAction, EdgelessElementToolbarHost, ElementSubMenu,
+    ElementToolbarSummary, ShapePreset,
     align_and_pickers::{
         build_align_grid_popover, build_font_size_dropdown, build_line_width_panel,
     },
@@ -35,79 +34,6 @@ use super::{
     rough_style_icon,
     widgets::{attach_tooltip, isolate_floating_chrome, toolbar_chrome_tokens},
 };
-
-/// Place the floating toolbar with `top-start` horizontal alignment (or centered when `centered`),
-/// flipping below when near the top edge and clearing any colliding Frame title pills.
-pub(super) fn place_toolbar_rect(
-    authoring: &EdgelessAuthoringState,
-    camera: EdgelessCamera,
-    vp_origin: ui::Point<ui::Pixels>,
-    anchor: FlowRect,
-    bar_size: (f32, f32),
-    vp_rect: FlowRect,
-    centered: bool,
-) -> PlacedPopover {
-    let place = |a: FlowRect| -> PlacedPopover {
-        let mut p = place_popover(a, bar_size, vp_rect, Placement::Above, 10.0, 10.0);
-        if !centered {
-            let max_x = (vp_rect.right() - bar_size.0 - 10.0).max(vp_rect.x + 10.0);
-            p.rect.x = a.x.clamp(vp_rect.x + 10.0, max_x).round();
-        }
-        p
-    };
-    let placed = place(anchor);
-    if let Some(clear_top) = frame_title_clear_top(authoring, camera, vp_origin, placed.rect)
-        && clear_top < anchor.y
-    {
-        let lift = anchor.y - clear_top;
-        let lifted = FlowRect::new(anchor.x, clear_top, anchor.w, anchor.h + lift);
-        return place(lifted);
-    }
-    placed
-}
-
-/// Return the top edge to clear when a toolbar overlaps a Frame title or its top border.
-pub(super) fn frame_title_clear_top(
-    authoring: &EdgelessAuthoringState,
-    camera: EdgelessCamera,
-    vp_origin: ui::Point<ui::Pixels>,
-    rect: FlowRect,
-) -> Option<f32> {
-    let mut min_clear_y: Option<f32> = None;
-    for item in authoring.painted_items.iter() {
-        if item.kind != SpatialItemKind::Frame {
-            continue;
-        }
-        let ftl = camera.world_to_screen(point(px(item.rect.x), px(item.rect.y)), vp_origin);
-        let fbr = camera.world_to_screen(
-            point(px(item.rect.right()), px(item.rect.bottom())),
-            vp_origin,
-        );
-        let fx0 = f32::from(ftl.x);
-        let fy0 = f32::from(ftl.y);
-        let fx1 = f32::from(fbr.x);
-        let mut clear_top = fy0;
-        let mut collides =
-            rect.x < fx1 && rect.right() > fx0 && rect.y < fy0 + 36.0 && rect.bottom() > fy0 - 4.0;
-        if let Some(pill) = item.title_pill_rect {
-            let ptl = camera.world_to_screen(point(px(pill.x), px(pill.y)), vp_origin);
-            let pbr = camera.world_to_screen(point(px(pill.right()), px(pill.bottom())), vp_origin);
-            let pill_top = f32::from(ptl.y);
-            clear_top = clear_top.min(pill_top);
-            let px0 = f32::from(ptl.x) - 2.0;
-            let py0 = pill_top - 2.0;
-            let px1 = f32::from(pbr.x) + 2.0;
-            let py1 = f32::from(pbr.y) + 2.0;
-            if rect.x < px1 && rect.right() > px0 && rect.y < py1 && rect.bottom() > py0 {
-                collides = true;
-            }
-        }
-        if collides {
-            min_clear_y = Some(min_clear_y.map_or(clear_top, |cur| cur.min(clear_top)));
-        }
-    }
-    min_clear_y
-}
 
 enum StripIcon {
     Glyph(&'static str),
