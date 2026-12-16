@@ -73,13 +73,14 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
-        let order = self.primitive_bounds.insert(bounds);
-        self.layer_stack.push(order);
+        let target = self.paint_target();
+        let order = target.primitive_bounds.insert(bounds);
+        target.layer_stack.push(order);
         self.record(PaintOperation::StartLayer(bounds));
     }
 
     pub fn pop_layer(&mut self) {
-        self.layer_stack.pop();
+        self.paint_target().layer_stack.pop();
         self.record(PaintOperation::EndLayer);
     }
 
@@ -89,14 +90,31 @@ impl Scene {
         }
     }
 
+    /// The scene that takes paint: the group of the innermost open rounded
+    /// clip, else this scene.
+    pub(crate) fn paint_target(&mut self) -> &mut Scene {
+        match self.fast_rounded_clip.stack.len().checked_sub(1) {
+            Some(top) => &mut self.fast_rounded_clip.stack[top],
+            None => self,
+        }
+    }
+
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
+        if self.paint_target().place(&mut primitive) {
+            self.record(PaintOperation::Primitive(primitive));
+        }
+    }
+
+    /// Gives `primitive` its draw order in this scene and adds it, unless
+    /// its content mask hides it.
+    pub(crate) fn place(&mut self, primitive: &mut Primitive) -> bool {
         let clipped_bounds = primitive
             .screen_bounds()
             .intersect(&primitive.content_mask().bounds);
 
         if clipped_bounds.is_empty() {
-            return;
+            return false;
         }
 
         let order = self
@@ -104,7 +122,7 @@ impl Scene {
             .last()
             .copied()
             .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
-        match &mut primitive {
+        match primitive {
             Primitive::Shadow(shadow) => {
                 shadow.order = order;
                 self.shadows.push(*shadow);
@@ -139,7 +157,7 @@ impl Scene {
                 self.surfaces.push(surface.clone());
             }
         }
-        self.record(PaintOperation::Primitive(primitive));
+        true
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
@@ -927,11 +945,11 @@ pub(crate) const LAYER_TILE_TEXTURE_BASE: u32 = 0x8000_0000;
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct LayerKey(pub u32);
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) enum LayerContent {
     #[default]
     Empty,
-    Scene(std::rc::Rc<Scene>),
+    Scene(Box<Scene>),
 }
 
 impl LayerContent {
@@ -943,13 +961,7 @@ impl LayerContent {
     }
 }
 
-impl From<Scene> for LayerContent {
-    fn from(scene: Scene) -> Self {
-        Self::Scene(std::rc::Rc::new(scene))
-    }
-}
-
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) struct LayerFrame {
     pub(crate) key: LayerKey,
     pub(crate) generation: u64,

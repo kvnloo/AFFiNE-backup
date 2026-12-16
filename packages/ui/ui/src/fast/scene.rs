@@ -193,7 +193,10 @@ impl Scene {}
 /// because a batch draws from one texture.
 #[inline]
 pub(crate) fn sort_in_drawing_order(scene: &mut Scene) {
-    crate::fast::rounded_clip_scene::compile(scene);
+    assert!(
+        scene.fast_rounded_clip.shapes.is_empty(),
+        "balanced rounded clips"
+    );
     let scratch = &mut scene.sort_scratch;
     macro_rules! sort {
         ($field:ident, $order:expr) => {

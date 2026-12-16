@@ -2,11 +2,9 @@
 //! rectangular culling bounds must never move a corner or give a descendant
 //! its ancestor's radius (zed#37480).
 //!
-//! Scopes refer to the unsorted paint operation stream, rather than GPU batch
-//! indices: batching can reorder non-overlapping primitives. Replaying a view
-//! copies the scopes owned by that view under the caller's current scope.
-
-use std::ops::Range;
+//! Clip markers live in the unsorted paint operation stream, rather than in
+//! GPU batch indices: batching can reorder non-overlapping primitives.
+//! Replaying a view replays its markers under the caller's open clips.
 
 use crate::{
     App, Bounds, Corners, Overflow, Pixels, ScaledPixels, Scene, Size, Style, Window, point, size,
@@ -66,62 +64,40 @@ impl Shape {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Scope {
-    pub(crate) operations: Range<usize>,
-    pub(crate) shape: Shape,
-    pub(crate) parent: Option<usize>,
-}
+/// Group scenes. A box moves into its layer, and back, without a new
+/// allocation.
+pub(crate) type Scenes = Vec<Box<Scene>>;
 
 /// Private scene data; ContentMask and all public primitive layouts stay
-/// unchanged. An ordinary rectangular scene never allocates any scope data.
+/// unchanged. An ordinary rectangular scene never allocates any clip data.
 #[derive(Default)]
 pub(crate) struct SceneClips {
-    pub(crate) scopes: Vec<Scope>,
-    active: Vec<usize>,
-    pub(crate) compiled: bool,
-    /// Cleared scenes for the next compile to fill: the last compiled root on
-    /// top, then its clip groups in the order that compile took them.
-    pub(crate) pool: Vec<Scene>,
-    /// The cleared scene that the compile took its primitives from. The next
-    /// clear puts it back, so painting keeps its room and its bounds orderings.
-    pub(crate) uncompiled: Option<Box<Scene>>,
+    /// The open clips, innermost last, each with whether an outer open clip
+    /// has the same shape and so already holds its paint.
+    pub(crate) shapes: Vec<(Shape, bool)>,
+    /// The group scenes of the open clips that hold their own paint,
+    /// innermost last. Paint goes to the last one, or to the root without one.
+    pub(crate) stack: Scenes,
+    /// Whether this frame opened a clip.
+    opened: bool,
+    /// Cleared group scenes, the next to open on top: a frame that opens its
+    /// clips in the same order as the last one gets the same scenes again.
+    pub(crate) pool: Scenes,
 }
 
-impl SceneClips {
-    fn begin(&mut self, operation: usize, shape: Shape) -> usize {
-        let index = self.scopes.len();
-        self.scopes.push(Scope {
-            operations: operation..operation,
-            shape,
-            parent: self.active.last().copied(),
-        });
-        self.active.push(index);
-        index
-    }
-
-    fn end(&mut self, scope: usize, operation: usize) {
-        let active = self.active.pop();
-        debug_assert_eq!(active, Some(scope));
-        self.scopes[scope].operations.end = operation;
-    }
-}
-
-/// Puts back the scene that the last compile took its primitives from, and
-/// pools the compiled scenes. A frame without a compile empties the pool.
+/// Pools the group scenes of the last frame. A frame without clips empties
+/// the pool.
 pub(crate) fn clear(scene: &mut Scene) {
     let clips = &mut scene.fast_rounded_clip;
-    clips.scopes.clear();
-    clips.active.clear();
-    clips.compiled = false;
-    let Some(painted) = clips.uncompiled.take() else {
+    clips.shapes.clear();
+    if !std::mem::take(&mut clips.opened) {
+        clips.stack.clear();
         return clips.pool.clear();
-    };
-    let mut root = std::mem::replace(scene, *painted);
-    scene.paint_operations = std::mem::take(&mut root.paint_operations);
-    scene.sort_scratch = std::mem::take(&mut root.sort_scratch);
-    scene.fast_rounded_clip = std::mem::take(&mut root.fast_rounded_clip);
-    crate::fast::rounded_clip_scene::recycle(root, &mut scene.fast_rounded_clip.pool);
+    }
+    for child in clips.stack.drain(..) {
+        crate::fast::rounded_clip_scene::recycle(child, &mut clips.pool);
+    }
+    crate::fast::rounded_clip_scene::recycle_frames(&mut scene.layers.frames, &mut clips.pool);
 }
 
 /// The continuation paints descendants; the element's own border and drop
@@ -144,22 +120,27 @@ pub(crate) fn paint_children(
 }
 
 /// Explicit operation markers distinguish scope ownership even when a parent
-/// and its only child paint exactly the same primitive range. Markers change
-/// neither the bounds tree nor the primitive draw orders.
+/// and its only child paint exactly the same primitive range. A clip that is
+/// not redundant paints into a group scene of its own, which its end finishes
+/// and puts into the enclosing scene as one sprite; the root stream records
+/// every operation, so a replay opens the same clips again.
 pub(crate) fn record(scene: &mut Scene, operation: ClipOperation) {
-    scene.fast_rounded_clip.compiled = false;
-    let index = scene.len();
+    let clips = &mut scene.fast_rounded_clip;
     match operation {
         ClipOperation::Begin(shape) => {
-            scene.fast_rounded_clip.begin(index, shape);
+            let redundant = clips.shapes.iter().any(|(open, _)| *open == shape);
+            clips.shapes.push((shape, redundant));
+            if !redundant {
+                let mut child = clips.pool.pop().unwrap_or_default();
+                child.skip_paint_operations = true;
+                clips.stack.push(child);
+                clips.opened = true;
+            }
         }
         ClipOperation::End => {
-            let scope = *scene
-                .fast_rounded_clip
-                .active
-                .last()
-                .expect("balanced rounded clips");
-            scene.fast_rounded_clip.end(scope, index + 1);
+            if let Some((shape, false)) = clips.shapes.pop() {
+                crate::fast::rounded_clip_scene::close(scene, shape);
+            }
         }
     }
     scene
