@@ -112,6 +112,10 @@ impl MobileShellDocDirectory {
 }
 
 impl WorkspaceDocDirectory for MobileShellDocDirectory {
+    fn has_doc(&self, id: &EditorDocId) -> bool {
+        self.shared.borrow().previews.contains_key(id.as_str())
+    }
+
     fn query_linked_docs(&self, req: &DocQueryRequest) -> Result<DocQueryPage, DirectoryError> {
         if req.cancel.is_cancelled() {
             return Ok(DocQueryPage {

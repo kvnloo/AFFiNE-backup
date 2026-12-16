@@ -773,74 +773,121 @@ mod tests {
     use crate::{Locale, MobileWorkspaceBridge};
 
     #[test]
-    fn bridged_default_mode_action_finds_entry_when_not_first() {
-        let mut session = WorkspaceSession::new(
-            "default-mode-test",
-            "tester",
-            410,
-            HostKind::Native,
-            "local",
-            "https://app.affine.pro",
-            100,
-        )
-        .unwrap();
-        let (created, _) = session
-            .create_document(
-                "2025-11-24",
-                affine_client::EditorDocMode::Page,
-                Some("doc-journal"),
-                101,
+    fn bridged_default_mode_action_respects_doc_actions_permissions() {
+        for (case, journal, in_trash, read_only) in [
+            ("writable page", false, false, false),
+            ("writable journal", true, false, false),
+            ("trashed page", false, true, false),
+            ("journal in a read-only workspace", true, false, true),
+        ] {
+            let mut session = WorkspaceSession::new(
+                "default-mode-test",
+                "tester",
+                410,
+                HostKind::Native,
+                "local",
+                "https://app.affine.pro",
+                100,
             )
             .unwrap();
-        let doc_id = created.id.0;
-        session
-            .set_doc_journal_date(&doc_id, Some("2025-11-24"), 102)
-            .unwrap();
+            let (created, _) = session
+                .create_document(
+                    if journal { "2025-11-24" } else { "A page" },
+                    affine_client::EditorDocMode::Page,
+                    Some("test-doc"),
+                    101,
+                )
+                .unwrap();
+            let doc_id = created.id.0;
+            if journal {
+                session
+                    .set_doc_journal_date(&doc_id, Some("2025-11-24"), 102)
+                    .unwrap();
+            }
+            if in_trash {
+                assert!(session.trash_document(&doc_id, 103).unwrap());
+            }
 
-        let mut bridge = MobileWorkspaceBridge::new(session);
-        let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2025-11-24");
-        crate::show_session_workspace(&mut state, bridge.session());
-        bridge.open_document(&mut state, &doc_id, 103).unwrap();
-        assert_eq!(
-            state.doc_actions(&doc_id).first(),
-            Some(&DocAction::JournalActivity)
-        );
-        state.open_sheet(MobileSheet::DocActions, 0.0);
+            let mut bridge = MobileWorkspaceBridge::new(session);
+            let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2025-11-24");
+            crate::show_session_workspace(&mut state, bridge.session());
+            bridge.open_document(&mut state, &doc_id, 104).unwrap();
 
-        let platform = HeadlessPlatform::new(390, 844, 1.0);
-        let app = Application::with_platform(platform).run_embedded(|_| {});
-        let shell = app.update(|cx| {
-            crate::register_mobile_fonts(cx).expect("register mobile fonts");
-            cx.open_window(WindowOptions::default(), |_, cx| {
-                cx.new(|cx| {
-                    let mut shell = MobileShellView::new(state, cx);
-                    shell.attach_workspace_bridge(bridge, 104).unwrap();
-                    shell
+            let platform = HeadlessPlatform::new(390, 844, 1.0);
+            let app = Application::with_platform(platform).run_embedded(|_| {});
+            let shell = app.update(|cx| {
+                crate::register_mobile_fonts(cx).expect("register mobile fonts");
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(|cx| {
+                        let mut shell = MobileShellView::new(state, cx);
+                        shell.attach_workspace_bridge(bridge, 105).unwrap();
+                        shell
+                    })
                 })
-            })
-            .expect("open mobile test window")
-        });
+                .expect("open mobile test window")
+            });
 
-        let (handled, sheet_after, mode_after) = app.update(|cx| {
-            shell
-                .update(cx, |shell, _, _| {
-                    let handled = shell.perform_bridged_a11y_action(
-                        "mobile.sheet.doc_action.default_mode",
-                        MobileA11yAction::Activate,
-                        110.0,
-                    );
-                    let mode_after = shell
-                        .state
-                        .active_workspace()
-                        .doc(&doc_id)
-                        .map(|doc| doc.primary_mode);
-                    (handled, shell.state.active_sheet, mode_after)
-                })
-                .expect("update mobile shell")
-        });
+            app.update(|cx| {
+                shell
+                    .update(cx, |shell, _, _| {
+                        let enabled = !in_trash && !read_only;
+                        shell.state.active_workspace_mut().catalog_read_only = read_only;
+                        assert_eq!(shell.state.page_doc_id(), Some(doc_id.as_str()), "{case}");
+                        let doc = shell.state.active_workspace().doc(&doc_id).unwrap();
+                        assert_eq!(doc.trashed, in_trash, "{case}");
+                        assert_eq!(doc.primary_mode, DocMode::Page, "{case}");
 
-        assert_eq!(handled, Some(true));
-        assert_eq!(sheet_after, MobileSheet::None);
-        assert_eq!(mode_after, Some(DocMode::Edgeless));
+                        let action = DocAction::DefaultMode(DocMode::Edgeless);
+                        let rows = shell.state.doc_actions(&doc_id);
+                        assert!(rows.contains(&action), "{case}");
+                        if journal {
+                            assert_eq!(rows.first(), Some(&DocAction::JournalActivity), "{case}");
+                        }
+                        assert_eq!(
+                            shell.state.doc_action_enabled(&doc_id, action),
+                            enabled,
+                            "{case}"
+                        );
+                        shell.state.open_sheet(MobileSheet::DocActions, 106.0);
+
+                        assert_eq!(
+                            shell.perform_bridged_a11y_action(
+                                "mobile.sheet.doc_action.default_mode",
+                                MobileA11yAction::Activate,
+                                110.0,
+                            ),
+                            Some(enabled),
+                            "{case}"
+                        );
+                        let (sheet_after, mode_after) = if enabled {
+                            (MobileSheet::None, DocMode::Edgeless)
+                        } else {
+                            (MobileSheet::DocActions, DocMode::Page)
+                        };
+                        assert_eq!(shell.state.active_sheet, sheet_after, "{case}");
+                        assert_eq!(
+                            shell
+                                .state
+                                .active_workspace()
+                                .doc(&doc_id)
+                                .unwrap()
+                                .primary_mode,
+                            mode_after,
+                            "{case}"
+                        );
+                        let bridge = shell.workspace_bridge().unwrap();
+                        let id = affine_store::directory::DocId::new(doc_id.as_str()).unwrap();
+                        let persisted = bridge
+                            .session()
+                            .directory()
+                            .lock_directory()
+                            .get_doc(&id)
+                            .unwrap()
+                            .unwrap();
+                        assert_eq!(persisted.mode.as_str(), mode_after.as_str(), "{case}");
+                    })
+                    .expect("update mobile shell");
+            });
+        }
     }
 }

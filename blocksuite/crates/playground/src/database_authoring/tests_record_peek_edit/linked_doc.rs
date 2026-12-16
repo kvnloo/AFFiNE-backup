@@ -1,5 +1,18 @@
 use super::*;
 
+fn open_first_row(f: &Fixture) {
+    f.update(|v, window, cx| {
+        let hit = blocksuite_editor::database::DatabaseAuthoringHit {
+            rect: blocksuite_editor::block_flow::FlowRect::new(0.0, 0.0, 40.0, 24.0),
+            kind: DatabaseAuthoringHitKind::OpenRowPeek {
+                row_id: "r1".into(),
+            },
+            scrolls_x: false,
+        };
+        assert!(v.dispatch_database_authoring_hit(&f.db_id, &hit, 0.0, Some(window), cx));
+    });
+}
+
 #[test]
 fn desktop_record_peek_chrome_min_height_and_row_navigation() {
     let f = Fixture::open();
@@ -107,22 +120,14 @@ fn desktop_record_peek_creates_linked_doc_with_one_step_undo_and_host_callback()
             )));
             // Re-opening via OpenRowPeek directly opens the linked doc in CenterPeek (matching
             // BlockSuite 0.27.5 `database-block.ts:476-481`), without opening RecordPeek.
-            f.update(|v, w, cx| {
-                let hit = blocksuite_editor::database::DatabaseAuthoringHit {
-                    rect: blocksuite_editor::block_flow::FlowRect::new(0.0, 0.0, 40.0, 24.0),
-                    kind: DatabaseAuthoringHitKind::OpenRowPeek {
-                        row_id: "r1".into(),
-                    },
-                    scrolls_x: false,
-                };
-                assert!(v.dispatch_database_authoring_hit(&f.db_id, &hit, 0.0, Some(w), cx));
-            });
+            open_first_row(&f);
             assert!(
                 !f.sheet_open(),
                 "OpenRowPeek on a single-linked-doc row opens CenterPeek directly"
             );
             assert_eq!(opened.borrow().len(), 2);
             assert_eq!(opened.borrow()[1].doc_id, new_doc_id);
+            assert_eq!(opened.borrow()[1].mode, None);
             assert_eq!(
                 opened.borrow()[1].open_mode,
                 crate::overlays::ReferenceOpenMode::CenterPeek
@@ -161,6 +166,175 @@ fn desktop_record_peek_creates_linked_doc_with_one_step_undo_and_host_callback()
             assert_ne!(active.as_deref(), Some(HOME_PAGE_ID));
         }
     }
+}
+
+fn link_first_row(f: &Fixture, doc_id: &str) {
+    use y_octo::{Any, TextAttributes, TextDeltaOp, TextInsert};
+
+    let title_len = f.r1_title().encode_utf16().count() as u64;
+    f.update(|v, _, cx| {
+        let attrs = TextAttributes::from([(
+            "reference".into(),
+            Any::Object(Box::new(
+                [
+                    ("type".into(), Any::String("LinkedPage".into())),
+                    ("pageId".into(), Any::String(doc_id.into())),
+                ]
+                .into_iter()
+                .collect(),
+            )),
+        )]);
+        v.edit_page(cx, |page| {
+            page.apply_text_delta(
+                "r1",
+                "prop:text",
+                &[
+                    TextDeltaOp::Delete { delete: title_len },
+                    TextDeltaOp::Insert {
+                        insert: TextInsert::Text(" ".into()),
+                        format: Some(attrs),
+                    },
+                ],
+                100,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let db = v.database_snapshot_data(&f.db_id).unwrap();
+        let row = db.rows.iter().find(|row| row.row_id == "r1").unwrap();
+        assert_eq!(
+            crate::overlays::single_linked_doc_id(&row.title).as_deref(),
+            Some(doc_id)
+        );
+    });
+}
+
+fn assert_first_row_sheet(f: &Fixture) {
+    f.update(|v, _, _| {
+        let sheet = v.database_record_sheet().unwrap();
+        assert_eq!(sheet.block_id, f.db_id);
+        assert_eq!(sheet.row_id, "r1");
+    });
+}
+
+#[test]
+fn desktop_open_row_peek_uses_record_sheet_when_link_target_is_missing() {
+    let f = Fixture::open();
+    link_first_row(&f, "missing-doc");
+    f.update(|v, _, _| {
+        v.set_open_doc_handler(|_, _, _| panic!("missing document must use RecordSheet"));
+    });
+
+    for use_host_directory in [false, true] {
+        if use_host_directory {
+            f.update(|v, _, cx| {
+                v.close_database_record_sheet(cx);
+                v.set_doc_directory(Box::new(crate::directory::InMemoryDocDirectory::new()));
+            });
+        }
+        open_first_row(&f);
+        assert_first_row_sheet(&f);
+    }
+}
+
+#[test]
+fn desktop_open_row_peek_uses_directory_membership_for_link_target() {
+    use crate::directory::{
+        EditorDocDisplay, EditorDocId, EditorDocMode, EditorDocPreview, EditorDocSummary,
+        InMemoryDocDirectory, WorkspaceDocDirectory,
+    };
+    use crate::overlays::{OpenDocRequest, ReferenceOpenMode};
+    use std::{cell::RefCell, rc::Rc};
+
+    let f = Fixture::open();
+    let id = EditorDocId::new("linked-doc");
+    link_first_row(&f, id.as_str());
+    let mut directory = InMemoryDocDirectory::with_docs([EditorDocSummary {
+        id: id.clone(),
+        title: "Linked document".into(),
+        mode: EditorDocMode::Page,
+        updated_at_ms: 100,
+    }]);
+    let opened = Rc::new(RefCell::new(Vec::<OpenDocRequest>::new()));
+    f.update(|v, _, _| {
+        v.set_doc_directory(Box::new(directory.clone()));
+        let opened = opened.clone();
+        v.set_open_doc_handler(move |request, _, _| opened.borrow_mut().push(request));
+    });
+
+    open_first_row(&f);
+    assert!(!f.sheet_open());
+    {
+        let requests = opened.borrow();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].doc_id, id.as_str());
+        assert_eq!(requests[0].mode, None);
+        assert_eq!(requests[0].open_mode, ReferenceOpenMode::CenterPeek);
+    }
+
+    directory.set_doc_display(
+        id.clone(),
+        EditorDocDisplay {
+            mode: EditorDocMode::Page,
+            journal: None,
+        },
+    );
+    directory.upsert_preview(id.clone(), EditorDocPreview::default());
+    directory.retain_and_upsert_docs([]);
+    assert!(directory.doc_display(&id).is_some());
+    assert!(directory.doc_preview(&id).is_some());
+    f.update(|v, _, _| v.set_doc_directory(Box::new(directory)));
+
+    open_first_row(&f);
+    assert_eq!(opened.borrow().len(), 1);
+    assert_first_row_sheet(&f);
+}
+
+#[test]
+fn standalone_open_row_peek_uses_record_sheet_for_loaded_trashed_document() {
+    use crate::directory::EditorDocMode;
+    use y_octo::{Any, SessionReadValue, SessionValue, TypePath, TypeTarget};
+
+    let f = Fixture::open();
+    let doc_id = f
+        .update(|v, _, _| v.create_linked_doc("Linked document", EditorDocMode::Page, None))
+        .unwrap()
+        .id;
+    link_first_row(&f, doc_id.as_str());
+
+    f.update(|v, _, _| {
+        let workspace = &mut v.state.workspace;
+        let pages = TypeTarget::Path(TypePath::root("meta").key("pages"));
+        let target = workspace
+            .root()
+            .read_array(&pages)
+            .unwrap()
+            .into_iter()
+            .find_map(|item| {
+                let SessionReadValue::Map(map_id) = item else {
+                    return None;
+                };
+                let target = TypeTarget::Identity(map_id);
+                matches!(
+                    workspace.root().get_map_value(&target, "id").unwrap(),
+                    Some(SessionReadValue::Any(Any::String(id))) if id == doc_id.as_str()
+                )
+                .then_some(target)
+            })
+            .expect("linked document root metadata");
+        workspace
+            .root_mut()
+            .map_set(&target, "trash".into(), SessionValue::Any(Any::True))
+            .unwrap();
+        v.refresh_document();
+        assert!(!v.page_titles.contains_key(doc_id.as_str()));
+        assert!(v.state.workspace.page(doc_id.as_str()).is_some());
+        v.set_open_doc_handler(|_, _, _| panic!("trashed document must use RecordSheet"));
+    });
+
+    open_first_row(&f);
+    f.update(|v, _, _| assert_eq!(v.active_doc_id(), Some(HOME_PAGE_ID)));
+    assert_first_row_sheet(&f);
 }
 
 #[test]

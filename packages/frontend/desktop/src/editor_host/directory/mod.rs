@@ -493,6 +493,10 @@ impl DesktopDirectory {
 }
 
 impl WorkspaceDocDirectory for DesktopDirectory {
+    fn has_doc(&self, id: &EditorDocId) -> bool {
+        self.catalog.borrow().docs.has_doc(id)
+    }
+
     fn query_linked_docs(&self, req: &DocQueryRequest) -> Result<DocQueryPage, DirectoryError> {
         self.catalog.borrow().docs.query_linked_docs(req)
     }

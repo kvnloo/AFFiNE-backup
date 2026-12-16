@@ -108,6 +108,10 @@ fn bind_awareness(
 }
 
 impl WorkspaceDocDirectory for ReadonlyPreviewDirectory {
+    fn has_doc(&self, id: &EditorDocId) -> bool {
+        self.0.has_doc(id)
+    }
+
     fn query_linked_docs(&self, request: &DocQueryRequest) -> Result<DocQueryPage, DirectoryError> {
         self.0.query_linked_docs(request)
     }

@@ -1,16 +1,20 @@
 #![cfg(not(target_family = "wasm"))]
 
+use affine_store::directory::DocMode;
+use blocksuite_editor::database::DatabaseAuthoringHitKind;
 use blocksuite_playground_doc::schema::{
     BlockSpec, DatabaseColumnSpec, DatabaseSpec, DatabaseViewSpec, ParagraphType,
 };
-use ui::{point, px};
+use ui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px,
+};
 use ui_tokens::ThemeMode;
 
 use super::desktop_ui_tests::Desktop;
 use crate::DesktopAppState;
 
 #[test]
-fn database_record_peek_create_linked_doc_opens_desktop_center_peek() {
+fn database_record_peek_creates_linked_doc_then_opens_its_default_mode_or_row_properties() {
     let desktop = Desktop::new_sized(
         DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02"),
         1280,
@@ -57,7 +61,7 @@ fn database_record_peek_create_linked_doc_opens_desktop_center_peek() {
                             cells: std::collections::BTreeMap::new(),
                         }),
                         Some(&note_id),
-                        None,
+                        Some(0),
                         1_796_169_600_100,
                     )?;
                     page.add_block(
@@ -92,7 +96,7 @@ fn database_record_peek_create_linked_doc_opens_desktop_center_peek() {
     });
     desktop.window.simulate_click(prompt_center);
     desktop.frame();
-    desktop.inspect(|shell, _, _| {
+    let linked_doc = desktop.inspect(|shell, _, _| {
         assert!(
             shell.state.peek_view.is_open(),
             "clicking RecordPeek create_linked_doc must open desktop CenterPeek"
@@ -113,5 +117,91 @@ fn database_record_peek_create_linked_doc_opens_desktop_center_peek() {
             .get_doc(&new_doc_id)
             .expect("newly created linked doc stored in DesktopDocStore");
         assert_eq!(doc.meta.title, "Launch Checklist");
+        new_doc_id
     });
+
+    desktop.change(|state| {
+        state.peek_view.close();
+        assert!(
+            state
+                .store
+                .set_doc_default_mode(&linked_doc, DocMode::Edgeless)
+        );
+    });
+    click_expand_row(&desktop);
+    desktop.inspect(|shell, _, cx| {
+        assert_eq!(
+            shell.state.peek_view.doc_id.as_deref(),
+            Some(linked_doc.as_str())
+        );
+        let peek = shell
+            .editor_host()
+            .peek_entity()
+            .expect("CenterPeek editor");
+        assert_eq!(peek.read(cx).mode(), playground::PlaygroundMode::Edgeless);
+    });
+
+    desktop.change(|state| assert!(state.trash_doc(&linked_doc)));
+    click_expand_row(&desktop);
+    desktop.inspect(|shell, _, cx| {
+        assert!(!shell.state.peek_view.is_open());
+        let pane = shell.state.split.active().id;
+        let editor = shell.editor_host().pane_entity(pane).unwrap();
+        let sheet = editor
+            .read(cx)
+            .database_record_sheet()
+            .expect("RecordSheet");
+        assert_eq!(sheet.block_id, "db-peek-1");
+        assert_eq!(sheet.row_id, "db-row-1");
+    });
+}
+
+fn click_expand_row(desktop: &Desktop) {
+    let cell = desktop.inspect(|shell, window, cx| {
+        let pane = shell.state.split.active().id;
+        let editor = shell.editor_host().pane_entity(pane).unwrap();
+        let (x, y) = editor
+            .read(cx)
+            .database_authoring_hit_screen_center("db-peek-1", window, |hit| {
+                matches!(hit, DatabaseAuthoringHitKind::EditCell { row_id, .. } if row_id == "db-row-1")
+            })
+            .expect("row title cell");
+        point(px(x), px(y))
+    });
+    let right = MouseButton::Right;
+    let modifiers = Modifiers::default();
+    for input in [
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: cell,
+            pressed_button: None,
+            modifiers,
+        }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: right,
+            position: cell,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: right,
+            position: cell,
+            modifiers,
+            click_count: 1,
+        }),
+    ] {
+        desktop.window.dispatch_input(input);
+    }
+    desktop.frame();
+
+    let expand = desktop.inspect(|_, window, _| {
+        let bounds =
+            window.frame_snapshot().elements["overlay.database_popover.row_menu.open"].bounds;
+        point(
+            px(bounds.x + bounds.width / 2.0),
+            px(bounds.y + bounds.height / 2.0),
+        )
+    });
+    desktop.window.simulate_click(expand);
+    desktop.frame();
 }

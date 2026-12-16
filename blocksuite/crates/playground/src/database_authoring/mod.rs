@@ -690,13 +690,22 @@ impl PlaygroundView {
                         .and_then(|db| db.rows.iter().find(|r| r.row_id == *row_id))
                         .and_then(|r| crate::overlays::single_linked_doc_id(&r.title))
                 })
-                .flatten();
+                .flatten()
+                .filter(|doc_id| match &self.custom_doc_directory {
+                    Some(directory) => {
+                        directory.has_doc(&crate::directory::EditorDocId::new(doc_id))
+                    }
+                    None => {
+                        self.page_titles.contains_key(doc_id)
+                            && self.state.workspace.page(doc_id).is_some()
+                    }
+                });
             if let (Some(doc_id), Some(w)) = (linked_doc, window) {
                 self.clear_database_hover(cx);
                 self.dispatch_open_doc_request(
                     crate::overlays::OpenDocRequest {
                         doc_id,
-                        mode: Some(crate::directory::EditorDocMode::Page),
+                        mode: None,
                         block_ids: Vec::new(),
                         element_ids: Vec::new(),
                         open_mode: crate::overlays::ReferenceOpenMode::CenterPeek,

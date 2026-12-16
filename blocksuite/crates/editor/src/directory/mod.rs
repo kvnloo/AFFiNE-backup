@@ -157,6 +157,11 @@ pub trait WorkspaceDocDirectory {
     /// directory refresh where `id` is absent treats `id` as deleted rather than still-pending.
     fn mark_doc_root_registered(&mut self, id: &EditorDocId);
 
+    /// Returns true if the directory contains the document outside the trash.
+    fn has_doc(&self, id: &EditorDocId) -> bool {
+        self.doc_preview(id).is_some()
+    }
+
     /// Read-only summary (title, body snippet, updated timestamp, revision) for an embedded
     /// linked-document card. Returns `None` when the host has no cached preview for `id`.
     fn doc_preview(&self, _id: &EditorDocId) -> Option<EditorDocPreview> {
@@ -346,6 +351,10 @@ impl InMemoryDocDirectory {
 }
 
 impl WorkspaceDocDirectory for InMemoryDocDirectory {
+    fn has_doc(&self, id: &EditorDocId) -> bool {
+        self.docs.contains_key(id)
+    }
+
     fn query_linked_docs(&self, req: &DocQueryRequest) -> Result<DocQueryPage, DirectoryError> {
         query::query_in_memory_docs(&self.docs, req)
     }
