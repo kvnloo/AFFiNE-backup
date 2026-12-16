@@ -37,6 +37,7 @@ use objc2_foundation::{
     NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
     NSUTF8StringEncoding,
 };
+use objc2_uniform_type_identifiers::UTType;
 use parking_lot::Mutex;
 use semver::Version;
 use std::{
@@ -895,6 +896,15 @@ impl Platform for MacPlatform {
                 if let Some(prompt) = options.prompt {
                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
                 }
+                if let Some(message) = options.message {
+                    panel.setMessage(Some(&NSString::from_str(message.as_str())));
+                }
+                if options.files
+                    && let Some(content_types) =
+                        resolve_allowed_content_types(options.allowed_extensions)
+                {
+                    panel.setAllowedContentTypes(&content_types);
+                }
 
                 panel.beginWithCompletionHandler(&handler);
             })
@@ -1569,4 +1579,49 @@ unsafe extern "C" {
     pub(super) static kTISPropertyInputSourceIsASCIICapable: CFStringRef;
     pub(super) static kTISPropertyInputSourceType: CFStringRef;
     pub(super) static kTISTypeKeyboardInputMode: CFStringRef;
+}
+
+fn resolve_allowed_content_types(extensions: &[&str]) -> Option<Retained<NSArray<UTType>>> {
+    if extensions.is_empty() {
+        return None;
+    }
+    let types = extensions
+        .iter()
+        .map(|ext| {
+            if ext.is_empty() || ext.starts_with('.') || ext.contains(['/', '\\']) {
+                return None;
+            }
+            UTType::typeWithFilenameExtension(&NSString::from_str(ext))
+        })
+        .collect::<Option<Vec<Retained<UTType>>>>()?;
+    Some(NSArray::from_retained_slice(&types))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_allowed_content_types;
+    use objc2::rc::autoreleasepool;
+
+    #[test]
+    fn resolve_allowed_content_types_validates_and_resolves() {
+        autoreleasepool(|_| {
+            assert!(resolve_allowed_content_types(&[]).is_none());
+            for invalid in [&["db", ""][..], &[".db"][..], &["a/b"][..], &["a\\b"][..]] {
+                assert!(
+                    resolve_allowed_content_types(invalid).is_none(),
+                    "{invalid:?}"
+                );
+            }
+            let resolved = resolve_allowed_content_types(&["zzunregistered", "db"])
+                .expect("valid extensions should resolve");
+            assert_eq!(resolved.len(), 2);
+            assert!(
+                resolved
+                    .objectAtIndex(0)
+                    .identifier()
+                    .to_string()
+                    .starts_with("dyn.")
+            );
+        });
+    }
 }

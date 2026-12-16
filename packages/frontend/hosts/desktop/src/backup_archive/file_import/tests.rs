@@ -302,3 +302,14 @@ fn files(db_dir: &Path, data: &Path) -> std::collections::BTreeSet<PathBuf> {
         .map(|entry| entry.unwrap().path())
         .collect()
 }
+
+#[test]
+fn import_prompt_options_sets_extension_filter_and_message() {
+    let options = import_prompt_options("Load");
+    assert!(options.files);
+    assert!(!options.directories);
+    assert!(!options.multiple);
+    assert_eq!(options.prompt.as_deref(), Some("Load"));
+    assert_eq!(options.message.as_deref(), Some(".affine, .db"));
+    assert_eq!(options.allowed_extensions, &["affine", "db"]);
+}

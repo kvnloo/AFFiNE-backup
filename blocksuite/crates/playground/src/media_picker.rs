@@ -100,10 +100,8 @@ fn make_platform_picker_callback(
             }
             let picked = app.update(|cx| {
                 cx.prompt_for_paths(ui::PathPromptOptions {
-                    files: true,
-                    directories: false,
                     multiple: !is_attachment,
-                    prompt: None,
+                    ..Default::default()
                 })
             });
             let (paths, mut error) = match picked.await {

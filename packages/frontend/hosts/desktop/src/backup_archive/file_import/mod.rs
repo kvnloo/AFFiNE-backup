@@ -22,16 +22,25 @@ use super::{
 };
 use crate::{local_host::workspace_path, session_pool::WorkspaceSessionPool};
 
+const IMPORT_EXTENSIONS: &[&str] = &["affine", "db"];
+const IMPORT_MESSAGE: &str = ".affine, .db";
+
+fn import_prompt_options(prompt: &'static str) -> PathPromptOptions {
+    PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(prompt.into()),
+        message: Some(IMPORT_MESSAGE.into()),
+        allowed_extensions: IMPORT_EXTENSIONS,
+    }
+}
+
 pub(crate) struct NativeWorkspaceImport(pub(crate) Weak<WorkspaceSessionPool>);
 
 impl ImportWorkspacePort for NativeWorkspaceImport {
     fn import_workspace(&self, prompt: &'static str, app: &App) -> ImportWorkspaceFuture {
-        let picked = app.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(prompt.into()),
-        });
+        let picked = app.prompt_for_paths(import_prompt_options(prompt));
         let pool = self.0.clone();
         Box::pin(async move {
             let outcome = async {
@@ -81,7 +90,9 @@ async fn prepare_file_import(
             .extension()
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("affine") || ext.eq_ignore_ascii_case("db")
+                IMPORT_EXTENSIONS
+                    .iter()
+                    .any(|allowed| ext.eq_ignore_ascii_case(allowed))
             }),
         InvalidFile
     );

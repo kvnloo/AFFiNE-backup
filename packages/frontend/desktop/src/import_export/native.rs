@@ -22,10 +22,9 @@ pub(crate) fn choose_files(
     done: impl FnOnce(Result<Vec<SourceFile>>, &mut Window, &mut App) + 'static,
 ) {
     let picked = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
         multiple: true,
         prompt: Some(label.into()),
+        ..Default::default()
     });
     let executor = cx.background_executor().clone();
     window

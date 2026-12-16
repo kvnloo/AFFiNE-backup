@@ -561,12 +561,7 @@ fn pick_file(app: &App) -> ui::Task<Picked> {
 
     use affine_client::remote::MAX_LICENSE_FILE_BYTES;
 
-    let picked = app.prompt_for_paths(ui::PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: None,
-    });
+    let picked = app.prompt_for_paths(ui::PathPromptOptions::default());
     let executor = app.background_executor().clone();
     app.foreground_executor().spawn(async move {
         let path = match picked.await {

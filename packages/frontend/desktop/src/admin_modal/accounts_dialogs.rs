@@ -128,12 +128,7 @@ pub(super) type Picked = Result<Option<Vec<u8>>, ()>;
 fn pick_csv(app: &App) -> ui::Task<Picked> {
     use std::io::Read as _;
 
-    let picked = app.prompt_for_paths(ui::PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: None,
-    });
+    let picked = app.prompt_for_paths(ui::PathPromptOptions::default());
     let executor = app.background_executor().clone();
     app.foreground_executor().spawn(async move {
         let path = match picked.await {

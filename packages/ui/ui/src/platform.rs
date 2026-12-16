@@ -2499,6 +2499,23 @@ pub struct PathPromptOptions {
     pub multiple: bool,
     /// The prompt to show to a user when selecting a path
     pub prompt: Option<SharedString>,
+    /// An optional informational message shown inside the dialog
+    pub message: Option<SharedString>,
+    /// Allowed lowercase filename extensions without a leading dot (empty means unrestricted)
+    pub allowed_extensions: &'static [&'static str],
+}
+
+impl Default for PathPromptOptions {
+    fn default() -> Self {
+        Self {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+            message: None,
+            allowed_extensions: &[],
+        }
+    }
 }
 
 /// What kind of prompt styling to show

@@ -126,12 +126,7 @@ fn pick_workspace_image(
 ) {
     use std::io::Read as _;
 
-    let picked = app.prompt_for_paths(ui::PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: None,
-    });
+    let picked = app.prompt_for_paths(ui::PathPromptOptions::default());
     let executor = app.background_executor().clone();
     window
         .spawn(app, async move |cx| {
