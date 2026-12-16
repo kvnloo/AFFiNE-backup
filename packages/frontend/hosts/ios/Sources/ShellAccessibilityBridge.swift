@@ -16,16 +16,24 @@ final class ShellAccessibilityBridge: NSObject {
   private var lastLayoutDirection: UIUserInterfaceLayoutDirection?
   private var scrollViewport: CGRect = .null
   private var lastLayoutChange: TimeInterval?
-  private var pendingLayoutChange: DispatchWorkItem?
+  private var pendingLayoutChange: (work: DispatchWorkItem, reason: LayoutChangeReason)?
   private var layoutChangeTicket: UInt64 = 0
   fileprivate weak var focusedElement: ShellAccessibilityElement? {
     didSet {
-      if oldValue !== focusedElement { cancelPendingLayoutChange() }
+      if oldValue !== focusedElement, pendingLayoutChange?.reason == .focusMove {
+        cancelPendingLayoutChange()
+      }
     }
   }
 
-  /// The shortest time between two layout changes that only move the focused element.
-  static let focusMoveInterval: TimeInterval = 0.1
+  /// The shortest time between two automatic layout changes.
+  static let layoutChangeInterval: TimeInterval = 0.1
+
+  private enum LayoutChangeReason {
+    /// Only the focused element moved.
+    case focusMove
+    case order
+  }
 
   var voiceOverRunning = { UIAccessibility.isVoiceOverRunning }
   var switchControlRunning = { UIAccessibility.isSwitchControlRunning }
@@ -55,7 +63,7 @@ final class ShellAccessibilityBridge: NSObject {
   }
 
   deinit {
-    pendingLayoutChange?.cancel()
+    pendingLayoutChange?.work.cancel()
   }
 
   @objc private func handleAccessibilityStatusChange(_ notification: Notification) {
@@ -75,7 +83,7 @@ final class ShellAccessibilityBridge: NSObject {
     defer {
       switch notification {
       case .automatic: break
-      case .suppress: cancelPendingLayoutChange()
+      case .suppress: break
       case .post(.layoutChanged): postLayoutChange()
       case .post(let notification):
         cancelPendingLayoutChange()
@@ -147,11 +155,11 @@ final class ShellAccessibilityBridge: NSObject {
     }
     guard case .automatic = notification else { return }
     if orderChanged {
-      postLayoutChange()
+      throttleLayoutChange(.order)
     } else if let focusedElement, let oldFocusFrame,
       Self.frameMoved(oldFocusFrame, focusedElement.accessibilityFrameInContainerSpace)
     {
-      throttleFocusMove()
+      throttleLayoutChange(.focusMove)
     }
   }
 
@@ -161,30 +169,35 @@ final class ShellAccessibilityBridge: NSObject {
     postNotification(.layoutChanged, nil)
   }
 
-  /// Posts the first focus move at once and the moves of the next 100 ms as one trailing change.
-  private func throttleFocusMove() {
-    guard pendingLayoutChange == nil else { return }
+  /// Posts the first change at once and the changes of the next 100 ms as one trailing change.
+  private func throttleLayoutChange(_ reason: LayoutChangeReason) {
     let elapsed = lastLayoutChange.map { currentTime() - $0 } ?? .infinity
-    guard elapsed < Self.focusMoveInterval else { return postLayoutChange() }
+    guard elapsed < Self.layoutChangeInterval else { return postLayoutChange() }
+    if let pending = pendingLayoutChange {
+      if reason == .order { pendingLayoutChange = (pending.work, .order) }
+      return
+    }
     layoutChangeTicket &+= 1
     let ticket = layoutChangeTicket
     let work = DispatchWorkItem { [weak self] in
-      MainActor.assumeIsolated { self?.flushFocusMove(ticket) }
+      MainActor.assumeIsolated { self?.flushLayoutChange(ticket) }
     }
-    pendingLayoutChange = work
-    scheduleLayoutChange(Self.focusMoveInterval - elapsed, work)
+    pendingLayoutChange = (work, reason)
+    scheduleLayoutChange(Self.layoutChangeInterval - elapsed, work)
   }
 
-  private func flushFocusMove(_ ticket: UInt64) {
-    guard pendingLayoutChange != nil, ticket == layoutChangeTicket else { return }
+  private func flushLayoutChange(_ ticket: UInt64) {
+    guard let pending = pendingLayoutChange, ticket == layoutChangeTicket else { return }
     pendingLayoutChange = nil
-    guard accessibilityEnabled, let focusedElement, elements[focusedElement.id] === focusedElement
-    else { return }
+    guard accessibilityEnabled else { return }
+    if pending.reason == .focusMove {
+      guard let focusedElement, elements[focusedElement.id] === focusedElement else { return }
+    }
     postLayoutChange()
   }
 
   private func cancelPendingLayoutChange() {
-    pendingLayoutChange?.cancel()
+    pendingLayoutChange?.work.cancel()
     pendingLayoutChange = nil
   }
 
@@ -221,6 +234,7 @@ final class ShellAccessibilityBridge: NSObject {
     guard result > 0 else { return false }
     controller.renderFrameNow(accessibilityNotification: .suppress)
     if result == 2 {
+      cancelPendingLayoutChange()
       postNotification(.pageScrolled, Self.pageScrollAnnouncement(page))
       return true
     }
@@ -228,6 +242,7 @@ final class ShellAccessibilityBridge: NSObject {
     guard let changed = elementOrder.lazy.compactMap({ self.elements[$0] }).first(where: {
       previous[$0.id] != $0.accessibilityFrameInContainerSpace
     }) else { return false }
+    cancelPendingLayoutChange()
     postNotification(
       .pageScrolled, changed.accessibilityLabel.flatMap { $0.isEmpty ? nil : $0 } ?? changed.accessibilityValue)
     return true

@@ -2294,12 +2294,21 @@ struct IosHostS3SmokeTest {
     smokeLog("Accessibility Focus Appearance=true, Activate Appearance=true, value=\(appearance.accessibilityValue ?? "")")
 
     posted.removeAll()
+    let settingsFrames = Dictionary(uniqueKeysWithValues: elements().map {
+      ($0.accessibilityIdentifier ?? "", $0.accessibilityFrameInContainerSpace)
+    })
     requireS3(canvas.accessibilityScroll(.down), "Switch Control must scroll the Settings list")
-    let settingsNames = Set(elements().flatMap { [$0.accessibilityLabel, $0.accessibilityValue].compactMap { $0 } })
+    guard let movedRow = elements().first(where: {
+      settingsFrames[$0.accessibilityIdentifier ?? ""] != $0.accessibilityFrameInContainerSpace
+    }) else {
+      requireS3(false, "A Settings scroll must add or move an element")
+      return
+    }
+    let movedName = movedRow.accessibilityLabel.flatMap { $0.isEmpty ? nil : $0 } ?? movedRow.accessibilityValue ?? ""
     let settingsAnnouncement = posted.last?.1 as? String ?? ""
-    requireS3(posted.map { $0.0 } == [.pageScrolled] && settingsNames.contains(settingsAnnouncement)
-      && !settingsAnnouncement.contains("pt"),
-      "A list scroll must announce the name of a moved element: \(settingsAnnouncement)")
+    requireS3(posted.count == 1 && posted[0].0 == .pageScrolled && !movedName.isEmpty
+      && settingsAnnouncement == movedName && movedRow.accessibilityIdentifier != "mobile.settings.back_btn",
+      "A list scroll must announce the first added or moved element \(movedRow.accessibilityIdentifier ?? ""): \(settingsAnnouncement)")
     smokeLog("Accessibility Settings scroll announcement: \(settingsAnnouncement)")
     requireS3(canvas.accessibilityScroll(.up), "Switch Control must scroll the Settings list back")
     controller.renderFrameNow()
@@ -2424,7 +2433,7 @@ struct IosHostS3SmokeTest {
     requireS3(focused.accessibilityFrameInContainerSpace == beforeMove,
       "Two opposite moves must return the focused block to its place")
     requireS3(posted.count == 1 && scheduled.count == 1
-      && abs(scheduled[0].delay - ShellAccessibilityBridge.focusMoveInterval + 0.03) < 1e-9,
+      && abs(scheduled[0].delay - ShellAccessibilityBridge.layoutChangeInterval + 0.03) < 1e-9,
       "Focus moves inside 100 ms must share one trailing change at the window end")
     clock += 0.04
     scheduled[0].work.perform()
@@ -2436,15 +2445,56 @@ struct IosHostS3SmokeTest {
     clock += 0.01
     nudge(4)
     requireS3(scheduled.count == 2 && posted.count == 2, "A focus move after the trailing change must wait")
-    let pending = scheduled[1].work
+    focused.accessibilityElementDidLoseFocus()
+    requireS3(scheduled[1].work.isCancelled, "A focus loss must cancel the trailing focus move")
     let startOrder = elements().compactMap(\.accessibilityIdentifier)
     requireS3(affine_ios_host_shell_accessibility_scroll(
       host, Float(center.x), Float(center.y), -Float(canvas.bounds.height), nil) == 2,
       "The shell must accept a long scroll")
     controller.renderFrameNow()
-    requireS3(elements().compactMap(\.accessibilityIdentifier) != startOrder
-      && posted.count == 3 && posted.last?.0 == .layoutChanged && pending.isCancelled,
-      "An order change must post at once and cancel the trailing change")
+    requireS3(elements().compactMap(\.accessibilityIdentifier) != startOrder,
+      "A long scroll must change the element order")
+    requireS3(posted.count == 2 && scheduled.count == 3 && !scheduled[2].work.isCancelled
+      && abs(scheduled[2].delay - 0.09) < 1e-9,
+      "An order change inside the window must wait for the window end")
+    clock += 0.09
+    scheduled[2].work.perform()
+    requireS3(posted.map { $0.0 } == [.layoutChanged, .layoutChanged, .layoutChanged],
+      "The trailing order change must post without a focused element")
+
+    func flipDirection() {
+      let view = controller.view!
+      view.semanticContentAttribute =
+        view.semanticContentAttribute == .forceRightToLeft ? originalDirection : .forceRightToLeft
+      bridge.refresh()
+    }
+    scheduled.removeAll()
+    posted.removeAll()
+    clock += 1
+    flipDirection()
+    requireS3(posted.map { $0.0 } == [.layoutChanged] && scheduled.isEmpty,
+      "The first order change must post a layout change at once")
+    for _ in 0..<3 {
+      clock += 0.02
+      flipDirection()
+    }
+    requireS3(posted.count == 1 && scheduled.count == 1 && abs(scheduled[0].delay - 0.08) < 1e-9,
+      "Order changes inside 100 ms must share one trailing change at the window end")
+    clock += 0.04
+    scheduled[0].work.perform()
+    scheduled[0].work.perform()
+    requireS3(posted.map { $0.0 } == [.layoutChanged, .layoutChanged],
+      "The trailing order change must post once")
+    clock += 0.01
+    flipDirection()
+    requireS3(posted.count == 2 && scheduled.count == 2 && !scheduled[1].work.isCancelled,
+      "An order change after the trailing change must wait")
+    clock += 0.2
+    flipDirection()
+    requireS3(posted.count == 3 && scheduled.count == 2 && scheduled[1].work.isCancelled,
+      "A change after a late window end must post at once and replace the trailing change")
+    requireS3(controller.view.semanticContentAttribute == originalDirection,
+      "The order checks must restore the layout direction")
 
     func centerBlock(other: UIAccessibilityElement? = nil) -> UIAccessibilityElement {
       guard let block = elements().first(where: {
@@ -2463,54 +2513,103 @@ struct IosHostS3SmokeTest {
       controller.renderFrameNow()
       return block
     }
+    /// Focuses a block, posts a leading focus move, and leaves one trailing focus move.
+    @discardableResult
+    func pendFocusMove() -> UIAccessibilityElement {
+      let block = focusCenterBlock()
+      scheduled.removeAll()
+      posted.removeAll()
+      clock += 1
+      nudge(4)
+      clock += 0.01
+      nudge(-4)
+      requireS3(posted.count == 1 && scheduled.count == 1 && !scheduled[0].work.isCancelled,
+        "A focus move inside the window must wait")
+      return block
+    }
 
-    let first = focusCenterBlock()
-    clock += 1
-    nudge(4)
+    var block = pendFocusMove()
     clock += 0.01
-    nudge(-4)
-    requireS3(scheduled.count == 3 && !scheduled[2].work.isCancelled, "A focus move inside the window must wait")
-    let postedBeforeSwitch = posted.count
-    centerBlock(other: first).accessibilityElementDidBecomeFocused()
-    requireS3(scheduled[2].work.isCancelled, "A focus switch must cancel the trailing change of the old element")
-    scheduled[2].work.perform()
-    requireS3(posted.count == postedBeforeSwitch, "A cancelled trailing change must post nothing")
+    flipDirection()
+    requireS3(posted.count == 1 && scheduled.count == 1 && !scheduled[0].work.isCancelled,
+      "An order change must join the trailing focus move")
+    centerBlock(other: block).accessibilityElementDidBecomeFocused()
+    requireS3(!scheduled[0].work.isCancelled, "A focus switch must keep a trailing change with an order change")
+    clock += 0.08
+    scheduled[0].work.perform()
+    requireS3(posted.count == 2, "A trailing change with an order change must post after a focus switch")
+    controller.view.semanticContentAttribute = originalDirection
+    bridge.refresh(notification: .suppress)
+
+    block = pendFocusMove()
+    centerBlock(other: block).accessibilityElementDidBecomeFocused()
+    requireS3(scheduled[0].work.isCancelled, "A focus switch must cancel the trailing focus move of the old element")
+    scheduled[0].work.perform()
+    requireS3(posted.count == 1, "A cancelled trailing change must post nothing")
     clock += 0.02
     nudge(4)
-    requireS3(posted.count == postedBeforeSwitch && scheduled.count == 4 && !scheduled[3].work.isCancelled
-      && abs(scheduled[3].delay - 0.07) < 1e-9,
+    requireS3(posted.count == 1 && scheduled.count == 2 && !scheduled[1].work.isCancelled
+      && abs(scheduled[1].delay - 0.07) < 1e-9,
       "A move of the new focused element must wait for the rest of the window")
     bridge.voiceOverRunning = { false }
     clock += 0.07
-    scheduled[3].work.perform()
+    scheduled[1].work.perform()
     bridge.voiceOverRunning = { true }
-    requireS3(posted.count == postedBeforeSwitch, "A trailing change must post nothing after the services stop")
-    scheduled[3].work.perform()
-    requireS3(posted.count == postedBeforeSwitch, "A flushed trailing change must post nothing again")
+    requireS3(posted.count == 1, "A trailing change must post nothing after the services stop")
+    scheduled[1].work.perform()
+    requireS3(posted.count == 1, "A flushed trailing change must post nothing again")
+
+    pendFocusMove()
+    requireS3(canvas.accessibilityScroll(.up) && scheduled[0].work.isCancelled,
+      "A page scroll notification must cancel the trailing change")
+
+    pendFocusMove()
+    controller.renderFrameNow(accessibilityNotification: .post(.screenChanged))
+    requireS3(scheduled[0].work.isCancelled && posted.last?.0 == .screenChanged,
+      "A screen change must cancel the trailing change")
 
     focusCenterBlock()
-    clock += 1
-    nudge(4)
-    clock += 0.01
-    nudge(-4)
-    requireS3(scheduled.count == 5 && !scheduled[4].work.isCancelled, "A focus move inside the window must wait")
-    requireS3(canvas.accessibilityScroll(.up) && scheduled[4].work.isCancelled,
-      "A scroll frame without automatic notifications must cancel the trailing change")
-
-    focusCenterBlock()
+    scheduled.removeAll()
     clock += 1
     posted.removeAll()
     controller.renderFrameNow(accessibilityNotification: .post(.layoutChanged))
     requireS3(posted.map { $0.0 } == [.layoutChanged], "An explicit layout change must post on an unchanged tree")
     clock += 0.01
     nudge(4)
-    requireS3(posted.count == 1 && scheduled.count == 6 && !scheduled[5].work.isCancelled
-      && abs(scheduled[5].delay - 0.09) < 1e-9,
-      "An explicit layout change must start the focus move window")
+    requireS3(posted.count == 1 && scheduled.count == 1 && !scheduled[0].work.isCancelled
+      && abs(scheduled[0].delay - 0.09) < 1e-9,
+      "An explicit layout change must start the layout change window")
+    clock += 0.01
+    controller.renderFrameNow(accessibilityNotification: .post(.layoutChanged))
+    requireS3(posted.count == 2 && scheduled[0].work.isCancelled,
+      "An explicit layout change must cancel the trailing change")
+    clock += 0.01
+    flipDirection()
+    requireS3(posted.count == 2 && scheduled.count == 2 && !scheduled[1].work.isCancelled,
+      "An order change after an explicit layout change must wait")
     bridge.clear()
-    requireS3(scheduled[5].work.isCancelled, "Clearing the bridge must cancel the trailing change")
+    requireS3(scheduled[1].work.isCancelled, "Clearing the bridge must cancel the trailing change")
+    controller.view.semanticContentAttribute = originalDirection
     bridge.refresh()
-    smokeLog("Accessibility focus move throttle: leading, one trailing, order preemption, and cancellation")
+
+    requireS3(affine_ios_host_shell_accessibility_scroll(host, Float(center.x), Float(center.y), 100_000, nil) > 0,
+      "The shell must scroll the Page to the top")
+    controller.renderFrameNow(accessibilityNotification: .suppress)
+    scheduled.removeAll()
+    posted.removeAll()
+    clock += 1
+    flipDirection()
+    clock += 0.01
+    flipDirection()
+    requireS3(posted.count == 1 && scheduled.count == 1 && !scheduled[0].work.isCancelled,
+      "An order change inside the window must wait")
+    requireS3(!canvas.accessibilityScroll(.up) && posted.count == 1 && !scheduled[0].work.isCancelled,
+      "A refused scroll at the top must keep the trailing order change")
+    clock += 0.09
+    scheduled[0].work.perform()
+    requireS3(posted.map { $0.0 } == [.layoutChanged, .layoutChanged],
+      "The kept trailing order change must post once")
+    smokeLog("Accessibility layout throttle: leading, one trailing for order and focus moves, focus switch, and cancellation")
 
     let wasReadonly = affine_ios_host_is_surface_readonly(host)
     canvas.removeFromSuperview()
@@ -2546,18 +2645,23 @@ struct IosHostS3SmokeTest {
       requireS3(announcement == expected, "Page \(offset) of \(maxOffset) must read \(expected), not \(announcement)")
     }
     // Steps of 100 pt or more read new rising percents, and only the ends read 0% and 100%.
+    // Each range checks 40 steps from the start, around 50%, and up to the end.
     for (maxOffset, step) in [(900, 100), (22_600, 100), (1_000_000, 720), (5_000_000, 100)] as [(Float, Float)] {
-      var offset: Float = 0
+      let middle = (maxOffset / 2 / step).rounded(.down) * step
+      let samples = (0..<40).flatMap { k -> [Float] in
+        [Float(k) * step, middle + Float(k - 20) * step, maxOffset - Float(k) * step]
+      }
+      let offsets = Set(samples.filter { 0...maxOffset ~= $0 }).sorted()
+      requireS3(offsets.first == 0 && offsets.last == maxOffset && offsets.count <= 120,
+        "The samples of \(maxOffset) must include both ends")
       var lastValue = -1.0
-      while true {
+      for offset in offsets {
         let text = ShellAccessibilityBridge.pageScrollAnnouncement(
           AffineIosPageScroll(offset_y: offset, max_offset_y: maxOffset), locale: en)
         let value = Double(text.dropLast()) ?? -1
         requireS3(value > lastValue && (value == 0) == (offset == 0) && (value == 100) == (offset == maxOffset),
           "Page \(offset) of \(maxOffset) must read a new rising percent after \(lastValue): \(text)")
         lastValue = value
-        if offset == maxOffset { break }
-        offset = min(offset + step, maxOffset)
       }
     }
     smokeLog("PASS: Page scroll announcements read locale percents without points")

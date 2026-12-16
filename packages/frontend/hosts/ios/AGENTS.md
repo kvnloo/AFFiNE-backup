@@ -27,11 +27,11 @@ It bridges `UIKit`, `CAMetalLayer`, ProMotion `CADisplayLink`, `UITextInput`, sy
 
 `ShellAccessibilityBridge` exposes the painted shell tree as virtual elements on `MetalHostView`. It uses shell bounds in points and keeps elements by node ID. It reads tree JSON only while VoiceOver or Switch Control is on. A change to the tree revision, viewport, or layout direction triggers a read.
 
-The bridge sorts clipped bounds from top to bottom. Within each row, the bridge uses the controller view layout direction. It posts a layout change at once when the element order changes.
+The bridge sorts clipped bounds from top to bottom. Within each row, the bridge uses the controller view layout direction. A change of the element order posts a layout change. A move of the focused bounds by at least one point also posts a layout change.
 
-A move of the focused bounds by at least one point also posts a layout change. The bridge posts the first move at once. Moves in the next 100 ms become one trailing change. The trailing change posts only while VoiceOver or Switch Control runs and the same element keeps the focus.
+The bridge posts the first automatic layout change at once. Order changes and focus moves in the next 100 ms become one trailing change. A change after the end of the window posts at once and replaces the trailing change. The trailing change posts only while VoiceOver or Switch Control runs. If only focus moves started it, the same element must also keep the focus.
 
-A focus change, an order change, `clear()`, and the end of the bridge cancel it. A frame without automatic notifications cancels it too. An explicit layout change also starts a new 100 ms window.
+A focus change cancels a trailing change that only focus moves started. The bridge cancels each trailing change at `clear()`, at its end, and at an explicit notification. A page scroll notification cancels it too. An explicit layout change also starts a new 100 ms window.
 
 VoiceOver and Switch Control use the shell scroll input. The bridge draws a frame and posts one page scroll notification when the scroll position changes. Accessibility Escape uses the shell back action. The bridge draws a frame after a successful back action and posts a screen or layout change.
 
