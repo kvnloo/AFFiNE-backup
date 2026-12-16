@@ -465,7 +465,13 @@ impl PageDocSession {
         let delta = self.session.read_text_delta(&source)?;
         let source_len = self.session.read_text_len(&source)?;
         let parent_flavour = self.read_unknown_block(source_parent_id)?.flavour;
-        let keep = self.read_unknown_block(target_id)?.flavour == "affine:page"
+        let target_is_page = self.read_unknown_block(target_id)?.flavour == "affine:page";
+        let delta = if target_is_page {
+            super::sanitize_single_line_delta(delta)
+        } else {
+            delta
+        };
+        let keep = target_is_page
             && parent_flavour == "affine:note"
             && graph[source_parent_id].len() == 1
             && graph[source_id].is_empty();
@@ -548,6 +554,13 @@ impl PageDocSession {
         let source = self.editable_text_target(end)?;
         split_delta(&self.session.read_text_delta(&target)?, from)?;
         let (_, tail) = split_delta(&self.session.read_text_delta(&source)?, to)?;
+        let flavour = self.read_unknown_block(start)?.flavour;
+        let title = flavour == "affine:page";
+        let tail = if title {
+            super::sanitize_single_line_delta(tail)
+        } else {
+            tail
+        };
         let mut delta = vec![TextDeltaOp::Retain {
             retain: from,
             format: None,
@@ -557,8 +570,6 @@ impl PageDocSession {
             delta.push(TextDeltaOp::Delete { delete: len });
         }
         delta.extend(tail);
-        let flavour = self.read_unknown_block(start)?.flavour;
-        let title = flavour == "affine:page";
         let dest = if title && !moved.is_empty() {
             self.read_page_snapshot()?
                 .root

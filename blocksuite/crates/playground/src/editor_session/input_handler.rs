@@ -7,12 +7,34 @@ use super::*;
 use crate::overlays::LinkBar;
 use crate::rich_text::TextBiIndex;
 
+fn remap_normalized_utf16_offset(raw: &str, idx: usize) -> usize {
+    let mut norm = 0usize;
+    let mut prev_cr = false;
+    for unit in raw.encode_utf16().take(idx) {
+        if unit == b'\n' as u16 && prev_cr {
+            prev_cr = false;
+            continue;
+        }
+        prev_cr = unit == b'\r' as u16;
+        norm += 1;
+    }
+    norm
+}
+
 impl PlaygroundView {
     #[inline]
     pub(crate) fn has_non_text_modal_open(&self) -> bool {
         self.pdf_viewer.is_open()
             || self.overlays.image_lightbox().is_some()
             || self.overlays.linked_doc_date_picker().is_some()
+    }
+
+    #[inline]
+    fn selection_targets_title(&self, sel: &DocumentSelection) -> bool {
+        self.snapshot
+            .as_ref()
+            .and_then(|snap| snap.root.as_ref())
+            .is_some_and(|root| sel.anchor.block_id == root.id || sel.focus.block_id == root.id)
     }
 }
 
@@ -430,6 +452,18 @@ impl EntityInputHandler for PlaygroundView {
         }
         let Some(sel) = self.replacement_selection(r) else {
             return;
+        };
+        let normalized;
+        let (text, selected) = if self.selection_targets_title(&sel) && text.contains(['\n', '\r'])
+        {
+            normalized = blocksuite_playground_doc::session::normalize_single_line_text(text);
+            let mapped = selected.map(|range| {
+                remap_normalized_utf16_offset(text, range.start)
+                    ..remap_normalized_utf16_offset(text, range.end)
+            });
+            (normalized.as_str(), mapped)
+        } else {
+            (text, selected)
         };
         let Some(page) = self.page() else { return };
         let backward = if let Some(pre) = &self.editor.preedit {

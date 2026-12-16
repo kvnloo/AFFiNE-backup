@@ -160,13 +160,27 @@ impl PlaygroundView {
                 if let Some(spans) = spans {
                     // Find yields hits in reverse order. A delta reads the original text forward.
                     ranges.reverse();
-                    let delta = spans.splice_many(&mut ranges, replacement);
+                    let normalized_replacement;
+                    let effective_replacement =
+                        if block.is_title_block && replacement.contains(['\n', '\r']) {
+                            normalized_replacement =
+                                blocksuite_playground_doc::session::normalize_single_line_text(
+                                    replacement,
+                                );
+                            normalized_replacement.as_str()
+                        } else {
+                            replacement
+                        };
+                    let delta = spans.splice_many(&mut ranges, effective_replacement);
                     let replaced = ranges.len();
                     if replaced > 0 {
+                        if !all {
+                            report.replacement_len = effective_replacement.encode_utf16().count();
+                        }
                         let key = if block.is_title_block {
                             let mut next = block.body.plain.encode_utf16().collect::<Vec<_>>();
                             for range in ranges.iter().rev() {
-                                next.splice(range.clone(), replacement.encode_utf16());
+                                next.splice(range.clone(), effective_replacement.encode_utf16());
                             }
                             title = Some((String::from_utf16_lossy(&next), replaced));
                             "prop:title"

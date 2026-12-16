@@ -297,7 +297,9 @@ impl PlaygroundView {
             .and_then(|snapshot| snapshot.root.as_ref());
         let title_selection = self.editor.selection.as_ref().filter(|selection| {
             self.mode == PlaygroundMode::Page
-                && root.is_some_and(|title| title.id == selection.focus.block_id)
+                && root.is_some_and(|title| {
+                    title.id == selection.anchor.block_id || title.id == selection.focus.block_id
+                })
         });
         let modified = modifiers.number_of_modifiers() != u8::from(modifiers.shift);
         if modified

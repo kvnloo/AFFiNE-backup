@@ -2466,4 +2466,506 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn equation_block_confirm_keeps_block_selected_and_clears_table_cell_focus() {
+        let session = open(1280, 800, PlaygroundTheme::Light);
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    let commit = {
+                        let page = v.page_mut().unwrap();
+                        page.structural_edit(1_000, |p| {
+                            p.add_block(
+                                "before-eq-p",
+                                BlockSpec::Paragraph {
+                                    paragraph_type: ParagraphType::Text,
+                                    text: "Before equation".into(),
+                                },
+                                Some("showcase-note"),
+                                Some(0),
+                                999,
+                            )?;
+                            p.add_block(
+                                "tbl-eq",
+                                BlockSpec::Table {
+                                    rows: vec![
+                                        vec!["CellA".into(), "CellB".into()],
+                                        vec!["CellC".into(), "CellD".into()],
+                                    ],
+                                },
+                                Some("showcase-note"),
+                                Some(1),
+                                1_000,
+                            )?;
+                            p.add_block(
+                                "eq-16100",
+                                BlockSpec::Latex {
+                                    latex: r"x^2".into(),
+                                },
+                                Some("showcase-note"),
+                                Some(2),
+                                1_001,
+                            )?;
+                            Ok(())
+                        })
+                        .expect("seed table, equation, and paragraph")
+                    };
+                    v.did_edit(commit, None, w, cx);
+                })
+                .unwrap();
+        });
+
+        let read_latex = |session: &Session| -> String {
+            session.view(|v, _| {
+                v.page_snapshot()
+                    .and_then(|s| s.block("eq-16100"))
+                    .and_then(|b| match &b.content {
+                        BlockContent::Latex { latex } => Some(latex.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default()
+            })
+        };
+
+        let frame = session.settle();
+        // 1. Focus a Simple Table cell first (reproduces the #16100 trigger scene).
+        session.click(&frame, "page.block.tbl-eq.cell.row-0.col-0");
+        let _ = session.settle();
+        assert!(
+            session.view(|v, _| v.active_table_cell().is_some()),
+            "Simple Table cell must be focused"
+        );
+
+        // 2. Opening the equation editor directly from a focused table cell clears table_cell.
+        session.overlay(OverlayEvent::OpenEquationEditor {
+            target: EquationTarget::Block {
+                block_id: "eq-16100".into(),
+            },
+            initial: r"x^2".into(),
+        });
+        let eq_frame = session.settle();
+        assert!(eq_frame.elements.contains_key("overlay.equation_editor"));
+        assert!(
+            session.view(|v, _| v.active_table_cell().is_none()),
+            "OpenEquationEditor must clear active table_cell focus"
+        );
+
+        // 3. Shift+Enter inserts a newline inside the equation editor without closing it.
+        session.frame();
+        session.platform.run_until_parked();
+        session
+            .headless
+            .dispatch_input(ui::PlatformInput::KeyDown(ui::KeyDownEvent {
+                keystroke: ui::Keystroke {
+                    modifiers: ui::Modifiers::shift(),
+                    key: "enter".to_string(),
+                    key_char: None,
+                },
+                is_held: false,
+                prefer_character_input: false,
+            }));
+        session.platform.run_until_parked();
+        session.type_text("+1");
+        let still_open = session.settle();
+        assert!(
+            still_open.elements.contains_key("overlay.equation_editor"),
+            "Shift+Enter must keep equation editor open"
+        );
+
+        // 4. Enter (without Shift) confirms, writes LaTeX, selects eq-16100, and leaves table_cell None.
+        session.key("enter");
+        let _ = session.settle();
+        assert_eq!(read_latex(&session), "x^2\n+1");
+        let (blocks, sel, cell_open, eq_open) = session.view(|v, _| {
+            (
+                v.editor.block_selection.clone(),
+                v.editor.selection.clone(),
+                v.active_table_cell().is_some(),
+                v.overlays.equation_editor().is_some(),
+            )
+        });
+        assert!(!eq_open);
+        assert_eq!(blocks, vec!["eq-16100".to_string()]);
+        assert!(sel.is_none());
+        assert!(!cell_open);
+
+        // 5. Done button confirms modified LaTeX and keeps eq-16100 selected (even if table cell was focused before).
+        let frame = session.settle();
+        session.click(&frame, "page.block.tbl-eq.cell.row-0.col-0");
+        let _ = session.settle();
+        assert!(session.view(|v, _| v.active_table_cell().is_some()));
+        session.overlay(OverlayEvent::OpenEquationEditor {
+            target: EquationTarget::Block {
+                block_id: "eq-16100".into(),
+            },
+            initial: "x^2\n+1".into(),
+        });
+        let eq_frame = session.settle();
+        session.type_text("=y");
+        session.click(&eq_frame, "overlay.equation_editor.done");
+        let _ = session.settle();
+        assert_eq!(read_latex(&session), "x^2\n+1=y");
+        assert_eq!(
+            session.view(|v, _| (
+                v.editor.block_selection.clone(),
+                v.editor.selection.is_none(),
+                v.active_table_cell().is_none(),
+            )),
+            (vec!["eq-16100".to_string()], true, true)
+        );
+
+        // 6. Unchanged confirm (Enter) writes zero commits and keeps eq-16100 selected.
+        let commits_before = session.view(|v, _| v.local_commits());
+        session.overlay(OverlayEvent::OpenEquationEditor {
+            target: EquationTarget::Block {
+                block_id: "eq-16100".into(),
+            },
+            initial: "x^2\n+1=y".into(),
+        });
+        let _ = session.settle();
+        session.key("enter");
+        let _ = session.settle();
+        assert_eq!(
+            session.view(|v, _| v.local_commits()),
+            commits_before,
+            "unchanged equation confirm must not emit a CRDT write"
+        );
+        assert_eq!(
+            session.view(|v, _| (
+                v.editor.block_selection.clone(),
+                v.editor.selection.is_none(),
+                v.active_table_cell().is_none(),
+            )),
+            (vec!["eq-16100".to_string()], true, true)
+        );
+
+        // 7. Escape cancels without writing modified LaTeX.
+        session.overlay(OverlayEvent::OpenEquationEditor {
+            target: EquationTarget::Block {
+                block_id: "eq-16100".into(),
+            },
+            initial: "x^2\n+1=y".into(),
+        });
+        let _ = session.settle();
+        session.type_text("+999");
+        session.key("escape");
+        let _ = session.settle();
+        assert_eq!(read_latex(&session), "x^2\n+1=y");
+        assert!(session.view(|v, _| v.overlays.equation_editor().is_none()));
+        assert!(session.view(|v, _| v.active_table_cell().is_none()));
+
+        // 8. Outside click onto a regular paragraph commits LaTeX and focuses that paragraph
+        //    (must not pull selection back to eq-16100).
+        session.overlay(OverlayEvent::OpenEquationEditor {
+            target: EquationTarget::Block {
+                block_id: "eq-16100".into(),
+            },
+            initial: "x^2\n+1=y".into(),
+        });
+        let eq_frame = session.settle();
+        session.type_text("+p");
+        session.click(&eq_frame, "page.block.before-eq-p");
+        let _ = session.settle();
+        assert_eq!(read_latex(&session), "x^2\n+1=y+p");
+        assert!(
+            session.view(|v, _| v.editor.block_selection.is_empty()),
+            "outside click onto paragraph must not pull block_selection back to eq-16100"
+        );
+        assert_eq!(
+            session.view(|v, _| v
+                .editor
+                .selection
+                .as_ref()
+                .map(|s| s.focus.block_id.clone())),
+            Some("before-eq-p".to_string())
+        );
+
+        // 9. Outside click onto a Simple Table cell commits LaTeX and focuses that table cell
+        //    (must not pull selection back to eq-16100).
+        session.overlay(OverlayEvent::OpenEquationEditor {
+            target: EquationTarget::Block {
+                block_id: "eq-16100".into(),
+            },
+            initial: "x^2\n+1=y+p".into(),
+        });
+        let eq_frame = session.settle();
+        session.type_text("+t");
+        session.click(&eq_frame, "page.block.tbl-eq.cell.row-0.col-0");
+        let _ = session.settle();
+        assert_eq!(read_latex(&session), "x^2\n+1=y+p+t");
+        assert!(
+            session.view(|v, _| v.editor.block_selection.is_empty()),
+            "outside click onto table cell must not pull block_selection back to eq-16100"
+        );
+        assert_eq!(
+            session.view(|v, _| v.active_table_cell().map(|c| c.block_id.clone())),
+            Some("tbl-eq".to_string())
+        );
+
+        // 10. Real single-click on unselected `eq-16100` from a focused Simple Table cell
+        //     (`SelectBlock` first-click path) must clear `table_cell`, keep equation editor
+        //     closed, select `eq-16100`, and route subsequent `Backspace` to `eq-16100`.
+        let frame = session.settle();
+        session.click(&frame, "page.block.tbl-eq.cell.row-0.col-0");
+        let _ = session.settle();
+        assert!(session.view(|v, _| v.active_table_cell().is_some()));
+        let frame = session.settle();
+        session.click(&frame, "page.block.eq-16100");
+        let _ = session.settle();
+        assert_eq!(
+            session.view(|v, _| (
+                v.overlays.equation_editor().is_some(),
+                v.active_table_cell().is_none(),
+                v.editor.block_selection.clone(),
+            )),
+            (false, true, vec!["eq-16100".to_string()]),
+            "first click on equation block must clear table_cell and select eq-16100 without opening editor"
+        );
+        session.key("backspace");
+        let _ = session.settle();
+        assert!(
+            session.view(|v, _| v
+                .page_snapshot()
+                .and_then(|s| s.block("eq-16100"))
+                .is_none()),
+            "Backspace after first-click selecting equation block must delete eq-16100"
+        );
+        assert_eq!(
+            session.view(|v, _| {
+                v.page_snapshot()
+                    .and_then(|s| s.block("tbl-eq"))
+                    .and_then(|b| match &b.content {
+                        BlockContent::Table(t) => t
+                            .cells
+                            .get(&("row-0".into(), "col-0".into()))
+                            .map(|c| c.text.plain.clone()),
+                        _ => None,
+                    })
+            }),
+            Some("CellA".to_string()),
+            "Simple Table cell must remain untouched after Backspace on selected equation block"
+        );
+
+        // 11. Database ScalarCell number draft (`1` -> `12`, no Enter) and LiveRichCell with
+        //     uncommitted IME preedit must commit before closing when switching to an equation
+        //     block (both `SelectBlock` and `OpenEquationEditor`), and subsequent keys must act
+        //     on the equation block rather than the old database cell.
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    use blocksuite_playground_doc::schema::{
+                        DatabaseCellSpec, DatabaseColumnSpec, DatabaseSpec, DatabaseViewSpec,
+                    };
+                    let commit = {
+                        let page = v.page_mut().unwrap();
+                        page.structural_edit(2_000, |p| {
+                            p.add_block(
+                                "db-eq",
+                                BlockSpec::Database(DatabaseSpec {
+                                    title: "Nums".into(),
+                                    columns: vec![
+                                        DatabaseColumnSpec {
+                                            id: "col-num".into(),
+                                            column_type: "number".into(),
+                                            name: "Count".into(),
+                                            data: serde_json::json!({ "format": "number" }),
+                                        },
+                                        DatabaseColumnSpec {
+                                            id: "col-rich".into(),
+                                            column_type: "rich-text".into(),
+                                            name: "Note".into(),
+                                            data: serde_json::json!({}),
+                                        },
+                                    ],
+                                    cells: std::collections::BTreeMap::from([(
+                                        "db-row-1".into(),
+                                        std::collections::BTreeMap::from([
+                                            ("col-num".into(), DatabaseCellSpec::Integer(1)),
+                                            (
+                                                "col-rich".into(),
+                                                DatabaseCellSpec::RichText("Hello".into()),
+                                            ),
+                                        ]),
+                                    )]),
+                                    views: vec![DatabaseViewSpec {
+                                        id: "v-table".into(),
+                                        name: "Table".into(),
+                                        mode: "table".into(),
+                                        raw: serde_json::json!({
+                                            "columns": [
+                                                { "id": "col-num", "width": 120 },
+                                                { "id": "col-rich", "width": 160 }
+                                            ]
+                                        }),
+                                    }],
+                                }),
+                                Some("showcase-note"),
+                                Some(0),
+                                2_000,
+                            )?;
+                            p.add_block(
+                                "db-row-1",
+                                BlockSpec::Paragraph {
+                                    paragraph_type: ParagraphType::Text,
+                                    text: "Row 1".into(),
+                                },
+                                Some("db-eq"),
+                                Some(0),
+                                2_001,
+                            )?;
+                            p.add_block(
+                                "eq-db",
+                                BlockSpec::Latex {
+                                    latex: r"a+b".into(),
+                                },
+                                Some("showcase-note"),
+                                Some(1),
+                                2_002,
+                            )?;
+                            Ok(())
+                        })
+                        .expect("seed database and equation")
+                    };
+                    v.did_edit(commit, None, w, cx);
+                })
+                .unwrap();
+        });
+        let _ = session.settle();
+
+        // 11a. Open number cell (`1`), type `2` (unsubmitted draft `"12"`), then SelectBlock `eq-db`.
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    use ui::EntityInputHandler as _;
+                    v.update_database_authoring(
+                        "db-eq",
+                        |a| {
+                            a.active_cell = Some(blocksuite_editor::database::ActiveCellEditor {
+                                row_id: "db-row-1".into(),
+                                column_id: "col-num".into(),
+                                col_type: "number".into(),
+                                draft: "1".into(),
+                                error: None,
+                                select_filter: String::new(),
+                                calendar_day_index: None,
+                            });
+                        },
+                        cx,
+                    );
+                    v.sync_database_authoring_input(Some(w), cx);
+                    v.replace_text_in_range(None, "2", w, cx);
+                })
+                .unwrap();
+        });
+        session.overlay(OverlayEvent::SelectBlock("eq-db".into()));
+        let _ = session.settle();
+        assert_eq!(
+            session.view(|v, _| {
+                use blocksuite_playground_doc::read::DatabaseCellValue;
+                let db = v.page_snapshot().and_then(|s| s.block("db-eq"));
+                let num_val = db.and_then(|b| match &b.content {
+                    BlockContent::Database(d) => {
+                        match d.cells.get(&("db-row-1".into(), "col-num".into())) {
+                            Some(DatabaseCellValue::Number(n)) => Some(*n as i64),
+                            Some(DatabaseCellValue::Integer(n)) => Some(*n),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                });
+                let active_cell = v
+                    .flow
+                    .database_state
+                    .state_for("db-eq")
+                    .authoring
+                    .active_cell
+                    .is_some();
+                (
+                    num_val,
+                    v.database_input.is_some(),
+                    active_cell,
+                    v.editor.block_selection.clone(),
+                )
+            }),
+            (Some(12), false, false, vec!["eq-db".to_string()],),
+            "SelectBlock must commit uncommitted database number draft before dismissing authoring"
+        );
+
+        // 11b. Open rich-text cell (`"Hello"`), put uncommitted IME preedit `"!"`, then open
+        //      and confirm `eq-db`, then press `Backspace` to verify `eq-db` is deleted cleanly.
+        session.app.update(|cx| {
+            session
+                .window
+                .update(cx, |v, w, cx| {
+                    use ui::EntityInputHandler as _;
+                    v.update_database_authoring(
+                        "db-eq",
+                        |a| {
+                            a.active_cell = Some(blocksuite_editor::database::ActiveCellEditor {
+                                row_id: "db-row-1".into(),
+                                column_id: "col-rich".into(),
+                                col_type: "rich-text".into(),
+                                draft: "Hello".into(),
+                                error: None,
+                                select_filter: String::new(),
+                                calendar_day_index: None,
+                            });
+                        },
+                        cx,
+                    );
+                    v.sync_database_authoring_input(Some(w), cx);
+                    v.replace_and_mark_text_in_range(None, "!", None, w, cx);
+                })
+                .unwrap();
+        });
+        session.overlay(OverlayEvent::OpenEquationEditor {
+            target: EquationTarget::Block {
+                block_id: "eq-db".into(),
+            },
+            initial: r"a+b".into(),
+        });
+        let _ = session.settle();
+        assert_eq!(
+            session.view(|v, _| {
+                use blocksuite_playground_doc::read::DatabaseCellValue;
+                let db = v.page_snapshot().and_then(|s| s.block("db-eq"));
+                let rich_val = db.and_then(|b| match &b.content {
+                    BlockContent::Database(d) => {
+                        match d.cells.get(&("db-row-1".into(), "col-rich".into())) {
+                            Some(DatabaseCellValue::RichText(rt)) => Some(rt.plain.clone()),
+                            Some(DatabaseCellValue::Text(s)) => Some(s.clone()),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                });
+                let active_cell = v
+                    .flow
+                    .database_state
+                    .state_for("db-eq")
+                    .authoring
+                    .active_cell
+                    .is_some();
+                (rich_val, v.database_input.is_some(), active_cell)
+            }),
+            (Some("Hello!".to_string()), false, false),
+            "OpenEquationEditor must commit uncommitted database rich-text preedit before dismissing"
+        );
+        session.key("enter");
+        let _ = session.settle();
+        assert_eq!(
+            session.view(|v, _| v.editor.block_selection.clone()),
+            vec!["eq-db".to_string()]
+        );
+        session.key("backspace");
+        let _ = session.settle();
+        assert!(
+            session.view(|v, _| v.page_snapshot().and_then(|s| s.block("eq-db")).is_none()),
+            "Backspace after confirming eq-db must delete eq-db rather than editing database cell"
+        );
+    }
 }

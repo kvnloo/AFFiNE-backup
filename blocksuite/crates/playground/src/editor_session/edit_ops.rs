@@ -1651,10 +1651,10 @@ mod tests {
                 assert_eq!(view.block_text("range-p").unwrap(), "ab\ncdef");
                 assert_eq!(view.flow_layout().unwrap().blocks.len(), count_before);
 
-                // Explicit range on title: `ABCD` with `Some(1..3)` -> `A\nD`, no title split.
+                // Explicit range on title: `ABCD` with `Some(1..3)` normalizes `\n` to space (`A D`), no title split.
                 view.change_selection(DocumentSelection::caret(DocPoint::new(&root_id, 1)), w, cx);
                 view.replace_text_in_range(Some(1..3), "\n", w, cx);
-                assert_eq!(view.block_text(&root_id).unwrap(), "A\nD");
+                assert_eq!(view.block_text(&root_id).unwrap(), "A D");
                 assert_eq!(view.flow_layout().unwrap().blocks.len(), count_before);
 
                 // Active preedit committing "\n" keeps text replacement instead of splitting.
@@ -1664,6 +1664,543 @@ mod tests {
                 view.replace_text_in_range(None, "\n", w, cx);
                 assert_eq!(view.block_text("range-p").unwrap(), "\nab\ncdef");
                 assert_eq!(view.flow_layout().unwrap().blocks.len(), count_before);
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn page_title_never_stores_line_breaks_across_input_ime_and_paste() {
+        use ui::EntityInputHandler as _;
+
+        let platform = ui::HeadlessPlatform::new(1280, 800, 1.0);
+        let app = ui::Application::with_platform(platform.clone()).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+        let hw = platform.windows().into_iter().next().unwrap();
+
+        let reset_title_and_body = |view: &mut PlaygroundView,
+                                    title: &str,
+                                    body: &str,
+                                    w: &mut ui::Window,
+                                    cx: &mut ui::Context<PlaygroundView>|
+         -> String {
+            reset_note_blocks(
+                view,
+                vec![(
+                    "body-p",
+                    None,
+                    BlockSpec::Paragraph {
+                        paragraph_type: ParagraphType::Text,
+                        text: body.into(),
+                    },
+                )],
+                7000,
+            );
+            let root_id = view
+                .page_snapshot()
+                .unwrap()
+                .root
+                .as_ref()
+                .unwrap()
+                .id
+                .clone();
+            let old_len = view.block_text(&root_id).unwrap().encode_utf16().count();
+            view.change_selection(DocumentSelection::caret(DocPoint::new(&root_id, 0)), w, cx);
+            view.replace_text_in_range(Some(0..old_len), title, w, cx);
+            root_id
+        };
+
+        // 1. Table-driven explicit range, multiline IME commit, and preedit commit on page title.
+        #[derive(Clone, Copy)]
+        enum TitleInputCase {
+            ExplicitRange(usize, usize, &'static str),
+            MultilineCommit(&'static str),
+            PreeditCommit(&'static str, &'static str),
+            PreeditUnmark(&'static str),
+        }
+
+        let cases: &[(&str, TitleInputCase, &str)] = &[
+            (
+                "explicit-lf",
+                TitleInputCase::ExplicitRange(1, 3, "\n"),
+                "A D",
+            ),
+            (
+                "explicit-cr",
+                TitleInputCase::ExplicitRange(1, 3, "\r"),
+                "A D",
+            ),
+            (
+                "explicit-crlf",
+                TitleInputCase::ExplicitRange(1, 3, "\r\n"),
+                "A D",
+            ),
+            (
+                "explicit-multiline",
+                TitleInputCase::ExplicitRange(1, 3, "x\r\ny\nz\rw"),
+                "Ax y z wD",
+            ),
+            (
+                "ime-multiline-commit",
+                TitleInputCase::MultilineCommit("foo\r\nbar\nbaz\rqux"),
+                "ABfoo bar baz quxCD",
+            ),
+            (
+                "preedit-commit-lf",
+                TitleInputCase::PreeditCommit("tmp", "\n"),
+                "AB CD",
+            ),
+            (
+                "preedit-commit-multiline",
+                TitleInputCase::PreeditCommit("tmp", "hi\r\nthere"),
+                "ABhi thereCD",
+            ),
+            (
+                "preedit-unmark-multiline",
+                TitleInputCase::PreeditUnmark("one\r\ntwo\nthree\rfour"),
+                "ABone two three fourCD",
+            ),
+        ];
+
+        for (label, case, expected) in cases {
+            app.update(|cx| {
+                win.update(cx, |view, w, cx| {
+                    let root_id = reset_title_and_body(view, "ABCD", "body", w, cx);
+                    view.change_selection(
+                        DocumentSelection::caret(DocPoint::new(&root_id, 2)),
+                        w,
+                        cx,
+                    );
+                    let count_before = view.flow_layout().unwrap().blocks.len();
+                    match *case {
+                        TitleInputCase::ExplicitRange(s, e, text) => {
+                            view.replace_text_in_range(Some(s..e), text, w, cx);
+                        }
+                        TitleInputCase::MultilineCommit(text) => {
+                            view.replace_text_in_range(None, text, w, cx);
+                        }
+                        TitleInputCase::PreeditCommit(pre, commit) => {
+                            view.replace_and_mark_text_in_range(None, pre, None, w, cx);
+                            assert!(view.editor.preedit.is_some(), "{label}: preedit must open");
+                            view.replace_text_in_range(None, commit, w, cx);
+                        }
+                        TitleInputCase::PreeditUnmark(pre) => {
+                            view.replace_and_mark_text_in_range(None, pre, None, w, cx);
+                            let live = view.editor.preedit.as_ref().expect("preedit").text.as_str();
+                            assert!(
+                                !live.contains(['\n', '\r']),
+                                "{label}: live title preedit must not contain line breaks: {live:?}"
+                            );
+                            view.unmark_text(w, cx);
+                        }
+                    }
+                    let got = view.block_text(&root_id).unwrap().to_owned();
+                    assert_eq!(got, *expected, "{label}: unexpected title text");
+                    assert!(
+                        !got.contains(['\n', '\r']),
+                        "{label}: title must never contain line breaks: {got:?}"
+                    );
+                    assert_eq!(
+                        view.flow_layout().unwrap().blocks.len(),
+                        count_before,
+                        "{label}: must not split into a body paragraph"
+                    );
+                })
+                .unwrap();
+            });
+            hw.request_frame();
+        }
+
+        // 2. Plain Return (`None` range, no preedit) keeps title-split into first body paragraph.
+        for ret in ["\n", "\r", "\r\n"] {
+            app.update(|cx| {
+                win.update(cx, |view, w, cx| {
+                    let root_id = reset_title_and_body(view, "HelloWorld", "existing", w, cx);
+                    view.change_selection(
+                        DocumentSelection::caret(DocPoint::new(&root_id, 5)),
+                        w,
+                        cx,
+                    );
+                    view.replace_text_in_range(None, ret, w, cx);
+                    assert_eq!(view.block_text(&root_id).unwrap(), "Hello");
+                    let snap = view.page_snapshot().unwrap();
+                    let note = snap
+                        .root
+                        .as_ref()
+                        .unwrap()
+                        .children
+                        .iter()
+                        .find(|n| n.is_page_visible_note())
+                        .unwrap();
+                    assert_eq!(
+                        view.block_text(&note.children[0].id).unwrap(),
+                        "World",
+                        "plain Return {ret:?} must split title suffix into new first paragraph"
+                    );
+                })
+                .unwrap();
+            });
+            hw.request_frame();
+        }
+
+        // 3. Multiline plain-text paste and single-block rich/code paste into title never write `\n`/`\r`.
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                // 3a. Plain multiline paste splits across title + first body paragraph.
+                let root_id = reset_title_and_body(view, "PrePost", "existing", w, cx);
+                view.change_selection(DocumentSelection::caret(DocPoint::new(&root_id, 3)), w, cx);
+                view.paste(
+                    ui::ClipboardItem::new_string("Line1\r\nLine2".into()),
+                    w,
+                    cx,
+                );
+                let title_after = view.block_text(&root_id).unwrap().to_owned();
+                assert_eq!(title_after, "PreLine1");
+                assert!(!title_after.contains(['\n', '\r']));
+                let snap = view.page_snapshot().unwrap();
+                let note = snap
+                    .root
+                    .as_ref()
+                    .unwrap()
+                    .children
+                    .iter()
+                    .find(|n| n.is_page_visible_note())
+                    .unwrap();
+                assert_eq!(view.block_text(&note.children[0].id).unwrap(), "Line2Post");
+
+                // 3b. Single-block rich slice with embedded CRLF/LF (e.g., copied Code/Quote block)
+                //     normalizes line breaks to spaces in title and places caret at exact sanitized end.
+                let root_id = reset_title_and_body(view, "AB", "existing", w, cx);
+                view.change_selection(DocumentSelection::caret(DocPoint::new(&root_id, 1)), w, cx);
+                let code_slice = crate::clipboard::Slice::new(
+                    "room",
+                    "page",
+                    vec![crate::clipboard::SliceBlock::plain_block("x\r\ny\nz\rw", 0)],
+                );
+                view.paste_slice(code_slice, true, w, cx).unwrap();
+                let title_after = view.block_text(&root_id).unwrap().to_owned();
+                assert_eq!(title_after, "Ax y z wB");
+                assert!(!title_after.contains(['\n', '\r']));
+                assert_eq!(
+                    view.editor.selection.as_ref().map(|s| s.focus.offset()),
+                    Some("Ax y z w".encode_utf16().count() as u64)
+                );
+
+                // 3c. Cross-op CRLF rich paste (bold `"x\r"` + italic `"\ny"`) collapses into one
+                //     space, preserves both marks, and places caret at exact sanitized UTF-16 end.
+                let root_id = reset_title_and_body(view, "AB", "existing", w, cx);
+                view.change_selection(DocumentSelection::caret(DocPoint::new(&root_id, 1)), w, cx);
+                let cross_op_slice = crate::clipboard::Slice::new(
+                    "room",
+                    "page",
+                    vec![crate::clipboard::SliceBlock {
+                        kind: "block".into(),
+                        id: "rich-crlf".into(),
+                        flavour: "affine:paragraph".into(),
+                        version: Some(1),
+                        props: std::collections::BTreeMap::from([
+                            ("type".into(), serde_json::json!("text")),
+                            (
+                                "text".into(),
+                                serde_json::json!({
+                                    "$blocksuite:internal:text$": true,
+                                    "delta": [
+                                        { "insert": "x\r", "attributes": { "bold": true } },
+                                        { "insert": "\ny", "attributes": { "italic": true } }
+                                    ]
+                                }),
+                            ),
+                        ]),
+                        children: Vec::new(),
+                    }],
+                );
+                view.paste_slice(cross_op_slice, true, w, cx).unwrap();
+                assert_eq!(view.block_text(&root_id).unwrap(), "Ax yB");
+                assert_eq!(
+                    view.editor.selection.as_ref().map(|s| s.focus.offset()),
+                    Some("Ax y".encode_utf16().count() as u64)
+                );
+                let title_delta = view.page().unwrap().editable_text_delta(&root_id).unwrap();
+                let has_bold_x = title_delta.iter().any(|op| {
+                    matches!(
+                        op,
+                        y_octo::TextDeltaOp::Insert {
+                            insert: y_octo::TextInsert::Text(s),
+                            format: Some(f),
+                        } if s == "x " && f.get("bold") == Some(&y_octo::Any::True)
+                    )
+                });
+                let has_italic_y = title_delta.iter().any(|op| {
+                    matches!(
+                        op,
+                        y_octo::TextDeltaOp::Insert {
+                            insert: y_octo::TextInsert::Text(s),
+                            format: Some(f),
+                        } if s == "y" && f.get("italic") == Some(&y_octo::Any::True)
+                    )
+                });
+                assert!(
+                    has_bold_x && has_italic_y,
+                    "cross-op CRLF title paste must preserve bold/italic formats: {title_delta:?}"
+                );
+
+                // 3d. Real `affine:code` block paste into title normalizes CRLF/LF to spaces.
+                let root_id = reset_title_and_body(view, "AB", "existing", w, cx);
+                view.change_selection(DocumentSelection::caret(DocPoint::new(&root_id, 1)), w, cx);
+                let real_code_slice = crate::clipboard::Slice::new(
+                    "room",
+                    "page",
+                    vec![crate::clipboard::SliceBlock {
+                        kind: "block".into(),
+                        id: "code-1".into(),
+                        flavour: "affine:code".into(),
+                        version: Some(1),
+                        props: std::collections::BTreeMap::from([
+                            ("language".into(), serde_json::json!("rust")),
+                            (
+                                "text".into(),
+                                serde_json::json!({
+                                    "$blocksuite:internal:text$": true,
+                                    "delta": [{ "insert": "a\r\nb\nc" }]
+                                }),
+                            ),
+                        ]),
+                        children: Vec::new(),
+                    }],
+                );
+                view.paste_slice(real_code_slice, true, w, cx).unwrap();
+                assert_eq!(view.block_text(&root_id).unwrap(), "Aa b cB");
+                assert_eq!(
+                    view.editor.selection.as_ref().map(|s| s.focus.offset()),
+                    Some("Aa b c".encode_utf16().count() as u64)
+                );
+
+                // 3e. Explicit `Some(selected)` preedit remap across CRLF and emoji surrogate pair.
+                let root_id = reset_title_and_body(view, "AB", "existing", w, cx);
+                view.change_selection(DocumentSelection::caret(DocPoint::new(&root_id, 1)), w, cx);
+                view.replace_and_mark_text_in_range(None, "a\r\nb\r\nc", Some(3..4), w, cx);
+                assert_eq!(
+                    view.editor
+                        .preedit
+                        .as_ref()
+                        .map(|p| (p.text.as_str(), p.selected.clone())),
+                    Some(("a b c", 2..3))
+                );
+                assert_eq!(
+                    view.selected_text_range(false, w, cx).map(|s| s.range),
+                    Some(3..4)
+                );
+                view.replace_and_mark_text_in_range(None, "a\r\n😀", Some(3..3), w, cx);
+                assert_eq!(
+                    view.editor
+                        .preedit
+                        .as_ref()
+                        .map(|p| (p.text.as_str(), p.selected.clone())),
+                    Some(("a 😀", 2..2))
+                );
+                assert_eq!(
+                    view.selected_text_range(false, w, cx).map(|s| s.range),
+                    Some(3..3)
+                );
+                view.unmark_text(w, cx);
+                assert_eq!(view.block_text(&root_id).unwrap(), "Aa 😀B");
+
+                // 3f. Merging a first body paragraph with soft newline (`"x\ny"`) into title via
+                //     Backspace at body start or Delete at title end normalizes `\n` to space and
+                //     undoes cleanly.
+                for (label, backspace_from_body) in
+                    [("backspace-body-start", true), ("delete-title-end", false)]
+                {
+                    let root_id = reset_title_and_body(view, "Title", "x\ny", w, cx);
+                    if backspace_from_body {
+                        view.change_selection(
+                            DocumentSelection::caret(DocPoint::new("body-p", 0)),
+                            w,
+                            cx,
+                        );
+                        view.edit_key("backspace", false, w, cx).unwrap();
+                    } else {
+                        view.change_selection(
+                            DocumentSelection::caret(DocPoint::new(&root_id, 5)),
+                            w,
+                            cx,
+                        );
+                        view.edit_key("delete", false, w, cx).unwrap();
+                    }
+                    assert_eq!(
+                        view.block_text(&root_id).unwrap(),
+                        "Titlex y",
+                        "{label}: merged title must normalize newline"
+                    );
+                    view.history(false, w, cx).unwrap();
+                    assert_eq!(view.block_text(&root_id).unwrap(), "Title");
+                    assert_eq!(view.block_text("body-p").unwrap(), "x\ny");
+                }
+
+                // 3g. Cross-block `title <-> body("p\nq")` forward/backward replace, forward
+                //     `Shift+Enter` split, single-block paste, and multi-block paste preserving
+                //     body tail `\n`.
+                for (label, forward) in [("forward", true), ("backward", false)] {
+                    let root_id = reset_title_and_body(view, "Hello", "ab\ncd", w, cx);
+                    let sel = if forward {
+                        DocumentSelection {
+                            anchor: DocPoint::new(&root_id, 2),
+                            focus: DocPoint::new("body-p", 1),
+                        }
+                    } else {
+                        DocumentSelection {
+                            anchor: DocPoint::new("body-p", 1),
+                            focus: DocPoint::new(&root_id, 2),
+                        }
+                    };
+                    view.change_selection(sel.clone(), w, cx);
+                    view.replace_selection(sel, "X\nY", w, cx).unwrap();
+                    assert_eq!(
+                        view.block_text(&root_id).unwrap(),
+                        "HeX Yb cd",
+                        "{label}: cross-block replace into title must normalize text and tail"
+                    );
+                }
+
+                // Forward `title -> body` Shift+Enter splits instead of inserting `\n` into title.
+                let root_id = reset_title_and_body(view, "Hello", "ab\ncd", w, cx);
+                view.change_selection(
+                    DocumentSelection {
+                        anchor: DocPoint::new(&root_id, 2),
+                        focus: DocPoint::new("body-p", 1),
+                    },
+                    w,
+                    cx,
+                );
+                view.handle_enter_key(ui::Modifiers::shift(), w, cx)
+                    .unwrap();
+                assert_eq!(view.block_text(&root_id).unwrap(), "He");
+                assert!(!view.block_text(&root_id).unwrap().contains(['\n', '\r']));
+
+                // Cross-block single-block paste normalizes body tail into title; multi-block
+                // paste moves raw body tail into the new trailing paragraph preserving `\n`.
+                let root_id = reset_title_and_body(view, "Hello", "ab\ncd", w, cx);
+                view.change_selection(
+                    DocumentSelection {
+                        anchor: DocPoint::new(&root_id, 2),
+                        focus: DocPoint::new("body-p", 1),
+                    },
+                    w,
+                    cx,
+                );
+                view.paste(ui::ClipboardItem::new_string("Z".into()), w, cx);
+                assert_eq!(view.block_text(&root_id).unwrap(), "HeZb cd");
+
+                let root_id = reset_title_and_body(view, "Hello", "ab\ncd", w, cx);
+                view.change_selection(
+                    DocumentSelection {
+                        anchor: DocPoint::new(&root_id, 2),
+                        focus: DocPoint::new("body-p", 1),
+                    },
+                    w,
+                    cx,
+                );
+                view.paste(ui::ClipboardItem::new_string("Top\nBot".into()), w, cx);
+                assert_eq!(view.block_text(&root_id).unwrap(), "HeTop");
+                let snap = view.page_snapshot().unwrap();
+                let note = snap
+                    .root
+                    .as_ref()
+                    .unwrap()
+                    .children
+                    .iter()
+                    .find(|n| n.is_page_visible_note())
+                    .unwrap();
+                assert_eq!(
+                    view.block_text(&note.children[0].id).unwrap(),
+                    "Botb\ncd",
+                    "multi-block cross-block paste must keep soft newline in moved body tail"
+                );
+
+                // Cross-block multi-block paste with real `TextInsert::Embed` + trailing emoji
+                // in the end block must not leave tail residue in title or split/duplicate the embed.
+                let root_id = reset_title_and_body(view, "Hello", "", w, cx);
+                let embed_op = y_octo::TextDeltaOp::Insert {
+                    insert: y_octo::TextInsert::Embed(vec![y_octo::Any::String("embed-1".into())]),
+                    format: None,
+                };
+                let embed_delta = vec![
+                    y_octo::TextDeltaOp::Insert {
+                        insert: y_octo::TextInsert::Text("p".into()),
+                        format: None,
+                    },
+                    embed_op.clone(),
+                    y_octo::TextDeltaOp::Insert {
+                        insert: y_octo::TextInsert::Text("z😀".into()),
+                        format: None,
+                    },
+                ];
+                let commit = view
+                    .page_mut()
+                    .unwrap()
+                    .apply_text_delta("body-p", "prop:text", &embed_delta, 8000)
+                    .unwrap();
+                view.did_edit(commit, None, w, cx);
+                view.change_selection(
+                    DocumentSelection {
+                        anchor: DocPoint::new(&root_id, 2),
+                        focus: DocPoint::new("body-p", 1),
+                    },
+                    w,
+                    cx,
+                );
+                view.paste(ui::ClipboardItem::new_string("Top\nBot".into()), w, cx);
+                assert_eq!(
+                    view.block_text(&root_id).unwrap(),
+                    "HeTop",
+                    "title must have no residual tail when end block contains a real Embed"
+                );
+                let snap = view.page_snapshot().unwrap();
+                let note = snap
+                    .root
+                    .as_ref()
+                    .unwrap()
+                    .children
+                    .iter()
+                    .find(|n| n.is_page_visible_note())
+                    .unwrap();
+                let new_body_id = note.children[0].id.clone();
+                let new_body_delta = view
+                    .page()
+                    .unwrap()
+                    .editable_text_delta(&new_body_id)
+                    .unwrap();
+                let embed_count = new_body_delta.iter().filter(|op| *op == &embed_op).count();
+                assert_eq!(
+                    embed_count, 1,
+                    "moved tail must contain the original Embed exactly once: {new_body_delta:?}"
+                );
+                assert_eq!(
+                    view.block_text(&new_body_id).unwrap(),
+                    "Botz😀",
+                    "trailing emoji after Embed must survive intact without surrogate splitting"
+                );
+                view.history(false, w, cx).unwrap();
+                assert_eq!(view.block_text(&root_id).unwrap(), "Hello");
+                assert_eq!(
+                    view.page().unwrap().editable_text_delta("body-p").unwrap(),
+                    embed_delta,
+                    "single Undo must restore the original Embed and trailing emoji"
+                );
+
+                // 3h. Body paragraph still allows explicit range and preedit `\n` without regression.
+                let _ = reset_title_and_body(view, "Title", "existing", w, cx);
+                view.change_selection(DocumentSelection::caret(DocPoint::new("body-p", 2)), w, cx);
+                view.replace_text_in_range(Some(2..2), "\n", w, cx);
+                assert_eq!(view.block_text("body-p").unwrap(), "ex\nisting");
             })
             .unwrap();
         });

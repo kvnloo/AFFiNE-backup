@@ -15,7 +15,10 @@ mod table_cell_ops;
 mod v1_order;
 mod workspace;
 
-pub use replacement::{TextReplacementSpans, is_inline_object_attrs, is_inline_object_run};
+pub use replacement::{
+    TextReplacementSpans, delta_plain_and_utf16_len, is_inline_object_attrs, is_inline_object_run,
+    normalize_single_line_text, sanitize_single_line_delta,
+};
 pub use surface::PastedBlockNode;
 pub use table_cell::LiveTableCell;
 

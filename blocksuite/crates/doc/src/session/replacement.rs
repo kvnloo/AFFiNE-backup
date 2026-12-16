@@ -5,6 +5,100 @@ use y_octo::{Any, TextAttributes, TextDeltaOp, TextInsert};
 use super::{PageCommit, PageDocSession};
 use crate::{DocError, DocResult};
 
+/// Normalize text for single-line fields by replacing `\r\n`, `\r`, and `\n` with spaces.
+pub fn normalize_single_line_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push(' ');
+            }
+            '\n' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Normalize `\r\n`, `\r`, and `\n` to spaces across a sequence of `TextDeltaOp` inserts,
+/// collapsing a `\r` at the end of one text op followed by `\n` at the start of the next text op
+/// into a single space while preserving each op's `format`.
+pub fn sanitize_single_line_delta(delta: Vec<TextDeltaOp>) -> Vec<TextDeltaOp> {
+    let mut out = Vec::with_capacity(delta.len());
+    let mut prev_cr = false;
+    for op in delta {
+        match op {
+            TextDeltaOp::Insert {
+                insert: TextInsert::Text(s),
+                format,
+            } => {
+                if !prev_cr && !s.contains(['\n', '\r']) {
+                    out.push(TextDeltaOp::Insert {
+                        insert: TextInsert::Text(s),
+                        format,
+                    });
+                    continue;
+                }
+                let mut clean = String::with_capacity(s.len());
+                for ch in s.chars() {
+                    match ch {
+                        '\r' => {
+                            clean.push(' ');
+                            prev_cr = true;
+                        }
+                        '\n' => {
+                            if prev_cr {
+                                prev_cr = false;
+                            } else {
+                                clean.push(' ');
+                            }
+                        }
+                        other => {
+                            prev_cr = false;
+                            clean.push(other);
+                        }
+                    }
+                }
+                if !clean.is_empty() {
+                    out.push(TextDeltaOp::Insert {
+                        insert: TextInsert::Text(clean),
+                        format,
+                    });
+                }
+            }
+            other => {
+                prev_cr = false;
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
+/// Return the concatenated plain text and UTF-16 length (counting embeds) of a delta.
+pub fn delta_plain_and_utf16_len(delta: &[TextDeltaOp]) -> (String, u64) {
+    let mut plain = String::new();
+    let mut len = 0u64;
+    for op in delta {
+        if let TextDeltaOp::Insert { insert, .. } = op {
+            match insert {
+                TextInsert::Text(s) => {
+                    plain.push_str(s);
+                    len += s.encode_utf16().count() as u64;
+                }
+                TextInsert::Embed(values) => {
+                    len += values.len() as u64;
+                }
+            }
+        }
+    }
+    (plain, len)
+}
+
 const INLINE_OBJECT_ATTR_KEYS: [&str; 4] = ["reference", "latex", "footnote", "mention"];
 
 /// Return whether `attrs` marks a BlockSuite inline embed object (`reference`, `latex`,

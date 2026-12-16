@@ -68,13 +68,12 @@ impl AndroidEditorRuntime {
 
     fn cursor_after_edit(
         start: usize,
-        inserted_len: usize,
+        inserted_end: usize,
         new_cursor_pos: i32,
         max_len: usize,
     ) -> usize {
         if new_cursor_pos > 0 {
-            start
-                .saturating_add(inserted_len)
+            inserted_end
                 .saturating_add((new_cursor_pos - 1) as usize)
                 .min(max_len)
         } else {
@@ -102,8 +101,9 @@ impl AndroidEditorRuntime {
             .window
             .with_input_handler(|h| h.replace_text_in_range(None, &text));
         if new_cursor_pos != 1 {
+            let inserted_end = self.selection_range().1;
             let max_len = self.utf16_len();
-            let pos = Self::cursor_after_edit(replace_start, utf16.len(), new_cursor_pos, max_len);
+            let pos = Self::cursor_after_edit(replace_start, inserted_end, new_cursor_pos, max_len);
             let _ = self
                 .window
                 .with_input_handler(|h| h.set_selected_text_range(pos..pos));
@@ -244,11 +244,14 @@ impl AndroidEditorRuntime {
         let _ = self
             .window
             .with_input_handler(|h| h.replace_text_in_range(Some(lo..hi), &text));
-        let max_len = self.utf16_len();
-        let pos = Self::cursor_after_edit(lo, utf16.len(), new_cursor_pos, max_len);
-        let _ = self
-            .window
-            .with_input_handler(|h| h.set_selected_text_range(pos..pos));
+        if new_cursor_pos != 1 {
+            let inserted_end = self.selection_range().1;
+            let max_len = self.utf16_len();
+            let pos = Self::cursor_after_edit(lo, inserted_end, new_cursor_pos, max_len);
+            let _ = self
+                .window
+                .with_input_handler(|h| h.set_selected_text_range(pos..pos));
+        }
         self.window.request_frame_now();
     }
 

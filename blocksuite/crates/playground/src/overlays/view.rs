@@ -98,6 +98,15 @@ impl PlaygroundView {
         }
     }
 
+    fn commit_and_dismiss_inline_authoring(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_inline_targets(InlineTargetEnd::CommitPreedit, window, Some(cx));
+        self.dismiss_all_database_authoring(None, cx);
+    }
+
     pub(super) fn dispatch_overlay_event(
         &mut self,
         event: OverlayEvent,
@@ -107,12 +116,17 @@ impl PlaygroundView {
         if event.closes_block_submenu() && self.overlays.close_block_submenu() {
             cx.notify();
         }
+        if matches!(
+            &event,
+            OverlayEvent::OpenImageLightbox(_)
+                | OverlayEvent::OpenEquationEditor { .. }
+                | OverlayEvent::SelectBlock(_)
+        ) {
+            // A modal lightbox, equation editor, or block selection commits and closes any
+            // active caption, table cell, or database cell edit first.
+            self.commit_and_dismiss_inline_authoring(Some(window), cx);
+        }
         match &event {
-            OverlayEvent::OpenImageLightbox(_) => {
-                self.dismiss_all_database_authoring(None, cx);
-                // The modal lightbox ends any caption or cell edit under it.
-                self.finish_inline_targets(InlineTargetEnd::CommitPreedit, Some(window), Some(cx));
-            }
             OverlayEvent::SetSelection(selection) => {
                 self.editor.dragging = false;
                 self.pending_media_pick = None;
@@ -380,9 +394,11 @@ impl PlaygroundView {
             }
         }
         if let Some(block_id) = effects.select_block {
+            self.commit_and_dismiss_inline_authoring(Some(window), cx);
             self.select_from_drag_handle(block_id, window, cx);
         }
         if let Some(ids) = effects.set_block_selection {
+            self.commit_and_dismiss_inline_authoring(Some(window), cx);
             self.set_block_selection(ids, false, window, cx);
         }
         if effects.restore_editor_focus {

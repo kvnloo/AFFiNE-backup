@@ -794,4 +794,66 @@ mod tests {
             .unwrap_or(0.0);
         assert!((scroll_after - scroll_before).abs() < 1.0);
     }
+
+    #[test]
+    fn android_replace_text_utf16_preserves_handler_cursor_on_title_crlf_and_body_paragraph() {
+        let mut rt =
+            AndroidEditorRuntime::new(412.0, 915.0, 2.625, FormFactor::Phone, false).expect("rt");
+        let units = |s: &str| -> Vec<u16> { s.encode_utf16().collect() };
+        let crlf = units("\r\n");
+
+        // 1. Focus page title ("ABCD"), replace_text_utf16(2, 2, "\r\n", 1) normalizes CRLF to
+        //    a single space, lands at UTF-16 offset 3, and subsequent "X" yields "AB XCD".
+        let root_id = rt
+            .app
+            .update(|cx| {
+                rt.view().read_with(cx, |v, _| {
+                    v.page_snapshot().unwrap().root.as_ref().unwrap().id.clone()
+                })
+            })
+            .expect("root id");
+        let focus_title = |rt: &mut AndroidEditorRuntime, text: &str| {
+            let view = rt.view();
+            let root = root_id.clone();
+            rt.app.update(|cx| {
+                view.update(cx, |v, w, cx| {
+                    v.dispatch_overlay(
+                        playground::overlays::OverlayEvent::SetSelection(Some(
+                            playground::overlays::ActiveSelection {
+                                block_id: root,
+                                start_utf16: 0,
+                                end_utf16: 0,
+                            },
+                        )),
+                        w,
+                        cx,
+                    );
+                })
+                .expect("focus title");
+            });
+            rt.window.request_frame_now();
+            let old_len = rt.utf16_len();
+            rt.replace_text_utf16(0, old_len, &units(text), 1);
+        };
+
+        focus_title(&mut rt, "ABCD");
+        rt.replace_text_utf16(2, 2, &crlf, 1);
+        assert_eq!(String::from_utf16_lossy(&rt.utf16_text()), "AB CD");
+        assert_eq!(rt.selection_range(), (3, 3));
+        rt.commit_text_utf16(&units("X"), 1);
+        assert_eq!(String::from_utf16_lossy(&rt.utf16_text()), "AB XCD");
+
+        // 2. new_cursor_pos > 1 advances relative to actual inserted end (3 + 1 = 4).
+        focus_title(&mut rt, "ABCD");
+        rt.replace_text_utf16(2, 2, &crlf, 2);
+        assert_eq!(String::from_utf16_lossy(&rt.utf16_text()), "AB CD");
+        assert_eq!(rt.selection_range(), (4, 4));
+
+        // 3. Body paragraph keeps literal "\r\n" and cursor at 4.
+        rt.reset_empty_document();
+        rt.commit_text_utf16(&units("ABCD"), 1);
+        rt.replace_text_utf16(2, 2, &crlf, 1);
+        assert_eq!(String::from_utf16_lossy(&rt.utf16_text()), "AB\r\nCD");
+        assert_eq!(rt.selection_range(), (4, 4));
+    }
 }

@@ -483,7 +483,17 @@ impl PlaygroundView {
                 };
                 if snapshot.root.as_ref().is_some_and(|r| r.id == *target) {
                     let target_text = snapshot.block(target).and_then(text_content).unwrap_or("");
-                    let source_text = snapshot.block(source).and_then(text_content).unwrap_or("");
+                    let raw_source = snapshot.block(source).and_then(text_content).unwrap_or("");
+                    let normalized_source;
+                    let source_text = if raw_source.contains(['\n', '\r']) {
+                        normalized_source =
+                            blocksuite_playground_doc::session::normalize_single_line_text(
+                                raw_source,
+                            );
+                        normalized_source.as_str()
+                    } else {
+                        raw_source
+                    };
                     let next_title = format!("{target_text}{source_text}");
                     if !self.preflight_title_change(&next_title) {
                         return Ok(());

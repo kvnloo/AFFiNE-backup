@@ -454,13 +454,29 @@ impl PlaygroundView {
         } else {
             "prop:text"
         };
-        if key == "prop:title" {
+        let normalized_title_text;
+        let text = if key == "prop:title" {
+            let text = if text.contains(['\n', '\r']) {
+                normalized_title_text =
+                    blocksuite_playground_doc::session::normalize_single_line_text(text);
+                normalized_title_text.as_str()
+            } else {
+                text
+            };
             let current = layout.blocks[a].body.plain.as_str();
             let start_byte = TextBiIndex::new(current).utf16_to_utf8_clamped(start.offset());
+            let normalized_tail;
             let tail = if cross {
                 let end_text = layout.blocks[b].body.plain.as_str();
                 let end_byte = TextBiIndex::new(end_text).utf16_to_utf8_clamped(end.offset());
-                &end_text[end_byte..]
+                let raw_tail = &end_text[end_byte..];
+                if raw_tail.contains(['\n', '\r']) {
+                    normalized_tail =
+                        blocksuite_playground_doc::session::normalize_single_line_text(raw_tail);
+                    normalized_tail.as_str()
+                } else {
+                    raw_tail
+                }
             } else {
                 let end_byte = TextBiIndex::new(current).utf16_to_utf8_clamped(end.offset());
                 &current[end_byte..]
@@ -470,7 +486,10 @@ impl PlaygroundView {
                 self.editor.preedit = None;
                 return Ok(());
             }
-        }
+            text
+        } else {
+            text
+        };
         let mut marks = self.insertion_marks(start)?;
         for (key, value) in &self.editor.pending_marks {
             if let Some(v) = value {

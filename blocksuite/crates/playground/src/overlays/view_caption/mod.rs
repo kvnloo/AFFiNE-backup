@@ -28,21 +28,7 @@ use crate::{
 
 /// Normalize pasted text for single-line captions by replacing `\r\n`, `\r`, and `\n` with spaces.
 pub(crate) fn normalize_caption_paste(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\r' => {
-                if chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-                out.push(' ');
-            }
-            '\n' => out.push(' '),
-            other => out.push(other),
-        }
-    }
-    out
+    blocksuite_playground_doc::session::normalize_single_line_text(raw)
 }
 
 impl PlaygroundView {
