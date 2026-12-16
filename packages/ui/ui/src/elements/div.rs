@@ -1718,31 +1718,6 @@ impl Element for Div {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct AriaProperties {
-    pub(crate) author_id: Option<SharedString>,
-    pub(crate) label: Option<SharedString>,
-    pub(crate) description: Option<SharedString>,
-    pub(crate) keyshortcuts: Option<SharedString>,
-    pub(crate) selected: Option<bool>,
-    pub(crate) expanded: Option<bool>,
-    pub(crate) toggled: Option<u8>,
-    pub(crate) numeric_value: Option<f64>,
-    pub(crate) min_numeric_value: Option<f64>,
-    pub(crate) max_numeric_value: Option<f64>,
-    pub(crate) numeric_value_step: Option<f64>,
-    pub(crate) value: Option<SharedString>,
-    pub(crate) placeholder: Option<SharedString>,
-    pub(crate) orientation: Option<u8>,
-    pub(crate) level: Option<usize>,
-    pub(crate) position_in_set: Option<usize>,
-    pub(crate) size_of_set: Option<usize>,
-    pub(crate) row_index: Option<usize>,
-    pub(crate) column_index: Option<usize>,
-    pub(crate) row_count: Option<usize>,
-    pub(crate) column_count: Option<usize>,
-}
-
 /// The interactivity struct. Powers all of the general-purpose
 /// interactivity in the `Div` element.
 #[derive(Default)]

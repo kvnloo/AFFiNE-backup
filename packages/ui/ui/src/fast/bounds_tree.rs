@@ -430,8 +430,10 @@ where
     pub fn clear(&mut self) {
         self.grid.clear();
         self.max = None;
-        std::mem::swap(&mut self.previous, &mut self.recorded);
-        self.recorded.clear();
+        if !self.recorded.is_empty() {
+            std::mem::swap(&mut self.previous, &mut self.recorded);
+            self.recorded.clear();
+        }
         self.replaying = true;
         self.changed.clear();
         self.replay_search_budget = REPLAY_SEARCH_BUDGET;
@@ -599,5 +601,44 @@ where
             },
             replay_search_budget: REPLAY_SEARCH_BUDGET,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ScaledPixels, Size, point};
+
+    #[test]
+    fn clear_on_empty_frame_keeps_previous_ordering_cache_for_replay() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| {
+            Bounds::new(
+                point(ScaledPixels(x), ScaledPixels(y)),
+                Size::new(ScaledPixels(w), ScaledPixels(h)),
+            )
+        };
+        let boxes = [
+            rect(0., 0., 100., 100.),
+            rect(20., 20., 80., 80.),
+            rect(200., 0., 40., 40.),
+            rect(50., 50., 60., 60.),
+            rect(210., 10., 20., 20.),
+        ];
+
+        let mut tree = BoundsTree::default();
+        tree.clear();
+        let first: Vec<u32> = boxes.iter().map(|b| tree.insert(*b)).collect();
+        assert_eq!(first, vec![1, 2, 1, 3, 2]);
+
+        tree.clear();
+        // Empty frame: nothing inserted before the next clear.
+        tree.clear();
+        assert_eq!(tree.previous.len(), boxes.len());
+        assert!(tree.replaying);
+
+        let replayed: Vec<u32> = boxes.iter().map(|b| tree.insert(*b)).collect();
+        assert_eq!(replayed, first);
+        assert!(tree.replaying);
+        assert!(tree.changed.bounds.is_empty());
     }
 }

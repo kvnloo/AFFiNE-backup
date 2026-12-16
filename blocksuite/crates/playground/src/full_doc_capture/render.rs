@@ -35,6 +35,8 @@ pub(super) enum Content {
         /// The preview revision is process-wide, and a change between bands would lay the notes
         /// out again in the capture window and change the pixels of later bands.
         revisions: (u64, u64),
+        /// The UTC offset in minutes sampled during preparation. Every band renders with it.
+        utc_offset_minutes: i32,
     },
 }
 
@@ -66,13 +68,21 @@ impl Render for CaptureView {
                 origin,
                 snapshot,
                 revisions,
+                utc_offset_minutes,
             } => {
                 state.camera.pan_x = origin.0 + x;
                 state.camera.pan_y = origin.1 + y;
                 let input = EdgelessRenderInput {
                     viewport_width: viewport.width.into(),
                     viewport_height: viewport.height.into(),
-                    ..canvas_input(view, snapshot, &palette, *revisions, window)
+                    ..canvas_input(
+                        view,
+                        snapshot,
+                        &palette,
+                        *revisions,
+                        *utc_offset_minutes,
+                        window,
+                    )
                 };
                 let prepared = edgeless::prepare_edgeless_scene(state, &input, window);
                 vec![edgeless::render_edgeless_capture(
@@ -98,6 +108,7 @@ fn canvas_input<'a>(
     snapshot: &'a PageSnapshot,
     palette: &'a crate::theme::Palette,
     (env_rev, preview_rev): (u64, u64),
+    utc_offset_minutes: i32,
     window: &Window,
 ) -> EdgelessRenderInput<'a> {
     EdgelessRenderInput {
@@ -117,7 +128,7 @@ fn canvas_input<'a>(
         direction: window.layout_direction(),
         locale: view.locale,
         form_factor: view.form_factor,
-        utc_offset_minutes: view.local_calendar_clock().1,
+        utc_offset_minutes,
         utc_offset_at: None,
         editing_selection: None,
         local_collapsed: Some(&view.flow.local_collapsed),
@@ -190,7 +201,15 @@ impl Content {
                 state.camera_initialized = true;
                 let palette = view.theme.palette();
                 let revisions = view.preview_revisions();
-                let input = canvas_input(view, snapshot, &palette, revisions, window);
+                let utc_offset_minutes = view.local_calendar_clock().1;
+                let input = canvas_input(
+                    view,
+                    snapshot,
+                    &palette,
+                    revisions,
+                    utc_offset_minutes,
+                    window,
+                );
                 edgeless::prepare_edgeless_scene(&mut state, &input, window);
                 let mut visible = state.scene_world_bounds(snapshot);
                 let mut ids = BTreeSet::new();
@@ -245,6 +264,7 @@ impl Content {
                         origin,
                         snapshot: Rc::clone(snapshot),
                         revisions,
+                        utc_offset_minutes,
                     },
                     dimensions,
                     effective_scale,

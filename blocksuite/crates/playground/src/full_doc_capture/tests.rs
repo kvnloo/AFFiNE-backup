@@ -8,7 +8,7 @@ use crate::{
 use super::{
     CaptureError, PaperSize,
     render::{
-        capture_dimensions, capture_dimensions_with_scale, prepare_capture, render_bands,
+        Content, capture_dimensions, capture_dimensions_with_scale, prepare_capture, render_bands,
         sanitize_scale_factor,
     },
 };
@@ -679,5 +679,106 @@ fn edgeless_capture_bands_keep_the_preview_revisions_of_their_preparation() {
     assert!(
         moved.as_raw() == still.as_raw(),
         "a preview revision change between bands changed the captured pixels"
+    );
+    let repeat = capture_with_scale(&session, 2.0).unwrap().into_rgba();
+    assert_eq!(repeat.dimensions(), still.dimensions());
+    assert!(
+        repeat.as_raw() == still.as_raw(),
+        "a second capture must keep an independent canvas state"
+    );
+}
+
+#[test]
+fn edgeless_capture_bands_keep_the_utc_offset_of_their_preparation() {
+    let offset = std::rc::Rc::new(std::cell::Cell::new(480));
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let session = open_scaled(
+        320,
+        240,
+        2.0,
+        PlaygroundOptions {
+            mode: PlaygroundMode::Edgeless,
+            ..Default::default()
+        },
+    );
+    let clock_offset = std::rc::Rc::clone(&offset);
+    let clock_calls = std::rc::Rc::clone(&calls);
+    session.app.update(|cx| {
+        session
+            .window
+            .update(cx, |view, _, _| {
+                view.set_calendar_clock(Some(std::rc::Rc::new(move || {
+                    clock_calls.set(clock_calls.get() + 1);
+                    (1_795_710_600_000, clock_offset.get())
+                })));
+            })
+            .unwrap();
+    });
+    let still = capture_with_scale(&session, 2.0).unwrap().into_rgba();
+    calls.set(0);
+    let moved = session.app.update(|cx| {
+        let editor = session.window.entity(cx).unwrap();
+        cx.update_window(session.window.into(), |_, window, cx| {
+            let (content, (width, height), scale) =
+                prepare_capture(&editor, window, 2.0, cx).unwrap();
+            assert_eq!(
+                calls.get(),
+                1,
+                "prepare_capture must sample local_calendar_clock once"
+            );
+            assert!(
+                matches!(
+                    content,
+                    Content::Canvas {
+                        utc_offset_minutes: 480,
+                        ..
+                    }
+                ),
+                "canvas capture must freeze the preparation utc_offset_minutes"
+            );
+            let mut pixels = Vec::new();
+            render_bands(
+                &editor,
+                window,
+                cx,
+                content,
+                (width, height),
+                scale,
+                |_y, _band_height, band| {
+                    pixels.extend_from_slice(band);
+                    offset.set(-300);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                calls.get(),
+                1,
+                "render_bands must reuse frozen utc_offset_minutes without re-reading clock"
+            );
+            let (next_content, _, _) = prepare_capture(&editor, window, 2.0, cx).unwrap();
+            assert!(
+                matches!(
+                    next_content,
+                    Content::Canvas {
+                        utc_offset_minutes: -300,
+                        ..
+                    }
+                ),
+                "a subsequent capture must pick up the updated utc_offset_minutes"
+            );
+            assert_eq!(calls.get(), 2);
+            image::RgbaImage::from_raw(width, height, pixels).unwrap()
+        })
+        .unwrap()
+    });
+    assert_eq!(moved.dimensions(), still.dimensions());
+    assert!(
+        moved.height() > 1024,
+        "the capture must span more than one band"
+    );
+    assert!(
+        moved.as_raw() == still.as_raw(),
+        "a UTC offset change between bands changed the captured pixels"
     );
 }

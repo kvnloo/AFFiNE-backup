@@ -211,6 +211,7 @@ pub(crate) struct PathUpload {
 struct PlannedScene<'a> {
     scene: &'a Scene,
     groups: Vec<usize>,
+    nearest_image_sampling: bool,
 }
 
 pub(crate) struct DrawGraph<'a> {
@@ -224,12 +225,14 @@ pub(crate) struct DrawGraph<'a> {
 /// batches of different clips share groups too.
 fn plan_scene<'a>(
     scene: &'a Scene,
+    parent_nearest: bool,
     scenes: &mut Vec<PlannedScene<'a>>,
     paths: &mut Vec<&'a ScenePath>,
     sprites: &mut Vec<PathSprite>,
     path_batches: &mut Vec<PathBatch>,
     group_start: &mut usize,
 ) -> usize {
+    let nearest = parent_nearest || scene.nearest_image_sampling;
     let mut groups = Vec::new();
     let clips = scene.layers.frames.iter().any(|frame| frame.tile_size == 0);
     let batches = (clips || !scene.paths.is_empty()).then(|| scene.batches());
@@ -245,6 +248,7 @@ fn plan_scene<'a>(
                 for _ in range {
                     groups.push(plan_scene(
                         child,
+                        nearest,
                         scenes,
                         paths,
                         sprites,
@@ -264,7 +268,11 @@ fn plan_scene<'a>(
         }
     }
     let index = scenes.len();
-    scenes.push(PlannedScene { scene, groups });
+    scenes.push(PlannedScene {
+        scene,
+        groups,
+        nearest_image_sampling: nearest,
+    });
     index
 }
 
@@ -306,6 +314,7 @@ fn record_with(
     let mut group_start = 0;
     plan_scene(
         scene,
+        false,
         &mut scenes,
         &mut paths,
         &mut sprites,
@@ -883,7 +892,7 @@ pub(crate) fn draw_scene(
                     target.atlas,
                     &texture_bind_group,
                     texture_id,
-                    draw.graph.scenes[draw.scene].scene.nearest_image_sampling,
+                    draw.graph.scenes[draw.scene].nearest_image_sampling,
                 ) else {
                     continue;
                 };
@@ -1053,4 +1062,117 @@ fn rasterize_group(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fast::rounded_clip::{ClipOperation, Shape, record};
+    use crate::{Corners, Quad, Size, hsla, point};
+
+    #[test]
+    fn plan_scene_propagates_nearest_image_sampling_to_nested_rounded_clips() {
+        let clip = |inset: f32, radius: f32| {
+            let r = Size::new(ScaledPixels(radius), ScaledPixels(radius));
+            Shape {
+                bounds: Bounds::new(
+                    point(ScaledPixels(inset), ScaledPixels(inset)),
+                    Size::new(
+                        ScaledPixels(80. - inset * 2.),
+                        ScaledPixels(60. - inset * 2.),
+                    ),
+                ),
+                radii: Corners {
+                    top_left: r,
+                    top_right: r,
+                    bottom_right: r,
+                    bottom_left: r,
+                },
+            }
+        };
+        let quad = Quad {
+            bounds: Bounds::new(
+                point(ScaledPixels(12.), ScaledPixels(12.)),
+                Size::new(ScaledPixels(20.), ScaledPixels(20.)),
+            ),
+            content_mask: crate::scene::unbounded_scaled_content_mask(),
+            background: hsla(0.5, 0.5, 0.5, 1.).into(),
+            ..Default::default()
+        };
+
+        for nearest in [false, true] {
+            let mut scene = Scene::default();
+            record(&mut scene, ClipOperation::Begin(clip(0., 8.)));
+            record(&mut scene, ClipOperation::Begin(clip(6., 4.)));
+            scene.insert_primitive(quad.clone());
+            record(&mut scene, ClipOperation::End);
+            record(&mut scene, ClipOperation::End);
+            scene.finish();
+            scene.nearest_image_sampling = nearest;
+
+            let mut scenes = Vec::new();
+            let mut paths = Vec::new();
+            let mut sprites = Vec::new();
+            let mut path_batches = Vec::new();
+            let mut group_start = 0;
+            plan_scene(
+                &scene,
+                false,
+                &mut scenes,
+                &mut paths,
+                &mut sprites,
+                &mut path_batches,
+                &mut group_start,
+            );
+
+            assert_eq!(scenes.len(), 3, "expected inner, outer, and root scenes");
+            for (idx, planned) in scenes.iter().enumerate() {
+                assert_eq!(
+                    planned.nearest_image_sampling, nearest,
+                    "scene[{idx}] must inherit root nearest_image_sampling={nearest}"
+                );
+            }
+        }
+
+        // Sibling isolation: enabling nearest sampling on one clip branch propagates
+        // into its nested child without leaking into a sibling clip or the root.
+        let mut scene = Scene::default();
+        record(&mut scene, ClipOperation::Begin(clip(0., 8.)));
+        record(&mut scene, ClipOperation::Begin(clip(6., 4.)));
+        scene.insert_primitive(quad.clone());
+        record(&mut scene, ClipOperation::End);
+        record(&mut scene, ClipOperation::End);
+        record(&mut scene, ClipOperation::Begin(clip(10., 6.)));
+        scene.insert_primitive(quad);
+        record(&mut scene, ClipOperation::End);
+        scene.finish();
+        scene.nearest_image_sampling = false;
+        let first_child = scene
+            .layers
+            .frames
+            .iter_mut()
+            .find_map(|frame| match &mut frame.content {
+                crate::LayerContent::Scene(child) => Some(child),
+                crate::LayerContent::Empty => None,
+            })
+            .expect("first sibling clip scene");
+        first_child.nearest_image_sampling = true;
+
+        let mut scenes = Vec::new();
+        let mut paths = Vec::new();
+        let mut sprites = Vec::new();
+        let mut path_batches = Vec::new();
+        let mut group_start = 0;
+        plan_scene(
+            &scene,
+            false,
+            &mut scenes,
+            &mut paths,
+            &mut sprites,
+            &mut path_batches,
+            &mut group_start,
+        );
+        let flags: Vec<bool> = scenes.iter().map(|s| s.nearest_image_sampling).collect();
+        assert_eq!(flags, vec![true, true, false, false]);
+    }
 }
