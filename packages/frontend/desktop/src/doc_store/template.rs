@@ -149,18 +149,19 @@ impl DesktopDocStore {
         let tpl_settings = self.template_settings();
         let is_live = |tpl_id: &String| self.docs.get(tpl_id).is_some_and(|e| !e.meta.trashed);
         if is_journal {
-            tpl_settings
-                .journal_template_id
-                .filter(is_live)
-                .or_else(|| {
-                    tpl_settings
-                        .enable_page_template
-                        .then_some(tpl_settings.page_template_id)
-                        .flatten()
-                        .filter(is_live)
-                })
+            match tpl_settings.journal_template_id.filter(|id| !id.is_empty()) {
+                Some(journal_id) => Some(journal_id).filter(is_live),
+                None if tpl_settings.enable_page_template => tpl_settings
+                    .page_template_id
+                    .filter(|id| !id.is_empty())
+                    .filter(is_live),
+                None => None,
+            }
         } else if tpl_settings.enable_page_template {
-            tpl_settings.page_template_id.filter(is_live)
+            tpl_settings
+                .page_template_id
+                .filter(|id| !id.is_empty())
+                .filter(is_live)
         } else {
             None
         }

@@ -412,6 +412,7 @@ pub(super) struct CachedSpatialSceneKey {
     pub(super) selection_len: usize,
     pub(super) selection_sig: u64,
     pub(super) note_database_rev_sig: u64,
+    pub(super) enable_advanced_block_visibility: bool,
     pub(super) font_cache_key: (u64, usize),
     pub(super) scale_factor_bits: u32,
     pub(super) zoom_bits: u32,
@@ -585,6 +586,7 @@ pub(super) fn build_scene_key(
         selection_len: state.authoring.selection.len(),
         selection_sig,
         note_database_rev_sig,
+        enable_advanced_block_visibility: state.enable_advanced_block_visibility,
         font_cache_key: window.text_system().font_cache_key(),
         scale_factor_bits: window.scale_factor().to_bits(),
         zoom_bits: zoom.to_bits(),
@@ -730,6 +732,7 @@ mod tests {
         app.update(|cx| {
             cx.open_window(ui::WindowOptions::default(), |window, cx| {
                 let mut state = EdgelessCanvasState::new();
+                state.enable_advanced_block_visibility = true;
                 state.authoring.selection = (0..250)
                     .map(|i| format!("n-{i:03}"))
                     .collect::<BTreeSet<_>>();
@@ -806,6 +809,7 @@ mod tests {
             .map(|i| note_node(&format!("n-{i:03}"), i, NoteDisplayMode::Both))
             .collect();
         let mut state = EdgelessCanvasState::new();
+        state.enable_advanced_block_visibility = true;
         state.authoring.selection = notes.iter().map(|note| note.id.clone()).collect();
         let snapshot = notes_snapshot(notes);
         let app = Application::with_platform(HeadlessPlatform::new(1280, 800, 1.0))
@@ -895,6 +899,7 @@ mod tests {
                 assert!(text_system.advance(primary, ui::px(11.0), '1').is_err());
 
                 let badge = |state: &mut EdgelessCanvasState| {
+                    state.enable_advanced_block_visibility = true;
                     state.authoring.selection.insert("n-0".into());
                     render_scene(state, &snapshot, 1, 1, PlaygroundTheme::Light, window)
                         .notes
@@ -946,6 +951,7 @@ mod tests {
                     .update(cx, |_, window, _| {
                         assert_eq!(window.scale_factor(), 1.0);
                         assert_eq!(window.text_system().font_generation(), 1);
+                        state.enable_advanced_block_visibility = true;
                         state.authoring.selection.insert("n-0".into());
                         render_scene(state, &snapshot, 1, 1, PlaygroundTheme::Light, window)
                             .notes
@@ -1004,6 +1010,7 @@ mod tests {
             });
 
         let mut shared_state = EdgelessCanvasState::new();
+        shared_state.enable_advanced_block_visibility = true;
         shared_state.authoring.selection = ["n-0", "n-1", "n-2"]
             .into_iter()
             .map(str::to_string)

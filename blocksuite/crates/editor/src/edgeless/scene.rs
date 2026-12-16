@@ -144,6 +144,11 @@ fn sync_cached_note_selection(
     {
         return;
     }
+    if !key.enable_advanced_block_visibility {
+        (cached.key.selection_len, cached.key.selection_sig) =
+            (key.selection_len, key.selection_sig);
+        return;
+    }
     let sel = &state.authoring.selection;
     if cached
         .notes
@@ -592,7 +597,9 @@ pub fn prepare_edgeless_scene(
                     } else {
                         0
                     };
-                    let page_order_badge = (order_num > 0 && selected).then(|| {
+                    let show_badge =
+                        state.enable_advanced_block_visibility && order_num > 0 && selected;
+                    let page_order_badge = show_badge.then(|| {
                         prepare_cached_note_order_badge(
                             state.note_flows.get_mut(&child.id),
                             order_num as usize,
@@ -600,7 +607,9 @@ pub fn prepare_edgeless_scene(
                             window,
                         )
                     });
-                    if !selected && let Some(e) = state.note_flows.get_mut(&child.id) {
+                    if (!state.enable_advanced_block_visibility || !selected)
+                        && let Some(e) = state.note_flows.get_mut(&child.id)
+                    {
                         e.order_badge = None;
                     }
                     let idx = notes.len();
@@ -1167,10 +1176,18 @@ mod tests {
                         prepare_edgeless_scene(state, &input, window)
                     };
 
-                // 1. Selection toggle on a Page Note updates page_order_badge and releases on deselect.
+                // 1. Default JS 0.27.5 behavior (`enable_advanced_block_visibility == false`):
+                // selecting a Page Note hides page_order_badge; enabling the flag builds and
+                // releases it on selection toggle.
                 let s0 = run_scene(&mut state, &snap_a);
                 assert!(s0.notes[0].page_order_badge.is_none());
                 state.authoring.selection.insert("note-00".into());
+                let s_default_sel = run_scene(&mut state, &snap_a);
+                assert!(
+                    s_default_sel.notes[0].page_order_badge.is_none(),
+                    "selected Page Note must hide order badge by default (JS 0.27.5 enable_advanced_block_visibility = false)"
+                );
+                state.enable_advanced_block_visibility = true;
                 let s_sel = run_scene(&mut state, &snap_a);
                 let badge = Rc::downgrade(
                     s_sel.notes[0]
@@ -1187,6 +1204,23 @@ mod tests {
                 let s_desel = run_scene(&mut state, &snap_a);
                 assert!(s_desel.notes[0].page_order_badge.is_none());
                 assert_eq!(badge.strong_count(), 0);
+                drop(s_desel);
+
+                // Re-select with flag enabled, then toggle flag back to false (`false -> true -> false`).
+                state.authoring.selection.insert("note-00".into());
+                let s_resel = run_scene(&mut state, &snap_a);
+                let badge_resel = Rc::downgrade(
+                    s_resel.notes[0]
+                        .page_order_badge
+                        .as_ref()
+                        .expect("reselected page note must build order badge"),
+                );
+                drop(s_resel);
+                state.enable_advanced_block_visibility = false;
+                let s_disabled = run_scene(&mut state, &snap_a);
+                assert!(s_disabled.notes[0].page_order_badge.is_none());
+                assert_eq!(badge_resel.strong_count(), 0);
+                assert!(state.note_flows["note-00"].order_badge.is_none());
 
                 // 2. Group hover enter and leave updates scene.order without sticking.
                 let group_visible = |scene: &PreparedEdgelessScene, gid: &str| {
@@ -1195,7 +1229,7 @@ mod tests {
                         _ => false,
                     })
                 };
-                assert!(!group_visible(&s_desel, "grp-00"));
+                assert!(!group_visible(&s_disabled, "grp-00"));
                 state.authoring.hovered_item = Some("sh-000".into());
                 let s_hover_in = run_scene(&mut state, &snap_a);
                 assert!(group_visible(&s_hover_in, "grp-00"));
@@ -1203,7 +1237,7 @@ mod tests {
                 let s_hover_out = run_scene(&mut state, &snap_a);
                 assert!(!group_visible(&s_hover_out, "grp-00"));
                 state.authoring.hovered_item = None;
-                drop((s0, s_desel, s_hover_in, s_hover_out));
+                drop((s0, s_disabled, s_hover_in, s_hover_out));
 
                 // 3. Zoom change updates title_pill_rect on scene.frames and painted_items, and
                 //    truncates/restores long frame titles across zoom thresholds.
@@ -1984,6 +2018,7 @@ mod tests {
                 drop(sh_drag);
 
                 // 2) Dragging a previously unselected Page Note syncs page_order_badge and matches cold.
+                state.enable_advanced_block_visibility = true;
                 let note_init = drag_initial_for(&state, "note-00");
                 state.authoring.selection = ["note-00".to_string()].into_iter().collect();
                 state.authoring.gesture = Some(super::super::EdgelessGesture::DragSelection {
@@ -1997,6 +2032,7 @@ mod tests {
                 let note_drag = prepare_edgeless_scene(&mut state, &input, window);
                 assert!(note_drag.notes[0].page_order_badge.is_some());
                 let mut cold_state = EdgelessCanvasState::new();
+                cold_state.enable_advanced_block_visibility = true;
                 cold_state.camera.zoom = state.camera.zoom;
                 cold_state.authoring.selection = state.authoring.selection.clone();
                 cold_state.authoring.gesture = state.authoring.gesture.clone();

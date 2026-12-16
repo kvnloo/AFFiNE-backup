@@ -2977,4 +2977,145 @@ mod tests {
             Some("2026-12-20")
         );
     }
+
+    #[test]
+    fn ensure_journal_doc_applies_journal_template_and_fallbacks() {
+        use crate::doc_store::TemplateDocSettings;
+        use blocksuite_playground_doc::read::BlockContent;
+
+        let mut store = DesktopDocStore::seed_showcase(DATE);
+        let j_tpl = store.create_doc("Journal Template", DocMode::Page, None, 100);
+        store.append_paragraph(&j_tpl, "Daily focus:", 101);
+        assert!(store.set_doc_is_template(&j_tpl, true));
+
+        let p_tpl = store.create_doc("Page Template", DocMode::Page, None, 102);
+        store.append_paragraph(&p_tpl, "Default page:", 103);
+        assert!(store.set_doc_is_template(&p_tpl, true));
+
+        let body_texts = |store: &DesktopDocStore, doc_id: &str| -> Vec<String> {
+            store
+                .get_doc(doc_id)
+                .and_then(|e| e.snapshot.root.as_ref())
+                .into_iter()
+                .flat_map(|r| r.children.iter())
+                .filter(|c| c.is_page_visible_note())
+                .flat_map(|c| c.walk())
+                .filter_map(|n| match &n.content {
+                    BlockContent::Paragraph { text, .. } if !text.plain.is_empty() => {
+                        Some(text.plain.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let cases = [
+            (
+                "2026-12-21",
+                TemplateDocSettings {
+                    enable_page_template: false,
+                    page_template_id: None,
+                    journal_template_id: Some(j_tpl.clone()),
+                },
+                false,
+                vec!["Daily focus:".to_string()],
+            ),
+            (
+                "2026-12-22",
+                TemplateDocSettings {
+                    enable_page_template: true,
+                    page_template_id: Some(p_tpl.clone()),
+                    journal_template_id: Some(j_tpl.clone()),
+                },
+                false,
+                vec!["Daily focus:".to_string()],
+            ),
+            (
+                "2026-12-23",
+                TemplateDocSettings {
+                    enable_page_template: true,
+                    page_template_id: Some(p_tpl.clone()),
+                    journal_template_id: None,
+                },
+                false,
+                vec!["Default page:".to_string()],
+            ),
+            (
+                "2026-12-24",
+                TemplateDocSettings {
+                    enable_page_template: false,
+                    page_template_id: Some(p_tpl.clone()),
+                    journal_template_id: None,
+                },
+                false,
+                Vec::new(),
+            ),
+            (
+                "2026-12-25",
+                TemplateDocSettings {
+                    enable_page_template: false,
+                    page_template_id: None,
+                    journal_template_id: None,
+                },
+                false,
+                Vec::new(),
+            ),
+            (
+                "2026-12-26",
+                TemplateDocSettings {
+                    enable_page_template: true,
+                    page_template_id: Some(p_tpl.clone()),
+                    journal_template_id: Some("missing-template".into()),
+                },
+                false,
+                Vec::new(),
+            ),
+            (
+                "2026-12-27",
+                TemplateDocSettings {
+                    enable_page_template: true,
+                    page_template_id: Some(p_tpl.clone()),
+                    journal_template_id: Some(j_tpl.clone()),
+                },
+                true,
+                Vec::new(),
+            ),
+        ];
+
+        for (date, settings, trash_journal_tpl, expected_texts) in cases {
+            assert!(store.set_template_settings(settings));
+            if trash_journal_tpl {
+                assert!(store.trash_doc(&j_tpl, 200));
+            }
+            let mut directory = DesktopDirectory::new(store.active_workspace().id.clone());
+            let _ = directory.refresh(&store);
+
+            let created = directory
+                .ensure_journal_doc(date, JournalDay::Future)
+                .expect("ensure_journal_doc");
+            let repeated = directory
+                .ensure_journal_doc(date, JournalDay::Future)
+                .expect("idempotent ensure_journal_doc");
+            assert_eq!(
+                repeated.id, created.id,
+                "must reuse existing journal for {date}"
+            );
+
+            assert!(directory.commit_creates(&mut store));
+            let _ = directory.refresh(&store);
+            let after_commit = directory
+                .ensure_journal_doc(date, JournalDay::Future)
+                .expect("idempotent after commit");
+            assert_eq!(after_commit.id, created.id);
+            let entry = store
+                .get_doc(created.id.as_str())
+                .expect("created journal in store");
+            assert_eq!(entry.meta.journal_date.as_deref(), Some(date));
+            assert_eq!(
+                body_texts(&store, created.id.as_str()),
+                expected_texts,
+                "template content mismatch for {date}"
+            );
+        }
+    }
 }

@@ -196,6 +196,9 @@ pub struct EdgelessCanvasState {
     pub note_headers: NoteHeaderIndexCache,
     /// Temporary whitelist of element ids kept visible during offscreen image capture.
     pub capture_keep_ids: Option<BTreeSet<String>>,
+    /// Mirrors JS `0.27.5` `enable_advanced_block_visibility` (default `false`), gating the
+    /// Page reading-order badge on selected Page-visible Notes.
+    pub enable_advanced_block_visibility: bool,
 }
 
 /// A root Note that can carry a header: its position in `root.children` and its id hash.
