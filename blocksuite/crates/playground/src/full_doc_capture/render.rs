@@ -22,7 +22,7 @@ const TILE_WIDTH: u32 = 1024;
 const TILE_HEIGHT: u32 = 512;
 const CANVAS_MARGIN: f32 = 24.0;
 
-enum Content {
+pub(super) enum Content {
     Page {
         layout: Rc<FlowLayout>,
         column_x: f32,
@@ -31,6 +31,10 @@ enum Content {
         state: Box<EdgelessCanvasState>,
         origin: (f32, f32),
         snapshot: Rc<PageSnapshot>,
+        /// The `(env_rev, preview_rev)` of the scene preparation. Every band renders with them.
+        /// The preview revision is process-wide, and a change between bands would lay the notes
+        /// out again in the capture window and change the pixels of later bands.
+        revisions: (u64, u64),
     },
 }
 
@@ -61,13 +65,14 @@ impl Render for CaptureView {
                 state,
                 origin,
                 snapshot,
+                revisions,
             } => {
                 state.camera.pan_x = origin.0 + x;
                 state.camera.pan_y = origin.1 + y;
                 let input = EdgelessRenderInput {
                     viewport_width: viewport.width.into(),
                     viewport_height: viewport.height.into(),
-                    ..canvas_input(view, snapshot, &palette, window)
+                    ..canvas_input(view, snapshot, &palette, *revisions, window)
                 };
                 let prepared = edgeless::prepare_edgeless_scene(state, &input, window);
                 vec![edgeless::render_edgeless_capture(
@@ -92,9 +97,9 @@ fn canvas_input<'a>(
     view: &'a PlaygroundView,
     snapshot: &'a PageSnapshot,
     palette: &'a crate::theme::Palette,
+    (env_rev, preview_rev): (u64, u64),
     window: &Window,
 ) -> EdgelessRenderInput<'a> {
-    let (env_rev, preview_rev) = view.preview_revisions();
     EdgelessRenderInput {
         snapshot,
         doc_rev: view.doc_rev,
@@ -184,7 +189,8 @@ impl Content {
                 };
                 state.camera_initialized = true;
                 let palette = view.theme.palette();
-                let input = canvas_input(view, snapshot, &palette, window);
+                let revisions = view.preview_revisions();
+                let input = canvas_input(view, snapshot, &palette, revisions, window);
                 edgeless::prepare_edgeless_scene(&mut state, &input, window);
                 let mut visible = state.scene_world_bounds(snapshot);
                 let mut ids = BTreeSet::new();
@@ -238,6 +244,7 @@ impl Content {
                         state,
                         origin,
                         snapshot: Rc::clone(snapshot),
+                        revisions,
                     },
                     dimensions,
                     effective_scale,
@@ -331,7 +338,7 @@ fn png_encode_error(error: png::EncodingError) -> CaptureError {
     ))
 }
 
-fn prepare_capture(
+pub(super) fn prepare_capture(
     view: &Entity<PlaygroundView>,
     source: &Window,
     scale_factor: f32,
@@ -362,7 +369,7 @@ fn prepare_capture(
     Content::prepare(view_state, source, scale_factor)
 }
 
-fn render_bands(
+pub(super) fn render_bands(
     view: &Entity<PlaygroundView>,
     source: &Window,
     cx: &mut App,

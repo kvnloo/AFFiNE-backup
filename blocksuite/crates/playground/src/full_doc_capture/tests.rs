@@ -7,7 +7,10 @@ use crate::{
 
 use super::{
     CaptureError, PaperSize,
-    render::{capture_dimensions, capture_dimensions_with_scale, sanitize_scale_factor},
+    render::{
+        capture_dimensions, capture_dimensions_with_scale, prepare_capture, render_bands,
+        sanitize_scale_factor,
+    },
 };
 
 fn capture(session: &Session) -> Result<super::DocumentCapture, CaptureError> {
@@ -626,4 +629,55 @@ fn high_dpi_capture_scales_physical_pixels_sharply_across_bands_and_modes() {
     assert_eq!(e2_decoded.as_raw(), e2_rgba.as_raw());
     assert_eq!(e2_rgba.width(), e1.width() * 2);
     assert_eq!(e2_rgba.height(), e1.height() * 2);
+}
+
+#[test]
+fn edgeless_capture_bands_keep_the_preview_revisions_of_their_preparation() {
+    let _guard = crate::GLOBAL_PREVIEW_PROVIDER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let session = open_scaled(
+        320,
+        240,
+        2.0,
+        PlaygroundOptions {
+            mode: PlaygroundMode::Edgeless,
+            ..Default::default()
+        },
+    );
+    let still = capture_with_scale(&session, 2.0).unwrap().into_rgba();
+    // Another view's preview result lands between two bands of one capture.
+    let moved = session.app.update(|cx| {
+        let editor = session.window.entity(cx).unwrap();
+        cx.update_window(session.window.into(), |_, window, cx| {
+            let (content, (width, height), scale) =
+                prepare_capture(&editor, window, 2.0, cx).unwrap();
+            let mut pixels = Vec::new();
+            render_bands(
+                &editor,
+                window,
+                cx,
+                content,
+                (width, height),
+                scale,
+                |_y, _band_height, band| {
+                    pixels.extend_from_slice(band);
+                    crate::block_flow::bump_preview_revision();
+                    Ok(())
+                },
+            )
+            .unwrap();
+            image::RgbaImage::from_raw(width, height, pixels).unwrap()
+        })
+        .unwrap()
+    });
+    assert_eq!(moved.dimensions(), still.dimensions());
+    assert!(
+        moved.height() > 1024,
+        "the capture must span more than one band"
+    );
+    assert!(
+        moved.as_raw() == still.as_raw(),
+        "a preview revision change between bands changed the captured pixels"
+    );
 }
