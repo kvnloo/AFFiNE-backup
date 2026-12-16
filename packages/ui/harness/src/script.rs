@@ -1136,7 +1136,7 @@ mod tests {
                 })
                 .child(
                     div()
-                        .snapshot("probe.button", None)
+                        .snapshot(ui::snap_id!("probe.button"), None)
                         .w(px(40.0))
                         .h(px(20.0))
                         .bg(ui::rgb(0xff0000))
@@ -1274,7 +1274,7 @@ mod tests {
                 }))
                 .child(
                     div()
-                        .snapshot("pointer.target", None)
+                        .snapshot(ui::snap_id!("pointer.target"), None)
                         .absolute()
                         .left(px(target_left))
                         .top(px(10.0))
@@ -1678,9 +1678,12 @@ mod tests {
     impl Render for Surfaces {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let twin = |surface: &'static str| {
-                div()
-                    .snapshot_surface(ui::snap_id!("{surface}"))
-                    .child(div().snapshot("twin", None).w(px(40.0)).h(px(20.0)))
+                div().snapshot_surface(ui::snap_id!("{surface}")).child(
+                    div()
+                        .snapshot(ui::snap_id!("twin"), None)
+                        .w(px(40.0))
+                        .h(px(20.0)),
+                )
             };
             div()
                 .size_full()
@@ -1688,7 +1691,7 @@ mod tests {
                 .child(twin("pane.1"))
                 .children(
                     (0..2 * usize::from(self.repeat))
-                        .map(|_| div().snapshot("again", None).size(px(30.0))),
+                        .map(|_| div().snapshot(ui::snap_id!("again"), None).size(px(30.0))),
                 )
         }
     }

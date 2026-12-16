@@ -433,7 +433,7 @@ pub(in crate::workbench) fn render_header_overlay(
         let mut menu = menu_surface("desktop.header.menu", shell.state.theme, palette)
             .snapshot(
                 ui::snap_id!("desktop.header.menu"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .track_focus(&shell.header_focus)
             .min_w(px(MENU_WIDTH));
@@ -478,7 +478,7 @@ pub(in crate::workbench) fn render_header_overlay(
                 )
                 .snapshot(
                     ui::snap_id!("desktop.header.menu.{id}"),
-                    Some("desktop.workbench.topbar"),
+                    Some(ui::snap_id!("desktop.workbench.topbar")),
                 )
                 .snapshot_text(label)
                 .when(disabled, |el| el.cursor(ui::CursorStyle::Arrow))
@@ -588,7 +588,7 @@ pub(in crate::workbench) fn render_header_overlay(
             .id("desktop.header.info.title")
             .snapshot(
                 ui::snap_id!("desktop.header.info.title"),
-                Some("desktop.header.dialog"),
+                Some(ui::snap_id!("desktop.header.dialog")),
             )
             .snapshot_text(display_title.clone())
             .w_full()
@@ -628,7 +628,7 @@ pub(in crate::workbench) fn render_header_overlay(
         .id("desktop.header.dialog")
         .snapshot(
             ui::snap_id!("desktop.header.dialog"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .snapshot_text(page_info_title)
         .track_focus(&shell.header_focus)

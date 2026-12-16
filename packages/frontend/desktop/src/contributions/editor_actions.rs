@@ -615,7 +615,7 @@ pub(crate) fn render_anchored_panel(
         .occlude()
         .snapshot(
             ui::snap_id!("desktop.anchored_panel"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .track_focus(&panel.focus)
         .on_mouse_down_out(move |_, _, cx| {

@@ -181,7 +181,7 @@ pub(super) fn row(gap: f32) -> Div {
 pub(super) fn message_row(id: ui::SnapshotId, text: String, size: f32, color: Hsla) -> Div {
     let line = if size >= 13.0 { 20.0 } else { 18.0 };
     div()
-        .snapshot(id, Some(MODAL_ID))
+        .snapshot(id, Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_text(text.clone())
         .text_size(px(size))
         .line_height(px(line))
@@ -580,7 +580,10 @@ impl SettingsModal {
             if panel.items.is_empty() {
                 rows.push(
                     div()
-                        .snapshot(ui::snap_id!("{PREFIX}.empty"), Some(MODAL_ID))
+                        .snapshot(
+                            ui::snap_id!("{PREFIX}.empty"),
+                            Some(ui::snap_id!("{MODAL_ID}")),
+                        )
                         .snapshot_text(Key::SettingsBackupEmpty.t(locale))
                         .py(px(28.0))
                         .flex()
@@ -649,7 +652,10 @@ impl SettingsModal {
             let range = affine_i18n::settings_backup_page_range(locale, &start, &end, &total);
             rows.push(
                 row(8.0)
-                    .snapshot(ui::snap_id!("{PREFIX}.pagination"), Some(MODAL_ID))
+                    .snapshot(
+                        ui::snap_id!("{PREFIX}.pagination"),
+                        Some(ui::snap_id!("{MODAL_ID}")),
+                    )
                     .justify_between()
                     .pt(px(4.0))
                     .child(message_row(

@@ -62,7 +62,10 @@ pub(super) fn render_experimental_content(
         let id = flag.a11y_id();
         let mut row = row_dir(dir)
             .id(id.clone())
-            .snapshot(id.clone(), Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .w_full()
             .min_h(px(64.0))

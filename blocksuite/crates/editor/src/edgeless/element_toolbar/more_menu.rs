@@ -426,8 +426,8 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
     )
     .id("el-tb-more-menu")
     .snapshot(
-        "chrome.edgeless_element_toolbar.more_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.more_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     )
     .when(max_scroll > 0.0, |menu| {
         menu.snapshot_scroll_range(point(px(0.0), px(scroll_y)), point(px(0.0), px(max_scroll)))
@@ -469,8 +469,8 @@ pub(super) fn build_more_menu<V: EdgelessElementToolbarHost>(
                 })
                 .when(!enabled, |row| row.opacity(0.45))
                 .snapshot(
-                    format_args!("chrome.edgeless_element_toolbar.more.{}", item.id),
-                    Some("chrome.edgeless_element_toolbar.more_menu"),
+                    ui::snap_id!("chrome.edgeless_element_toolbar.more.{}", item.id),
+                    Some(ui::snap_id!("chrome.edgeless_element_toolbar.more_menu")),
                 )
                 .snapshot_text(item.label)
                 .child(

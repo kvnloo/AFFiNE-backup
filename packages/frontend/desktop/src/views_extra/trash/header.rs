@@ -87,7 +87,7 @@ impl RenderOnce for TrashHeader {
             });
             let button = div()
                 .id("desktop.trash.select_all")
-                .snapshot(snapshot, Some(parent))
+                .snapshot(snapshot, Some(ui::snap_id!("{parent}")))
                 .snapshot_text(label)
                 .flex()
                 .items_center()

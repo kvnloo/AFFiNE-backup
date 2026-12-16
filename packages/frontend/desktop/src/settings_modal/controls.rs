@@ -116,7 +116,7 @@ pub(super) fn scroll_area_snap(
 ) -> Stateful<Div> {
     div()
         .id(id)
-        .snapshot(snap, Some(MODAL_ID))
+        .snapshot(snap, Some(ui::snap_id!("{MODAL_ID}")))
         .flex()
         .flex_col()
         .min_h_0()
@@ -359,7 +359,7 @@ pub(super) fn push_focus_stop(
 pub(super) fn button(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
-        .snapshot(ui::snap_id!("{id}"), Some(MODAL_ID))
+        .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("{MODAL_ID}")))
         .rounded(px(8.0))
         .flex()
         .items_center()
@@ -419,7 +419,7 @@ where
     ui::ViewElement::new(SwitchGroup {
         shell: shell.clone(),
         metrics: SETTINGS_SWITCH,
-        parent: Some(MODAL_ID),
+        parent: Some(ui::snap_id!("{MODAL_ID}")),
         items,
     })
 }
@@ -429,7 +429,7 @@ pub(crate) fn page_width_picker(
     shell: &Entity<DesktopShellView>,
     doc_id: &str,
     workspace: &str,
-    ids: ([&'static str; 2], Option<&'static str>),
+    ids: ([&'static str; 2], Option<ui::SnapshotId>),
     full_width: bool,
     writable: bool,
     locale: Locale,
@@ -620,7 +620,7 @@ struct SwitchItem {
 struct SwitchGroup {
     shell: Entity<DesktopShellView>,
     metrics: SwitchMetrics,
-    parent: Option<&'static str>,
+    parent: Option<ui::SnapshotId>,
     items: Vec<SwitchItem>,
 }
 
@@ -744,7 +744,7 @@ impl RenderOnce for SwitchGroup {
                 let key_stop = item.focus.clone();
                 let mut option = div()
                     .id(item.id)
-                    .snapshot(item.snap, parent)
+                    .snapshot(item.snap, parent.clone())
                     .group(SWITCH_GROUP)
                     .relative()
                     .flex()

@@ -158,14 +158,14 @@ impl SettingsModal {
             .gap(px(20.0))
             .snapshot(
                 ui::snap_id!("desktop.settings.about.version.app"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .snapshot_text(ui::snap_id!("AFFiNE\n{APP_VERSION}"))
             .child(
                 div()
                     .snapshot(
                         ui::snap_id!("desktop.settings.about.app_icon"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .size(px(56.0))
                     .flex_shrink(0.0)
@@ -187,7 +187,7 @@ impl SettingsModal {
         )
         .snapshot(
             ui::snap_id!("desktop.settings.about.version.editor"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .snapshot_text(ui::snap_id!(
             "{}\n{APP_VERSION}",

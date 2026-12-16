@@ -233,7 +233,10 @@ pub(super) fn render_property_field_row(
         })
         .overflow_hidden()
         .when(published, |input| {
-            input.snapshot(DOC_INFO_PROPERTY_FIELD, Some("mobile.sheet.panel"))
+            input.snapshot(
+                ui::snap_id!("{DOC_INFO_PROPERTY_FIELD}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
         })
         .child(a11y_bounds_probe_clipped(
             DOC_INFO_PROPERTY_FIELD,
@@ -267,7 +270,10 @@ pub(super) fn render_property_field_row(
         .items_center()
         .justify_center()
         .when(published, |done| {
-            done.snapshot(DOC_INFO_PROPERTY_DONE, Some("mobile.sheet.panel"))
+            done.snapshot(
+                ui::snap_id!("{DOC_INFO_PROPERTY_DONE}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
         })
         .child(a11y_bounds_probe_clipped(
             DOC_INFO_PROPERTY_DONE,
@@ -542,7 +548,10 @@ pub(super) fn render_date_picker(
             .items_center()
             .justify_center()
             .when(published, |cell| {
-                cell.snapshot(ui::snap_id!("{id}"), Some("mobile.sheet.panel"))
+                cell.snapshot(
+                    ui::snap_id!("{id}"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
+                )
             })
             .child(a11y_bounds_probe_clipped(id, a11y_bounds.clone()))
     };

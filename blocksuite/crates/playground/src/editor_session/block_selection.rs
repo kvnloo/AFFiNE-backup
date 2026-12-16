@@ -766,8 +766,8 @@ impl PlaygroundView {
                 && std::mem::take(&mut first_block)
             {
                 d = d.snapshot(
-                    "page.block_selection",
-                    Some(crate::block_flow::PAGE_SURFACE_ID),
+                    ui::snap_id!("page.block_selection"),
+                    Some(ui::snap_id!("{}", crate::block_flow::PAGE_SURFACE_ID)),
                 );
             }
             el.push(d.into_any_element());

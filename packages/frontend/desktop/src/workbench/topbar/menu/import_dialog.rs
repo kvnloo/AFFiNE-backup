@@ -112,7 +112,7 @@ pub(super) fn render(
             .id("desktop.header.import")
             .snapshot(
                 ui::snap_id!("desktop.header.import"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .track_focus(&shell.header_focus)
             .w(px(card_width))
@@ -194,7 +194,7 @@ pub(super) fn render(
                             .children(help.map(|label| {
                                 let mut trigger = div()
                                     .id(("import-help", index))
-                                    .snapshot(ui::snap_id!("{id}.help"), Some(id))
+                                    .snapshot(ui::snap_id!("{id}.help"), Some(ui::snap_id!("{id}")))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -225,7 +225,7 @@ pub(super) fn render(
                     .id("desktop.header.import.tip")
                     .snapshot(
                         ui::snap_id!("desktop.header.import.tip"),
-                        Some("desktop.header.import"),
+                        Some(ui::snap_id!("desktop.header.import")),
                     )
                     .snapshot_text(tip_text)
                     .w_full()
@@ -299,7 +299,7 @@ impl ui::Render for ImportTooltip {
         let mut bubble = crate::peek_view::tooltip_bubble(self.label, self.theme)
             .snapshot(
                 ui::snap_id!("desktop.header.import.tooltip"),
-                Some("desktop.header.import"),
+                Some(ui::snap_id!("desktop.header.import")),
             )
             .snapshot_text(self.label);
         bubble.style().max_size.width = Some(px(self.max_width).into());

@@ -199,7 +199,7 @@ pub(super) fn add_doc_button(
 ) -> Stateful<Div> {
     div()
         .id(id)
-        .snapshot(snapshot, Some("desktop.workbench"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
         .size(px(24.0))
         .flex()
         .flex_shrink(0.0)

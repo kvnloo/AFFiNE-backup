@@ -50,9 +50,9 @@ pub struct DesktopNotificationLayer {
     palette: NotificationPalette,
     direction: Direction,
     #[cfg(any(test, feature = "harness"))]
-    snapshot_prefix: Option<&'static str>,
+    snapshot_prefix: Option<ui::SnapshotId>,
     #[cfg(any(test, feature = "harness"))]
-    snapshot_parent: Option<&'static str>,
+    snapshot_parent: Option<ui::SnapshotId>,
     on_event: Option<EventHandler>,
 }
 
@@ -112,7 +112,11 @@ impl DesktopNotificationLayer {
     /// Compiles to a no-op outside `test` and `harness` builds so snapshot prefixes are stripped
     /// from production Wasm binaries.
     #[cfg(any(test, feature = "harness"))]
-    pub fn snapshot_prefix(mut self, prefix: &'static str, parent: Option<&'static str>) -> Self {
+    pub fn snapshot_prefix(
+        mut self,
+        prefix: ui::SnapshotId,
+        parent: Option<ui::SnapshotId>,
+    ) -> Self {
         self.snapshot_prefix = Some(prefix);
         self.snapshot_parent = parent;
         self
@@ -122,7 +126,7 @@ impl DesktopNotificationLayer {
     /// production binaries.
     #[cfg(not(any(test, feature = "harness")))]
     #[inline(always)]
-    pub fn snapshot_prefix(self, _prefix: &'static str, _parent: Option<&'static str>) -> Self {
+    pub fn snapshot_prefix(self, _prefix: ui::SnapshotId, _parent: Option<ui::SnapshotId>) -> Self {
         self
     }
 
@@ -178,13 +182,16 @@ impl RenderOnce for DesktopNotificationLayer {
         for entry in self.cards.into_iter().rev() {
             #[cfg(any(test, feature = "harness"))]
             let (snapshot_id, snapshot_parent) = (
-                self.snapshot_prefix.zip(entry.active_index).map(
-                    |(prefix, active_idx)| match entry.key {
-                        Some(key) => format!("{prefix}{key}"),
-                        None => format!("{prefix}{active_idx}"),
+                self.snapshot_prefix.as_ref().zip(entry.active_index).map(
+                    |(prefix, active_idx)| {
+                        let prefix: ui::SharedString = prefix.clone().into();
+                        match entry.key {
+                            Some(key) => ui::snap_id!("{prefix}{key}"),
+                            None => ui::snap_id!("{prefix}{active_idx}"),
+                        }
                     },
                 ),
-                self.snapshot_parent,
+                self.snapshot_parent.clone(),
             );
             #[cfg(not(any(test, feature = "harness")))]
             let (snapshot_id, snapshot_parent) = (None, None);

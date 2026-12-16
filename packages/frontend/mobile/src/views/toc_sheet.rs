@@ -44,7 +44,10 @@ pub(super) fn render_toc_content(
         let indent = 8.0 + 20.0 * f32::from(entry.level.saturating_sub(1));
         let mut row = div()
             .id(id.clone())
-            .snapshot(id.clone(), Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .w_full()
             .h(px(row_h))

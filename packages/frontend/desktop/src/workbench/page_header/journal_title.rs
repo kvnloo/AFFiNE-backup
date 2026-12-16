@@ -90,7 +90,7 @@ pub(crate) fn slot(
             let tag_y = tag_line as f32 * line_height;
             let height = date_layout.height().max(tag_y + tag_layout.height());
             div()
-                .snapshot(snapshot.clone(), Some(PAGE_SURFACE_ID))
+                .snapshot(snapshot.clone(), Some(ui::snap_id!("{PAGE_SURFACE_ID}")))
                 .snapshot_text(label.clone())
                 .w_full()
                 .h(px(height))

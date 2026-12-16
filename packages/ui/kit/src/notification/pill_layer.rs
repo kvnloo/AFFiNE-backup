@@ -81,7 +81,7 @@ pub struct MobileNotificationLayer {
     safe_top: f32,
     safe_bottom: f32,
     #[cfg(any(test, feature = "harness"))]
-    snapshot: Option<(&'static str, Option<&'static str>)>,
+    snapshot: Option<(ui::SnapshotId, Option<ui::SnapshotId>)>,
     on_event: Option<EventHandler>,
 }
 
@@ -144,7 +144,11 @@ impl MobileNotificationLayer {
     /// dialog. A pill or a dialog that leaves registers none, so it never repeats the ID of the
     /// one that replaces it. Compiles to a no-op outside `test` and `harness` builds.
     #[cfg(any(test, feature = "harness"))]
-    pub fn snapshot_prefix(mut self, prefix: &'static str, parent: Option<&'static str>) -> Self {
+    pub fn snapshot_prefix(
+        mut self,
+        prefix: ui::SnapshotId,
+        parent: Option<ui::SnapshotId>,
+    ) -> Self {
         self.snapshot = Some((prefix, parent));
         self
     }
@@ -152,7 +156,7 @@ impl MobileNotificationLayer {
     /// No-op outside `test` and `harness` builds so snapshot IDs stay out of shipping binaries.
     #[cfg(not(any(test, feature = "harness")))]
     #[inline(always)]
-    pub fn snapshot_prefix(self, _prefix: &'static str, _parent: Option<&'static str>) -> Self {
+    pub fn snapshot_prefix(self, _prefix: ui::SnapshotId, _parent: Option<ui::SnapshotId>) -> Self {
         self
     }
 
@@ -167,8 +171,11 @@ impl MobileNotificationLayer {
     /// Register the harness snapshot `<prefix><suffix>` on an element that takes input.
     #[cfg(any(test, feature = "harness"))]
     fn snap<E: InteractiveElement>(&self, element: E, suffix: impl FnOnce() -> String) -> E {
-        match self.snapshot {
-            Some((prefix, parent)) => element.snapshot(format!("{prefix}{}", suffix()), parent),
+        match self.snapshot.as_ref() {
+            Some((prefix, parent)) => {
+                let prefix: ui::SharedString = prefix.clone().into();
+                element.snapshot(ui::snap_id!("{prefix}{}", suffix()), parent.clone())
+            }
             None => element,
         }
     }

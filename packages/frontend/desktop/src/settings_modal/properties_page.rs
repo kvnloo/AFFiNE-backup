@@ -529,7 +529,10 @@ impl SettingsModal {
         );
         let button = div()
             .id(ADD_PROPERTY_ID)
-            .snapshot(ui::snap_id!("{ADD_PROPERTY_ID}"), Some(MODAL_ID))
+            .snapshot(
+                ui::snap_id!("{ADD_PROPERTY_ID}"),
+                Some(ui::snap_id!("{MODAL_ID}")),
+            )
             .snapshot_text(Key::SettingsWorkspaceAddProperty.t(locale))
             .relative()
             .h(px(28.0))

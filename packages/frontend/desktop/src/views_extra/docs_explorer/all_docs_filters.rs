@@ -210,7 +210,10 @@ impl Controls {
                     palette,
                     true,
                 )
-                .snapshot("desktop.explorer.filters.cancel", Some(ALL_DOCS_ROOT))
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.filters.cancel"),
+                    Some(ui::snap_id!("{ALL_DOCS_ROOT}")),
+                )
                 .h(px(32.0))
                 .on_click(move |_, _, app| {
                     app.stop_propagation();
@@ -224,7 +227,10 @@ impl Controls {
                     palette,
                     writable,
                 )
-                .snapshot("desktop.explorer.filters.save", Some(ALL_DOCS_ROOT))
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.filters.save"),
+                    Some(ui::snap_id!("{ALL_DOCS_ROOT}")),
+                )
                 .h(px(32.0))
                 .border_1()
                 .border_color(palette.border)
@@ -238,7 +244,10 @@ impl Controls {
             );
         Some((
             div()
-                .snapshot(ALL_DOCS_ROOT, Some("desktop.workbench"))
+                .snapshot(
+                    ui::snap_id!("{ALL_DOCS_ROOT}"),
+                    Some(ui::snap_id!("desktop.workbench")),
+                )
                 .w_full()
                 .child(area),
             menu,

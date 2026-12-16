@@ -194,7 +194,7 @@ pub fn toolbar_chrome_container(
         .items_center()
         .gap(px(TOOLBAR_CHROME_GAP))
         .opacity(progress)
-        .snapshot(snapshot_id, Some("root.canvas"))
+        .snapshot(snapshot_id, Some(ui::snap_id!("root.canvas")))
         .snapshot_focused(interactive);
     if interactive {
         root = root
@@ -325,7 +325,7 @@ pub fn append_toolbar_groups<P: ParentElement>(
 pub fn toolbar_icon_button<V: OverlayHost>(
     id: impl Into<SharedString>,
     snap_id: SnapshotId,
-    snap_parent: &'static str,
+    snap_parent: SnapshotId,
     tooltip: &'static str,
     anchor_screen: FlowRect,
     active: bool,
@@ -421,7 +421,7 @@ pub(crate) fn measured_toolbar_dropdown_body(
     progress: f32,
     interactive: bool,
     snap_id: SnapshotId,
-    snap_parent: &'static str,
+    snap_parent: SnapshotId,
     palette: &Palette,
 ) -> Stateful<Div> {
     let max_w = (viewport.w - 2.0 * POPOVER_EDGE_MARGIN).max(0.0);
@@ -518,7 +518,7 @@ pub fn toolbar_dropdown_panel(
     progress: f32,
     interactive: bool,
     snap_id: SnapshotId,
-    snap_parent: &'static str,
+    snap_parent: SnapshotId,
     palette: &Palette,
 ) -> Stateful<Div> {
     toolbar_dropdown_panel_inner(id.into(), rect, progress, interactive, palette)
@@ -634,7 +634,7 @@ impl Overlays {
 pub fn toolbar_menu_row<V: OverlayHost>(
     id: impl Into<SharedString>,
     snap_id: SnapshotId,
-    snap_parent: &'static str,
+    snap_parent: SnapshotId,
     label: impl Into<SharedString>,
     leading: AnyElement,
     selected: bool,
@@ -729,7 +729,10 @@ pub fn render_toolbar_tooltip(
         .text_size(px(TYPOGRAPHY.font_xs_px))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
-        .snapshot("overlay.toolbar_tooltip", Some("root.canvas"))
+        .snapshot(
+            ui::snap_id!("overlay.toolbar_tooltip"),
+            Some(ui::snap_id!("root.canvas")),
+        )
         .snapshot_text(tooltip.label)
         .child(tooltip.label)
         .into_any_element()
@@ -1069,7 +1072,7 @@ mod tests {
                     .child(place(anchor).child(toolbar_icon_button(
                         "host-btn",
                         ui::snap_id!("overlay.format_toolbar.contrib.summon"),
-                        "root",
+                        ui::snap_id!("root"),
                         "Summon",
                         anchor,
                         false,

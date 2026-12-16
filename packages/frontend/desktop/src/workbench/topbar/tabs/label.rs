@@ -208,7 +208,7 @@ pub(super) fn render_tab_range(
             let ControlId { element, snapshot } = id;
             let mut view_button = div()
                 .id(element)
-                .snapshot(snapshot, Some("desktop.workbench.topbar"))
+                .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench.topbar")))
                 .flex()
                 .items_center()
                 .tab_index(0)
@@ -406,7 +406,7 @@ fn close_tab_slot(
                 .id(("close-tab", tab_id))
                 .snapshot(
                     ui::snap_id!("desktop.pane.0.tab.{index}.close"),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .w(px(16.0))
                 .h(px(16.0))

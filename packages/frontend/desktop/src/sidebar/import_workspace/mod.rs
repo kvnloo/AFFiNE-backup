@@ -104,8 +104,8 @@ pub(super) fn menu_row(
         div()
             .id(id)
             .snapshot(
-                "desktop.sidebar.import_workspace",
-                Some("desktop.sidebar.workspace_menu"),
+                ui::snap_id!("desktop.sidebar.import_workspace"),
+                Some(ui::snap_id!("desktop.sidebar.workspace_menu")),
             )
             .snapshot_text(label)
             .flex()

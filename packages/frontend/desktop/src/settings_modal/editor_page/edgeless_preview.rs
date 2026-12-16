@@ -228,7 +228,7 @@ pub(super) fn note_preview(
     let mut card = div()
         .snapshot(
             ui::snap_id!("desktop.settings.editor.edgeless_note.card"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .w(px(NOTE_CARD_SIZE.0))
         .h(px(NOTE_CARD_SIZE.1))
@@ -259,7 +259,7 @@ pub(super) fn note_preview(
             div()
                 .snapshot(
                     ui::snap_id!("desktop.settings.editor.edgeless_note.body"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .text_size(px(11.0))
                 .line_height(px(18.0))
@@ -325,7 +325,7 @@ pub(super) fn text_preview(
     )
     .snapshot(
         ui::snap_id!("desktop.settings.editor.edgeless_text.sample"),
-        Some(MODAL_ID),
+        Some(ui::snap_id!("{MODAL_ID}")),
     )
     .line_height(px(36.0))
     .text_align(match text.text_align {
@@ -349,7 +349,7 @@ pub(super) fn frame_preview(
     let frame_box = div()
         .snapshot(
             ui::snap_id!("desktop.settings.editor.edgeless_frame.box"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .w(px(280.0))
         .h(px(108.0))

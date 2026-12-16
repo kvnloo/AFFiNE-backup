@@ -210,13 +210,22 @@ mod tests {
 
     impl Render for Panes {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let row = |w: f32| div().w(px(w)).h(px(20.0)).snapshot("row", Some("root"));
+            let row = |w: f32| {
+                div()
+                    .w(px(w))
+                    .h(px(20.0))
+                    .snapshot(crate::snap_id!("row"), Some(crate::snap_id!("root")))
+            };
             let popup = div()
                 .snapshot_overlay(crate::snap_id!("overlay.popup"), None)
-                .child(div().size(px(30.0)).snapshot("item", Some("row")));
+                .child(
+                    div()
+                        .size(px(30.0))
+                        .snapshot(crate::snap_id!("item"), Some(crate::snap_id!("row"))),
+                );
             div()
                 .size_full()
-                .snapshot("root", None)
+                .snapshot(crate::snap_id!("root"), None)
                 .child(
                     div()
                         .snapshot_surface(crate::snap_id!("pane.0"))
@@ -393,7 +402,7 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div()
                     .size(px(20.0))
-                    .snapshot("row", None)
+                    .snapshot(crate::snap_id!("row"), None)
                     .snapshot_focused(self.0)
             }
         }

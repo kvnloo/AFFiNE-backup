@@ -102,7 +102,7 @@ pub(super) fn header_create(
         .size(px(32.))
         .snapshot(
             ui::snap_id!("desktop.explorer.collection.header_create"),
-            Some(ROOT),
+            Some(ui::snap_id!("{ROOT}")),
         )
         .when(writable, |b| {
             b.on_click(move |_, window, app| begin_name(&controls, None, window, app))
@@ -152,7 +152,7 @@ pub(super) fn render(
         .rounded(px(8.))
         .border_1()
         .border_color(palette.border)
-        .snapshot(ui::snap_id!("{CREATE}"), Some(ROOT))
+        .snapshot(ui::snap_id!("{CREATE}"), Some(ui::snap_id!("{ROOT}")))
         .when(writable, |b| b.on_click(add.clone()));
     let tag_create = edit.filter(|editor| !collections && editor.id.is_none());
     let has_create_form = tag_create.is_some();
@@ -178,7 +178,10 @@ pub(super) fn render(
     let create_form = tag_create.map(|editor| {
         div()
             .id("desktop.explorer.overview.create_form")
-            .snapshot("desktop.explorer.overview.create_form", Some(ROOT))
+            .snapshot(
+                ui::snap_id!("desktop.explorer.overview.create_form"),
+                Some(ui::snap_id!("{ROOT}")),
+            )
             .mx(px(16.))
             .mb(px(4.))
             .p(px(8.))
@@ -204,7 +207,7 @@ pub(super) fn render(
                     "desktop.explorer.overview.empty_create",
                     ui::snap_id!("desktop.explorer.overview.empty_create"),
                 ),
-                ROOT,
+                ui::snap_id!("{ROOT}"),
                 icons::VIEW_LAYERS,
                 Key::ShellEmptyCollectionsAdd.t(locale),
                 palette,
@@ -235,7 +238,7 @@ pub(super) fn render(
                 illustration_snapshot: ui::snap_id!("desktop.explorer.overview.empty_illustration"),
                 title_snapshot: ui::snap_id!("desktop.explorer.overview.empty_title"),
                 description_snapshot: ui::snap_id!("desktop.explorer.overview.empty_description"),
-                snapshot_parent: ROOT,
+                snapshot_parent: ui::snap_id!("{ROOT}"),
                 actions,
             },
             &controls.shell,
@@ -263,7 +266,7 @@ pub(super) fn render(
             selection: selecting.then_some(count),
             snapshot: ui::snap_id!("desktop.explorer.overview.selection"),
             count_snapshot: ui::snap_id!("desktop.explorer.overview.selection.count"),
-            parent: ROOT,
+            parent: ui::snap_id!("{ROOT}"),
             locale,
             palette,
             theme,
@@ -381,7 +384,7 @@ fn render_row(
     let row_id = ui::snap_id!("desktop.explorer.group.{index}");
     let mut item = div()
         .id(("desktop.explorer.group", index))
-        .snapshot(row_id, Some(ROOT))
+        .snapshot(row_id, Some(ui::snap_id!("{ROOT}")))
         .snapshot_text(row.title.clone())
         .h(px(54.))
         .px(px(8.))
@@ -497,7 +500,8 @@ fn row_actions(
     };
     let action = |name: &'static str, icon, enabled| {
         let snap = ui::snap_id!("desktop.explorer.overview.{name}.{id}");
-        icon_button((name, ui::hash(id)), icon, palette, enabled).snapshot(snap, Some(ROOT))
+        icon_button((name, ui::hash(id)), icon, palette, enabled)
+            .snapshot(snap, Some(ui::snap_id!("{ROOT}")))
     };
     let mut actions = div()
         .id(("desktop.explorer.overview.actions", ui::hash(id)))

@@ -48,7 +48,10 @@ pub(super) fn action_button(
     let shell = shell.clone();
     div()
         .id(id.clone())
-        .snapshot(ui::snap_id!("desktop.admin.{id}"), Some(MODAL_ID))
+        .snapshot(
+            ui::snap_id!("desktop.admin.{id}"),
+            Some(ui::snap_id!("{MODAL_ID}")),
+        )
         .snapshot_text(label.to_owned())
         .h(px(28.0))
         .px(px(12.0))
@@ -230,7 +233,7 @@ pub(super) fn issue_lines(
             div()
                 .snapshot(
                     ui::snap_id!("desktop.admin.issue.{field:?}.{i}"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .snapshot_text(text.clone())
                 .text_size(px(12.0))
@@ -267,7 +270,10 @@ pub(super) fn toggle(
         .child(div().size(px(16.0)).rounded(px(8.0)).bg(ui::white()));
     let switch = div()
         .id(("desktop.admin.toggle", ui::hash(&name)))
-        .snapshot(ui::snap_id!("desktop.admin.toggle.{name}"), Some(MODAL_ID))
+        .snapshot(
+            ui::snap_id!("desktop.admin.toggle.{name}"),
+            Some(ui::snap_id!("{MODAL_ID}")),
+        )
         .snapshot_text(if checked { "on" } else { "off" })
         .w(px(40.0))
         .h(px(24.0))
@@ -341,7 +347,10 @@ pub(super) fn notice_line(
     };
     Some(
         div()
-            .snapshot(ui::snap_id!("desktop.admin.notice"), Some(MODAL_ID))
+            .snapshot(
+                ui::snap_id!("desktop.admin.notice"),
+                Some(ui::snap_id!("{MODAL_ID}")),
+            )
             .snapshot_text(text.clone())
             .text_size(px(13.0))
             .line_height(px(20.0))
@@ -359,7 +368,10 @@ pub(super) fn error_line(
     let text = error_text(error?, locale);
     Some(
         div()
-            .snapshot(ui::snap_id!("desktop.admin.read_error"), Some(MODAL_ID))
+            .snapshot(
+                ui::snap_id!("desktop.admin.read_error"),
+                Some(ui::snap_id!("{MODAL_ID}")),
+            )
             .snapshot_text(text.clone())
             .text_size(px(13.0))
             .line_height(px(20.0))
@@ -382,7 +394,10 @@ pub(super) fn page_header(title: &str, description: Option<&str>, palette: Deskt
         .gap(px(4.0))
         .child(
             div()
-                .snapshot(ui::snap_id!("desktop.admin.page_title"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("desktop.admin.page_title"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_text(title.to_owned())
                 .text_size(px(20.0))
                 .line_height(px(28.0))

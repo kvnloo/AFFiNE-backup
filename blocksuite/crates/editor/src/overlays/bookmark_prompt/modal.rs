@@ -146,8 +146,8 @@ impl Overlays {
             .overflow_hidden()
             .text_size(px(TYPOGRAPHY.font_xs_px))
             .snapshot(
-                "overlay.bookmark_prompt.input",
-                Some("overlay.bookmark_prompt"),
+                ui::snap_id!("overlay.bookmark_prompt.input"),
+                Some(ui::snap_id!("overlay.bookmark_prompt")),
             )
             .snapshot_focused(true)
             .snapshot_text(shown)
@@ -165,8 +165,8 @@ impl Overlays {
             .justify_center()
             .text_size(px(TYPOGRAPHY.font_xs_px))
             .snapshot(
-                "overlay.bookmark_prompt.apply",
-                Some("overlay.bookmark_prompt"),
+                ui::snap_id!("overlay.bookmark_prompt.apply"),
+                Some(ui::snap_id!("overlay.bookmark_prompt")),
             )
             .snapshot_focused(valid)
             .snapshot_text(Key::EditorCommonConfirm.t(scene.locale))
@@ -194,7 +194,10 @@ impl Overlays {
             .line_height(px(20.0))
             .text_color(palette.text_primary)
             .opacity(progress)
-            .snapshot("overlay.bookmark_prompt", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.bookmark_prompt"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .snapshot_focused(interactive)
             .when(interactive, |el| {
                 el.occlude()
@@ -212,8 +215,8 @@ impl Overlays {
                     .line_height(px(MODAL_TITLE_H))
                     .font_weight(FontWeight::SEMIBOLD)
                     .snapshot(
-                        "overlay.bookmark_prompt.title",
-                        Some("overlay.bookmark_prompt"),
+                        ui::snap_id!("overlay.bookmark_prompt.title"),
+                        Some(ui::snap_id!("overlay.bookmark_prompt")),
                     )
                     .snapshot_text(title)
                     .child(title),
@@ -226,8 +229,8 @@ impl Overlays {
                     .line_height(px(MODAL_DESCRIPTION_LINE_H))
                     .font_weight(FontWeight::MEDIUM)
                     .snapshot(
-                        "overlay.bookmark_prompt.description",
-                        Some("overlay.bookmark_prompt"),
+                        ui::snap_id!("overlay.bookmark_prompt.description"),
+                        Some(ui::snap_id!("overlay.bookmark_prompt")),
                     )
                     .snapshot_text(description)
                     .child(description),

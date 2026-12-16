@@ -254,8 +254,8 @@ impl ConfirmModal<'_> {
             writable,
             ..
         } = self;
-        let dialog_parent = snaps.is_none().then_some(ids.dialog);
-        let close_parent = snaps.is_none().then_some(ids.close);
+        let dialog_parent = snaps.is_none().then(|| ui::snap_id!("{}", ids.dialog));
+        let close_parent = snaps.is_none().then(|| ui::snap_id!("{}", ids.close));
         let (dialog_snap, close_snap, cancel_snap, confirm_snap) = match snaps {
             Some(snaps) => (snaps.dialog, snaps.close, snaps.cancel, snaps.confirm),
             None => (
@@ -303,7 +303,7 @@ impl ConfirmModal<'_> {
         let surface = panel_bg.blend(secondary);
         let close = div()
             .id(ids.close)
-            .snapshot(close_snap, dialog_parent)
+            .snapshot(close_snap, dialog_parent.clone())
             .snapshot_text(close_label)
             .snapshot_focused(focused(&focus.close))
             .track_focus(&focus.close)
@@ -331,7 +331,7 @@ impl ConfirmModal<'_> {
                     .text_color(palette.text_secondary),
             );
         let heading = div()
-            .snapshot(ids.title, dialog_parent)
+            .snapshot(ids.title, dialog_parent.clone())
             .snapshot_text(self.title.clone())
             .flex_shrink(0.0)
             .mr(px(24.0))
@@ -341,7 +341,7 @@ impl ConfirmModal<'_> {
             .font_weight(FontWeight::SEMIBOLD)
             .child(self.title.clone());
         let content = div()
-            .snapshot(ids.description, dialog_parent)
+            .snapshot(ids.description, dialog_parent.clone())
             .snapshot_text(self.description.clone())
             .text_size(px(14.0))
             .line_height(px(22.0))
@@ -349,14 +349,14 @@ impl ConfirmModal<'_> {
         let body = self
             .scroll
             .viewport(content, self.entity)
-            .snapshot(ids.body, dialog_parent)
+            .snapshot(ids.body, dialog_parent.clone())
             .snapshot_text(self.description);
 
         let footer_button =
             |id: &'static str, snap: SnapshotId, label: &'static str, handle: &FocusHandle| {
                 div()
                     .id(id)
-                    .snapshot(snap, dialog_parent)
+                    .snapshot(snap, dialog_parent.clone())
                     .snapshot_text(label)
                     .snapshot_focused(focused(handle))
                     .track_focus(handle)
@@ -417,7 +417,7 @@ impl ConfirmModal<'_> {
         let max_height = (height - 32.0).max(0.0);
         let mut card = div()
             .id(ids.dialog)
-            .snapshot(dialog_snap, Some("desktop.shell.root"))
+            .snapshot(dialog_snap, Some(ui::snap_id!("desktop.shell.root")))
             .snapshot_text(self.title)
             .relative()
             .w(px((width - 20.0).clamp(0.0, 480.0)))

@@ -180,7 +180,7 @@ fn doc_item(
         .id(("DesktopExplorerRow", identity))
         .snapshot(
             ui::snap_id!("desktop.list.doc.{id}"),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .when(grid, |row| {
             row.when_some(doc_group, |row, key| {
@@ -212,7 +212,7 @@ fn doc_item(
             .id(("DesktopExplorerDragHandle", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.drag_handle.{id}"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .group(handle_group)
             .absolute()
@@ -292,7 +292,7 @@ fn doc_item(
             .when(selected, |icon| {
                 icon.snapshot(
                     ui::snap_id!("desktop.explorer.selected.{id}"),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
             })
             .child(selection_icon(selected, palette))
@@ -455,7 +455,7 @@ fn doc_item(
                     .overflow_hidden()
                     .snapshot(
                         ui::snap_id!("desktop.explorer.brief.{id}"),
-                        Some("desktop.workbench"),
+                        Some(ui::snap_id!("desktop.workbench")),
                     ),
             )
             .children(badges)
@@ -496,7 +496,7 @@ fn build_quick_actions(
             .id(("DesktopExplorerFavorite", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.favorite.{id}"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
@@ -531,7 +531,7 @@ fn build_quick_actions(
             .id(("DesktopExplorerQuickSplit", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.quick_split.{id}"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
@@ -556,7 +556,7 @@ fn build_quick_actions(
             .id(("DesktopExplorerQuickTab", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.quick_tab.{id}"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
@@ -581,7 +581,7 @@ fn build_quick_actions(
             .id(("DesktopExplorerQuickTrash", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.quick_trash.{id}"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
@@ -609,7 +609,7 @@ fn build_quick_actions(
             .id(("DesktopExplorerQuickSelect", identity))
             .snapshot(
                 ui::snap_id!("desktop.explorer.quick_select.{id}"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .size(px(ACTION_SIZE))
             .flex_shrink(0.0)
@@ -641,7 +641,7 @@ fn build_quick_actions(
         .id(("DesktopExplorerMenu", identity))
         .snapshot(
             ui::snap_id!("desktop.explorer.doc_menu.{id}"),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .size(px(ACTION_SIZE))
         .flex_shrink(0.0)

@@ -178,8 +178,8 @@ pub(super) fn build_note_style_panel<V: EdgelessElementToolbarHost>(
             .gap(px(10.0)),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.note_style_panel",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.note_style_panel"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     // 1. Background color swatches (9 Note colors).
@@ -222,7 +222,9 @@ pub(super) fn build_note_style_panel<V: EdgelessElementToolbarHost>(
                         "chrome.edgeless_element_toolbar.note_style.bg.{}",
                         swatch.key
                     ),
-                    Some("chrome.edgeless_element_toolbar.note_style_panel"),
+                    Some(ui::snap_id!(
+                        "chrome.edgeless_element_toolbar.note_style_panel"
+                    )),
                 )
                 .snapshot_text(swatch.key)
                 .child(
@@ -296,7 +298,9 @@ pub(super) fn build_note_style_panel<V: EdgelessElementToolbarHost>(
             }))
             .snapshot(
                 ui::snap_id!("chrome.edgeless_element_toolbar.note_style.shadow.{id}"),
-                Some("chrome.edgeless_element_toolbar.note_style_panel"),
+                Some(ui::snap_id!(
+                    "chrome.edgeless_element_toolbar.note_style_panel"
+                )),
             )
             .snapshot_text(label)
             .child(shadow_sample(id, summary.fill_color, palette, theme));
@@ -337,7 +341,9 @@ pub(super) fn build_note_style_panel<V: EdgelessElementToolbarHost>(
                 }))
                 .snapshot(
                     ui::snap_id!("chrome.edgeless_element_toolbar.note_style.border_size.{id}"),
-                    Some("chrome.edgeless_element_toolbar.note_style_panel"),
+                    Some(ui::snap_id!(
+                        "chrome.edgeless_element_toolbar.note_style_panel"
+                    )),
                 )
                 .snapshot_text(format_args!("{id}px"))
                 .child(
@@ -389,7 +395,9 @@ pub(super) fn build_note_style_panel<V: EdgelessElementToolbarHost>(
             }))
             .snapshot(
                 ui::snap_id!("chrome.edgeless_element_toolbar.note_style.border.{id}"),
-                Some("chrome.edgeless_element_toolbar.note_style_panel"),
+                Some(ui::snap_id!(
+                    "chrome.edgeless_element_toolbar.note_style_panel"
+                )),
             )
             .snapshot_text(label)
             .child(stroke_style_glyph(style, if active { brand } else { icon }));
@@ -495,8 +503,10 @@ pub(super) fn build_note_style_panel<V: EdgelessElementToolbarHost>(
                         }
                     }))
                     .snapshot(
-                        "chrome.edgeless_element_toolbar.note_style.radius.slider",
-                        Some("chrome.edgeless_element_toolbar.note_style_panel"),
+                        ui::snap_id!("chrome.edgeless_element_toolbar.note_style.radius.slider"),
+                        Some(ui::snap_id!(
+                            "chrome.edgeless_element_toolbar.note_style_panel"
+                        )),
                     )
                     .child(
                         canvas(
@@ -630,8 +640,8 @@ pub(super) fn build_scale_dropdown<V: EdgelessElementToolbarHost>(
             .gap(px(gap)),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.sub_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     for &sc in presets {
@@ -675,7 +685,7 @@ pub(super) fn build_scale_dropdown<V: EdgelessElementToolbarHost>(
                 }))
                 .snapshot(
                     ui::snap_id!("chrome.edgeless_element_toolbar.sub.scale_{pct}"),
-                    Some("chrome.edgeless_element_toolbar.sub_menu"),
+                    Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
                 )
                 .snapshot_text(&label)
                 .child(div().flex_1().child(label))

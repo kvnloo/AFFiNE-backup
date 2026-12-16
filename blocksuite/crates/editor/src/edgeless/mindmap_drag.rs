@@ -524,8 +524,8 @@ pub(super) fn mindmap_drop_indicator(
         .rounded(px(4.0 * camera.zoom))
         .bg(color)
         .snapshot(
-            "edgeless.mindmap.drop_indicator",
-            Some(EDGELESS_VIEWPORT_ID),
+            ui::snap_id!("edgeless.mindmap.drop_indicator"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
         );
     Some(
         div()

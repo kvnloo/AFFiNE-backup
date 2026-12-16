@@ -626,7 +626,7 @@ impl RenderOnce for PeekModal {
             .snapshot_surface(ui::snap_id!("peek.0"))
             .snapshot(
                 ui::snap_id!("desktop.peek.modal"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .w(px(layout.card_width))
             .h(px(layout.card_height))
@@ -638,7 +638,7 @@ impl RenderOnce for PeekModal {
                     .id("peek-card")
                     .snapshot(
                         ui::snap_id!("desktop.peek.card"),
-                        Some("desktop.peek.modal"),
+                        Some(ui::snap_id!("desktop.peek.modal")),
                     )
                     .rounded(px(12.0))
                     .overflow_hidden()

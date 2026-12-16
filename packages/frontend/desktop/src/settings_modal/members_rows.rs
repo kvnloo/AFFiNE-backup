@@ -244,7 +244,7 @@ impl SettingsModal {
         div()
             .snapshot(
                 ui::snap_id!("desktop.settings.members.row.{idx}"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .w_full()
             .p(px(ROW_PADDING))
@@ -319,7 +319,7 @@ impl SettingsModal {
         let card = div()
             .snapshot(
                 ui::snap_id!("desktop.settings.members.confirm"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .w_full()
             .p(px(14.0))

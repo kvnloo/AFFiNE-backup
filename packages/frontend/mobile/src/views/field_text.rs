@@ -439,7 +439,10 @@ pub(super) fn field_text(
     let caret = || {
         div()
             .id(caret_id.clone())
-            .snapshot(caret_id.clone(), Some(field.id))
+            .snapshot(
+                ui::snap_id!("{caret_id}"),
+                Some(ui::snap_id!("{}", field.id)),
+            )
             .w(px(CARET_WIDTH))
             .h(px(CARET_HEIGHT))
             .flex_shrink(0.0)

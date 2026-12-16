@@ -132,7 +132,10 @@ pub(super) fn render_plans_group(
                 .text_color(palette.text_muted),
         );
     if gctx.row_in_viewport(y_top + 26.0, PLANS_ROW_H) {
-        row = row.snapshot(id, Some("mobile.shell.root"));
+        row = row.snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        );
     }
     section_shell(
         Key::MobileAuthSectionPlans.t(gctx.locale),

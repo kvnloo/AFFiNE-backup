@@ -29,7 +29,10 @@ fn contrib_floating_bar(
 ) -> Stateful<ui::Div> {
     row_dir(dir)
         .id(id)
-        .snapshot(id, Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .absolute()
         .bottom(px(bottom_px))
         .inset_e(px(inset_e_px), dir)
@@ -75,7 +78,10 @@ pub(super) fn render_keyboard_toolbar_contrib_bar(
         bar = bar.child(
             div()
                 .id(action_id)
-                .snapshot(action_id, Some("mobile.keyboard_toolbar.contrib"))
+                .snapshot(
+                    ui::snap_id!("{action_id}"),
+                    Some(ui::snap_id!("mobile.keyboard_toolbar.contrib")),
+                )
                 .relative()
                 .size(px(44.0))
                 .flex()
@@ -138,7 +144,10 @@ pub(super) fn render_edgeless_selection_contrib_bar(
         let a11y_id = crate::contributions::edgeless_selection_a11y_id(action_id);
         let mut btn = div()
             .id(a11y_id.clone())
-            .snapshot(a11y_id.clone(), Some("mobile.edgeless_selection.contrib"))
+            .snapshot(
+                ui::snap_id!("{a11y_id}"),
+                Some(ui::snap_id!("mobile.edgeless_selection.contrib")),
+            )
             .snapshot_text(label)
             .relative()
             .min_w(px(EDGELESS_SELECTION_CONTRIB_BTN_HEIGHT_PX))

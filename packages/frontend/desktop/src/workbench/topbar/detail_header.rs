@@ -120,7 +120,7 @@ pub(in crate::workbench) fn render_detail_header(
             } else {
                 ui::snap_id!("desktop.pane.{index}.topbar")
             },
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .relative()
         .flex()
@@ -140,7 +140,7 @@ pub(in crate::workbench) fn render_detail_header(
             block_split_target(sidebar_switch("topbar-sidebar-toggle", palette, cx))
                 .snapshot(
                     ui::snap_id!("desktop.topbar.sidebar_toggle"),
-                    Some("desktop.workbench.topbar"),
+                    Some(ui::snap_id!("desktop.workbench.topbar")),
                 )
                 .w(px(icon_width)),
         );
@@ -303,7 +303,7 @@ pub(in crate::workbench) fn render_detail_header(
     let ControlId { element, snapshot } = id("mode_switch");
     let mut modes = div()
         .id(element)
-        .snapshot(snapshot, Some("desktop.workbench.topbar"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench.topbar")))
         .p(px(mode_padding))
         .gap(px(mode_gap))
         .flex()

@@ -59,8 +59,8 @@ impl PlaygroundView {
         if in_body_viewport(cursor_y, p.title_card_h) {
             title_card = title_card
                 .snapshot(
-                    "overlay.database_record_sheet.title",
-                    Some("overlay.database_record_sheet"),
+                    ui::snap_id!("overlay.database_record_sheet.title"),
+                    Some(ui::snap_id!("overlay.database_record_sheet")),
                 )
                 .snapshot_text(p.title_raw.clone());
         }
@@ -137,8 +137,8 @@ impl PlaygroundView {
             if toggle_vis {
                 toggle_el = toggle_el
                     .snapshot(
-                        "overlay.database_record_sheet.hidden_toggle",
-                        Some("overlay.database_record_sheet"),
+                        ui::snap_id!("overlay.database_record_sheet.hidden_toggle"),
+                        Some(ui::snap_id!("overlay.database_record_sheet")),
                     )
                     .snapshot_text(toggle_label);
             }
@@ -189,8 +189,8 @@ impl PlaygroundView {
             if add_vis {
                 add = add
                     .snapshot(
-                        "overlay.database_record_sheet.add_property",
-                        Some("overlay.database_record_sheet"),
+                        ui::snap_id!("overlay.database_record_sheet.add_property"),
+                        Some(ui::snap_id!("overlay.database_record_sheet")),
                     )
                     .snapshot_text(add_label);
             }
@@ -230,8 +230,8 @@ impl PlaygroundView {
                 if prompt_vis {
                     prompt = prompt
                         .snapshot(
-                            "overlay.database_record_sheet.create_linked_doc",
-                            Some("overlay.database_record_sheet"),
+                            ui::snap_id!("overlay.database_record_sheet.create_linked_doc"),
+                            Some(ui::snap_id!("overlay.database_record_sheet")),
                         )
                         .snapshot_text(prompt_text);
                 }
@@ -266,7 +266,7 @@ impl PlaygroundView {
                     note = note
                         .snapshot(
                             ui::snap_id!("overlay.database_record_sheet.legacy_note.{index}"),
-                            Some("overlay.database_record_sheet"),
+                            Some(ui::snap_id!("overlay.database_record_sheet")),
                         )
                         .snapshot_text(text.clone());
                 }
@@ -314,8 +314,8 @@ impl PlaygroundView {
                 this.close_record_sheet_panel(cx);
             }))
             .snapshot(
-                "overlay.database_record_sheet.close",
-                Some("overlay.database_record_sheet"),
+                ui::snap_id!("overlay.database_record_sheet.close"),
+                Some(ui::snap_id!("overlay.database_record_sheet")),
             )
             .snapshot_text(Key::EditorCommonClose.t(locale))
             .child("\u{00D7}");
@@ -363,11 +363,11 @@ impl PlaygroundView {
             }
             nav = nav.child(btn.snapshot(
                 if idx == 0 {
-                    "overlay.database_record_sheet.previous"
+                    ui::snap_id!("overlay.database_record_sheet.previous")
                 } else {
-                    "overlay.database_record_sheet.next"
+                    ui::snap_id!("overlay.database_record_sheet.next")
                 },
-                Some("overlay.database_record_sheet"),
+                Some(ui::snap_id!("overlay.database_record_sheet")),
             ));
         }
 
@@ -527,7 +527,10 @@ impl PlaygroundView {
                     this.on_scroll(event, window, cx);
                 }),
             )
-            .snapshot("overlay.database_record_sheet", Some("root.canvas"));
+            .snapshot(
+                ui::snap_id!("overlay.database_record_sheet"),
+                Some(ui::snap_id!("root.canvas")),
+            );
         if p.is_desktop_peek {
             sheet_el = sheet_el
                 .top(px(p.sheet_top))

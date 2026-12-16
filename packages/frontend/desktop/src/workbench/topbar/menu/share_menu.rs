@@ -60,7 +60,7 @@ pub(super) fn render(
         .id("desktop.header.share")
         .snapshot(
             ui::snap_id!("desktop.header.share"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .track_focus(&shell.header_focus)
         .absolute()
@@ -346,7 +346,7 @@ fn render_local_guidance_card(
         .id("desktop.header.share.enable_cloud")
         .snapshot(
             ui::snap_id!("desktop.header.share.enable_cloud"),
-            Some("desktop.header.share.local_card"),
+            Some(ui::snap_id!("desktop.header.share.local_card")),
         )
         .snapshot_text(Key::CollabLocalShareEnableCloud.t(locale))
         .h(px(30.0))
@@ -396,7 +396,7 @@ fn render_local_guidance_card(
         .id("desktop.header.share.local_card")
         .snapshot(
             ui::snap_id!("desktop.header.share.local_card"),
-            Some("desktop.header.share"),
+            Some(ui::snap_id!("desktop.header.share")),
         )
         .w_full()
         .min_h(px(84.0))
@@ -421,7 +421,7 @@ fn render_local_guidance_card(
                         .id("desktop.header.share.enable_cloud_desc")
                         .snapshot(
                             ui::snap_id!("desktop.header.share.enable_cloud_desc"),
-                            Some("desktop.header.share.local_card"),
+                            Some(ui::snap_id!("desktop.header.share.local_card")),
                         )
                         .snapshot_text(Key::CollabLocalShareLocalCloudDescription.t(locale))
                         .px(px(6.0))
@@ -437,7 +437,7 @@ fn render_local_guidance_card(
                 .id("desktop.header.share.local_graphic")
                 .snapshot(
                     ui::snap_id!("desktop.header.share.local_graphic"),
-                    Some("desktop.header.share.local_card"),
+                    Some(ui::snap_id!("desktop.header.share.local_card")),
                 )
                 .w(px(104.0))
                 .h(px(72.0))
@@ -465,7 +465,7 @@ fn render_server_picker(
         .id("desktop.header.share.local_card")
         .snapshot(
             ui::snap_id!("desktop.header.share.local_card"),
-            Some("desktop.header.share"),
+            Some(ui::snap_id!("desktop.header.share")),
         )
         .w_full()
         .p(px(12.0))
@@ -479,7 +479,7 @@ fn render_server_picker(
                 .id("desktop.header.share.server_picker_title")
                 .snapshot(
                     ui::snap_id!("desktop.header.share.server_picker_title"),
-                    Some("desktop.header.share.local_card"),
+                    Some(ui::snap_id!("desktop.header.share.local_card")),
                 )
                 .snapshot_text(Key::CollabLocalShareChooseServer.t(locale))
                 .text_size(px(12.0))

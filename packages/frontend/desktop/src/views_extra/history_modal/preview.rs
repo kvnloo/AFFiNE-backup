@@ -149,7 +149,7 @@ impl RenderOnce for Preview {
                         .id(id)
                         .snapshot(
                             ui::snap_id!("desktop.history.mode.{id}"),
-                            Some(MODAL_SNAPSHOT_ID),
+                            Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
                         )
                         .snapshot_text(label)
                         .size(px(24.0))
@@ -218,7 +218,7 @@ impl RenderOnce for Preview {
             .id("history-content")
             .snapshot(
                 ui::snap_id!("desktop.history.content"),
-                Some(MODAL_SNAPSHOT_ID),
+                Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
             )
             .relative()
             .flex_1()
@@ -233,7 +233,7 @@ impl RenderOnce for Preview {
                     )
                     .snapshot(
                         ui::snap_id!("desktop.history.preview_body"),
-                        Some("desktop.history.content"),
+                        Some(ui::snap_id!("desktop.history.content")),
                     )
                     .relative()
                     .size_full()
@@ -251,7 +251,7 @@ impl RenderOnce for Preview {
                     div()
                         .snapshot(
                             ui::snap_id!("desktop.history.snapshot_loading"),
-                            Some(MODAL_SNAPSHOT_ID),
+                            Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
                         )
                         .child(Key::DocHistoryLoadingSnapshot.t(self.locale))
                 } else {

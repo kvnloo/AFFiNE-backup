@@ -162,8 +162,11 @@ fn render_info_row(
             div()
                 .id(PAGE_INFO_ROW_ID)
                 .when(snapshot_visible, |el| {
-                    el.snapshot(PAGE_INFO_ROW_ID, Some("mobile.shell.root"))
-                        .snapshot_text(label)
+                    el.snapshot(
+                        ui::snap_id!("{PAGE_INFO_ROW_ID}"),
+                        Some(ui::snap_id!("mobile.shell.root")),
+                    )
+                    .snapshot_text(label)
                 })
                 .w_full()
                 .flex()

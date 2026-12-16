@@ -91,7 +91,7 @@ pub(in crate::workbench) fn render_split_dividers(
                 .id(SPLIT_RESIZE_ID)
                 .snapshot(
                     ui::snap_id!("desktop.split.resize"),
-                    Some("desktop.shell.root"),
+                    Some(ui::snap_id!("desktop.shell.root")),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -113,7 +113,7 @@ pub(in crate::workbench) fn render_split_dividers(
                 .id(SPLIT_RESIZE_ID + 1 + index as u64)
                 .snapshot(
                     ui::snap_id!("desktop.split.resize.{index}"),
-                    Some("desktop.shell.root"),
+                    Some(ui::snap_id!("desktop.shell.root")),
                 )
                 .on_mouse_down(
                     MouseButton::Left,

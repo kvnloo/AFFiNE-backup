@@ -440,7 +440,7 @@ pub(super) fn render_sheet(
                 .id("mobile.sheet.export.status")
                 .snapshot(
                     ui::snap_id!("mobile.sheet.export.status"),
-                    Some("mobile.sheet.panel"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
                 )
                 .relative()
                 .w_full()

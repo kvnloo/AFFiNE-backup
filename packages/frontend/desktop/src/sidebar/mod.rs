@@ -408,7 +408,10 @@ fn render_sidebar_div(
         palette,
         cx,
     )
-    .snapshot("desktop.sidebar.all_docs", Some("desktop.sidebar"))
+    .snapshot(
+        ui::snap_id!("desktop.sidebar.all_docs"),
+        Some(ui::snap_id!("desktop.sidebar")),
+    )
     .snapshot_text(Key::ShellWorkbenchAllDocs.t(locale));
     let journals_row = route_row(
         "desktop.sidebar.journals",
@@ -419,7 +422,10 @@ fn render_sidebar_div(
         palette,
         cx,
     )
-    .snapshot("desktop.sidebar.journals", Some("desktop.sidebar"))
+    .snapshot(
+        ui::snap_id!("desktop.sidebar.journals"),
+        Some(ui::snap_id!("desktop.sidebar")),
+    )
     .snapshot_text(Key::ShellWorkbenchJournals.t(locale));
     let notifications_row = crate::views_extra::notifications::sidebar_row(
         cloud,
@@ -435,7 +441,10 @@ fn render_sidebar_div(
         false,
         palette,
     )
-    .snapshot("desktop.sidebar.settings", Some("desktop.sidebar"))
+    .snapshot(
+        ui::snap_id!("desktop.sidebar.settings"),
+        Some(ui::snap_id!("desktop.sidebar")),
+    )
     .snapshot_text(Key::ShellWorkbenchSettings.t(locale))
     .on_mouse_down(ui::MouseButton::Left, |_, window, _| {
         window.prevent_default()
@@ -455,7 +464,7 @@ fn render_sidebar_div(
                 close_drawer(&mut this.state.sidebar, window);
                 cx.notify();
             }))
-            .snapshot(id, Some("desktop.sidebar"))
+            .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("desktop.sidebar")))
             .snapshot_text(label)
     });
     let nav_items = div()
@@ -500,7 +509,7 @@ fn render_sidebar_div(
         .id("desktop.sidebar.scroll")
         .snapshot(
             ui::snap_id!("desktop.sidebar.scroll"),
-            Some("desktop.sidebar"),
+            Some(ui::snap_id!("desktop.sidebar")),
         )
         .snapshot_scroll_range(
             ui::point(px(0.0), px(scroll)),
@@ -538,7 +547,10 @@ fn render_sidebar_div(
         });
     div()
         .id("desktop.sidebar")
-        .snapshot("desktop.sidebar", Some("desktop.shell.root"))
+        .snapshot(
+            ui::snap_id!("desktop.sidebar"),
+            Some(ui::snap_id!("desktop.shell.root")),
+        )
         .h_full()
         .flex_shrink(0.0)
         .when(!sidebar.hover_floating, |el| {

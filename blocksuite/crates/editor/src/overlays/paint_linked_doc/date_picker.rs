@@ -250,7 +250,10 @@ pub(in crate::overlays) fn render_linked_doc_date_picker<V: OverlayHost>(
                 ui::transparent_black()
             })
             .hover(|s| s.bg(palette.hover))
-            .snapshot(snap_id, Some("overlay.linked_doc_date_picker"))
+            .snapshot(
+                snap_id,
+                Some(ui::snap_id!("overlay.linked_doc_date_picker")),
+            )
             .child(label);
         if interactive {
             btn = btn
@@ -277,7 +280,10 @@ pub(in crate::overlays) fn render_linked_doc_date_picker<V: OverlayHost>(
             .justify_center()
             .when(enabled, |s| s.hover(|h| h.bg(palette.hover)))
             .when(!enabled, |s| s.opacity(0.35))
-            .snapshot(snap_id, Some("overlay.linked_doc_date_picker"))
+            .snapshot(
+                snap_id,
+                Some(ui::snap_id!("overlay.linked_doc_date_picker")),
+            )
             .child(icon(
                 name,
                 16.0,
@@ -408,7 +414,7 @@ pub(in crate::overlays) fn render_linked_doc_date_picker<V: OverlayHost>(
                         })
                         .snapshot(
                             ui::snap_id!("overlay.linked_doc_date_picker.day.{y:04}-{m:02}-{d:02}"),
-                            Some("overlay.linked_doc_date_picker"),
+                            Some(ui::snap_id!("overlay.linked_doc_date_picker")),
                         )
                         .child(format!("{d}"));
                     if interactive {
@@ -452,7 +458,7 @@ pub(in crate::overlays) fn render_linked_doc_date_picker<V: OverlayHost>(
                         })
                         .snapshot(
                             ui::snap_id!("overlay.linked_doc_date_picker.month.{month}"),
-                            Some("overlay.linked_doc_date_picker"),
+                            Some(ui::snap_id!("overlay.linked_doc_date_picker")),
                         )
                         .child(month_abbr(month).t(locale).to_string());
                     if interactive {
@@ -499,7 +505,7 @@ pub(in crate::overlays) fn render_linked_doc_date_picker<V: OverlayHost>(
                         })
                         .snapshot(
                             ui::snap_id!("overlay.linked_doc_date_picker.year.{yr}"),
-                            Some("overlay.linked_doc_date_picker"),
+                            Some(ui::snap_id!("overlay.linked_doc_date_picker")),
                         )
                         .child(format!("{yr}"));
                     if interactive {
@@ -533,7 +539,7 @@ pub(in crate::overlays) fn render_linked_doc_date_picker<V: OverlayHost>(
         .hover(|s| s.bg(palette.hover))
         .snapshot(
             ui::snap_id!("overlay.linked_doc_date_picker.today"),
-            Some("overlay.linked_doc_date_picker"),
+            Some(ui::snap_id!("overlay.linked_doc_date_picker")),
         )
         .child(Key::EditorDatabaseDatePickerToday.t(locale).to_string());
     if interactive {

@@ -39,7 +39,7 @@ impl Overlays {
             1.0,
             true,
             ui::snap_id!("overlay.embed_toolbar.more_menu"),
-            "overlay.embed_toolbar",
+            ui::snap_id!("overlay.embed_toolbar"),
             palette,
         );
         for row in rows {
@@ -53,7 +53,7 @@ impl Overlays {
             panel = panel.child(toolbar_menu_row(
                 format!("embed-more-{suffix}"),
                 ui::snap_id!("overlay.embed_toolbar.more.{suffix}"),
-                "overlay.embed_toolbar.more_menu",
+                ui::snap_id!("overlay.embed_toolbar.more_menu"),
                 label,
                 icon(icon_name, TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                 false,
@@ -71,7 +71,7 @@ impl Overlays {
         panel = panel.child(toolbar_menu_row(
             "embed-more-delete",
             ui::snap_id!("overlay.embed_toolbar.more.delete"),
-            "overlay.embed_toolbar.more_menu",
+            ui::snap_id!("overlay.embed_toolbar.more_menu"),
             Key::EditorCommonDelete.t(scene.locale),
             icon("DeleteIcon", TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
             false,

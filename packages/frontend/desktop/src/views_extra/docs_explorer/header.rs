@@ -158,8 +158,8 @@ fn placeholder_breadcrumb(controls: &Controls, palette: DesktopPalette, app: &Ap
             div()
                 .id("desktop.explorer.breadcrumb.collections")
                 .snapshot(
-                    "desktop.explorer.breadcrumb.collections",
-                    Some("desktop.workbench"),
+                    ui::snap_id!("desktop.explorer.breadcrumb.collections"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .flex()
                 .min_h(px(24.))
@@ -180,7 +180,10 @@ fn placeholder_breadcrumb(controls: &Controls, palette: DesktopPalette, app: &Ap
         .child("/")
         .child(
             div()
-                .snapshot("desktop.explorer.heading", Some("desktop.workbench"))
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.heading"),
+                    Some(ui::snap_id!("desktop.workbench")),
+                )
                 .snapshot_text(title.clone())
                 .min_w_0()
                 .truncate()
@@ -247,7 +250,7 @@ fn navigation(
                 let controls = controls.clone();
                 div()
                     .id(id)
-                    .snapshot(snapshot, Some("desktop.workbench"))
+                    .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
                     .snapshot_text(label)
                     .tab_stop(true)
                     .block_mouse_except_scroll()
@@ -311,7 +314,7 @@ fn view_toggle(
                 let controls = controls.clone();
                 div()
                     .id(id)
-                    .snapshot(snapshot, Some("desktop.workbench"))
+                    .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
                     .tab_stop(true)
                     .block_mouse_except_scroll()
                     .size(px(24.0))
@@ -351,7 +354,7 @@ fn display_button(
         .id(id)
         .snapshot(
             ui::snap_id!("desktop.explorer.display"),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .snapshot_text(label)
         .tab_stop(true)
@@ -395,7 +398,7 @@ fn new_doc_button(
     let segment = |id: &'static str, snapshot: ui::SnapshotId| {
         div()
             .id(id)
-            .snapshot(snapshot, Some("desktop.workbench"))
+            .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
             .h_full()
             .flex()
             .items_center()
@@ -495,8 +498,8 @@ pub(super) fn tag_breadcrumb(
             div()
                 .id("desktop.explorer.breadcrumb.tags")
                 .snapshot(
-                    "desktop.explorer.breadcrumb.tags",
-                    Some("desktop.workbench"),
+                    ui::snap_id!("desktop.explorer.breadcrumb.tags"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .flex()
                 .items_center()
@@ -511,7 +514,10 @@ pub(super) fn tag_breadcrumb(
         .child({
             let button = div()
                 .id("desktop.explorer.breadcrumb.tag")
-                .snapshot("desktop.explorer.breadcrumb.tag", Some("desktop.workbench"))
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.breadcrumb.tag"),
+                    Some(ui::snap_id!("desktop.workbench")),
+                )
                 .snapshot_text(store.tag_label(tag))
                 .flex()
                 .min_w_0()
@@ -536,8 +542,8 @@ pub(super) fn tag_breadcrumb(
                 .child(
                     div()
                         .snapshot(
-                            "desktop.explorer.heading",
-                            Some("desktop.explorer.breadcrumb.tag"),
+                            ui::snap_id!("desktop.explorer.heading"),
+                            Some(ui::snap_id!("desktop.explorer.breadcrumb.tag")),
                         )
                         .snapshot_text(store.tag_label(tag))
                         .min_w_0()
@@ -617,8 +623,8 @@ pub(super) fn collection_header(
                     div()
                         .id("desktop.explorer.breadcrumb.collections")
                         .snapshot(
-                            "desktop.explorer.breadcrumb.collections",
-                            Some("desktop.workbench"),
+                            ui::snap_id!("desktop.explorer.breadcrumb.collections"),
+                            Some(ui::snap_id!("desktop.workbench")),
                         )
                         .tab_stop(true)
                         .block_mouse_except_scroll()
@@ -647,7 +653,10 @@ pub(super) fn collection_header(
                         )
                         .child(
                             div()
-                                .snapshot("desktop.explorer.heading", Some("desktop.workbench"))
+                                .snapshot(
+                                    ui::snap_id!("desktop.explorer.heading"),
+                                    Some(ui::snap_id!("desktop.workbench")),
+                                )
                                 .snapshot_text(name.clone())
                                 .min_w_0()
                                 .truncate()
@@ -712,8 +721,8 @@ fn collection_edit_action(
             writable,
         )
         .snapshot(
-            "desktop.explorer.collection.edit",
-            Some("desktop.workbench"),
+            ui::snap_id!("desktop.explorer.collection.edit"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .border_1()
         .border_color(palette.border)
@@ -746,7 +755,7 @@ pub(super) fn collection_empty_actions(
                   rules: bool| {
         super::empty_action_button(
             (button_id, snapshot),
-            "desktop.workbench",
+            ui::snap_id!("desktop.workbench"),
             icon,
             label,
             palette,

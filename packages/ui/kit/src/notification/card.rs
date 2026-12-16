@@ -23,8 +23,8 @@ pub(super) struct CardRenderParams<'a> {
     pub palette: &'a NotificationPalette,
     pub direction: Direction,
     pub accepts_input: bool,
-    pub snapshot_id: Option<String>,
-    pub snapshot_parent: Option<&'static str>,
+    pub snapshot_id: Option<ui::SnapshotId>,
+    pub snapshot_parent: Option<ui::SnapshotId>,
     pub on_event: Option<EventHandler>,
 }
 

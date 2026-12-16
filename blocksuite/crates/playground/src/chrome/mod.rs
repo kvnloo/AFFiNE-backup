@@ -114,7 +114,10 @@ impl PlaygroundView {
                 this.on_scroll(event, window, cx);
                 this.refresh_database_hover(window, cx);
             }))
-            .snapshot(PAGE_SURFACE_ID, Some("root.canvas"));
+            .snapshot(
+                ui::snap_id!("{PAGE_SURFACE_ID}"),
+                Some(ui::snap_id!("root.canvas")),
+            );
 
         self.flow.database_state.mobile_readonly = self.database_readonly;
         self.flow.database_state.clock_ms = self.local_calendar_now(cx).0;
@@ -360,7 +363,10 @@ impl PlaygroundView {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .snapshot("page.status", Some(PAGE_SURFACE_ID))
+            .snapshot(
+                ui::snap_id!("page.status"),
+                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+            )
             .snapshot_text(headline.clone())
             .child(
                 div()
@@ -391,7 +397,10 @@ impl PlaygroundView {
                 .w_full()
                 .min_h_0()
                 .bg(palette.background_secondary)
-                .snapshot(edgeless::EDGELESS_VIEWPORT_ID, Some("root.canvas"))
+                .snapshot(
+                    ui::snap_id!("{}", edgeless::EDGELESS_VIEWPORT_ID),
+                    Some(ui::snap_id!("root.canvas")),
+                )
                 .into_any_element();
         };
 
@@ -765,7 +774,9 @@ impl ui::Render for PlaygroundView {
             }));
         #[cfg(any(not(target_arch = "wasm32"), feature = "standalone-web"))]
         if let Some(topbar) = topbar {
-            root = root.snapshot("root.canvas", None).child(topbar);
+            root = root
+                .snapshot(ui::snap_id!("root.canvas"), None)
+                .child(topbar);
         } else {
             root = root.child(self.embedded_origin_probe());
         }

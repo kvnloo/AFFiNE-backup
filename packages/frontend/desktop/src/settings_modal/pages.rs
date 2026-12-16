@@ -277,7 +277,10 @@ impl SettingsModal {
         let mut content = div().w_full().min_h(px(min_height));
         content.style().max_size.width = Some(px(560.0).into());
         let title = div()
-            .snapshot(ui::snap_id!("{}.title", page.id()), Some(MODAL_ID))
+            .snapshot(
+                ui::snap_id!("{}.title", page.id()),
+                Some(ui::snap_id!("{MODAL_ID}")),
+            )
             .snapshot_text(title.clone())
             .text_size(px(16.0))
             .line_height(px(24.0))
@@ -310,7 +313,10 @@ impl SettingsModal {
             .child(title)
             .child(
                 description_el
-                    .snapshot(ui::snap_id!("{}.description", page.id()), Some(MODAL_ID))
+                    .snapshot(
+                        ui::snap_id!("{}.description", page.id()),
+                        Some(ui::snap_id!("{MODAL_ID}")),
+                    )
                     .snapshot_text(description),
             );
         let last = sections.len().saturating_sub(1);
@@ -424,7 +430,10 @@ impl SettingsModal {
         };
         let mut footer = div()
             .id(FOOTER_ID)
-            .snapshot(ui::snap_id!("{FOOTER_ID}"), Some("desktop.settings.scroll"))
+            .snapshot(
+                ui::snap_id!("{FOOTER_ID}"),
+                Some(ui::snap_id!("desktop.settings.scroll")),
+            )
             .snapshot_text(plain)
             .relative()
             .w_full()
@@ -469,7 +478,7 @@ impl SettingsModal {
                     [div()
                         .snapshot(
                             ui::snap_id!("desktop.settings.preference.archive_error"),
-                            Some(MODAL_ID),
+                            Some(ui::snap_id!("{MODAL_ID}")),
                         )
                         .snapshot_text(msg.clone())
                         .text_size(px(12.0))

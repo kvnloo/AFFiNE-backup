@@ -182,7 +182,7 @@ pub(super) fn render_search_results(
         .id("mobile.search.results")
         .snapshot(
             ui::snap_id!("mobile.search.results"),
-            Some("mobile.shell.root"),
+            Some(ui::snap_id!("mobile.shell.root")),
         )
         .flex_1()
         .min_h(px(0.0))
@@ -312,7 +312,10 @@ fn render_doc_hit_list(
             }))
             .child(a11y_bounds_probe(hit_id.clone(), a11y_bounds.clone()));
         if in_view(row_y, row_h) {
-            row = row.snapshot(ui::snap_id!("{hit_id}"), Some("mobile.shell.root"));
+            row = row.snapshot(
+                ui::snap_id!("{hit_id}"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            );
         }
         row_y += row_h;
         if idx > 0 {
@@ -481,7 +484,10 @@ fn render_nav_result_list(
                     .text_color(palette.text_secondary),
             );
         if in_view {
-            row = row.snapshot(ui::snap_id!("{row_id}"), Some("mobile.shell.root"));
+            row = row.snapshot(
+                ui::snap_id!("{row_id}"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            );
         }
         if idx > 0 {
             row = row.border_t(px(1.0)).border_color(palette.border);
@@ -548,7 +554,7 @@ pub(super) fn render_create_doc_row(
     if snapshot_visible {
         row = row.snapshot(
             ui::snap_id!("mobile.search.create_doc_btn"),
-            Some("mobile.shell.root"),
+            Some(ui::snap_id!("mobile.shell.root")),
         );
     }
     row

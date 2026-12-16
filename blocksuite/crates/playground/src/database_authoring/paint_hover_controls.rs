@@ -508,7 +508,7 @@ impl PlaygroundView {
                         .w(size)
                         .h(size),
                     )
-                    .snapshot(format_args!("{}.{}", block.snapshot_id(), suffix), None)
+                    .snapshot(ui::snap_id!("{}.{}", block.snapshot_id(), suffix), None)
                     .snapshot_text(label.t(self.locale))
                     .into_any_element(),
             );
@@ -583,7 +583,7 @@ impl PlaygroundView {
                 .gap(px(4.0 * scale))
                 .text_size(px((TYPOGRAPHY.font_xs_px + 1.0) * scale))
                 .text_color(ink)
-                .snapshot("overlay.kanban_lane_footer_add", None)
+                .snapshot(ui::snap_id!("overlay.kanban_lane_footer_add"), None)
                 .child(Key::EditorDatabaseKanbanAdd.t(self.locale));
             if hovered_btn {
                 el = el.bg(palette.hover);
@@ -649,7 +649,7 @@ impl PlaygroundView {
                     .w(px(sr.w.max(1.5)))
                     .h(px(sr.h))
                     .bg(palette.brand)
-                    .snapshot("overlay.table_resize_guide", None)
+                    .snapshot(ui::snap_id!("overlay.table_resize_guide"), None)
                     .into_any_element(),
             );
         }

@@ -329,7 +329,10 @@ impl Controls {
                     true,
                     None,
                 )
-                .snapshot("desktop.explorer.save_filters.cancel", Some(DIALOG))
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.save_filters.cancel"),
+                    Some(ui::snap_id!("{DIALOG}")),
+                )
                 .border_1()
                 .border_color(palette.border)
                 .on_click(move |_, window, app| {
@@ -347,7 +350,10 @@ impl Controls {
                     can_save,
                     Some(palette.accent),
                 )
-                .snapshot("desktop.explorer.save_filters.confirm", Some(DIALOG))
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.save_filters.confirm"),
+                    Some(ui::snap_id!("{DIALOG}")),
+                )
                 .when(can_save, |button| {
                     button.on_click(move |_, window, app| {
                         app.stop_propagation();
@@ -359,7 +365,10 @@ impl Controls {
         let viewport = window.viewport_size();
         let card = div()
             .id(DIALOG)
-            .snapshot(DIALOG, Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("{DIALOG}"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .snapshot_text(Key::ShellFilterSaveAsNewCollection.t(locale))
             .occlude()
             .flex()
@@ -401,7 +410,10 @@ impl Controls {
                 card.child(
                     div()
                         .id("desktop.explorer.save_filters.error")
-                        .snapshot("desktop.explorer.save_filters.error", Some(DIALOG))
+                        .snapshot(
+                            ui::snap_id!("desktop.explorer.save_filters.error"),
+                            Some(ui::snap_id!("{DIALOG}")),
+                        )
                         .snapshot_text(error)
                         .mt(px(8.0))
                         .text_size(px(13.0))

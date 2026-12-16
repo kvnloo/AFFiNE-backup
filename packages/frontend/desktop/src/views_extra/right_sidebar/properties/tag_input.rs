@@ -141,7 +141,10 @@ impl Properties {
         let can_tab = is_closed && self.accepts_input;
         let trigger = div()
             .id(&stop.handle)
-            .snapshot(snapshot, Some(self.location.parent_snapshot()))
+            .snapshot(
+                snapshot,
+                Some(ui::snap_id!("{}", self.location.parent_snapshot())),
+            )
             .snapshot_text(label)
             .snapshot_focused(stop.handle.is_focused(window))
             .track_focus(&stop.handle.clone().tab_stop(can_tab))
@@ -509,7 +512,10 @@ impl Render for TagInput {
         let line_focus = focus.clone();
         div()
             .id(&self.focus.handle)
-            .snapshot(snapshot, Some(self.location.parent_snapshot()))
+            .snapshot(
+                snapshot,
+                Some(ui::snap_id!("{}", self.location.parent_snapshot())),
+            )
             .snapshot_text(shown_text)
             .snapshot_focused(focus.is_focused(window))
             .track_focus(&focus)

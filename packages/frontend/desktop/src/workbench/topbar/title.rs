@@ -248,14 +248,14 @@ impl Render for TitleInput {
             (
                 "doc-info-title-input",
                 ui::snap_id!("desktop.header.info.title.input"),
-                Some("desktop.header.dialog"),
+                Some(ui::snap_id!("desktop.header.dialog")),
                 px(32.0),
             )
         } else {
             (
                 "topbar-title-input",
                 ui::snap_id!("desktop.topbar.title_input"),
-                Some("desktop.workbench.topbar"),
+                Some(ui::snap_id!("desktop.workbench.topbar")),
                 px(30.0),
             )
         };

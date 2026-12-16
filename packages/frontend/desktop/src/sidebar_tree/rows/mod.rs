@@ -63,7 +63,10 @@ pub(super) fn render_row(
             palette,
             cx,
         )
-        .snapshot("desktop.sidebar.trash", Some("desktop.sidebar.scroll"))
+        .snapshot(
+            ui::snap_id!("desktop.sidebar.trash"),
+            Some(ui::snap_id!("desktop.sidebar.scroll")),
+        )
         .snapshot_text(Key::ShellWorkbenchTrash.t(locale))
         .into_any_element(),
         SidebarRow::Import => {
@@ -77,7 +80,7 @@ pub(super) fn render_row(
             )
             .snapshot(
                 ui::snap_id!("desktop.sidebar.import"),
-                Some("desktop.sidebar.scroll"),
+                Some(ui::snap_id!("desktop.sidebar.scroll")),
             )
             .snapshot_text(Key::ShellWorkbenchImport.t(locale));
             let click_shell = shell;
@@ -99,7 +102,10 @@ pub(super) fn render_row(
             false,
             palette,
         )
-        .snapshot("desktop.sidebar.learn_more", Some("desktop.sidebar.scroll"))
+        .snapshot(
+            ui::snap_id!("desktop.sidebar.learn_more"),
+            Some(ui::snap_id!("desktop.sidebar.scroll")),
+        )
         .snapshot_text(learn_more)
         .on_click(|_, _, app| app.open_url("https://affine.pro/blog/tag/release-note"))
         .into_any_element(),

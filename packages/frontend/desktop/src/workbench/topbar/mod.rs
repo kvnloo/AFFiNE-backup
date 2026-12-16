@@ -96,7 +96,7 @@ fn button_with_hover(
     let ControlId { element, snapshot } = id.into();
     let element = div()
         .id(element)
-        .snapshot(snapshot, Some("desktop.workbench.topbar"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench.topbar")))
         .h(px(32.0))
         .flex_shrink(0.0)
         .rounded(px(6.0))
@@ -149,7 +149,7 @@ fn render_readonly_sqlite_badge(
 ) -> impl IntoElement {
     div()
         .id(element)
-        .snapshot(snapshot, Some("desktop.workbench.topbar"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench.topbar")))
         .flex_shrink(0.0)
         .rounded(px(4.0))
         .px(px(8.0))
@@ -185,7 +185,7 @@ fn render_template_badge(
     let fg = crate::theme_color(tokens, "--affine-v2-button-primary", tokens.text_primary);
     div()
         .id(element)
-        .snapshot(snapshot, Some("desktop.workbench.topbar"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench.topbar")))
         .flex_shrink(0.0)
         .rounded(px(4.0))
         .px(px(8.0))

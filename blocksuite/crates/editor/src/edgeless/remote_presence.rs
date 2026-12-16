@@ -122,7 +122,7 @@ pub(super) fn build_remote_presence_overlay_with_lookup<'a>(
                 if viewport.contains_rect(cover) {
                     outline = outline.snapshot(
                         ui::snap_id!("edgeless.remote_selection.{}.{}", peer.client_id, first.id),
-                        Some(EDGELESS_VIEWPORT_ID),
+                        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
                     );
                 }
                 elements.push(outline.into_any_element());
@@ -167,7 +167,7 @@ pub(super) fn build_remote_presence_overlay_with_lookup<'a>(
             if cx >= 0.0 && cy >= 0.0 && cx + 24.0 <= viewport_width && cy + 24.0 <= viewport_height
             {
                 cursor_el = cursor_el
-                    .snapshot(snap_id, Some(EDGELESS_VIEWPORT_ID))
+                    .snapshot(snap_id, Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")))
                     .snapshot_text(name.clone());
             }
             if cx + 22.0 >= 0.0
@@ -178,7 +178,7 @@ pub(super) fn build_remote_presence_overlay_with_lookup<'a>(
                 label = label
                     .snapshot(
                         ui::snap_id!("edgeless.remote_cursor.{}.label", peer.client_id),
-                        Some(EDGELESS_VIEWPORT_ID),
+                        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
                     )
                     .snapshot_text(name);
             }

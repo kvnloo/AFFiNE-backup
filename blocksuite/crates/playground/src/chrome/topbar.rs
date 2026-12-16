@@ -44,8 +44,8 @@ impl PlaygroundView {
             .border_1()
             .border_color(palette.brand)
             .snapshot(
-                "chrome.mode_switcher.indicator",
-                Some("chrome.mode_switcher"),
+                ui::snap_id!("chrome.mode_switcher.indicator"),
+                Some(ui::snap_id!("chrome.mode_switcher")),
             );
 
         let segment = |id: &'static str, x: f64, active: bool| {
@@ -77,7 +77,10 @@ impl PlaygroundView {
                 this.overlays.close_context_menu(now_ms);
                 this.set_mode(PlaygroundMode::Page, window, cx);
             }))
-            .snapshot("chrome.mode_switcher.page", Some("chrome.mode_switcher"))
+            .snapshot(
+                ui::snap_id!("chrome.mode_switcher.page"),
+                Some(ui::snap_id!("chrome.mode_switcher")),
+            )
             .snapshot_focused(is_page)
             .snapshot_text(Key::EditorModeSwitcherPage.t(locale))
             .child(Key::EditorModeSwitcherPage.t(locale));
@@ -89,8 +92,8 @@ impl PlaygroundView {
                 this.set_mode(PlaygroundMode::Edgeless, window, cx);
             }))
             .snapshot(
-                "chrome.mode_switcher.edgeless",
-                Some("chrome.mode_switcher"),
+                ui::snap_id!("chrome.mode_switcher.edgeless"),
+                Some(ui::snap_id!("chrome.mode_switcher")),
             )
             .snapshot_focused(is_edgeless)
             .snapshot_text(Key::EditorModeSwitcherEdgeless.t(locale))
@@ -107,7 +110,10 @@ impl PlaygroundView {
             .bg(palette.background_secondary)
             .border_1()
             .border_color(palette.border)
-            .snapshot("chrome.mode_switcher", Some("chrome.topbar"))
+            .snapshot(
+                ui::snap_id!("chrome.mode_switcher"),
+                Some(ui::snap_id!("chrome.topbar")),
+            )
             .child(indicator)
             .child(page_button)
             .child(edgeless_button)
@@ -135,7 +141,10 @@ impl PlaygroundView {
                 let next = this.theme.toggled();
                 this.set_theme(next, cx);
             }))
-            .snapshot("chrome.theme_toggle", Some("chrome.topbar"))
+            .snapshot(
+                ui::snap_id!("chrome.theme_toggle"),
+                Some(ui::snap_id!("chrome.topbar")),
+            )
             .snapshot_text(
                 match self.theme {
                     PlaygroundTheme::Light => Key::EditorThemeToggleLight,
@@ -222,7 +231,10 @@ impl PlaygroundView {
                     .text_size(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.text_secondary)
-                    .snapshot("chrome.presence.more", Some("chrome.topbar"))
+                    .snapshot(
+                        ui::snap_id!("chrome.presence.more"),
+                        Some(ui::snap_id!("chrome.topbar")),
+                    )
                     .snapshot_text(ui::snap_id!("+{hidden}"))
                     .child(format!("+{hidden}"))
                     .into_any_element(),
@@ -250,7 +262,7 @@ impl PlaygroundView {
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.on_accent)
-                    .snapshot(id, Some("chrome.topbar"))
+                    .snapshot(id, Some(ui::snap_id!("chrome.topbar")))
                     .snapshot_text(name)
                     .child(initial)
             } else {
@@ -282,7 +294,7 @@ impl PlaygroundView {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .snapshot(id, Some("chrome.topbar"))
+                    .snapshot(id, Some(ui::snap_id!("chrome.topbar")))
                     .snapshot_text(name.clone())
                     .child(
                         div()
@@ -341,7 +353,10 @@ impl PlaygroundView {
             .bg(palette.panel)
             .border_b_1()
             .border_color(palette.border)
-            .snapshot("chrome.topbar", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("chrome.topbar"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .child(
                 div()
                     .absolute()

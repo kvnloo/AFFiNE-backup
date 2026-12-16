@@ -685,7 +685,7 @@ impl Render for MobileShellView {
 
         let mut root = div()
             .id("mobile.shell.root")
-            .snapshot("mobile.shell.root", None)
+            .snapshot(ui::snap_id!("mobile.shell.root"), None)
             .track_focus(&self.search_focus)
             .on_key_down(cx.listener(Self::handle_text_key_down))
             .size_full()

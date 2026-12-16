@@ -151,8 +151,8 @@ impl ui::Render for FrameTitleInput {
         div()
             .id("desktop.inspector.frame.title_input")
             .snapshot(
-                "desktop.inspector.frame.title_input",
-                Some("desktop.inspector"),
+                ui::snap_id!("desktop.inspector.frame.title_input"),
+                Some(ui::snap_id!("desktop.inspector")),
             )
             .snapshot_focused(self.focus.is_focused(window))
             .snapshot_text(self.buffer.display_text())

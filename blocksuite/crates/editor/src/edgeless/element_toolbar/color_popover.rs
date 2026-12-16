@@ -107,8 +107,8 @@ pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
             .gap(px(CUSTOM_ROW_GAP)),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.color_picker",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.color_picker"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     if show_line_styles {
@@ -167,7 +167,7 @@ pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
                     }))
                     .snapshot(
                         ui::snap_id!("chrome.edgeless_element_toolbar.sub.style_{id}"),
-                        Some("chrome.edgeless_element_toolbar.color_picker"),
+                        Some(ui::snap_id!("chrome.edgeless_element_toolbar.color_picker")),
                     )
                     .snapshot_text(label)
                     .child(label),
@@ -207,7 +207,7 @@ pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
                     }))
                     .snapshot(
                         ui::snap_id!("chrome.edgeless_element_toolbar.sub.lw_{w_int}"),
-                        Some("chrome.edgeless_element_toolbar.color_picker"),
+                        Some(ui::snap_id!("chrome.edgeless_element_toolbar.color_picker")),
                     )
                     .snapshot_text(format_args!("{w_int}px"))
                     .child(
@@ -308,7 +308,7 @@ pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
                                 "chrome.edgeless_element_toolbar.color.{slot_tag}.{}",
                                 swatch.key
                             ),
-                            Some("chrome.edgeless_element_toolbar.color_picker"),
+                            Some(ui::snap_id!("chrome.edgeless_element_toolbar.color_picker")),
                         )
                         .child(
                             canvas(
@@ -432,8 +432,8 @@ pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
                     }),
                 )
                 .snapshot(
-                    "chrome.edgeless_element_toolbar.custom_color_input",
-                    Some("chrome.edgeless_element_toolbar.color_picker"),
+                    ui::snap_id!("chrome.edgeless_element_toolbar.custom_color_input"),
+                    Some(ui::snap_id!("chrome.edgeless_element_toolbar.color_picker")),
                 )
                 .snapshot_text(&display_hex)
                 .child(display_hex),
@@ -469,8 +469,8 @@ pub(super) fn build_color_picker_pill<V: EdgelessElementToolbarHost>(
                     }),
                 )
                 .snapshot(
-                    "chrome.edgeless_element_toolbar.custom_color_apply",
-                    Some("chrome.edgeless_element_toolbar.color_picker"),
+                    ui::snap_id!("chrome.edgeless_element_toolbar.custom_color_apply"),
+                    Some(ui::snap_id!("chrome.edgeless_element_toolbar.color_picker")),
                 )
                 .snapshot_text(Key::EditorCommonApply.t(locale))
                 .child(Key::EditorCommonApply.t(locale)),

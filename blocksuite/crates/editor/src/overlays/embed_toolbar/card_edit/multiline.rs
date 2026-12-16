@@ -451,7 +451,10 @@ pub(super) fn card_alias_description_field<V: OverlayHost>(
         .border_color(border)
         .overflow_hidden()
         .text_size(px(TYPOGRAPHY.font_sm_px))
-        .snapshot(snap, Some("overlay.embed_toolbar.card_edit_prompt"))
+        .snapshot(
+            snap,
+            Some(ui::snap_id!("overlay.embed_toolbar.card_edit_prompt")),
+        )
         .snapshot_focused(focused)
         .snapshot_text(shown)
         .child(inner);

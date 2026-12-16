@@ -241,7 +241,7 @@ impl Overlays {
                         el = el
                             .snapshot(
                                 ui::snap_id!("overlay.image_toolbar.{id_suffix}"),
-                                Some("overlay.image_toolbar"),
+                                Some(ui::snap_id!("overlay.image_toolbar")),
                             )
                             .snapshot_focused(active);
                     }
@@ -413,7 +413,10 @@ impl Overlays {
                 .flex()
                 .items_center()
                 .gap(px(gap))
-                .snapshot("overlay.image_toolbar", Some("root.canvas"))
+                .snapshot(
+                    ui::snap_id!("overlay.image_toolbar"),
+                    Some(ui::snap_id!("root.canvas")),
+                )
                 .child(strip)
                 .when_some(del_btn, |root, delete| {
                     root.child(
@@ -508,7 +511,7 @@ impl Overlays {
                 }))
                 .snapshot(
                     ui::snap_id!("overlay.image_toolbar.{id_suffix}"),
-                    Some("overlay.image_toolbar"),
+                    Some(ui::snap_id!("overlay.image_toolbar")),
                 )
                 .snapshot_focused(active)
                 .snapshot_text(tooltip)
@@ -523,7 +526,10 @@ impl Overlays {
             .flex()
             .items_center()
             .gap(px(chip_gap))
-            .snapshot("overlay.image_toolbar", Some("root.canvas"));
+            .snapshot(
+                ui::snap_id!("overlay.image_toolbar"),
+                Some(ui::snap_id!("root.canvas")),
+            );
         let mut cursor_x = x;
         for (index, (action, &btn_w)) in host_actions.iter().zip(&host_widths).enumerate() {
             row = row.child(make_chip(
@@ -656,7 +662,7 @@ impl Overlays {
                 1.0,
                 true,
                 ui::snap_id!("overlay.image_toolbar.more_menu"),
-                "overlay.image_toolbar",
+                ui::snap_id!("overlay.image_toolbar"),
                 palette,
             );
             for row in rows {
@@ -670,7 +676,7 @@ impl Overlays {
                 panel = panel.child(toolbar_menu_row(
                     format!("img-more-{suffix}"),
                     ui::snap_id!("overlay.image_toolbar.{suffix}"),
-                    "overlay.image_toolbar.more_menu",
+                    ui::snap_id!("overlay.image_toolbar.more_menu"),
                     label,
                     icon(icon_name, TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                     false,
@@ -689,7 +695,7 @@ impl Overlays {
                 panel = panel.child(toolbar_menu_row(
                     "img-more-card-view",
                     ui::snap_id!("overlay.image_toolbar.card_view"),
-                    "overlay.image_toolbar.more_menu",
+                    ui::snap_id!("overlay.image_toolbar.more_menu"),
                     Key::EditorImageToolbarTurnIntoCardView.t(scene.locale),
                     chrome_icon(ChromeIcon::Bookmark, TOOLBAR_MENU_ICON, palette.icon),
                     false,
@@ -708,7 +714,7 @@ impl Overlays {
                 panel = panel.child(toolbar_menu_row(
                     "img-more-delete",
                     ui::snap_id!("overlay.image_toolbar.delete"),
-                    "overlay.image_toolbar.more_menu",
+                    ui::snap_id!("overlay.image_toolbar.more_menu"),
                     Key::EditorCommonDelete.t(scene.locale),
                     icon("DeleteIcon", TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                     false,

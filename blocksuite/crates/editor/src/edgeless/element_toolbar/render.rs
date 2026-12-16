@@ -322,8 +322,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
                 .items_center(),
         )
         .snapshot(
-            "chrome.edgeless_element_toolbar",
-            Some(EDGELESS_VIEWPORT_ID),
+            ui::snap_id!("chrome.edgeless_element_toolbar"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
         )
         .child(text_action_btn(
             window,
@@ -640,8 +640,8 @@ pub fn build_edgeless_element_toolbar<V: EdgelessElementToolbarHost>(
             .gap(px(gap)),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     )
     .when(max_scroll > 0.0, |bar| {
         bar.snapshot_scroll_range(

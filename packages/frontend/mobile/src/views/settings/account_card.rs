@@ -205,7 +205,10 @@ pub(super) fn render_account_card(
         );
 
     if in_viewport {
-        card = card.snapshot(row_id, Some("mobile.shell.root"));
+        card = card.snapshot(
+            ui::snap_id!("{row_id}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        );
     }
     card
 }

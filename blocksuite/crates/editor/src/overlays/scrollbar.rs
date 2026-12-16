@@ -162,7 +162,10 @@ pub fn build_page_scrollbar<V: 'static>(
         .h(px(metrics.track_h))
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, cx.listener(on_down))
-        .snapshot("overlay.page_scrollbar", Some(PAGE_SURFACE_ID))
+        .snapshot(
+            ui::snap_id!("overlay.page_scrollbar"),
+            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+        )
         .child(
             div()
                 .absolute()
@@ -185,8 +188,8 @@ pub fn build_page_scrollbar<V: 'static>(
                 .bg(thumb_idle)
                 .group_hover("page-scrollbar", move |s| s.bg(thumb_hover))
                 .snapshot(
-                    "overlay.page_scrollbar.thumb",
-                    Some("overlay.page_scrollbar"),
+                    ui::snap_id!("overlay.page_scrollbar.thumb"),
+                    Some(ui::snap_id!("overlay.page_scrollbar")),
                 ),
         )
         .into_any_element()
@@ -328,8 +331,8 @@ pub(super) fn build_block_hscrollbar<V: super::OverlayHost>(
                 }),
             )
             .snapshot(
-                format_args!("{}.hscrollbar", block.snapshot_id()),
-                Some(PAGE_SURFACE_ID),
+                ui::snap_id!("{}.hscrollbar", block.snapshot_id()),
+                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
             )
             .child(thumb.group_hover(group_name, move |s| {
                 s.h(px(HSCROLLBAR_HOVER_HEIGHT))

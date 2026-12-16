@@ -51,7 +51,10 @@ pub(super) fn render_server_selector(
         };
         let mut row = row_dir(dir)
             .id(row_id.clone())
-            .snapshot(row_id.clone(), Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{row_id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .w_full()
             .h(px(44.0))
@@ -123,8 +126,8 @@ pub(super) fn render_server_selector(
         let mut add_row = row_dir(dir)
             .id("mobile.sheet.sign_in.add_server_btn")
             .snapshot(
-                "mobile.sheet.sign_in.add_server_btn",
-                Some("mobile.sheet.panel"),
+                ui::snap_id!("mobile.sheet.sign_in.add_server_btn"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
             )
             .relative()
             .w_full()
@@ -206,8 +209,8 @@ pub(super) fn email_banner(
     let mut change_btn = div()
         .id("mobile.sheet.sign_in.change_email_btn")
         .snapshot(
-            "mobile.sheet.sign_in.change_email_btn",
-            Some("mobile.sheet.panel"),
+            ui::snap_id!("mobile.sheet.sign_in.change_email_btn"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
         )
         .relative()
         .h(px(44.0))

@@ -11,7 +11,7 @@ use super::{
 pub(in crate::overlays) fn choice_row<V: OverlayHost>(
     id: String,
     snap: SnapshotId,
-    parent: &'static str,
+    parent: SnapshotId,
     label: &'static str,
     selected: bool,
     event: OverlayEvent,

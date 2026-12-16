@@ -215,7 +215,7 @@ fn render_dropdown(
 
     let mut trigger = div()
         .id(id)
-        .snapshot(snap.clone(), Some(MODAL_ID))
+        .snapshot(snap.clone(), Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_focused(focused)
         .snapshot_text(current_label)
         .track_focus(&stop.handle)
@@ -354,7 +354,7 @@ fn render_dropdown(
         let close_out = menu.clone();
         let out_scroll = menu_scroll.clone();
         let menu_snap = child_snap(&snap, "menu");
-        let item_parent = (!scrollable).then_some(MODAL_ID);
+        let item_parent = (!scrollable).then(|| ui::snap_id!("{MODAL_ID}"));
 
         let mut list = div()
             .flex()
@@ -370,7 +370,7 @@ fn render_dropdown(
             let pick_select = on_select.clone();
             let row = div()
                 .id((id, idx))
-                .snapshot(entry.snap, item_parent)
+                .snapshot(entry.snap, item_parent.clone())
                 .snapshot_focused(marked)
                 .snapshot_text(entry.label)
                 .h(px(ROW_HEIGHT))
@@ -431,7 +431,7 @@ fn render_dropdown(
 
         let mut panel = div()
             .id((id, 1000_usize))
-            .snapshot(menu_snap, Some(MODAL_ID))
+            .snapshot(menu_snap, Some(ui::snap_id!("{MODAL_ID}")))
             .occlude()
             .w(px(if more {
                 176.0

@@ -377,7 +377,7 @@ impl Render for SettingsTextInput {
         let snapshot = self.snapshot.clone();
         let mut root = div()
             .id(self.id.clone())
-            .snapshot(snapshot, Some(super::MODAL_ID))
+            .snapshot(snapshot, Some(ui::snap_id!("{}", super::MODAL_ID)))
             .snapshot_focused(focused)
             .relative()
             .h(px(32.0))

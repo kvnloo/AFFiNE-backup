@@ -46,8 +46,8 @@ impl<V: OverlayHost> PickerPanel<V> {
                     });
                 })
                 .snapshot(
-                    format_args!("overlay.callout_icon_picker.tab.{id}"),
-                    Some(PICKER_ID),
+                    ui::snap_id!("overlay.callout_icon_picker.tab.{id}"),
+                    Some(ui::snap_id!("{PICKER_ID}")),
                 )
                 .snapshot_focused(selected)
                 .snapshot_text(label)
@@ -66,7 +66,10 @@ impl<V: OverlayHost> PickerPanel<V> {
                 .text_size(px(TYPOGRAPHY.font_xs_px))
                 .text_color(palette.text_secondary)
                 .on_click(on_remove)
-                .snapshot("overlay.callout_icon_picker.remove", Some(PICKER_ID))
+                .snapshot(
+                    ui::snap_id!("overlay.callout_icon_picker.remove"),
+                    Some(ui::snap_id!("{PICKER_ID}")),
+                )
                 .snapshot_text(Key::EditorCommonRemove.t(self.locale))
                 .child(Key::EditorCommonRemove.t(self.locale))
         };

@@ -33,8 +33,8 @@ pub(super) fn render(
     let menu = filters::render_menu(&editor.value.filters, store, &ecx.filters, window, app);
     let tips = div()
         .snapshot(
-            "desktop.collection_editor.rules.tips",
-            Some("desktop.collection_editor"),
+            ui::snap_id!("desktop.collection_editor.rules.tips"),
+            Some(ui::snap_id!("desktop.collection_editor")),
         )
         .flex()
         .flex_shrink(0.0)
@@ -159,8 +159,8 @@ pub(super) fn render(
                         None,
                     )
                     .snapshot(
-                        "desktop.collection_editor.preview",
-                        Some("desktop.collection_editor"),
+                        ui::snap_id!("desktop.collection_editor.preview"),
+                        Some(ui::snap_id!("desktop.collection_editor")),
                     )
                     .snapshot_focused(editor.preview)
                     .border_1()
@@ -177,8 +177,8 @@ pub(super) fn render(
                         true,
                     )
                     .snapshot(
-                        "desktop.collection_editor.reset",
-                        Some("desktop.collection_editor"),
+                        ui::snap_id!("desktop.collection_editor.reset"),
+                        Some(ui::snap_id!("desktop.collection_editor")),
                     )
                     .on_click(move |_, _, app| {
                         reset.close_menu(app);
@@ -210,8 +210,8 @@ fn count_tips(selected: usize, filtered: usize, ecx: &EditorCx) -> impl IntoElem
     let summary = affine_i18n::shell_selection_filtered_counts(ecx.locale, &selected, &filtered);
     div()
         .snapshot(
-            "desktop.collection_editor.count",
-            Some("desktop.collection_editor"),
+            ui::snap_id!("desktop.collection_editor.count"),
+            Some(ui::snap_id!("desktop.collection_editor")),
         )
         .snapshot_text(summary.clone())
         .flex()
@@ -235,8 +235,8 @@ fn allow_list(editor: &CollectionEditor, store: &DesktopDocStore, ecx: &EditorCx
         div()
             .id("desktop.collection_editor.include.toggle")
             .snapshot(
-                "desktop.collection_editor.include.toggle",
-                Some("desktop.collection_editor"),
+                ui::snap_id!("desktop.collection_editor.include.toggle"),
+                Some(ui::snap_id!("desktop.collection_editor")),
             )
             .snapshot_focused(editor.include_open)
             .flex()
@@ -284,7 +284,7 @@ fn allow_list(editor: &CollectionEditor, store: &DesktopDocStore, ecx: &EditorCx
             super::max_width(div(), ui::relative(1.0))
                 .snapshot(
                     ui::snap_id!("desktop.collection_editor.include.{id}"),
-                    Some("desktop.collection_editor"),
+                    Some(ui::snap_id!("desktop.collection_editor")),
                 )
                 .snapshot_text(title.clone())
                 .flex()
@@ -345,7 +345,7 @@ fn allow_list(editor: &CollectionEditor, store: &DesktopDocStore, ecx: &EditorCx
                         ))
                         .snapshot(
                             ui::snap_id!("desktop.collection_editor.include.remove.{id}"),
-                            Some("desktop.collection_editor"),
+                            Some(ui::snap_id!("desktop.collection_editor")),
                         )
                         .flex_shrink(0.0)
                         .cursor_pointer()

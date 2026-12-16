@@ -284,7 +284,10 @@ impl PlaygroundView {
                     Some(
                         at(clip(line)?)
                             .bg(color)
-                            .snapshot("overlay.table_hover.drag_indicator", Some("root.canvas"))
+                            .snapshot(
+                                ui::snap_id!("overlay.table_hover.drag_indicator"),
+                                Some(ui::snap_id!("root.canvas")),
+                            )
                             .into_any_element(),
                     )
                 });
@@ -319,7 +322,10 @@ impl PlaygroundView {
                             }]
                             .into(),
                         )
-                        .snapshot("overlay.table_hover.drag_preview", Some("root.canvas"))
+                        .snapshot(
+                            ui::snap_id!("overlay.table_hover.drag_preview"),
+                            Some(ui::snap_id!("root.canvas")),
+                        )
                         .child(
                             ui::canvas(
                                 |_, _, _| (),

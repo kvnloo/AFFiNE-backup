@@ -57,7 +57,7 @@ pub(super) fn reset_button(
     let key_reset = on_reset.clone();
     let btn = div()
         .id(id)
-        .snapshot(snap, Some(MODAL_ID))
+        .snapshot(snap, Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_text(label)
         .snapshot_focused(focus.is_focused(window))
         .track_focus(&focus)
@@ -161,7 +161,7 @@ pub(super) fn setting_group(
                 )
                 .child(
                     div()
-                        .snapshot(preview_snap, Some(MODAL_ID))
+                        .snapshot(preview_snap, Some(ui::snap_id!("{MODAL_ID}")))
                         .relative()
                         .child(preview)
                         .child(snapshot_label(title, palette)),
@@ -257,7 +257,7 @@ fn build_radio_group<T: Copy + PartialEq + 'static>(
 
     let mut row = div()
         .id(id)
-        .snapshot(snap.clone(), Some(MODAL_ID))
+        .snapshot(snap.clone(), Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_focused(focused)
         .track_focus(&focus)
         .relative()
@@ -308,7 +308,7 @@ fn build_radio_group<T: Copy + PartialEq + 'static>(
         let click_select = on_select.clone();
         let mut pill = div()
             .id((id, idx))
-            .snapshot(child_snap(&snap, key), Some(MODAL_ID))
+            .snapshot(child_snap(&snap, key), Some(ui::snap_id!("{MODAL_ID}")))
             .snapshot_text(label)
             .min_w_0()
             .h(px(28.0))
@@ -485,7 +485,7 @@ pub(super) fn line_width_slider(
 
     let mut track = div()
         .id(id)
-        .snapshot(snap.clone(), Some(MODAL_ID))
+        .snapshot(snap.clone(), Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_text(readout)
         .relative()
         .w(px(SLIDER_TRACK_WIDTH))
@@ -594,7 +594,7 @@ pub(super) fn line_width_slider(
         };
         let mut node = div()
             .id((id, idx))
-            .snapshot(child_snap(&snap, key), Some(MODAL_ID))
+            .snapshot(child_snap(&snap, key), Some(ui::snap_id!("{MODAL_ID}")))
             .snapshot_text(ui::snap_id!("{key}px"))
             .absolute()
             .left(px(idx as f32 * SLIDER_STEP_PX))

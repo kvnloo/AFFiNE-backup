@@ -629,7 +629,10 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div()
                 .id(self.id)
-                .snapshot(self.id, Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("{}", self.id),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .w_full()
                 .h(px(self.height))
         }

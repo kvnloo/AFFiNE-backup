@@ -284,11 +284,10 @@ mod tests {
                 .whitespace_nowrap()
                 .truncate()
                 .child(self.label);
-            let toggle = div()
-                .flex_none()
-                .w(px(28.0))
-                .h(px(16.0))
-                .snapshot("test.popover.toggle", Some("test.popover"));
+            let toggle = div().flex_none().w(px(28.0)).h(px(16.0)).snapshot(
+                ui::snap_id!("test.popover.toggle"),
+                Some(ui::snap_id!("test.popover")),
+            );
             let row = div()
                 .h(px(30.0))
                 .px(px(8.0))
@@ -305,7 +304,7 @@ mod tests {
                 .border_1()
                 .flex()
                 .flex_col()
-                .snapshot("test.popover", None)
+                .snapshot(ui::snap_id!("test.popover"), None)
                 .child(row);
             panel.style().max_size.width = Some(px(self.max_w).into());
             panel.style().overflow.x = Some(Overflow::Hidden);

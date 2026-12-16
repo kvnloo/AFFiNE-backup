@@ -37,7 +37,7 @@ pub(super) fn thread(
         .group(action_group(thread_id, None))
         .snapshot(
             ui::snap_id!("desktop.comments.thread.{thread_id}"),
-            Some(ROOT),
+            Some(ui::snap_id!("{ROOT}")),
         )
         .snapshot_focused(focus)
         .relative()
@@ -74,7 +74,7 @@ pub(super) fn thread(
                 .id(("desktop.comments.anchor", thread_key))
                 .snapshot(
                     ui::snap_id!("desktop.comments.anchor.{thread_id}"),
-                    Some(ROOT),
+                    Some(ui::snap_id!("{ROOT}")),
                 )
                 .w_full()
                 .min_w_0()
@@ -172,7 +172,7 @@ fn entry(
             div()
                 .snapshot(
                     ui::snap_id!("desktop.comments.time.{}", entry.id),
-                    Some(ROOT),
+                    Some(ui::snap_id!("{ROOT}")),
                 )
                 .text_size(px(11.0))
                 .text_color(palette.text_secondary)
@@ -193,7 +193,7 @@ fn entry(
         .min_w_0()
         .snapshot(
             ui::snap_id!("desktop.comments.entry.{}", entry.id),
-            Some(ROOT),
+            Some(ui::snap_id!("{ROOT}")),
         )
         .child(metadata)
         .child(
@@ -214,7 +214,7 @@ fn entry(
                 .id(("desktop.comments.delete.bar", entry_key))
                 .snapshot(
                     ui::snap_id!("desktop.comments.delete.bar.{}", entry.id),
-                    Some(ROOT),
+                    Some(ui::snap_id!("{ROOT}")),
                 )
                 .track_focus(delete_focus)
                 .on_key_down(move |event: &KeyDownEvent, window, app| {
@@ -246,7 +246,7 @@ fn entry(
                     )
                     .snapshot(
                         ui::snap_id!("desktop.comments.delete.confirm.{}", entry.id),
-                        Some(ROOT),
+                        Some(ui::snap_id!("{ROOT}")),
                     )
                     .text_color(palette.danger)
                     .on_click(move |_, _, app| {
@@ -265,7 +265,7 @@ fn entry(
                     )
                     .snapshot(
                         ui::snap_id!("desktop.comments.delete.cancel.{}", entry.id),
-                        Some(ROOT),
+                        Some(ui::snap_id!("{ROOT}")),
                     )
                     .on_click(move |_, _, app| {
                         cancel_shell.update(app, |shell, cx| {

@@ -380,7 +380,7 @@ pub(super) fn journal_panel(
         let mut block = div()
             .snapshot(
                 ui::snap_id!("desktop.inspector.journal.conflict"),
-                Some("desktop.inspector"),
+                Some(ui::snap_id!("desktop.inspector")),
             )
             .flex()
             .flex_col()
@@ -415,7 +415,7 @@ pub(super) fn journal_panel(
                     .id("journal-conflict-more")
                     .snapshot(
                         ui::snap_id!("desktop.inspector.journal.conflict.more"),
-                        Some("desktop.inspector.journal.conflict"),
+                        Some(ui::snap_id!("desktop.inspector.journal.conflict")),
                     )
                     .flex()
                     .items_center()
@@ -465,7 +465,7 @@ pub(super) fn journal_panel(
             .id(SharedString::from(format!("journal-tab-{name}")))
             .snapshot(
                 ui::snap_id!("desktop.inspector.journal.tab.{name}"),
-                Some("desktop.inspector"),
+                Some(ui::snap_id!("desktop.inspector")),
             )
             .flex_1()
             .min_w_0()
@@ -524,7 +524,7 @@ pub(super) fn journal_panel(
             div()
                 .snapshot(
                     ui::snap_id!("desktop.inspector.journal.activity.empty"),
-                    Some("desktop.inspector"),
+                    Some(ui::snap_id!("desktop.inspector")),
                 )
                 .flex()
                 .justify_center()
@@ -630,7 +630,7 @@ fn doc_item(
         .id(SharedString::from(format!("journal-{kind}-{id}")))
         .snapshot(
             ui::snap_id!("desktop.inspector.journal.{kind}.{id}"),
-            Some("desktop.inspector"),
+            Some(ui::snap_id!("desktop.inspector")),
         )
         .snapshot_text(title.clone())
         .flex()

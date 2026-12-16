@@ -113,7 +113,10 @@ impl PlaygroundView {
             .flex()
             .items_center()
             .gap(px(4.0))
-            .snapshot("overlay.touch_selection_menu", Some(PAGE_SURFACE_ID));
+            .snapshot(
+                ui::snap_id!("overlay.touch_selection_menu"),
+                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+            );
         let locale = self.locale;
         let btn = |id: &'static str, label: Key| {
             let label = label.t(locale);

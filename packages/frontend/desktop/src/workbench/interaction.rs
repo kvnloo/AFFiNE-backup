@@ -573,7 +573,7 @@ pub(crate) fn backdrop(
         .left_0()
         .w_full()
         .h_full()
-        .snapshot(snapshot, Some("desktop.shell.root"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.shell.root")))
         .occlude()
         .bg(palette.scrim)
         .on_click(dismiss)
@@ -691,7 +691,7 @@ fn resize_handle_with_state(
         .id(0x5349_4445_4241_5201u64)
         .snapshot(
             ui::snap_id!("desktop.sidebar.resize"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .group(GROUP)
         .absolute()

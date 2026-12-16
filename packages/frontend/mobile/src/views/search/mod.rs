@@ -85,7 +85,7 @@ pub(in crate::views) fn render_search(
         .id("mobile.search.input")
         .snapshot(
             ui::snap_id!("mobile.search.input"),
-            Some("mobile.shell.root"),
+            Some(ui::snap_id!("mobile.shell.root")),
         )
         .relative()
         .flex_1()
@@ -145,7 +145,7 @@ pub(in crate::views) fn render_search(
                 .id("mobile.search.clear_btn")
                 .snapshot(
                     ui::snap_id!("mobile.search.clear_btn"),
-                    Some("mobile.shell.root"),
+                    Some(ui::snap_id!("mobile.shell.root")),
                 )
                 .relative()
                 .w(px(44.0))
@@ -178,7 +178,7 @@ pub(in crate::views) fn render_search(
         .id("mobile.search.cancel_btn")
         .snapshot(
             ui::snap_id!("mobile.search.cancel_btn"),
-            Some("mobile.shell.root"),
+            Some(ui::snap_id!("mobile.shell.root")),
         )
         .relative()
         .h(px(44.0))
@@ -252,7 +252,7 @@ pub(in crate::views) fn render_search(
             .id("mobile.search.empty_state")
             .snapshot(
                 ui::snap_id!("mobile.search.empty_state"),
-                Some("mobile.shell.root"),
+                Some(ui::snap_id!("mobile.shell.root")),
             )
             .flex_1()
             .w_full()

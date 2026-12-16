@@ -200,7 +200,7 @@ impl RenderOnce for TrashFooter {
                 let ui_hover = ui_state.clone();
                 let mut button = div()
                     .id(id)
-                    .snapshot(snapshot, Some("desktop.trash.footer"))
+                    .snapshot(snapshot, Some(ui::snap_id!("desktop.trash.footer")))
                     .relative()
                     .flex()
                     .flex_shrink(0.0)
@@ -281,7 +281,10 @@ impl RenderOnce for TrashFooter {
                                     .child(
                                         tooltip_bubble(label, theme)
                                             .id(tooltip_id)
-                                            .snapshot(tooltip_snapshot, Some("desktop.shell.root"))
+                                            .snapshot(
+                                                tooltip_snapshot,
+                                                Some(ui::snap_id!("desktop.shell.root")),
+                                            )
                                             .snapshot_text(label),
                                     ),
                             )),
@@ -339,7 +342,10 @@ impl RenderOnce for TrashFooter {
 
         let mut footer = div()
             .id("desktop.trash.footer")
-            .snapshot("desktop.trash.footer", Some("desktop.workbench"))
+            .snapshot(
+                ui::snap_id!("desktop.trash.footer"),
+                Some(ui::snap_id!("desktop.workbench")),
+            )
             .flex()
             .flex_shrink(0.0)
             .items_center()

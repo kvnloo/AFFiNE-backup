@@ -50,7 +50,7 @@ impl SettingsModal {
             let panel = div()
                 .snapshot(
                     ui::snap_id!("desktop.settings.members.local_notice"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .flex()
                 .flex_col()
@@ -146,7 +146,7 @@ impl SettingsModal {
         let summary_row = div()
             .snapshot(
                 ui::snap_id!("desktop.settings.members.summary"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .snapshot_text(summary_text.clone())
             .flex()
@@ -166,7 +166,7 @@ impl SettingsModal {
                 div()
                     .snapshot(
                         ui::snap_id!("desktop.settings.members.notice"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .snapshot_text(msg.clone())
                     .text_size(px(12.0))
@@ -179,7 +179,7 @@ impl SettingsModal {
                 div()
                     .snapshot(
                         ui::snap_id!("desktop.settings.members.error"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .snapshot_text(err.clone())
                     .text_size(px(12.0))
@@ -344,7 +344,7 @@ impl SettingsModal {
                         .id("desktop.settings.members.invite_link_value")
                         .snapshot(
                             ui::snap_id!("desktop.settings.members.invite_link_value"),
-                            Some(MODAL_ID),
+                            Some(ui::snap_id!("{MODAL_ID}")),
                         )
                         .snapshot_text(ui::snap_id!("{url}"))
                         .px(px(10.0))

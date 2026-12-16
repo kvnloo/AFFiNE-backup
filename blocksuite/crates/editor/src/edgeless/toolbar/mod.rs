@@ -415,7 +415,10 @@ pub fn build_edgeless_toolbar<V: EdgelessToolbarHost>(
         .items_center()
         .gap(px(BTN_GAP))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .snapshot("chrome.edgeless_toolbar", Some(EDGELESS_VIEWPORT_ID));
+        .snapshot(
+            ui::snap_id!("chrome.edgeless_toolbar"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+        );
 
     for (idx, (el_id, snap_suffix, icon_name, target_tool)) in tools.into_iter().enumerate() {
         let icon_name = match target_tool {
@@ -445,8 +448,8 @@ pub fn build_edgeless_toolbar<V: EdgelessToolbarHost>(
             .justify_center()
             .cursor_pointer()
             .snapshot(
-                format_args!("chrome.edgeless_toolbar.{snap_suffix}"),
-                Some("chrome.edgeless_toolbar"),
+                ui::snap_id!("chrome.edgeless_toolbar.{snap_suffix}"),
+                Some(ui::snap_id!("chrome.edgeless_toolbar")),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -606,7 +609,7 @@ pub fn build_edgeless_toolbar<V: EdgelessToolbarHost>(
                 .justify_center()
                 .snapshot(
                     ui::snap_id!("chrome.edgeless_toolbar.shape.{snap_suffix}"),
-                    Some("chrome.edgeless_toolbar.shape_picker"),
+                    Some(ui::snap_id!("chrome.edgeless_toolbar.shape_picker")),
                 )
                 .child(
                     canvas(

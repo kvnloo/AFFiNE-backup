@@ -367,7 +367,10 @@ impl MobileShellView {
         )
         .direction(direction)
         .safe_area(safe_area.0, safe_area.1)
-        .snapshot_prefix("mobile.notify.", Some("mobile.shell.root"))
+        .snapshot_prefix(
+            ui::snap_id!("mobile.notify."),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .on_event(move |event, window, app| {
             // The layer also reports presses while it paints, so the shell takes them after.
             let weak = weak.clone();
@@ -390,7 +393,10 @@ impl MobileShellView {
             now_ms,
         )
         .bottom(line_toast_bottom(bottom_insets.0, bottom_insets.1))
-        .snapshot("mobile.line_toast", Some("mobile.shell.root"));
+        .snapshot(
+            ui::snap_id!("mobile.line_toast"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        );
         let mut layers = div().absolute().inset_0();
         if self.notice_detail_mounted(now_ms) {
             layers = layers.track_focus(&self.notices.focus);

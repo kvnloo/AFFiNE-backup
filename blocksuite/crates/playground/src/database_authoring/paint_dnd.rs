@@ -317,7 +317,7 @@ impl PlaygroundView {
                                 .h(px(src_screen.h))
                                 .rounded(px(6.0))
                                 .bg(palette.background_secondary.opacity(0.52))
-                                .snapshot("overlay.kanban_drag_placeholder", None)
+                                .snapshot(ui::snap_id!("overlay.kanban_drag_placeholder"), None)
                                 .into_any_element(),
                         );
                     }
@@ -353,7 +353,7 @@ impl PlaygroundView {
                             .top(px(ghost_rect.y))
                             .w(px(ghost_rect.w))
                             .h(px(ghost_rect.h))
-                            .snapshot("overlay.kanban_drag_ghost", None)
+                            .snapshot(ui::snap_id!("overlay.kanban_drag_ghost"), None)
                             .into_any_element(),
                     );
                     out.extend(self.floating_database_region(
@@ -389,7 +389,7 @@ impl PlaygroundView {
                             .top(px(ghost_rect.y))
                             .w(px(ghost_rect.w))
                             .h(px(ghost_rect.h))
-                            .snapshot("overlay.calendar_drag_ghost", None)
+                            .snapshot(ui::snap_id!("overlay.calendar_drag_ghost"), None)
                             .into_any_element(),
                     );
                     out.push(paint_floating_capsule(
@@ -467,7 +467,7 @@ impl PlaygroundView {
                             .top(px(ghost_rect.y))
                             .w(px(ghost_rect.w))
                             .h(px(ghost_rect.h))
-                            .snapshot("overlay.table_row_drag_ghost", None)
+                            .snapshot(ui::snap_id!("overlay.table_row_drag_ghost"), None)
                             .into_any_element(),
                     );
                     out.push(paint_floating_capsule(
@@ -537,7 +537,7 @@ impl PlaygroundView {
                             .top(px(ghost_rect.y))
                             .w(px(ghost_rect.w))
                             .h(px(ghost_rect.h))
-                            .snapshot("overlay.table_column_drag_ghost", None)
+                            .snapshot(ui::snap_id!("overlay.table_column_drag_ghost"), None)
                             .into_any_element(),
                     );
                     if let Some(header) =
@@ -598,7 +598,7 @@ impl PlaygroundView {
                                 .top(px(rect.y))
                                 .w(px(rect.w))
                                 .h(px(rect.h))
-                                .snapshot("overlay.kanban_drop_settle", None)
+                                .snapshot(ui::snap_id!("overlay.kanban_drop_settle"), None)
                                 .into_any_element(),
                         );
                         out.extend(self.floating_database_region(
@@ -636,7 +636,7 @@ impl PlaygroundView {
                                 .top(px(rect.y))
                                 .w(px(rect.w))
                                 .h(px(rect.h))
-                                .snapshot("overlay.calendar_drop_settle", None)
+                                .snapshot(ui::snap_id!("overlay.calendar_drop_settle"), None)
                                 .into_any_element(),
                         );
                         out.push(paint_floating_capsule(

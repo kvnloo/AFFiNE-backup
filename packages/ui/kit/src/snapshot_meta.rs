@@ -92,7 +92,7 @@ pub fn snapshot_meta(
         .absolute()
         .w(px(0.0))
         .h(px(0.0))
-        .snapshot(format!("{META_MARKER}{owner}"), None)
+        .snapshot(ui::snap_id!("{META_MARKER}{owner}"), None)
         .snapshot_text(meta().encode());
     Some(marker.into_any_element())
 }

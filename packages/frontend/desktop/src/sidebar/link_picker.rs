@@ -130,7 +130,7 @@ impl Render for LinkPickerSearch {
             .id("sidebar-link-picker-search")
             .snapshot(
                 ui::snap_id!("desktop.sidebar.link_picker.search"),
-                Some("desktop.sidebar.link_picker"),
+                Some(ui::snap_id!("desktop.sidebar.link_picker")),
             )
             .snapshot_focused(self.focus.is_focused(window))
             .snapshot_text(self.text().to_owned())
@@ -515,7 +515,7 @@ impl RenderOnce for LinkPickerView {
                         .id(("sidebar-link-picker-item", row))
                         .snapshot(
                             ui::snap_id!("desktop.sidebar.link_picker.item.{row}"),
-                            Some("desktop.sidebar.link_picker"),
+                            Some(ui::snap_id!("desktop.sidebar.link_picker")),
                         )
                         .snapshot_text(display.clone())
                         .flex()
@@ -610,7 +610,7 @@ impl RenderOnce for LinkPickerView {
                                     .id("sidebar-link-picker-count")
                                     .snapshot(
                                         ui::snap_id!("desktop.sidebar.link_picker.count"),
-                                        Some("desktop.sidebar.link_picker"),
+                                        Some(ui::snap_id!("desktop.sidebar.link_picker")),
                                     )
                                     .snapshot_text(selected_count.clone())
                                     .text_color(palette.accent)
@@ -622,7 +622,7 @@ impl RenderOnce for LinkPickerView {
                             .id("sidebar-link-picker-clear")
                             .snapshot(
                                 ui::snap_id!("desktop.sidebar.link_picker.clear"),
-                                Some("desktop.sidebar.link_picker"),
+                                Some(ui::snap_id!("desktop.sidebar.link_picker")),
                             )
                             .snapshot_text(clear_label)
                             .h(px(28.0))
@@ -657,7 +657,7 @@ impl RenderOnce for LinkPickerView {
                             .id("sidebar-link-picker-cancel")
                             .snapshot(
                                 ui::snap_id!("desktop.sidebar.link_picker.cancel"),
-                                Some("desktop.sidebar.link_picker"),
+                                Some(ui::snap_id!("desktop.sidebar.link_picker")),
                             )
                             .snapshot_text(cancel_label)
                             .h(px(32.0))
@@ -685,7 +685,7 @@ impl RenderOnce for LinkPickerView {
                             .id("sidebar-link-picker-confirm")
                             .snapshot(
                                 ui::snap_id!("desktop.sidebar.link_picker.confirm"),
-                                Some("desktop.sidebar.link_picker"),
+                                Some(ui::snap_id!("desktop.sidebar.link_picker")),
                             )
                             .snapshot_text(confirm_label)
                             .h(px(32.0))
@@ -711,7 +711,7 @@ impl RenderOnce for LinkPickerView {
             .id("sidebar-link-picker-card")
             .snapshot(
                 ui::snap_id!("desktop.sidebar.link_picker"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .w(px(card_w))
             .h(px(card_h))

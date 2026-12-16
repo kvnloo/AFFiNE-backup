@@ -162,8 +162,8 @@ impl Overlays {
                         .on_click(emit(cx, move |_: &ClickEvent| event.clone()));
                     if viewport.fully_visible(&target) {
                         element = element.snapshot(
-                            format_args!("{}.collapse", block.snapshot_id()),
-                            Some(PAGE_SURFACE_ID),
+                            ui::snap_id!("{}.collapse", block.snapshot_id()),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                         );
                     }
                     if own_marker.is_none() {
@@ -223,8 +223,8 @@ impl Overlays {
                         .on_click(emit(cx, move |_: &ClickEvent| event.clone()));
                     if viewport.fully_visible(&target) {
                         element = element.snapshot(
-                            format_args!("{}.{suffix}", block.snapshot_id()),
-                            Some(PAGE_SURFACE_ID),
+                            ui::snap_id!("{}.{suffix}", block.snapshot_id()),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                         );
                     }
                     elements.push(element.into_any_element());
@@ -402,13 +402,13 @@ impl Overlays {
                         if viewport.fully_visible(&target) {
                             element = element
                                 .snapshot(
-                                    format_args!(
+                                    ui::snap_id!(
                                         "{}.cell.{}.{}",
                                         block.snapshot_id(),
                                         cell.row_id,
                                         cell.column_id
                                     ),
-                                    Some(PAGE_SURFACE_ID),
+                                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                                 )
                                 .snapshot_text(format_args!(
                                     "{}",
@@ -476,8 +476,8 @@ impl Overlays {
                         if viewport.fully_visible(&rect) {
                             card = card
                                 .snapshot(
-                                    format_args!("{}.attachment_card", block.snapshot_id()),
-                                    Some(PAGE_SURFACE_ID),
+                                    ui::snap_id!("{}.attachment_card", block.snapshot_id()),
+                                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                                 )
                                 .snapshot_focused(selected);
                         }
@@ -547,8 +547,8 @@ impl Overlays {
                             if viewport.fully_visible(&target) {
                                 element = element
                                     .snapshot(
-                                        format_args!("{}.{suffix}", block.snapshot_id()),
-                                        Some(PAGE_SURFACE_ID),
+                                        ui::snap_id!("{}.{suffix}", block.snapshot_id()),
+                                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                                     )
                                     .snapshot_text(label);
                             }
@@ -600,8 +600,8 @@ impl Overlays {
                         if viewport.fully_visible(&rect) {
                             element = element
                                 .snapshot(
-                                    format_args!("{}.embed_card", block.snapshot_id()),
-                                    Some(PAGE_SURFACE_ID),
+                                    ui::snap_id!("{}.embed_card", block.snapshot_id()),
+                                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                                 )
                                 .snapshot_focused(selected);
                         }
@@ -673,8 +673,8 @@ impl Overlays {
                         );
                     if viewport.fully_visible(&cap_rect) {
                         cap = cap.snapshot(
-                            format_args!("{}.caption", block.snapshot_id()),
-                            Some(PAGE_SURFACE_ID),
+                            ui::snap_id!("{}.caption", block.snapshot_id()),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                         );
                     }
                     elements.push(cap.into_any_element());

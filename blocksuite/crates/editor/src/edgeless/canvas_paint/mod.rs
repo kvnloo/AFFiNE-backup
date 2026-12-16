@@ -4,7 +4,7 @@ mod spatial_items;
 
 use ui::{
     AnyElement, Background, BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, ScaledPixels,
-    SharedString, TransformationMatrix, Window, canvas, div, point, prelude::*, px, size,
+    TransformationMatrix, Window, canvas, div, point, prelude::*, px, size,
 };
 
 use crate::block_flow::{BlockPaint, FlowRect};
@@ -119,7 +119,7 @@ pub fn build_edgeless_layer_prepared(
         ui::harness::snapshot_children(|markers| {
             let vp_origin = point(px(0.0), px(0.0));
             let push_marker = |markers: &mut Vec<AnyElement>,
-                               id: std::fmt::Arguments<'_>,
+                               id: ui::SnapshotId,
                                rect: WorldRect,
                                text: Option<&str>| {
                 let tl = camera.world_to_screen(point(px(rect.x), px(rect.y)), vp_origin);
@@ -142,7 +142,7 @@ pub fn build_edgeless_layer_prepared(
                         .top(px(y))
                         .w(px(w))
                         .h(px(h))
-                        .snapshot(SharedString::from(id), Some(EDGELESS_VIEWPORT_ID));
+                        .snapshot(id, Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")));
                     if let Some(t) = text {
                         el = el.snapshot_text(t);
                     }
@@ -152,7 +152,7 @@ pub fn build_edgeless_layer_prepared(
             for frame in &frames {
                 push_marker(
                     markers,
-                    format_args!("edgeless.frame.{}", frame.id),
+                    ui::snap_id!("edgeless.frame.{}", frame.id),
                     frame.rect,
                     Some(frame.title.as_str()),
                 );
@@ -161,7 +161,7 @@ pub fn build_edgeless_layer_prepared(
                 for (id, bounds) in layout.bounds() {
                     push_marker(
                         markers,
-                        format_args!("edgeless.surface.{id}"),
+                        ui::snap_id!("edgeless.surface.{id}"),
                         world_rect(bounds),
                         None,
                     );
@@ -170,7 +170,7 @@ pub fn build_edgeless_layer_prepared(
             for note in &notes {
                 push_marker(
                     markers,
-                    format_args!("edgeless.note.{}", note.id),
+                    ui::snap_id!("edgeless.note.{}", note.id),
                     note.rect,
                     None,
                 );
@@ -178,7 +178,7 @@ pub fn build_edgeless_layer_prepared(
             for et in &texts {
                 push_marker(
                     markers,
-                    format_args!("edgeless.text.{}", et.id),
+                    ui::snap_id!("edgeless.text.{}", et.id),
                     et.world_aabb,
                     None,
                 );
@@ -186,7 +186,7 @@ pub fn build_edgeless_layer_prepared(
             for sb in &surface_blocks {
                 push_marker(
                     markers,
-                    format_args!("edgeless.block.{}", sb.id),
+                    ui::snap_id!("edgeless.block.{}", sb.id),
                     sb.world_aabb,
                     None,
                 );
@@ -708,7 +708,10 @@ pub fn build_edgeless_layer_prepared(
         .w_full()
         .min_h_0()
         .overflow_hidden()
-        .snapshot(EDGELESS_VIEWPORT_ID, Some("root.canvas"))
+        .snapshot(
+            ui::snap_id!("{EDGELESS_VIEWPORT_ID}"),
+            Some(ui::snap_id!("root.canvas")),
+        )
         .child(paint_canvas)
         .children(snapshot_markers)
         .children(remote_presence_overlays)

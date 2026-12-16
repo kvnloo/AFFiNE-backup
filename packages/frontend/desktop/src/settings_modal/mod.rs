@@ -432,7 +432,10 @@ impl RenderOnce for SettingsModal {
             });
         let modal = div()
             .id(MODAL_ID)
-            .snapshot(MODAL_ID, Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("{MODAL_ID}"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .relative()
             .w(px(width))
             .h(px(height))

@@ -60,8 +60,8 @@ impl Overlays {
             if viewport.fully_visible(&card_rect) {
                 card = card
                     .snapshot(
-                        format_args!("{}.image_card", block.snapshot_id()),
-                        Some(PAGE_SURFACE_ID),
+                        ui::snap_id!("{}.image_card", block.snapshot_id()),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                     )
                     .snapshot_focused(selected);
             }
@@ -141,8 +141,8 @@ impl Overlays {
                     .child(knob);
                 if viewport.fully_visible(&h_rect) {
                     handle = handle.snapshot(
-                        format_args!("{}.{suffix}", block.snapshot_id()),
-                        Some(PAGE_SURFACE_ID),
+                        ui::snap_id!("{}.{suffix}", block.snapshot_id()),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                     );
                 }
                 elements.push(handle.into_any_element());
@@ -195,8 +195,8 @@ impl Overlays {
         if viewport.fully_visible(&rect) {
             card = card
                 .snapshot(
-                    format_args!("{}.bookmark_card", block.snapshot_id()),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("{}.bookmark_card", block.snapshot_id()),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 )
                 .snapshot_focused(selected);
         }
@@ -240,8 +240,8 @@ impl Overlays {
                 .on_click(emit(cx, move |_: &ClickEvent| icon_ev.clone()));
             if viewport.fully_visible(&icon_rect) {
                 btn = btn.snapshot(
-                    format_args!("{}.callout_icon", block.snapshot_id()),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("{}.callout_icon", block.snapshot_id()),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 );
             }
             elements.push(btn.into_any_element());

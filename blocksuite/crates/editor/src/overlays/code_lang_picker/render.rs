@@ -223,8 +223,8 @@ impl Overlays {
             .items_center()
             .text_size(px(PICKER_FONT_PX))
             .snapshot(
-                "overlay.code_lang_picker.search",
-                Some("overlay.code_lang_picker"),
+                ui::snap_id!("overlay.code_lang_picker.search"),
+                Some(ui::snap_id!("overlay.code_lang_picker")),
             )
             .snapshot_focused(interactive)
             .snapshot_text(query)
@@ -260,8 +260,8 @@ impl Overlays {
                     .text_size(px(PICKER_FONT_PX - 1.0))
                     .text_color(palette.text_secondary)
                     .snapshot(
-                        "overlay.code_lang_picker.empty",
-                        Some("overlay.code_lang_picker"),
+                        ui::snap_id!("overlay.code_lang_picker.empty"),
+                        Some(ui::snap_id!("overlay.code_lang_picker")),
                     )
                     .snapshot_text(Key::EditorCodeLangPickerEmpty.t(scene.locale))
                     .child(Key::EditorCodeLangPickerEmpty.t(scene.locale)),
@@ -301,11 +301,11 @@ impl Overlays {
                 if fully_visible {
                     row = row
                         .snapshot(
-                            format_args!(
+                            ui::snap_id!(
                                 "overlay.code_lang_picker.item.{}",
                                 if wire_id.is_empty() { "plain" } else { wire_id }
                             ),
-                            Some("overlay.code_lang_picker"),
+                            Some(ui::snap_id!("overlay.code_lang_picker")),
                         )
                         .snapshot_focused(is_current)
                         .snapshot_text(label);
@@ -345,8 +345,8 @@ impl Overlays {
                     .rounded(px(PICKER_SCROLLBAR_WIDTH * 0.5))
                     .bg(thumb_color)
                     .snapshot(
-                        "overlay.code_lang_picker.scrollbar",
-                        Some("overlay.code_lang_picker"),
+                        ui::snap_id!("overlay.code_lang_picker.scrollbar"),
+                        Some(ui::snap_id!("overlay.code_lang_picker")),
                     ),
             );
         }
@@ -377,7 +377,10 @@ impl Overlays {
             .border_color(border_color)
             .shadow(overlay_shadow.into())
             .opacity(progress)
-            .snapshot("overlay.code_lang_picker", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.code_lang_picker"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .snapshot_focused(interactive)
             .child(search_box)
             .child(separator)

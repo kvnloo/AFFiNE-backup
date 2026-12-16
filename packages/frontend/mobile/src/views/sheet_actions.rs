@@ -61,7 +61,10 @@ pub(super) fn render_doc_actions_content(
         }
         let mut segment = div()
             .id(id)
-            .snapshot(id, Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .flex_1()
             .h(touch_h)
@@ -270,7 +273,10 @@ pub(super) fn action_row(
     };
     row_dir(dir)
         .id(id.clone())
-        .snapshot(id.clone(), Some("mobile.sheet.panel"))
+        .snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
+        )
         .relative()
         .h(px(48.0))
         .flex_shrink(0.0)
@@ -329,7 +335,10 @@ pub(super) fn render_confirm_delete_content(
 
     let mut cancel_btn = div()
         .id(cancel_id.clone())
-        .snapshot(cancel_id, Some("mobile.sheet.panel"))
+        .snapshot(
+            ui::snap_id!("{cancel_id}"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
+        )
         .relative()
         .flex_1()
         .h(px(44.0))
@@ -359,7 +368,10 @@ pub(super) fn render_confirm_delete_content(
 
     let mut confirm_btn = div()
         .id(confirm_id.clone())
-        .snapshot(confirm_id, Some("mobile.sheet.panel"))
+        .snapshot(
+            ui::snap_id!("{confirm_id}"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
+        )
         .relative()
         .flex_1()
         .h(px(44.0))

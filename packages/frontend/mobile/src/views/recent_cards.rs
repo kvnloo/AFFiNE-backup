@@ -78,7 +78,12 @@ pub(super) fn recent_cards(
             .id("mobile.home.recent.viewport")
             .when(
                 geometry.contains(TOP_H + RECENT_HEADER_H, CARD_H + 16.0),
-                |el| el.snapshot("mobile.home.recent.viewport", Some("mobile.home.scroll")),
+                |el| {
+                    el.snapshot(
+                        ui::snap_id!("mobile.home.recent.viewport"),
+                        Some(ui::snap_id!("mobile.home.scroll")),
+                    )
+                },
             )
             .relative()
             .w_full()

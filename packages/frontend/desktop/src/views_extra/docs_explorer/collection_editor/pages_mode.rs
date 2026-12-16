@@ -84,7 +84,7 @@ pub(super) fn render(
                 doc_row(&entry.meta, custom_icon.as_ref(), Some(checked), &ecx)
                     .snapshot(
                         ui::snap_id!("desktop.collection_editor.doc.{id}"),
-                        Some("desktop.collection_editor"),
+                        Some(ui::snap_id!("desktop.collection_editor")),
                     )
                     .snapshot_focused(checked)
                     .cursor_pointer()
@@ -153,8 +153,8 @@ pub(super) fn render(
                         .child(
                             div()
                                 .snapshot(
-                                    "desktop.collection_editor.selected",
-                                    Some("desktop.collection_editor"),
+                                    ui::snap_id!("desktop.collection_editor.selected"),
+                                    Some(ui::snap_id!("desktop.collection_editor")),
                                 )
                                 .snapshot_text(count.clone())
                                 .flex()
@@ -170,8 +170,8 @@ pub(super) fn render(
                                 true,
                             )
                             .snapshot(
-                                "desktop.collection_editor.clear",
-                                Some("desktop.collection_editor"),
+                                ui::snap_id!("desktop.collection_editor.clear"),
+                                Some(ui::snap_id!("desktop.collection_editor")),
                             )
                             .on_click(move |_, _, app| {
                                 clear.edit(app, |editor| editor.value.allow_list.clear())

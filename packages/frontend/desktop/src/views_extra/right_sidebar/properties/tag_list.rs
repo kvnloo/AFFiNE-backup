@@ -28,7 +28,7 @@ impl Properties {
     ) -> Div {
         let palette = self.palette;
         let prefix = self.location.snapshot_prefix();
-        let parent_snapshot = Some(self.location.parent_snapshot());
+        let parent_snapshot = Some(ui::snap_id!("{}", self.location.parent_snapshot()));
         let shell = self.shell.read(app);
         let (store, theme) = (&shell.state.store, shell.state.theme);
         let tokens = crate::theme_tokens_for(theme);
@@ -50,7 +50,10 @@ impl Properties {
             let id = &tag.definition.id;
             let color = tag.color(tokens) & 0x00ff_ffff;
             let mut pill = div()
-                .snapshot(ui::snap_id!("{prefix}.tag.attached.{id}"), parent_snapshot)
+                .snapshot(
+                    ui::snap_id!("{prefix}.tag.attached.{id}"),
+                    parent_snapshot.clone(),
+                )
                 .snapshot_focused(focused)
                 .flex()
                 .flex_shrink(0.0)

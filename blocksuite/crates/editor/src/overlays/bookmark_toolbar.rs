@@ -254,8 +254,8 @@ impl Overlays {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(emit_val(cx, open_ev))
             .snapshot(
-                "overlay.bookmark_toolbar.open",
-                Some("overlay.bookmark_toolbar"),
+                ui::snap_id!("overlay.bookmark_toolbar.open"),
+                Some(ui::snap_id!("overlay.bookmark_toolbar")),
             )
             .snapshot_text(&host)
             .child(host)
@@ -282,7 +282,7 @@ impl Overlays {
             link_group.push(toolbar_icon_button(
                 id,
                 snap,
-                "overlay.bookmark_toolbar",
+                ui::snap_id!("overlay.bookmark_toolbar"),
                 label,
                 FlowRect::new(cursor_x, btn_y, btn, btn),
                 false,
@@ -330,8 +330,8 @@ impl Overlays {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(emit_val(cx, toggle_view))
                 .snapshot(
-                    "overlay.bookmark_toolbar.card",
-                    Some("overlay.bookmark_toolbar"),
+                    ui::snap_id!("overlay.bookmark_toolbar.card"),
+                    Some(ui::snap_id!("overlay.bookmark_toolbar")),
                 )
                 .snapshot_focused(view_open)
                 .snapshot_text(Key::EditorCommonCardView.t(scene.locale))
@@ -348,7 +348,7 @@ impl Overlays {
             toolbar_icon_button(
                 "bm-tb-style",
                 ui::snap_id!("overlay.bookmark_toolbar.style"),
-                "overlay.bookmark_toolbar",
+                ui::snap_id!("overlay.bookmark_toolbar"),
                 Key::EditorCommonCardStyle.t(scene.locale),
                 FlowRect::new(cursor_x, btn_y, btn, btn),
                 style_open,
@@ -371,7 +371,7 @@ impl Overlays {
         let cap_btn = toolbar_icon_button(
             "bm-tb-caption",
             ui::snap_id!("overlay.bookmark_toolbar.caption"),
-            "overlay.bookmark_toolbar",
+            ui::snap_id!("overlay.bookmark_toolbar"),
             Key::EditorCommonCaption.t(scene.locale),
             FlowRect::new(cursor_x, btn_y, btn, btn),
             false,
@@ -398,7 +398,7 @@ impl Overlays {
             toolbar_icon_button(
                 "bm-tb-more",
                 ui::snap_id!("overlay.bookmark_toolbar.more"),
-                "overlay.bookmark_toolbar",
+                ui::snap_id!("overlay.bookmark_toolbar"),
                 Key::EditorCommonMore.t(scene.locale),
                 FlowRect::new(cursor_x, btn_y, btn, btn),
                 more_open,
@@ -471,7 +471,7 @@ impl Overlays {
                 1.0,
                 true,
                 ui::snap_id!("overlay.bookmark_toolbar.view_menu"),
-                "overlay.bookmark_toolbar",
+                ui::snap_id!("overlay.bookmark_toolbar"),
                 palette,
             );
             for (suffix, label, selected, act) in rows {
@@ -487,7 +487,7 @@ impl Overlays {
                 panel = panel.child(choice_row(
                     format!("bm-view-{suffix}"),
                     ui::snap_id!("overlay.bookmark_toolbar.view.{suffix}"),
-                    "overlay.bookmark_toolbar.view_menu",
+                    ui::snap_id!("overlay.bookmark_toolbar.view_menu"),
                     label,
                     selected,
                     ev,
@@ -520,11 +520,11 @@ impl Overlays {
                 1.0,
                 true,
                 ui::snap_id!("overlay.bookmark_toolbar.style_menu"),
-                "overlay.bookmark_toolbar",
+                ui::snap_id!("overlay.bookmark_toolbar"),
                 palette,
             )
             .child(card_style_options(
-                "overlay.bookmark_toolbar.style_menu",
+                ui::snap_id!("overlay.bookmark_toolbar.style_menu"),
                 [
                     ui::snap_id!("overlay.bookmark_toolbar.style.horizontal"),
                     ui::snap_id!("overlay.bookmark_toolbar.style.list"),
@@ -564,7 +564,7 @@ impl Overlays {
                 1.0,
                 true,
                 ui::snap_id!("overlay.bookmark_toolbar.more_menu"),
-                "overlay.bookmark_toolbar",
+                ui::snap_id!("overlay.bookmark_toolbar"),
                 palette,
             );
             for row in rows {
@@ -578,7 +578,7 @@ impl Overlays {
                 panel = panel.child(toolbar_menu_row(
                     format!("bm-more-{suffix}"),
                     ui::snap_id!("overlay.bookmark_toolbar.{suffix}"),
-                    "overlay.bookmark_toolbar.more_menu",
+                    ui::snap_id!("overlay.bookmark_toolbar.more_menu"),
                     label,
                     icon(icon_name, TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                     false,
@@ -596,7 +596,7 @@ impl Overlays {
             panel = panel.child(toolbar_menu_row(
                 "bm-more-delete",
                 ui::snap_id!("overlay.bookmark_toolbar.delete"),
-                "overlay.bookmark_toolbar.more_menu",
+                ui::snap_id!("overlay.bookmark_toolbar.more_menu"),
                 Key::EditorCommonDelete.t(scene.locale),
                 icon("DeleteIcon", TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                 false,
@@ -736,7 +736,7 @@ impl ui::RenderOnce for BookmarkThumbnail {
 }
 
 pub(super) fn card_style_options<V: OverlayHost>(
-    parent: &'static str,
+    parent: ui::SnapshotId,
     snapshots: [ui::SnapshotId; 2],
     current_style: BookmarkCardStyle,
     locale: Locale,
@@ -751,7 +751,7 @@ pub(super) fn card_style_options<V: OverlayHost>(
             style
                 .thumbnail_button(style.wire_value(), current_style == style, palette, cx)
                 .on_click(emit_val(cx, event))
-                .snapshot(snapshot, Some(parent))
+                .snapshot(snapshot, Some(parent.clone()))
                 .snapshot_focused(current_style == style)
                 .snapshot_text(style.thumbnail_label().t(locale)),
         );

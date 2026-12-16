@@ -49,7 +49,7 @@ pub(super) fn slider(
     let mut thumb = div()
         .snapshot(
             ui::snap_id!("desktop.settings.font.size.thumb"),
-            Some("desktop.settings.font.size"),
+            Some(ui::snap_id!("desktop.settings.font.size")),
         )
         .absolute()
         .left(ui::relative(fraction))
@@ -63,7 +63,7 @@ pub(super) fn slider(
         .id(SLIDER_ID)
         .snapshot(
             ui::snap_id!("desktop.settings.font.size"),
-            Some(super::MODAL_ID),
+            Some(ui::snap_id!("{}", super::MODAL_ID)),
         )
         .track_focus(&focus)
         .snapshot_focused(focus.is_focused(window))

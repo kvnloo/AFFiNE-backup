@@ -220,9 +220,15 @@ impl PlaygroundView {
                 .bg(color);
             if r.y >= v.scroll_y && r.bottom() <= v.scroll_y + v.height {
                 if caret {
-                    d = d.snapshot("page.local_caret", Some(PAGE_SURFACE_ID));
+                    d = d.snapshot(
+                        ui::snap_id!("page.local_caret"),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                    );
                 } else if std::mem::take(&mut first_box) {
-                    d = d.snapshot("page.selection", Some(PAGE_SURFACE_ID));
+                    d = d.snapshot(
+                        ui::snap_id!("page.selection"),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                    );
                 }
             }
             el.push(d.into_any_element());
@@ -315,7 +321,10 @@ impl PlaygroundView {
                     .child(hint);
                 if rect.y >= v.scroll_y && rect.bottom() <= v.scroll_y + v.height {
                     hint_el = hint_el
-                        .snapshot("page.block_placeholder", Some(PAGE_SURFACE_ID))
+                        .snapshot(
+                            ui::snap_id!("page.block_placeholder"),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                        )
                         .snapshot_text(hint);
                 }
                 el.push(hint_el.into_any_element());

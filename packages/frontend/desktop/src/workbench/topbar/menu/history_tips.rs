@@ -56,7 +56,7 @@ impl RenderOnce for TipsArt {
         div()
             .snapshot(
                 ui::snap_id!("desktop.header.history_tips.art"),
-                Some("desktop.header.history_tips"),
+                Some(ui::snap_id!("desktop.header.history_tips")),
             )
             .w(px(WIDTH))
             .h(px(ART_HEIGHT))
@@ -192,7 +192,10 @@ impl HistoryTips {
         let button = |id: &'static str, label: &'static str, focus: &FocusHandle| {
             div()
                 .id(id)
-                .snapshot(ui::snap_id!("{id}"), Some("desktop.header.history_tips"))
+                .snapshot(
+                    ui::snap_id!("{id}"),
+                    Some(ui::snap_id!("desktop.header.history_tips")),
+                )
                 .snapshot_text(label)
                 .track_focus(focus)
                 .tab_index(0)
@@ -244,7 +247,7 @@ impl HistoryTips {
             .id("desktop.header.history_tips")
             .snapshot(
                 ui::snap_id!("desktop.header.history_tips"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .snapshot_text(title.clone())
             .track_focus(&shell.header_focus)
@@ -263,7 +266,7 @@ impl HistoryTips {
                 div()
                     .snapshot(
                         ui::snap_id!("desktop.header.history_tips.title"),
-                        Some("desktop.header.history_tips"),
+                        Some(ui::snap_id!("desktop.header.history_tips")),
                     )
                     .snapshot_text(title.clone())
                     .pt(px(20.0))
@@ -278,7 +281,7 @@ impl HistoryTips {
                 div()
                     .snapshot(
                         ui::snap_id!("desktop.header.history_tips.description"),
-                        Some("desktop.header.history_tips"),
+                        Some(ui::snap_id!("desktop.header.history_tips")),
                     )
                     .snapshot_text(description)
                     .px(px(24.0))
@@ -295,7 +298,7 @@ impl HistoryTips {
             .id("desktop.header.history_tips.backdrop")
             .snapshot(
                 ui::snap_id!("desktop.header.history_tips.backdrop"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .absolute()
             .inset_0()

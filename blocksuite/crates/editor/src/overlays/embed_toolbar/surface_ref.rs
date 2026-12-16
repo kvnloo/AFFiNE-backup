@@ -211,8 +211,8 @@ impl Overlays {
                 1.0,
                 true,
                 false,
-                "overlay.embed_toolbar",
-                "overlay.embed_toolbar.open_menu",
+                ui::snap_id!("overlay.embed_toolbar"),
+                ui::snap_id!("overlay.embed_toolbar.open_menu"),
                 super::link_popup::OpenDocMenuConfig {
                     target: OpenTarget::Edgeless,
                     panel_id: "embed-open-menu",
@@ -254,7 +254,7 @@ impl Overlays {
                 .text_color(palette.text_primary)
                 .snapshot(
                     ui::snap_id!("overlay.embed_toolbar.title"),
-                    Some("overlay.embed_toolbar"),
+                    Some(ui::snap_id!("overlay.embed_toolbar")),
                 )
                 .snapshot_text(&title)
                 .child(icon(title_icon, TITLE_ICON, palette.icon).into_any_element());
@@ -267,7 +267,7 @@ impl Overlays {
                     "embed-tb-open-menu",
                     ui::snap_id!("overlay.embed_toolbar.open"),
                     ui::snap_id!("overlay.embed_toolbar.open_menu_trigger"),
-                    "overlay.embed_toolbar",
+                    ui::snap_id!("overlay.embed_toolbar"),
                     OpenTarget::Edgeless,
                     scene.locale,
                     false,
@@ -284,7 +284,7 @@ impl Overlays {
                 super::link_popup::render_open_doc_single_button(
                     "embed-tb-open",
                     ui::snap_id!("overlay.embed_toolbar.open"),
-                    "overlay.embed_toolbar",
+                    ui::snap_id!("overlay.embed_toolbar"),
                     OpenTarget::Edgeless,
                     scene.locale,
                     false,
@@ -302,7 +302,7 @@ impl Overlays {
         let copy_el = toolbar_icon_button(
             "embed-tb-copy",
             ui::snap_id!("overlay.embed_toolbar.copy"),
-            "overlay.embed_toolbar",
+            ui::snap_id!("overlay.embed_toolbar"),
             Key::EditorCommonCopy.t(scene.locale),
             FlowRect::new(cursor_x, btn_y, btn, btn),
             false,
@@ -321,7 +321,7 @@ impl Overlays {
         let caption_el = toolbar_icon_button(
             "embed-tb-caption",
             ui::snap_id!("overlay.embed_toolbar.caption"),
-            "overlay.embed_toolbar",
+            ui::snap_id!("overlay.embed_toolbar"),
             Key::EditorCommonCaption.t(scene.locale),
             FlowRect::new(cursor_x, btn_y, btn, btn),
             has_caption,
@@ -345,7 +345,7 @@ impl Overlays {
             toolbar_icon_button(
                 "embed-tb-more",
                 ui::snap_id!("overlay.embed_toolbar.more"),
-                "overlay.embed_toolbar",
+                ui::snap_id!("overlay.embed_toolbar"),
                 Key::EditorCommonMore.t(scene.locale),
                 FlowRect::new(cursor_x, btn_y, btn, btn),
                 more_open,
@@ -400,7 +400,10 @@ impl Overlays {
                 .items_center()
                 .child(div().flex_1())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .snapshot("overlay.embed_toolbar", Some("root.canvas"))
+                .snapshot(
+                    ui::snap_id!("overlay.embed_toolbar"),
+                    Some(ui::snap_id!("root.canvas")),
+                )
         }
         .child(self.toolbar_bounds.measure("embed", open_menu_open))
         .when_some(split_probe, |el, probe| el.child(probe))
@@ -431,7 +434,7 @@ impl Overlays {
                 1.0,
                 true,
                 ui::snap_id!("overlay.embed_toolbar.more_menu"),
-                "overlay.embed_toolbar",
+                ui::snap_id!("overlay.embed_toolbar"),
                 palette,
             );
             if has_link {
@@ -439,7 +442,7 @@ impl Overlays {
                     .child(toolbar_menu_row(
                         "embed-more-copy-link",
                         ui::snap_id!("overlay.embed_toolbar.more.copy_link"),
-                        "overlay.embed_toolbar.more_menu",
+                        ui::snap_id!("overlay.embed_toolbar.more_menu"),
                         Key::EditorCommonCopyOriginalLink.t(scene.locale),
                         icon("LinkIcon", TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                         false,
@@ -454,7 +457,7 @@ impl Overlays {
             panel = panel.child(toolbar_menu_row(
                 "embed-more-delete",
                 ui::snap_id!("overlay.embed_toolbar.more.delete"),
-                "overlay.embed_toolbar.more_menu",
+                ui::snap_id!("overlay.embed_toolbar.more_menu"),
                 Key::EditorCommonDelete.t(scene.locale),
                 icon("DeleteIcon", TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                 false,

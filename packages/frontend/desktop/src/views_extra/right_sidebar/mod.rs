@@ -221,7 +221,7 @@ fn build_right_sidebar_shell(
         button("desktop.inspector.close", "", palette, true)
             .snapshot(
                 ui::snap_id!("desktop.inspector.close"),
-                Some("desktop.inspector"),
+                Some(ui::snap_id!("desktop.inspector")),
             )
             .size(px(28.0))
             .px(px(0.0))
@@ -241,7 +241,10 @@ fn build_right_sidebar_shell(
             }),
     );
     max_width(div().id("desktop.inspector"), ui::relative(1.0))
-        .snapshot("desktop.inspector", Some("desktop.shell.root"))
+        .snapshot(
+            ui::snap_id!("desktop.inspector"),
+            Some(ui::snap_id!("desktop.shell.root")),
+        )
         .w(px(WORKBENCH_SIDEBAR_WIDTH))
         .h_full()
         .flex_shrink(0.0)
@@ -258,7 +261,10 @@ fn build_right_sidebar_shell(
 
 fn empty_inspector_content(palette: DesktopPalette) -> AnyElement {
     div()
-        .snapshot("desktop.inspector.empty", Some("desktop.inspector"))
+        .snapshot(
+            ui::snap_id!("desktop.inspector.empty"),
+            Some(ui::snap_id!("desktop.inspector")),
+        )
         .flex()
         .flex_1()
         .w_full()
@@ -433,7 +439,10 @@ fn inspector_tab_btn(
     let anchor_capture = anchor.clone();
     let mut btn = div()
         .id(id)
-        .snapshot(id, Some("desktop.inspector"))
+        .snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("desktop.inspector")),
+        )
         .relative()
         .tab_stop(true)
         .flex()
@@ -498,7 +507,10 @@ impl ui::Render for TabTooltip {
             .child(
                 tooltip_bubble(self.label, self.theme)
                     .shadow(crate::theme_shadow(self.theme, "--affine-shadow-1"))
-                    .snapshot("desktop.inspector.tab.tooltip", Some("desktop.shell.root"))
+                    .snapshot(
+                        ui::snap_id!("desktop.inspector.tab.tooltip"),
+                        Some(ui::snap_id!("desktop.shell.root")),
+                    )
                     .snapshot_text(self.label),
             )
     }

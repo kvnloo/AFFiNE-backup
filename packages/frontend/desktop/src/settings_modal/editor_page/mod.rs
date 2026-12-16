@@ -184,7 +184,7 @@ fn date_format_selector(
         .id(DATE_FORMAT_TRIGGER_ID)
         .snapshot(
             ui::snap_id!("desktop.settings.editor.date_format"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .snapshot_focused(focused)
         .snapshot_text(date_format_label(current, journal))
@@ -282,7 +282,7 @@ fn date_format_selector(
                 .id("settings-editor-date-format-menu")
                 .snapshot(
                     ui::snap_id!("desktop.settings.editor.date_format.menu"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .occlude()
                 .w(px(176.0))
@@ -309,7 +309,7 @@ fn date_format_selector(
                                     "desktop.settings.editor.date_format.{}",
                                     format.as_str()
                                 ),
-                                Some(MODAL_ID),
+                                Some(ui::snap_id!("{MODAL_ID}")),
                             )
                             .snapshot_focused(marked)
                             .snapshot_text(label)

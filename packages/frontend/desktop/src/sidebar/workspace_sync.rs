@@ -289,7 +289,7 @@ impl RenderOnce for WorkspaceCardTitle {
         let (label, icon) = sync.visual(palette);
         let row = div()
             .id("workspace-sync-status")
-            .snapshot("desktop.sidebar.workspace_sync_status", None)
+            .snapshot(ui::snap_id!("desktop.sidebar.workspace_sync_status"), None)
             .snapshot_text(label)
             .h(px(HEIGHT))
             .line_height(px(HEIGHT))
@@ -326,7 +326,7 @@ impl Render for SyncTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let tokens = theme_tokens_for(self.theme);
         let mut tooltip = div()
-            .snapshot("desktop.sidebar.workspace_sync_tooltip", None)
+            .snapshot(ui::snap_id!("desktop.sidebar.workspace_sync_tooltip"), None)
             .snapshot_text(self.message.clone())
             .px(px(8.0))
             .min_h(px(20.0))

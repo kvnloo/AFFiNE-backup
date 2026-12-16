@@ -80,7 +80,7 @@ pub(super) fn render_publish_to_web_section(
     let mut panel = div()
         .snapshot(
             ui::snap_id!("desktop.header.share.publish_section"),
-            Some("desktop.header.share"),
+            Some(ui::snap_id!("desktop.header.share")),
         )
         .flex()
         .flex_col()
@@ -186,7 +186,7 @@ pub(super) fn render_publish_to_web_section(
             div()
                 .snapshot(
                     ui::snap_id!("desktop.header.share.publish_error"),
-                    Some("desktop.header.share"),
+                    Some(ui::snap_id!("desktop.header.share")),
                 )
                 .snapshot_text(error.clone())
                 .text_color(palette.danger)

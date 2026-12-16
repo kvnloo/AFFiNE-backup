@@ -103,7 +103,7 @@ fn row_button(
     let click = activate.clone();
     div()
         .id(id)
-        .snapshot(snapshot, Some(MODAL_ID))
+        .snapshot(snapshot, Some(ui::snap_id!("{MODAL_ID}")))
         .relative()
         .flex()
         .items_center()
@@ -254,7 +254,7 @@ impl SettingsModal {
         if let Some(reason) = list_blocker {
             rows.push(
                 self.blob_note(reason, false)
-                    .snapshot(ui::snap_id!("{BLOCKED}"), Some(MODAL_ID))
+                    .snapshot(ui::snap_id!("{BLOCKED}"), Some(ui::snap_id!("{MODAL_ID}")))
                     .snapshot_text(reason),
             );
         } else if loading && count == 0 {
@@ -272,7 +272,7 @@ impl SettingsModal {
                     .child(
                         self.blob_note(error.clone(), true)
                             .flex_1()
-                            .snapshot(ui::snap_id!("{ERROR}"), Some(MODAL_ID))
+                            .snapshot(ui::snap_id!("{ERROR}"), Some(ui::snap_id!("{MODAL_ID}")))
                             .snapshot_text(error),
                     )
                     .child(
@@ -310,7 +310,10 @@ impl SettingsModal {
             };
             rows.push(
                 div()
-                    .snapshot(ui::snap_id!("{SECTION}.notice"), Some(MODAL_ID))
+                    .snapshot(
+                        ui::snap_id!("{SECTION}.notice"),
+                        Some(ui::snap_id!("{MODAL_ID}")),
+                    )
                     .snapshot_text(text.clone())
                     .child(self.blob_note(text, failed)),
             );

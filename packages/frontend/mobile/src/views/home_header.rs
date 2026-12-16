@@ -39,7 +39,10 @@ pub(super) fn floating_header(
     let button = |id: &'static str, icon| {
         div()
             .id(id)
-            .snapshot(id, Some("mobile.home.header"))
+            .snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.home.header")),
+            )
             .relative()
             .size(px(44.0))
             .flex_shrink(0.0)
@@ -93,7 +96,10 @@ pub(super) fn floating_header(
     }));
     let mut header = row_dir(dir)
         .id("mobile.home.header")
-        .snapshot("mobile.home.header", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.home.header"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .relative()
         .w_full()
         .h(px(HEADER_H))
@@ -119,7 +125,10 @@ pub(super) fn floating_header(
             header = header.child(
                 div()
                     .id(action_id)
-                    .snapshot(action_id, Some("mobile.home.header"))
+                    .snapshot(
+                        ui::snap_id!("{action_id}"),
+                        Some(ui::snap_id!("mobile.home.header")),
+                    )
                     .relative()
                     .size(px(44.0))
                     .flex_shrink(0.0)
@@ -178,7 +187,10 @@ pub(super) fn scrolling_header(
         row_dir(dir)
             .id("mobile.home.quick_search")
             .when(geometry.contains(67.0, 44.0), |el| {
-                el.snapshot("mobile.home.quick_search", Some("mobile.home.scroll"))
+                el.snapshot(
+                    ui::snap_id!("mobile.home.quick_search"),
+                    Some(ui::snap_id!("mobile.home.scroll")),
+                )
             })
             .relative()
             .w_full()
@@ -225,7 +237,10 @@ fn workspace_button(
     row_dir(dir)
         .id("mobile.home.workspace_btn")
         .when(visible, |el| {
-            el.snapshot("mobile.home.workspace_btn", Some("mobile.shell.root"))
+            el.snapshot(
+                ui::snap_id!("mobile.home.workspace_btn"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
         })
         .relative()
         .min_w(px(0.0))

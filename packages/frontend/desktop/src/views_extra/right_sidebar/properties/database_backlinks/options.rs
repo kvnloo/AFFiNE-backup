@@ -121,7 +121,10 @@ impl Panel<'_> {
                     "{}.database.{key}.value",
                     self.properties.location.snapshot_prefix()
                 ),
-                Some(self.properties.location.parent_snapshot()),
+                Some(ui::snap_id!(
+                    "{}",
+                    self.properties.location.parent_snapshot()
+                )),
             )
             .snapshot_focused(focused)
             .track_focus(&stop.set_tab_stop(tab_stop))

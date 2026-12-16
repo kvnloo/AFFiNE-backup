@@ -79,7 +79,7 @@ pub(super) fn render_split_button(
         .id("desktop.header.share.copy")
         .snapshot(
             ui::snap_id!("desktop.header.share.copy"),
-            Some("desktop.header.share.copy_group"),
+            Some(ui::snap_id!("desktop.header.share.copy_group")),
         )
         .snapshot_text(copy_label)
         .flex_1()
@@ -114,7 +114,7 @@ pub(super) fn render_split_button(
         .id("desktop.header.share.modes")
         .snapshot(
             ui::snap_id!("desktop.header.share.modes"),
-            Some("desktop.header.share.copy_group"),
+            Some(ui::snap_id!("desktop.header.share.copy_group")),
         )
         .relative()
         .w(px(32.0))
@@ -157,7 +157,7 @@ pub(super) fn render_split_button(
         .id("desktop.header.share.copy_group")
         .snapshot(
             ui::snap_id!("desktop.header.share.copy_group"),
-            Some("desktop.header.share"),
+            Some(ui::snap_id!("desktop.header.share")),
         )
         .relative()
         .w_full()
@@ -249,7 +249,7 @@ pub(super) fn render_dropdown(
         .id("desktop.header.share.menu")
         .snapshot(
             ui::snap_id!("desktop.header.share.menu"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .absolute()
         .left(px(left))

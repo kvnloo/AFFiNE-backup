@@ -98,7 +98,10 @@ impl Render for CreateWorkspaceForm {
         let text = self.name().to_owned();
         let field = div()
             .id("desktop.create_workspace_modal.name_input")
-            .snapshot("desktop.create_workspace_modal.name_input", Some(FORM))
+            .snapshot(
+                ui::snap_id!("desktop.create_workspace_modal.name_input"),
+                Some(ui::snap_id!("{FORM}")),
+            )
             .snapshot_focused(self.input.is_focused(window))
             .snapshot_text(text)
             .relative()
@@ -286,7 +289,7 @@ fn section(label: &'static str, snapshot: ui::SnapshotId, input: AnyElement) -> 
         .py(px(12.0))
         .child(
             div()
-                .snapshot(snapshot, Some(FORM))
+                .snapshot(snapshot, Some(ui::snap_id!("{FORM}")))
                 .snapshot_text(label)
                 .text_size(px(ui_tokens::TYPOGRAPHY.font_sm_px))
                 .line_height(px(22.0))
@@ -360,7 +363,10 @@ pub(crate) fn render(
     };
     let trigger = div()
         .id("desktop.create_workspace_modal.type")
-        .snapshot("desktop.create_workspace_modal.type", Some(FORM))
+        .snapshot(
+            ui::snap_id!("desktop.create_workspace_modal.type"),
+            Some(ui::snap_id!("{FORM}")),
+        )
         .snapshot_text(local)
         .snapshot_focused(state.trigger.is_focused(window))
         .track_focus(&state.trigger)
@@ -382,7 +388,10 @@ pub(crate) fn render(
         .child(local)
         .child(ui_kit::rotated(
             svg()
-                .snapshot("desktop.create_workspace_modal.type.arrow", Some(ID))
+                .snapshot(
+                    ui::snap_id!("desktop.create_workspace_modal.type.arrow"),
+                    Some(ui::snap_id!("{ID}")),
+                )
                 .data(icons::ARROW_DOWN_SMALL.svg.as_bytes())
                 .size(px(16.0))
                 .flex_shrink(0.0)
@@ -395,7 +404,7 @@ pub(crate) fn render(
         .child(measure(&state.trigger_bounds));
 
     let content = div()
-        .snapshot(FORM, Some(ID))
+        .snapshot(ui::snap_id!("{FORM}"), Some(ui::snap_id!("{ID}")))
         .flex()
         .flex_col()
         .flex_shrink(0.0)
@@ -506,8 +515,8 @@ fn type_menu(
     let item = div()
         .id("desktop.create_workspace_modal.type_menu.local")
         .snapshot(
-            "desktop.create_workspace_modal.type_menu.local",
-            Some("desktop.create_workspace_modal.type_menu"),
+            ui::snap_id!("desktop.create_workspace_modal.type_menu.local"),
+            Some(ui::snap_id!("desktop.create_workspace_modal.type_menu")),
         )
         .snapshot_text(label)
         .flex()
@@ -524,7 +533,10 @@ fn type_menu(
         .child(icon_svg(icons::DONE.svg, icon));
     let menu = div()
         .id("desktop.create_workspace_modal.type_menu")
-        .snapshot("desktop.create_workspace_modal.type_menu", Some(FORM))
+        .snapshot(
+            ui::snap_id!("desktop.create_workspace_modal.type_menu"),
+            Some(ui::snap_id!("{FORM}")),
+        )
         .occlude()
         .absolute()
         .left(trigger.left() - card.left())

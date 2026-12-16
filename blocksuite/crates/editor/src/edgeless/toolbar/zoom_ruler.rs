@@ -63,7 +63,7 @@ pub fn build_mobile_zoom_ruler<V: 'static>(
         .items_center()
         .snapshot(
             ui::snap_id!("chrome.edgeless_zoom.fit"),
-            Some("chrome.edgeless_zoom"),
+            Some(ui::snap_id!("chrome.edgeless_zoom")),
         )
         .snapshot_text(Key::EditorEdgelessZoomFitToScreen.t(locale))
         .child(
@@ -106,7 +106,7 @@ pub fn build_mobile_zoom_ruler<V: 'static>(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .snapshot(
             ui::snap_id!("chrome.edgeless_zoom"),
-            Some(super::EDGELESS_VIEWPORT_ID),
+            Some(ui::snap_id!("{}", super::EDGELESS_VIEWPORT_ID)),
         )
         .child(
             div()
@@ -122,7 +122,7 @@ pub fn build_mobile_zoom_ruler<V: 'static>(
                 .whitespace_nowrap()
                 .snapshot(
                     ui::snap_id!("chrome.edgeless_zoom.label"),
-                    Some("chrome.edgeless_zoom"),
+                    Some(ui::snap_id!("chrome.edgeless_zoom")),
                 )
                 .snapshot_text(&label)
                 .child(label),

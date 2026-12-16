@@ -207,8 +207,8 @@ impl PlaygroundView {
                         let _ = on_click(this, win, cx);
                     }))
                     .snapshot(
-                        format_args!("overlay.table_toolbar.{snap_suffix}"),
-                        Some("overlay.table_toolbar"),
+                        ui::snap_id!("overlay.table_toolbar.{snap_suffix}"),
+                        Some(ui::snap_id!("overlay.table_toolbar")),
                     )
                     .snapshot_text(label)
                     .child(label)
@@ -246,8 +246,8 @@ impl PlaygroundView {
                             }
                         }))
                         .snapshot(
-                            format_args!("overlay.table_toolbar.{id}"),
-                            Some("overlay.table_toolbar"),
+                            ui::snap_id!("overlay.table_toolbar.{id}"),
+                            Some(ui::snap_id!("overlay.table_toolbar")),
                         )
                         .snapshot_text(label)
                         .child(label),
@@ -310,7 +310,10 @@ impl PlaygroundView {
                     }
                     cx.notify();
                 }))
-                .snapshot("overlay.table_toolbar.more", Some("overlay.table_toolbar"))
+                .snapshot(
+                    ui::snap_id!("overlay.table_toolbar.more"),
+                    Some(ui::snap_id!("overlay.table_toolbar")),
+                )
                 .snapshot_text(Key::EditorCommonMore.t(locale))
                 .child({
                     let ink = palette.text_secondary;
@@ -348,7 +351,10 @@ impl PlaygroundView {
             .border_color(palette.border)
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .snapshot("overlay.table_toolbar", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.table_toolbar"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .when(axis.is_some(), |el| {
                 el.child(
                     ui::canvas(move |bounds, _, _| toolbar.set(bounds), |_, (), _, _| {})
@@ -384,8 +390,8 @@ impl PlaygroundView {
                 .right(px(8.0))
                 .bottom(px(v.height - screen_y + 8.0))
                 .snapshot(
-                    "overlay.table_toolbar.axis_menu.viewport",
-                    Some("root.canvas"),
+                    ui::snap_id!("overlay.table_toolbar.axis_menu.viewport"),
+                    Some(ui::snap_id!("root.canvas")),
                 );
             if let Some(panel) = menu.downcast_mut::<ui::Stateful<ui::Div>>() {
                 // Keep the frame stationary while its shared menu content scrolls.

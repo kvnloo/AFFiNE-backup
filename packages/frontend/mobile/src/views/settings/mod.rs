@@ -49,7 +49,10 @@ pub(in crate::views) fn render_settings(
 
     let back_btn = row_dir(dir)
         .id("mobile.settings.back_btn")
-        .snapshot("mobile.settings.back_btn", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.settings.back_btn"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .relative()
         .h(px(44.0))
         .min_w(px(64.0))
@@ -82,7 +85,10 @@ pub(in crate::views) fn render_settings(
 
     let header = row_dir(dir)
         .id("mobile.settings.header")
-        .snapshot("mobile.settings.header", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.settings.header"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .w_full()
         .h(px(52.0))
         .flex_shrink(0.0)

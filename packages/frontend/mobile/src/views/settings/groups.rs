@@ -187,7 +187,10 @@ fn render_group_row(
         .child(trailing);
 
     if in_viewport {
-        row = row.snapshot(row_id, Some("mobile.shell.root"));
+        row = row.snapshot(
+            ui::snap_id!("{row_id}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        );
     }
     if interaction != SettingRowInteraction::Info {
         row = row.on_click(cx.listener(move |this, _, _, cx| {
@@ -358,7 +361,10 @@ pub(super) fn render_workspace_group(
                 .text_color(palette.text_muted),
         );
     if gctx.row_in_viewport(header_y, 54.0) {
-        ws_header = ws_header.snapshot(ws_row_id, Some("mobile.shell.root"));
+        ws_header = ws_header.snapshot(
+            ui::snap_id!("{ws_row_id}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        );
     }
 
     let sync_y = header_y + 54.0;
@@ -453,7 +459,10 @@ pub(super) fn render_workspace_group(
                     ),
             );
         if gctx.row_in_viewport(members_y, 44.0) {
-            members_row = members_row.snapshot(members_id, Some("mobile.shell.root"));
+            members_row = members_row.snapshot(
+                ui::snap_id!("{members_id}"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            );
         }
         card = card.child(members_row);
     }
@@ -528,7 +537,10 @@ pub(super) fn static_row(
         row = row.border_t(px(1.0)).border_color(palette.border);
     }
     if gctx.row_in_viewport(y_top, 44.0) {
-        row = row.snapshot(ui::snap_id!("{id}"), Some("mobile.shell.root"));
+        row = row.snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        );
     }
     row
 }
@@ -665,7 +677,10 @@ pub(super) fn render_sign_out_card(
         );
 
     if gctx.row_in_viewport(y_top, 44.0) {
-        btn = btn.snapshot(id, Some("mobile.shell.root"));
+        btn = btn.snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        );
     }
     btn
 }

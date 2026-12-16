@@ -136,8 +136,8 @@ impl Overlays {
             .items_center()
             .justify_center()
             .snapshot(
-                "overlay.format_toolbar.link_apply",
-                Some("overlay.format_toolbar"),
+                ui::snap_id!("overlay.format_toolbar.link_apply"),
+                Some(ui::snap_id!("overlay.format_toolbar")),
             )
             .snapshot_focused(valid)
             .snapshot_text(Key::EditorCommonApply.t(locale))
@@ -171,7 +171,10 @@ impl Overlays {
             .border_color(chrome_border_color(palette))
             .shadow(palette.theme.shadows("--affine-overlay-shadow").into())
             .opacity(fade)
-            .snapshot("overlay.format_toolbar", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.format_toolbar"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .snapshot_focused(true)
             .block_mouse_except_scroll()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

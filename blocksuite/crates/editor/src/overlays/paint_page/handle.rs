@@ -279,7 +279,10 @@ impl Overlays {
                     .child(icon("PlusIcon", 14.0, palette.icon));
                 if viewport.fully_visible(&plus_rect) {
                     plus = plus
-                        .snapshot("overlay.add_block_button", Some(PAGE_SURFACE_ID))
+                        .snapshot(
+                            ui::snap_id!("overlay.add_block_button"),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                        )
                         .snapshot_text(block.block_id.clone());
                 }
                 elements.push(plus.into_any_element());
@@ -336,7 +339,10 @@ impl Overlays {
             };
             if viewport.fully_visible(&target) {
                 element = element
-                    .snapshot("overlay.drag_handle", Some(PAGE_SURFACE_ID))
+                    .snapshot(
+                        ui::snap_id!("overlay.drag_handle"),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                    )
                     .snapshot_focused(dragging)
                     .snapshot_text(block.block_id.clone());
             }
@@ -377,7 +383,10 @@ impl Overlays {
             if viewport.intersects(&line) {
                 let mut element = place(viewport.to_local(&line)).bg(palette.brand);
                 if viewport.fully_visible(&line) {
-                    element = element.snapshot("overlay.drop_indicator", Some(PAGE_SURFACE_ID));
+                    element = element.snapshot(
+                        ui::snap_id!("overlay.drop_indicator"),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                    );
                 }
                 elements.push(element.into_any_element());
             }
@@ -420,7 +429,7 @@ impl Overlays {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .snapshot("overlay.block_drag_ghost", None)
+                .snapshot(ui::snap_id!("overlay.block_drag_ghost"), None)
                 .child(
                     div()
                         .flex_1()
@@ -456,7 +465,10 @@ impl Overlays {
                     .border_1()
                     .border_color(palette.brand.opacity(0.45));
                 if viewport.fully_visible(&rect) {
-                    box_el = box_el.snapshot("overlay.page_marquee", Some(PAGE_SURFACE_ID));
+                    box_el = box_el.snapshot(
+                        ui::snap_id!("overlay.page_marquee"),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                    );
                 }
                 elements.push(box_el.into_any_element());
             }

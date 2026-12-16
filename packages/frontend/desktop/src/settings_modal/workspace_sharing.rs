@@ -102,7 +102,7 @@ impl SettingsModal {
                 div()
                     .snapshot(
                         ui::snap_id!("desktop.settings.preference.storage"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .snapshot_text(summary.clone())
                     .flex()
@@ -141,7 +141,7 @@ impl SettingsModal {
                         div()
                             .snapshot(
                                 ui::snap_id!("desktop.settings.preference.storage.details"),
-                                Some(MODAL_ID),
+                                Some(ui::snap_id!("{MODAL_ID}")),
                             )
                             .snapshot_text(details.clone())
                             .text_size(px(12.0))
@@ -179,7 +179,7 @@ impl SettingsModal {
             (None, None) => div()
                 .snapshot(
                     ui::snap_id!("desktop.settings.preference.storage.loading"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .text_size(px(13.0))
                 .text_color(palette.text_secondary)
@@ -226,7 +226,7 @@ impl SettingsModal {
                 None => div()
                     .snapshot(
                         ui::snap_id!("desktop.settings.preference.sharing.loading"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .text_size(px(13.0))
                     .text_color(palette.text_secondary)

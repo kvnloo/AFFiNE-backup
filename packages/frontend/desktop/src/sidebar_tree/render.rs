@@ -31,7 +31,10 @@ fn invite_row(
         false,
         palette,
     )
-    .snapshot(id, Some("desktop.sidebar.scroll"))
+    .snapshot(
+        ui::snap_id!("{id}"),
+        Some(ui::snap_id!("desktop.sidebar.scroll")),
+    )
     .snapshot_text(label)
     .on_click(cx.listener(|shell, _, window, cx| {
         if invite_members_available(shell) {

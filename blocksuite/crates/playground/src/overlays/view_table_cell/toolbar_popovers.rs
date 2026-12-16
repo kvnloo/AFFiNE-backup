@@ -185,8 +185,8 @@ impl PlaygroundView {
                 }),
             )
             .snapshot(
-                format_args!("overlay.table_toolbar.axis_menu"),
-                Some("root.canvas"),
+                ui::snap_id!("overlay.table_toolbar.axis_menu"),
+                Some(ui::snap_id!("root.canvas")),
             );
         let mut contents = div()
             .relative()
@@ -351,8 +351,8 @@ impl PlaygroundView {
                         cx.notify();
                     }))
                     .snapshot(
-                        format_args!("overlay.table_toolbar.axis_menu.{snap}"),
-                        Some("overlay.table_toolbar.axis_menu"),
+                        ui::snap_id!("overlay.table_toolbar.axis_menu.{snap}"),
+                        Some(ui::snap_id!("overlay.table_toolbar.axis_menu")),
                     )
                     .snapshot_text(label)
                     .gap(px(8.0))
@@ -507,8 +507,8 @@ fn table_axis_swatches(
                         let _ = this.table_set_axis_background(is_row, value, win, cx);
                     }))
                     .snapshot(
-                        format_args!("overlay.table_toolbar.axis_menu.bg_{slug}"),
-                        Some("overlay.table_toolbar.axis_menu"),
+                        ui::snap_id!("overlay.table_toolbar.axis_menu.bg_{slug}"),
+                        Some(ui::snap_id!("overlay.table_toolbar.axis_menu")),
                     )
                     .snapshot_text(name.t(locale)),
             )

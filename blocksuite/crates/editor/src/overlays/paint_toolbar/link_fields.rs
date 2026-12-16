@@ -66,12 +66,12 @@ pub(super) fn render_link_field<V: OverlayHost>(
     let (id, snapshot, placeholder) = match kind {
         LinkEditField::Text => (
             "link_text_input",
-            "overlay.format_toolbar.link_text_input",
+            ui::snap_id!("overlay.format_toolbar.link_text_input"),
             Key::EditorFormatToolbarDisplayText,
         ),
         LinkEditField::Url => (
             "link_url_input",
-            "overlay.format_toolbar.link_input",
+            ui::snap_id!("overlay.format_toolbar.link_input"),
             Key::EditorFormatToolbarLinkPlaceholder,
         ),
     };
@@ -116,7 +116,7 @@ pub(super) fn render_link_field<V: OverlayHost>(
         .items_center()
         .overflow_hidden()
         .text_size(px(style.font_px))
-        .snapshot(snapshot, Some("overlay.format_toolbar"))
+        .snapshot(snapshot, Some(ui::snap_id!("overlay.format_toolbar")))
         .snapshot_focused(focused)
         .snapshot_text(shown);
     if interactive {
@@ -240,8 +240,8 @@ pub(super) fn render_toolbar_link_row<V: OverlayHost>(
         })
         .text_color(palette.on_accent)
         .snapshot(
-            "overlay.format_toolbar.link_apply",
-            Some("overlay.format_toolbar"),
+            ui::snap_id!("overlay.format_toolbar.link_apply"),
+            Some(ui::snap_id!("overlay.format_toolbar")),
         )
         .snapshot_focused(url_valid)
         .snapshot_text(Key::EditorCommonApply.t(locale))
@@ -277,8 +277,8 @@ pub(super) fn render_toolbar_link_row<V: OverlayHost>(
             .pl(px(LINK_GAP))
             .rounded(px(radius))
             .snapshot(
-                "overlay.format_toolbar.link_remove",
-                Some("overlay.format_toolbar"),
+                ui::snap_id!("overlay.format_toolbar.link_remove"),
+                Some(ui::snap_id!("overlay.format_toolbar")),
             )
             .snapshot_text(Key::EditorCommonRemove.t(locale));
         if interactive {

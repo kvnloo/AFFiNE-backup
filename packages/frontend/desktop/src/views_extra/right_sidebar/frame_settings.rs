@@ -89,7 +89,7 @@ pub(super) fn settings_gear_button(
         .id("desktop.inspector.frame.settings")
         .snapshot(
             ui::snap_id!("desktop.inspector.frame.settings"),
-            Some("desktop.inspector"),
+            Some(ui::snap_id!("desktop.inspector")),
         )
         .snapshot_text(label)
         .relative()
@@ -155,7 +155,7 @@ pub(super) fn render_settings_popover(
             .child(label)
     };
     let toggle_row = |id: &'static str,
-                      snap: &'static str,
+                      snap: ui::SnapshotId,
                       label: &'static str,
                       checked: bool,
                       mutate: fn(&mut FramePresentationSettings)| {
@@ -168,7 +168,7 @@ pub(super) fn render_settings_popover(
         };
         div()
             .id(id)
-            .snapshot(ui::snap_id!("{snap}"), Some("desktop.inspector"))
+            .snapshot(snap, Some(ui::snap_id!("desktop.inspector")))
             .snapshot_text(label)
             .h(px(28.0))
             .px(px(12.0))
@@ -220,7 +220,7 @@ pub(super) fn render_settings_popover(
         .id("desktop.inspector.frame.settings_menu")
         .snapshot(
             ui::snap_id!("desktop.inspector.frame.settings_menu"),
-            Some("desktop.inspector"),
+            Some(ui::snap_id!("desktop.inspector")),
         )
         .w(px(220.0))
         .p(px(8.0))
@@ -235,7 +235,7 @@ pub(super) fn render_settings_popover(
         .child(section_label(Key::DocPageHeaderPreviewSettings.t(locale)))
         .child(toggle_row(
             "frame-setting-fill-screen",
-            "desktop.inspector.frame.setting.fill_screen",
+            ui::snap_id!("desktop.inspector.frame.setting.fill_screen"),
             Key::ShellMenuFillScreen.t(locale),
             settings.fill_screen,
             |s| s.fill_screen = !s.fill_screen,
@@ -244,14 +244,14 @@ pub(super) fn render_settings_popover(
         .child(section_label(Key::ShellMenuPlaybackSettings.t(locale)))
         .child(toggle_row(
             "frame-setting-black-bg",
-            "desktop.inspector.frame.setting.black_background",
+            ui::snap_id!("desktop.inspector.frame.setting.black_background"),
             Key::ShellMenuDarkBackground.t(locale),
             settings.black_background,
             |s| s.black_background = !s.black_background,
         ))
         .child(toggle_row(
             "frame-setting-hide-toolbar",
-            "desktop.inspector.frame.setting.hide_toolbar",
+            ui::snap_id!("desktop.inspector.frame.setting.hide_toolbar"),
             Key::ShellMenuHideToolbar.t(locale),
             settings.hide_toolbar,
             |s| s.hide_toolbar = !s.hide_toolbar,

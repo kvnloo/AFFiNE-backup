@@ -136,7 +136,7 @@ pub(crate) fn sidebar_row(
         .relative()
         .snapshot(
             ui::snap_id!("desktop.notifications.trigger"),
-            Some("desktop.sidebar"),
+            Some(ui::snap_id!("desktop.sidebar")),
         )
         .snapshot_text(Key::CollabDiscussionNotifications.t(locale))
         .child(measure)
@@ -235,7 +235,7 @@ pub(crate) fn popup(
             )
             .snapshot(
                 ui::snap_id!("desktop.notifications.sign_in"),
-                Some(SNAPSHOT_ROOT),
+                Some(ui::snap_id!("{SNAPSHOT_ROOT}")),
             )
             .on_click(cx.listener(|shell, _, _, cx| {
                 shell.cloud.notifications.close();
@@ -349,7 +349,10 @@ pub(crate) fn popup(
             presence.wrap(
                 div()
                     .id(ROOT)
-                    .snapshot(ui::snap_id!("{SNAPSHOT_ROOT}"), Some("desktop.shell.root"))
+                    .snapshot(
+                        ui::snap_id!("{SNAPSHOT_ROOT}"),
+                        Some(ui::snap_id!("desktop.shell.root")),
+                    )
                     .block_mouse_except_scroll()
                     .absolute()
                     .left(px(rect.left))
@@ -403,7 +406,7 @@ impl RenderOnce for InboxMenu {
             .id("notifications-more-actions")
             .snapshot(
                 ui::snap_id!("desktop.notifications.actions"),
-                Some(SNAPSHOT_ROOT),
+                Some(ui::snap_id!("{SNAPSHOT_ROOT}")),
             )
             .track_focus(&focus)
             .tab_index(0)
@@ -470,7 +473,7 @@ impl RenderOnce for InboxMenu {
                         .rounded(px(4.0))
                         .snapshot(
                             ui::snap_id!("desktop.notifications.read_all"),
-                            Some(SNAPSHOT_ROOT),
+                            Some(ui::snap_id!("{SNAPSHOT_ROOT}")),
                         )
                         .snapshot_text(self.label)
                         .gap(px(8.0))
@@ -635,7 +638,7 @@ fn error_empty_state(
             action_pill("notifications-more", retry_label, palette, true)
                 .snapshot(
                     ui::snap_id!("desktop.notifications.retry"),
-                    Some(SNAPSHOT_ROOT),
+                    Some(ui::snap_id!("{SNAPSHOT_ROOT}")),
                 )
                 .on_click(cx.listener(|shell, _, _, cx| retry_notifications(shell, cx))),
         )
@@ -676,7 +679,7 @@ fn inline_error(
             )
             .snapshot(
                 ui::snap_id!("desktop.notifications.retry"),
-                Some(SNAPSHOT_ROOT),
+                Some(ui::snap_id!("{SNAPSHOT_ROOT}")),
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();

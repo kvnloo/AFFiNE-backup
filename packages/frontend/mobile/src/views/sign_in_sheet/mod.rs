@@ -100,7 +100,10 @@ fn render_cloud_field_styled(
 
     let mut box_el = row_dir(dir)
         .id(field_id)
-        .snapshot(field_id, Some("mobile.sheet.panel"))
+        .snapshot(
+            ui::snap_id!("{field_id}"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
+        )
         .relative()
         .w_full()
         .h(px(44.0))
@@ -164,7 +167,10 @@ pub(in crate::views) fn action_button(
     };
     let mut btn = div()
         .id(id)
-        .snapshot(id, Some("mobile.sheet.panel"))
+        .snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
+        )
         .relative()
         .w_full()
         .h(px(44.0))
@@ -319,8 +325,8 @@ pub(in crate::views) fn render_sign_in_content(
             let mut toggle_pw = div()
                 .id("mobile.sheet.sign_in.toggle_password_btn")
                 .snapshot(
-                    "mobile.sheet.sign_in.toggle_password_btn",
-                    Some("mobile.sheet.panel"),
+                    ui::snap_id!("mobile.sheet.sign_in.toggle_password_btn"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
                 )
                 .relative()
                 .w(px(44.0))
@@ -379,8 +385,8 @@ pub(in crate::views) fn render_sign_in_content(
             let mut forgot_btn = div()
                 .id("mobile.sheet.sign_in.forgot_password_btn")
                 .snapshot(
-                    "mobile.sheet.sign_in.forgot_password_btn",
-                    Some("mobile.sheet.panel"),
+                    ui::snap_id!("mobile.sheet.sign_in.forgot_password_btn"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
                 )
                 .relative()
                 .w_full()

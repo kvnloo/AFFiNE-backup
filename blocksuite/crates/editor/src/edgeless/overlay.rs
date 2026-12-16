@@ -95,7 +95,10 @@ pub fn build_edgeless_authoring_overlay(
                 .h(px(h))
                 .when(!painted_outline, |el| el.border_color(brand).border_2());
             if visible_box {
-                box_el = box_el.snapshot("edgeless.selection_box", Some(EDGELESS_VIEWPORT_ID));
+                box_el = box_el.snapshot(
+                    ui::snap_id!("edgeless.selection_box"),
+                    Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+                );
             }
             if painted_outline {
                 elements.extend(ui::harness::snapshot_children(|boxes| {
@@ -139,7 +142,10 @@ pub fn build_edgeless_authoring_overlay(
                         && lx + 10.0 <= viewport_width
                         && ty + 10.0 <= viewport_height
                     {
-                        h_el = h_el.snapshot(kind.snapshot_id(), Some(EDGELESS_VIEWPORT_ID));
+                        h_el = h_el.snapshot(
+                            ui::snap_id!("{}", kind.snapshot_id()),
+                            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+                        );
                     }
                     elements.push(h_el.into_any_element());
                 }
@@ -179,7 +185,10 @@ pub fn build_edgeless_authoring_overlay(
                     && lx + 12.0 <= viewport_width
                     && ty + 12.0 <= viewport_height
                 {
-                    h_el = h_el.snapshot(kind.snapshot_id(), Some(EDGELESS_VIEWPORT_ID));
+                    h_el = h_el.snapshot(
+                        ui::snap_id!("{}", kind.snapshot_id()),
+                        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+                    );
                 }
                 elements.push(h_el.into_any_element());
             }
@@ -206,7 +215,10 @@ pub fn build_edgeless_authoring_overlay(
                         && lx + 6.0 <= viewport_width
                         && ty + 22.0 <= viewport_height
                     {
-                        h_el = h_el.snapshot(kind.snapshot_id(), Some(EDGELESS_VIEWPORT_ID));
+                        h_el = h_el.snapshot(
+                            ui::snap_id!("{}", kind.snapshot_id()),
+                            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+                        );
                     }
                     elements.push(h_el.into_any_element());
                 }
@@ -237,7 +249,10 @@ pub fn build_edgeless_authoring_overlay(
                                     .top(px(ry))
                                     .w(px(12.0))
                                     .h(px(12.0))
-                                    .snapshot(snap_id, Some(EDGELESS_VIEWPORT_ID))
+                                    .snapshot(
+                                        ui::snap_id!("{snap_id}"),
+                                        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+                                    )
                                     .into_any_element(),
                             );
                         }
@@ -320,8 +335,8 @@ pub fn build_edgeless_authoring_overlay(
             if hx >= 0.0 && hy >= 0.0 && hx + 14.0 <= viewport_width && hy + 24.0 <= viewport_height
             {
                 dh = dh.snapshot(
-                    HandleKind::DragHandle.snapshot_id(),
-                    Some(EDGELESS_VIEWPORT_ID),
+                    ui::snap_id!("{}", HandleKind::DragHandle.snapshot_id()),
+                    Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
                 );
             }
             elements.push(dh.into_any_element());
@@ -351,7 +366,10 @@ pub fn build_edgeless_authoring_overlay(
                     .bg(palette.text_primary.opacity(0.86))
                     .text_size(px(11.0))
                     .text_color(palette.background)
-                    .snapshot("edgeless.transform_hud", Some(EDGELESS_VIEWPORT_ID))
+                    .snapshot(
+                        ui::snap_id!("edgeless.transform_hud"),
+                        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+                    )
                     .snapshot_text(&label)
                     .child(label)
                     .into_any_element(),
@@ -391,7 +409,10 @@ pub fn build_edgeless_authoring_overlay(
                     .border_2()
                     .border_color(brand)
                     .bg(brand.opacity(0.06))
-                    .snapshot("edgeless.frame_drop_highlight", Some(EDGELESS_VIEWPORT_ID))
+                    .snapshot(
+                        ui::snap_id!("edgeless.frame_drop_highlight"),
+                        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+                    )
                     .into_any_element(),
             );
         }
@@ -422,7 +443,7 @@ pub fn build_edgeless_authoring_overlay(
                                 .bg(guide_color)
                                 .snapshot(
                                     ui::snap_id!("edgeless.snap_guideline.{i}"),
-                                    Some(EDGELESS_VIEWPORT_ID),
+                                    Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
                                 )
                                 .into_any_element(),
                         );
@@ -442,7 +463,7 @@ pub fn build_edgeless_authoring_overlay(
                                 .bg(guide_color)
                                 .snapshot(
                                     ui::snap_id!("edgeless.snap_guideline.{i}"),
-                                    Some(EDGELESS_VIEWPORT_ID),
+                                    Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
                                 )
                                 .into_any_element(),
                         );
@@ -474,7 +495,10 @@ pub fn build_edgeless_authoring_overlay(
                 .border_1()
                 .border_color(brand);
             if x >= 0.0 && y >= 0.0 && x + w <= viewport_width && y + h <= viewport_height {
-                mq = mq.snapshot("edgeless.marquee", Some(EDGELESS_VIEWPORT_ID));
+                mq = mq.snapshot(
+                    ui::snap_id!("edgeless.marquee"),
+                    Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+                );
             }
             elements.push(mq.into_any_element());
         }

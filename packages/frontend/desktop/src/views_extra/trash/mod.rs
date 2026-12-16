@@ -482,7 +482,10 @@ impl RenderOnce for TrashView {
         };
         let mut root = div()
             .id("desktop.trash.view")
-            .snapshot("desktop.trash.view", Some("desktop.workbench"))
+            .snapshot(
+                ui::snap_id!("desktop.trash.view"),
+                Some(ui::snap_id!("desktop.workbench")),
+            )
             .relative()
             .flex()
             .flex_col()
@@ -518,7 +521,7 @@ impl RenderOnce for TrashView {
                 selection: select_mode.then_some(selected_count),
                 snapshot: ui::snap_id!("desktop.trash.selection.toolbar"),
                 count_snapshot: ui::snap_id!("desktop.trash.selection.count"),
-                parent: PARENT,
+                parent: ui::snap_id!("{PARENT}"),
                 locale,
                 palette,
                 theme,
@@ -630,7 +633,7 @@ impl RenderOnce for TrashView {
                     illustration_snapshot: ui::snap_id!("desktop.trash.empty_illustration"),
                     title_snapshot: ui::snap_id!("desktop.trash.empty_title"),
                     description_snapshot: ui::snap_id!("desktop.trash.empty_description"),
-                    snapshot_parent: "desktop.trash.view",
+                    snapshot_parent: ui::snap_id!("desktop.trash.view"),
                     actions: Vec::new(),
                 },
                 &self.shell,

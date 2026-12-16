@@ -166,8 +166,8 @@ fn build_icon_strip_menu<V: EdgelessElementToolbarHost>(
             .gap(px(GAP)),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.sub_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     for (id, label, icon, active, action) in items {
@@ -206,7 +206,7 @@ fn build_icon_strip_menu<V: EdgelessElementToolbarHost>(
             }))
             .snapshot(
                 ui::snap_id!("chrome.edgeless_element_toolbar.sub.{id}"),
-                Some("chrome.edgeless_element_toolbar.sub_menu"),
+                Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
             )
             .snapshot_text(label)
             .child(art);
@@ -574,8 +574,8 @@ pub(super) fn build_sub_menu_pill<V: EdgelessElementToolbarHost>(
                     .gap(px(4.0)),
             )
             .snapshot(
-                "chrome.edgeless_element_toolbar.sub_menu",
-                Some(EDGELESS_VIEWPORT_ID),
+                ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+                Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
             );
             for (id, label, align) in [
                 (
@@ -618,8 +618,8 @@ pub(super) fn build_sub_menu_pill<V: EdgelessElementToolbarHost>(
                         );
                     }))
                     .snapshot(
-                        format_args!("chrome.edgeless_element_toolbar.sub.ta_{id}"),
-                        Some("chrome.edgeless_element_toolbar.sub_menu"),
+                        ui::snap_id!("chrome.edgeless_element_toolbar.sub.ta_{id}"),
+                        Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
                     )
                     .snapshot_text(label)
                     .child(text_align_icon(align, col));
@@ -714,8 +714,8 @@ fn build_text_chip_submenu<V: EdgelessElementToolbarHost>(
             .gap(px(4.0)),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.sub_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
     for (id, label, active, action) in items {
         let text_col = if active {
@@ -747,7 +747,7 @@ fn build_text_chip_submenu<V: EdgelessElementToolbarHost>(
                 }))
                 .snapshot(
                     ui::snap_id!("chrome.edgeless_element_toolbar.sub.{id}"),
-                    Some("chrome.edgeless_element_toolbar.sub_menu"),
+                    Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
                 )
                 .snapshot_text(label)
                 .child(label),

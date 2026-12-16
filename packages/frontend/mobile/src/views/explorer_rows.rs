@@ -34,7 +34,7 @@ fn new_doc_button(
         .id("mobile.explorer.new_doc_btn")
         .snapshot(
             ui::snap_id!("mobile.explorer.new_doc_btn"),
-            Some("mobile.shell.root"),
+            Some(ui::snap_id!("mobile.shell.root")),
         )
         .relative()
         .w(px(44.0))
@@ -112,7 +112,10 @@ pub(super) fn explorer_doc_row(
         );
     if publish_visible {
         row = row
-            .snapshot(ui::snap_id!("{row_id}"), Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("{row_id}"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .child(a11y_bounds_probe(row_id, env.a11y_bounds.clone()));
     }
     if top_border {
@@ -158,7 +161,7 @@ pub(super) fn drilldown_header(
         .id("mobile.explorer.header")
         .snapshot(
             ui::snap_id!("mobile.explorer.header"),
-            Some("mobile.shell.root"),
+            Some(ui::snap_id!("mobile.shell.root")),
         )
         .w_full()
         .h(px(56.0))
@@ -174,7 +177,7 @@ pub(super) fn drilldown_header(
                 .id("mobile.explorer.back_btn")
                 .snapshot(
                     ui::snap_id!("mobile.explorer.back_btn"),
-                    Some("mobile.shell.root"),
+                    Some(ui::snap_id!("mobile.shell.root")),
                 )
                 .relative()
                 .h(px(44.0))

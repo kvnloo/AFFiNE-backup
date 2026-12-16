@@ -141,8 +141,8 @@ pub(super) fn build_font_menu<V: EdgelessElementToolbarHost>(
             .flex_col(),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.sub_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
     // `label` names the row in IDs, `text` is the text it shows.
     let add_row = |label: &'static str,
@@ -184,8 +184,8 @@ pub(super) fn build_font_menu<V: EdgelessElementToolbarHost>(
                 this.edgeless_element_action(action.clone(), window, cx);
             }))
             .snapshot(
-                format_args!("chrome.edgeless_element_toolbar.{id}.{label}"),
-                Some("chrome.edgeless_element_toolbar.sub_menu"),
+                ui::snap_id!("chrome.edgeless_element_toolbar.{id}.{label}"),
+                Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
             )
             .snapshot_text(text)
             .child(div().flex_1().child(text))

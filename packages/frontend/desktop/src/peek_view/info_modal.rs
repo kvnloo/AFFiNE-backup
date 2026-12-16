@@ -81,7 +81,10 @@ impl RenderOnce for PeekDocInfoLayer {
         let accepts_input = self.presence.accepts_input;
         let mut close_button = div()
             .id("desktop.header.dialog.close")
-            .snapshot("desktop.header.dialog.close", Some("desktop.header.dialog"))
+            .snapshot(
+                ui::snap_id!("desktop.header.dialog.close"),
+                Some(ui::snap_id!("desktop.header.dialog")),
+            )
             .w(px(32.0))
             .h(px(32.0))
             .flex_shrink(0.0)
@@ -127,9 +130,10 @@ impl RenderOnce for PeekDocInfoLayer {
             palette,
         );
 
-        let mut card = div()
-            .id("desktop.header.dialog")
-            .snapshot("desktop.header.dialog", Some("desktop.shell.root"));
+        let mut card = div().id("desktop.header.dialog").snapshot(
+            ui::snap_id!("desktop.header.dialog"),
+            Some(ui::snap_id!("desktop.shell.root")),
+        );
         if accepts_input {
             card = card.track_focus(&info_focus);
         }
@@ -167,7 +171,10 @@ impl RenderOnce for PeekDocInfoLayer {
                 .id("desktop.header.dialog.backdrop")
                 .absolute()
                 .inset_0()
-                .snapshot("desktop.header.dialog.backdrop", Some("desktop.shell.root"))
+                .snapshot(
+                    ui::snap_id!("desktop.header.dialog.backdrop"),
+                    Some(ui::snap_id!("desktop.shell.root")),
+                )
                 .occlude()
                 .bg(palette.scrim)
                 .into_any_element()

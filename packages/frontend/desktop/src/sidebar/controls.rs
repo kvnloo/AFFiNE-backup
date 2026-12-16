@@ -77,7 +77,7 @@ pub(super) fn workspace_header(
     )
     .flex_1()
     .min_w_0()
-    .snapshot("desktop.sidebar.workspace_switcher", None)
+    .snapshot(ui::snap_id!("desktop.sidebar.workspace_switcher"), None)
     .when_some(trigger_bounds.clone(), |el, bounds| {
         el.relative()
             .child(trigger_hit_area(bounds.clone()))
@@ -249,7 +249,10 @@ pub(super) fn quick_actions(
                 false,
                 palette,
             )
-            .snapshot("desktop.sidebar.quick_search", Some("desktop.sidebar"))
+            .snapshot(
+                ui::snap_id!("desktop.sidebar.quick_search"),
+                Some(ui::snap_id!("desktop.sidebar")),
+            )
             .snapshot_text(Key::ShellWorkbenchSearch.t(locale))
             .flex_1()
             .min_w_0()
@@ -359,7 +362,7 @@ fn new_doc_menu(
             .into_iter()
             .map(|(action, snapshot, icon, label, mode)| {
                 nav_row(action, icon, label, false, menu_palette)
-                    .snapshot(snapshot, Some(id))
+                    .snapshot(snapshot, Some(ui::snap_id!("{id}")))
                     .snapshot_text(label)
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.state.sidebar.dismiss_popups();
@@ -379,7 +382,10 @@ fn new_doc_menu(
                 templates,
                 menu_palette,
             )
-            .snapshot("desktop.sidebar.new_doc_template", Some(id))
+            .snapshot(
+                ui::snap_id!("desktop.sidebar.new_doc_template"),
+                Some(ui::snap_id!("{id}")),
+            )
             .relative()
             .child(
                 svg()
@@ -472,7 +478,7 @@ fn button(
 ) -> Stateful<ui::Div> {
     div()
         .id(id)
-        .snapshot(snapshot, Some("desktop.sidebar"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.sidebar")))
         .w(px(width))
         .h(px(28.0))
         .flex_shrink(0.0)
@@ -575,7 +581,7 @@ fn surface(
     };
     let mut panel = div()
         .id(id)
-        .snapshot(snapshot, Some("desktop.sidebar"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.sidebar")))
         .occlude()
         .on_click(|_, _, app| app.stop_propagation())
         .flex()
@@ -823,7 +829,7 @@ mod tests {
                 // Rows of the sidebar menus fill the panel with a relative width.
                 let row = div()
                     .id("test.row")
-                    .snapshot("test.row", Some("test.popup"))
+                    .snapshot(ui::snap_id!("test.row"), Some(ui::snap_id!("test.popup")))
                     .w_full()
                     .flex()
                     .child(crate::widgets::menu_item::menu_label(self.label));

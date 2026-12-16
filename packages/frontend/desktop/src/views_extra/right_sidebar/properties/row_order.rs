@@ -253,7 +253,10 @@ impl Panel<'_> {
                         .render(locale, self.properties.palette)
                         .snapshot(
                             ui::snap_id!("{prefix}.value.{id}"),
-                            Some(self.properties.location.parent_snapshot()),
+                            Some(ui::snap_id!(
+                                "{}",
+                                self.properties.location.parent_snapshot()
+                            )),
                         )
                         .snapshot_text(editor.label(locale).to_owned()),
                 )

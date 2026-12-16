@@ -193,7 +193,7 @@ impl Overlays {
                 "link-popup-open-menu",
                 ui::snap_id!("overlay.link_popup.open_doc"),
                 ui::snap_id!("overlay.link_popup.open_menu"),
-                "overlay.link_popup",
+                ui::snap_id!("overlay.link_popup"),
                 OpenTarget::Doc,
                 scene.locale,
                 ref_same_doc,
@@ -227,7 +227,7 @@ impl Overlays {
             })
             .snapshot(
                 ui::snap_id!("overlay.link_popup.open"),
-                Some("overlay.link_popup"),
+                Some(ui::snap_id!("overlay.link_popup")),
             )
             .snapshot_text(&label_text)
             .child(div().w_full().truncate().child(label_text));
@@ -248,7 +248,7 @@ impl Overlays {
             groups.push(vec![toolbar_icon_button(
                 "link-popup-copy",
                 ui::snap_id!("overlay.link_popup.copy"),
-                "overlay.link_popup",
+                ui::snap_id!("overlay.link_popup"),
                 Key::EditorCommonCopyLink.t(scene.locale),
                 FlowRect::new(cursor_x, btn_y, btn, btn),
                 false,
@@ -262,7 +262,7 @@ impl Overlays {
             let mut g_actions = vec![toolbar_icon_button(
                 "link-popup-copy",
                 ui::snap_id!("overlay.link_popup.copy"),
-                "overlay.link_popup",
+                ui::snap_id!("overlay.link_popup"),
                 Key::EditorCommonCopyLink.t(scene.locale),
                 FlowRect::new(cursor_x, btn_y, btn, btn),
                 false,
@@ -277,7 +277,7 @@ impl Overlays {
                 g_actions.push(toolbar_icon_button(
                     "link-popup-alias",
                     ui::snap_id!("overlay.link_popup.alias"),
-                    "overlay.link_popup",
+                    ui::snap_id!("overlay.link_popup"),
                     Key::EditorLinkPopupEditAlias.t(scene.locale),
                     FlowRect::new(cursor_x, btn_y, btn, btn),
                     false,
@@ -291,7 +291,7 @@ impl Overlays {
                 g_actions.push(toolbar_icon_button(
                     "link-popup-edit",
                     ui::snap_id!("overlay.link_popup.edit"),
-                    "overlay.link_popup",
+                    ui::snap_id!("overlay.link_popup"),
                     Key::EditorLinkPopupEditDescription.t(scene.locale),
                     FlowRect::new(cursor_x, btn_y, btn, btn),
                     false,
@@ -329,7 +329,7 @@ impl Overlays {
                     .text_color(view_ink)
                     .snapshot(
                         ui::snap_id!("overlay.link_popup.view"),
-                        Some("overlay.link_popup"),
+                        Some(ui::snap_id!("overlay.link_popup")),
                     )
                     .snapshot_focused(view_open)
                     .snapshot_text(Key::EditorCommonInlineView.t(scene.locale))
@@ -358,7 +358,7 @@ impl Overlays {
             let more_btn = toolbar_icon_button(
                 "link-popup-more",
                 ui::snap_id!("overlay.link_popup.more"),
-                "overlay.link_popup",
+                ui::snap_id!("overlay.link_popup"),
                 Key::EditorCommonMore.t(scene.locale),
                 FlowRect::new(cursor_x, btn_y, btn, btn),
                 more_open,
@@ -423,7 +423,7 @@ impl Overlays {
                 progress,
                 interactive,
                 ui::snap_id!("overlay.link_popup.view_menu"),
-                "overlay.link_popup",
+                ui::snap_id!("overlay.link_popup"),
                 palette,
             );
             for (suffix, label, selected, act) in rows {
@@ -434,7 +434,7 @@ impl Overlays {
                 panel = panel.child(choice_row(
                     format!("link-popup-view-{suffix}"),
                     ui::snap_id!("overlay.link_popup.{suffix}"),
-                    "overlay.link_popup.view_menu",
+                    ui::snap_id!("overlay.link_popup.view_menu"),
                     label,
                     selected,
                     ev,
@@ -467,13 +467,13 @@ impl Overlays {
                 progress,
                 interactive,
                 ui::snap_id!("overlay.link_popup.more_menu"),
-                "overlay.link_popup",
+                ui::snap_id!("overlay.link_popup"),
                 palette,
             )
             .child(toolbar_menu_row(
                 "link-popup-unlink",
                 ui::snap_id!("overlay.link_popup.unlink"),
-                "overlay.link_popup.more_menu",
+                ui::snap_id!("overlay.link_popup.more_menu"),
                 unlink_label,
                 if is_ref {
                     icon("DeleteIcon", TOOLBAR_MENU_ICON, palette.icon).into_any_element()

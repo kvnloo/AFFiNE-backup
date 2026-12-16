@@ -285,7 +285,7 @@ impl Overlays {
             strip_groups.push(vec![toolbar_icon_button(
                 id,
                 snap,
-                "overlay.attachment_toolbar",
+                ui::snap_id!("overlay.attachment_toolbar"),
                 label,
                 anchor,
                 false,
@@ -334,7 +334,7 @@ impl Overlays {
                     toolbar_icon_button(
                         "att-tb-more",
                         ui::snap_id!("overlay.attachment_toolbar.more"),
-                        "overlay.attachment_toolbar",
+                        ui::snap_id!("overlay.attachment_toolbar"),
                         Key::EditorCommonMore.t(scene.locale),
                         FlowRect::new(rect.right() - pinned, btn_y, btn, btn),
                         more_open,
@@ -410,8 +410,8 @@ impl Overlays {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(emit(cx, move |_: &ClickEvent| toggle.clone()))
             .snapshot(
-                "overlay.attachment_toolbar.view",
-                Some("overlay.attachment_toolbar"),
+                ui::snap_id!("overlay.attachment_toolbar.view"),
+                Some(ui::snap_id!("overlay.attachment_toolbar")),
             )
             .snapshot_focused(open)
             .snapshot_text(label)
@@ -471,7 +471,7 @@ impl Overlays {
             1.0,
             true,
             ui::snap_id!("overlay.attachment_toolbar.view_menu"),
-            "overlay.attachment_toolbar",
+            ui::snap_id!("overlay.attachment_toolbar"),
             palette,
         );
         let disabled_ink = palette
@@ -484,7 +484,7 @@ impl Overlays {
                 choice_row(
                     format!("att-view-{suffix}"),
                     snap,
-                    "overlay.attachment_toolbar.view_menu",
+                    ui::snap_id!("overlay.attachment_toolbar.view_menu"),
                     label,
                     selected,
                     OverlayEvent::AttachmentToolbarAction {
@@ -509,7 +509,10 @@ impl Overlays {
                     .whitespace_nowrap()
                     .text_color(disabled_ink)
                     .when(selected, |el| el.bg(palette.hover))
-                    .snapshot(snap, Some("overlay.attachment_toolbar.view_menu"))
+                    .snapshot(
+                        snap,
+                        Some(ui::snap_id!("overlay.attachment_toolbar.view_menu")),
+                    )
                     .snapshot_focused(selected)
                     .snapshot_text(label)
                     .child(menu_row_label_box(label))
@@ -559,7 +562,7 @@ impl Overlays {
             1.0,
             true,
             ui::snap_id!("overlay.attachment_toolbar.more_menu"),
-            "overlay.attachment_toolbar",
+            ui::snap_id!("overlay.attachment_toolbar"),
             palette,
         );
         for row in rows {
@@ -573,7 +576,7 @@ impl Overlays {
             panel = panel.child(toolbar_menu_row(
                 format!("att-more-{suffix}"),
                 ui::snap_id!("overlay.attachment_toolbar.more.{suffix}"),
-                "overlay.attachment_toolbar.more_menu",
+                ui::snap_id!("overlay.attachment_toolbar.more_menu"),
                 label,
                 icon(icon_name, TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                 false,
@@ -608,7 +611,7 @@ impl Overlays {
                 .child(toolbar_menu_row(
                     format!("att-more-{suffix}"),
                     ui::snap_id!("overlay.attachment_toolbar.more.{suffix}"),
-                    "overlay.attachment_toolbar.more_menu",
+                    ui::snap_id!("overlay.attachment_toolbar.more_menu"),
                     label,
                     icon(icon_def.name, TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                     false,

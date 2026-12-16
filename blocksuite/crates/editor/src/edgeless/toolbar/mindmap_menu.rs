@@ -199,8 +199,8 @@ pub(super) fn build_mindmap_menu<V: EdgelessToolbarHost>(
         .gap(px(BTN_GAP))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .snapshot(
-            "chrome.edgeless_toolbar.mindmap_menu",
-            Some(EDGELESS_VIEWPORT_ID),
+            ui::snap_id!("chrome.edgeless_toolbar.mindmap_menu"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
         );
     if !shadows.is_empty() {
         menu = menu.shadow(shadows.into());
@@ -227,8 +227,8 @@ pub(super) fn build_mindmap_menu<V: EdgelessToolbarHost>(
                 }),
             )
             .snapshot(
-                format_args!("chrome.edgeless_toolbar.mindmap.{id}"),
-                Some("chrome.edgeless_toolbar.mindmap_menu"),
+                ui::snap_id!("chrome.edgeless_toolbar.mindmap.{id}"),
+                Some(ui::snap_id!("chrome.edgeless_toolbar.mindmap_menu")),
             )
             .snapshot_text(label)
             .child(mindmap_style_preview(style, palette));

@@ -443,7 +443,7 @@ pub(in crate::workbench) fn render_topbar_lock_control(
     } else {
         div()
             .id(("lock_toggle", index))
-            .snapshot(snapshot, Some("desktop.workbench.topbar"))
+            .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench.topbar")))
             .w(px(icon_width))
             .h(px(32.0))
             .rounded(px(4.0))
@@ -484,7 +484,10 @@ impl RenderOnce for TopbarLockPill {
         let on_click = self.on_click;
         div()
             .id(("lock_toggle", self.index))
-            .snapshot(self.snapshot, Some("desktop.workbench.topbar"))
+            .snapshot(
+                self.snapshot,
+                Some(ui::snap_id!("desktop.workbench.topbar")),
+            )
             .snapshot_text(label)
             .h(px(26.0))
             .px(px(8.0))

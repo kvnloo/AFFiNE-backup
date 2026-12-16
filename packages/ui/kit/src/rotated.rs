@@ -169,7 +169,10 @@ mod tests {
                 .flex()
                 .flex_col()
                 .child(rotated(
-                    div().w(px(40.0)).h(px(20.0)).snapshot("turned", None),
+                    div()
+                        .w(px(40.0))
+                        .h(px(20.0))
+                        .snapshot(ui::snap_id!("turned"), None),
                     std::f32::consts::FRAC_PI_2,
                 ))
                 .child(Layer(
@@ -177,7 +180,7 @@ mod tests {
                     div()
                         .size(px(30.0))
                         .bg(rgb(0x336699))
-                        .snapshot("layer", None)
+                        .snapshot(ui::snap_id!("layer"), None)
                         .into_any_element(),
                 ))
         }

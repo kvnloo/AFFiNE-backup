@@ -35,8 +35,8 @@ pub(crate) fn recovery_banner(
             div()
                 .id("desktop.shell.workspace_save_failed")
                 .snapshot(
-                    "desktop.shell.workspace_save_failed",
-                    Some("desktop.workbench"),
+                    ui::snap_id!("desktop.shell.workspace_save_failed"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .snapshot_text(message)
                 .flex()
@@ -56,8 +56,8 @@ pub(crate) fn recovery_banner(
             div()
                 .id("desktop.shell.workspace_open_failed")
                 .snapshot(
-                    "desktop.shell.workspace_open_failed",
-                    Some("desktop.workbench"),
+                    ui::snap_id!("desktop.shell.workspace_open_failed"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .snapshot_text(message)
                 .flex()
@@ -99,7 +99,10 @@ pub(crate) fn recovery_banner(
     Some(
         div()
             .id("desktop.shell.session_expired")
-            .snapshot("desktop.shell.session_expired", Some("desktop.workbench"))
+            .snapshot(
+                ui::snap_id!("desktop.shell.session_expired"),
+                Some(ui::snap_id!("desktop.workbench")),
+            )
             .flex()
             .items_center()
             .justify_between()

@@ -107,7 +107,7 @@ fn write_row(
 ) -> Div {
     let description = secondary_line(description, palette);
     div()
-        .snapshot(snap, Some(MODAL_ID))
+        .snapshot(snap, Some(ui::snap_id!("{MODAL_ID}")))
         .flex()
         .flex_col()
         .gap(px(8.0))
@@ -238,7 +238,10 @@ impl SettingsModal {
             Some((_, Some(license))) => rows.push(license_card(license, locale, palette)),
             Some((_, None)) => rows.push(
                 div()
-                    .snapshot(ui::snap_id!("{PREFIX}.none"), Some(MODAL_ID))
+                    .snapshot(
+                        ui::snap_id!("{PREFIX}.none"),
+                        Some(ui::snap_id!("{MODAL_ID}")),
+                    )
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -433,7 +436,10 @@ impl SettingsModal {
                 error_line(ui::snap_id!("{PREFIX}.outcome"), text, palette)
             } else {
                 secondary_line(text, palette)
-                    .snapshot(ui::snap_id!("{PREFIX}.outcome"), Some(MODAL_ID))
+                    .snapshot(
+                        ui::snap_id!("{PREFIX}.outcome"),
+                        Some(ui::snap_id!("{MODAL_ID}")),
+                    )
                     .snapshot_text(text)
                     .text_color(palette.accent)
             });

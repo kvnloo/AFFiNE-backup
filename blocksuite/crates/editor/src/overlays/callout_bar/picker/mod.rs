@@ -418,7 +418,10 @@ impl<V: OverlayHost> PickerPanel<V> {
                 });
                 window.request_virtual_keyboard();
             })
-            .snapshot("overlay.callout_icon_picker.search", Some(PICKER_ID))
+            .snapshot(
+                ui::snap_id!("overlay.callout_icon_picker.search"),
+                Some(ui::snap_id!("{PICKER_ID}")),
+            )
             .snapshot_focused(focused)
             .snapshot_text(shown.clone())
             .child(icon("SearchIcon", ICON_SIZE, palette.text_secondary))
@@ -516,7 +519,10 @@ impl<V: OverlayHost> PickerPanel<V> {
             .flex()
             .flex_col()
             .gap(px(GAP))
-            .snapshot(PICKER_ID, Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("{PICKER_ID}"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .child(header)
             .child(input)
             .child(grid)

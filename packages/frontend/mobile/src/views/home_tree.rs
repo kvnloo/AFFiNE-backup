@@ -117,7 +117,10 @@ pub(super) fn render_home(
         .child(
             div()
                 .id("mobile.home.scroll")
-                .snapshot("mobile.home.scroll", Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("mobile.home.scroll"),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .relative()
                 .w_full()
                 .flex_1()
@@ -165,7 +168,12 @@ pub(super) fn section_header(
     // A closed section points its toggle to the inline end, also in a right-to-left layout.
     row_dir(dir)
         .id(id)
-        .when(visible, |el| el.snapshot(id, Some("mobile.home.scroll")))
+        .when(visible, |el| {
+            el.snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.home.scroll")),
+            )
+        })
         .relative()
         .w_full()
         .h(px(section.height(expanded)))
@@ -194,7 +202,10 @@ pub(super) fn section_header(
             div()
                 .id(toggle_id.clone())
                 .when(visible, |el| {
-                    el.snapshot(toggle_id, Some("mobile.home.scroll"))
+                    el.snapshot(
+                        ui::snap_id!("{toggle_id}"),
+                        Some(ui::snap_id!("mobile.home.scroll")),
+                    )
                 })
                 .size(px(16.0))
                 .flex_shrink(0.0)
@@ -254,7 +265,10 @@ fn render_row(
         div()
             .id(hit_id.clone())
             .when(visible, |el| {
-                el.snapshot(hit_id, Some("mobile.home.scroll"))
+                el.snapshot(
+                    ui::snap_id!("{hit_id}"),
+                    Some(ui::snap_id!("mobile.home.scroll")),
+                )
             })
             .size(px(24.0))
             .flex_shrink(0.0)
@@ -274,7 +288,10 @@ fn render_row(
                 div()
                     .id(arrow_id.clone())
                     .when(visible, |el| {
-                        el.snapshot(arrow_id.clone(), Some("mobile.home.scroll"))
+                        el.snapshot(
+                            ui::snap_id!("{arrow_id}"),
+                            Some(ui::snap_id!("mobile.home.scroll")),
+                        )
                     })
                     .size(px(16.0))
                     .flex_shrink(0.0)
@@ -321,7 +338,10 @@ fn render_row(
             div()
                 .id(divider_id.clone())
                 .when(visible, |el| {
-                    el.snapshot(divider_id, Some("mobile.home.scroll"))
+                    el.snapshot(
+                        ui::snap_id!("{divider_id}"),
+                        Some(ui::snap_id!("mobile.home.scroll")),
+                    )
                 })
                 .absolute()
                 .bottom(px(0.0))
@@ -333,7 +353,10 @@ fn render_row(
     let mut el = div()
         .id(id.clone())
         .when(visible, |el| {
-            el.snapshot(id.clone(), Some("mobile.home.scroll"))
+            el.snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.home.scroll")),
+            )
         })
         .relative()
         .w_full()

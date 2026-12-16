@@ -38,7 +38,7 @@ pub(super) fn render_pinned_collections(
         .id("desktop.explorer.pinned")
         .snapshot(
             ui::snap_id!("desktop.explorer.pinned"),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .flex()
         .flex_wrap()
@@ -52,7 +52,7 @@ pub(super) fn render_pinned_collections(
             .id("desktop.explorer.pinned.all")
             .snapshot(
                 ui::snap_id!("desktop.explorer.pinned.all"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .min_w(px(46.0))
             .h(px(26.0))
@@ -105,7 +105,7 @@ pub(super) fn render_pinned_collections(
                 ))
                 .snapshot(
                     ui::snap_id!("desktop.explorer.pinned.item.{col_id}"),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .snapshot_text(title.clone())
                 .min_w(px(46.0))
@@ -148,7 +148,7 @@ pub(super) fn render_pinned_collections(
                             ))
                             .snapshot(
                                 ui::snap_id!("desktop.explorer.pinned.remove.{col_id}"),
-                                Some("desktop.workbench"),
+                                Some(ui::snap_id!("desktop.workbench")),
                             )
                             .size(px(16.0))
                             .rounded(px(4.0))
@@ -178,7 +178,7 @@ pub(super) fn render_pinned_collections(
         .id("desktop.explorer.pinned.add")
         .snapshot(
             ui::snap_id!("desktop.explorer.pinned.add"),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .track_focus(&controls.pinned_add_focus)
         .size(px(24.0))
@@ -217,7 +217,7 @@ pub(super) fn render_pinned_collections(
                 .id("desktop.explorer.pinned.edit")
                 .snapshot(
                     ui::snap_id!("desktop.explorer.pinned.edit"),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .size(px(24.0))
                 .rounded(px(4.0))
@@ -274,7 +274,7 @@ pub(super) fn render_add_pinned_menu(
                 .id("desktop.explorer.pinned.filter")
                 .snapshot(
                     ui::snap_id!("desktop.explorer.pinned.filter"),
-                    Some("desktop.explorer.menu"),
+                    Some(ui::snap_id!("desktop.explorer.menu")),
                 )
                 .h(px(30.0))
                 .px(px(8.0))
@@ -329,7 +329,7 @@ pub(super) fn render_add_pinned_menu(
                     ))
                     .snapshot(
                         ui::snap_id!("desktop.explorer.pinned.add_option.{col_id}"),
-                        Some("desktop.explorer.menu"),
+                        Some(ui::snap_id!("desktop.explorer.menu")),
                     )
                     .h(px(30.0))
                     .px(px(8.0))
@@ -373,7 +373,7 @@ pub(super) fn render_add_pinned_menu(
                     .id("desktop.explorer.pinned.new_collection")
                     .snapshot(
                         ui::snap_id!("desktop.explorer.pinned.new_collection"),
-                        Some("desktop.explorer.menu"),
+                        Some(ui::snap_id!("desktop.explorer.menu")),
                     )
                     .h(px(30.0))
                     .px(px(8.0))
@@ -418,7 +418,7 @@ pub(super) fn render_add_pinned_menu(
         .id("desktop.explorer.menu")
         .snapshot(
             ui::snap_id!("desktop.explorer.menu"),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .track_focus(&controls.pinned_menu_focus)
         .on_key_down(move |event, window, app| {

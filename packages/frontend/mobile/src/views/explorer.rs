@@ -180,7 +180,10 @@ fn folder_row(
         );
     if publish_visible {
         el = el
-            .snapshot(ui::snap_id!("{}", row.id), Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("{}", row.id),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .child(a11y_bounds_probe(row.id.clone(), env.a11y_bounds.clone()));
     }
     if top_border {
@@ -287,7 +290,10 @@ fn index_row(
                     );
                 if publish_visible {
                     btn = btn
-                        .snapshot(ui::snap_id!("{star_id}"), Some("mobile.shell.root"))
+                        .snapshot(
+                            ui::snap_id!("{star_id}"),
+                            Some(ui::snap_id!("mobile.shell.root")),
+                        )
                         .child(a11y_bounds_probe(star_id, env.a11y_bounds.clone()));
                 }
                 btn
@@ -333,7 +339,10 @@ fn index_row(
         .children(star_btn);
     if publish_visible {
         el = el
-            .snapshot(ui::snap_id!("{}", row.id), Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("{}", row.id),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .child(a11y_bounds_probe(row.id.clone(), env.a11y_bounds.clone()));
     }
     if top_border {

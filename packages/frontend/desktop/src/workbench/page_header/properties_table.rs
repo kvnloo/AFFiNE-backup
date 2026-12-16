@@ -474,7 +474,7 @@ impl<'a> Table<'a> {
                         .id(self.target.element_id("page_header.properties"))
                         .snapshot(
                             self.target.snapshot("properties"),
-                            Some("desktop.workbench"),
+                            Some(ui::snap_id!("desktop.workbench")),
                         )
                         .flex()
                         .flex_col()
@@ -527,9 +527,10 @@ impl<'a> Table<'a> {
 
     /// An element with a pane-scoped ID that takes part in frame snapshots.
     pub(super) fn part(&self, part: &'static str) -> Stateful<Div> {
-        div()
-            .id(self.target.element_id(part))
-            .snapshot(self.target.snapshot(part), Some("desktop.workbench"))
+        div().id(self.target.element_id(part)).snapshot(
+            self.target.snapshot(part),
+            Some(ui::snap_id!("desktop.workbench")),
+        )
     }
 
     /// Store `next` as the table state on a click.

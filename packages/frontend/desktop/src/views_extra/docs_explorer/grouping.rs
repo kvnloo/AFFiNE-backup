@@ -602,7 +602,7 @@ pub(super) fn render_group_header(
         .id(("desktop.explorer.group_select", ui::hash(&key)))
         .snapshot(
             ui::snap_id!("desktop.explorer.group_select.{key}"),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .flex_shrink(0.0)
         .h(px(24.0))
@@ -667,7 +667,7 @@ pub(super) fn render_group_header(
         .id(("desktop.explorer.group_header", ui::hash(&key)))
         .snapshot(
             ui::snap_id!("desktop.explorer.group_header.{key}"),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .group(hover_group)
         .w_full()
@@ -694,7 +694,7 @@ pub(super) fn render_group_header(
                 .id(("desktop.explorer.group_toggle", ui::hash(&group.key)))
                 .snapshot(
                     ui::snap_id!("desktop.explorer.group_toggle.{}", group.key),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .size(px(24.0))
                 .flex()

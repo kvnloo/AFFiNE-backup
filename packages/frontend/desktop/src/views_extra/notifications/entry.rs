@@ -99,7 +99,7 @@ pub(super) fn row(
         .id(("notifications-entry", entry_key))
         .snapshot(
             ui::snap_id!("desktop.notifications.entry.{}", entry.id),
-            Some(SNAPSHOT_ROOT),
+            Some(ui::snap_id!("{SNAPSHOT_ROOT}")),
         )
         .group("notifications-entry")
         .relative()

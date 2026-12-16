@@ -282,7 +282,7 @@ impl Panel<'_> {
                         }
                         .snapshot(
                             ui::snap_id!("{prefix}.builtin.{}", builtin.id),
-                            Some(parent),
+                            Some(ui::snap_id!("{parent}")),
                         );
                         return RenderedRow::Custom(
                             builtin.id,

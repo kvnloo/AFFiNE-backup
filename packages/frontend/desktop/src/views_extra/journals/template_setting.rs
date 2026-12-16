@@ -64,7 +64,7 @@ pub(super) fn render_journal_template_setting(
             .id("desktop.inspector.journal.template_setting")
             .snapshot(
                 ui::snap_id!("desktop.inspector.journal.template_setting"),
-                Some("desktop.inspector"),
+                Some(ui::snap_id!("desktop.inspector")),
             )
             .snapshot_text(label.clone())
             .relative()
@@ -154,7 +154,7 @@ pub(super) fn render_journal_template_setting(
             .id("desktop.inspector.journal.template_menu")
             .snapshot(
                 ui::snap_id!("desktop.inspector.journal.template_menu"),
-                Some("desktop.inspector"),
+                Some(ui::snap_id!("desktop.inspector")),
             )
             .w(px(280.0))
             .flex()
@@ -201,7 +201,7 @@ pub(super) fn render_journal_template_setting(
                             ui::snap_id!(
                                 "desktop.inspector.journal.template.option.{candidate_id}"
                             ),
-                            Some("desktop.inspector"),
+                            Some(ui::snap_id!("desktop.inspector")),
                         )
                         .snapshot_text(title.clone())
                         .flex()
@@ -260,7 +260,7 @@ pub(super) fn render_journal_template_setting(
                         .id("desktop.inspector.journal.template.delete")
                         .snapshot(
                             ui::snap_id!("desktop.inspector.journal.template.delete"),
-                            Some("desktop.inspector"),
+                            Some(ui::snap_id!("desktop.inspector")),
                         )
                         .snapshot_text(delete_label)
                         .flex()

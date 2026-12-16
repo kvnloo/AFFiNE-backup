@@ -72,7 +72,10 @@ impl PlaygroundView {
                             .text_size(px(TYPOGRAPHY.font_sm_px))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.text_secondary)
-                            .snapshot("overlay.pdf_viewer.status", Some("overlay.pdf_viewer"))
+                            .snapshot(
+                                ui::snap_id!("overlay.pdf_viewer.status"),
+                                Some(ui::snap_id!("overlay.pdf_viewer")),
+                            )
                             .snapshot_text(msg)
                             .child(msg),
                     )
@@ -103,8 +106,8 @@ impl PlaygroundView {
                     .overflow_hidden();
                 if in_view {
                     page_card = page_card.snapshot(
-                        format_args!("overlay.pdf_viewer.page.{idx}"),
-                        Some("overlay.pdf_viewer"),
+                        ui::snap_id!("overlay.pdf_viewer.page.{idx}"),
+                        Some(ui::snap_id!("overlay.pdf_viewer")),
                     );
                 }
                 if let Some(page) = rendered {
@@ -164,7 +167,10 @@ impl PlaygroundView {
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .snapshot("overlay.pdf_viewer.thumbnails", Some("overlay.pdf_viewer"));
+            .snapshot(
+                ui::snap_id!("overlay.pdf_viewer.thumbnails"),
+                Some(ui::snap_id!("overlay.pdf_viewer")),
+            );
 
         if state.thumbnails_open && state.page_count > 0 {
             let thumb_layout = compute_pdf_thumbnail_layout(
@@ -220,8 +226,8 @@ impl PlaygroundView {
                 if thumb_in_view {
                     item = item
                         .snapshot(
-                            format_args!("overlay.pdf_viewer.thumb.{idx}"),
-                            Some("overlay.pdf_viewer.thumbnails"),
+                            ui::snap_id!("overlay.pdf_viewer.thumb.{idx}"),
+                            Some(ui::snap_id!("overlay.pdf_viewer.thumbnails")),
                         )
                         .snapshot_focused(is_active);
                 }
@@ -305,7 +311,10 @@ impl PlaygroundView {
                     .text_size(px(TYPOGRAPHY.font_xs_px))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.text_secondary)
-                    .snapshot("overlay.pdf_viewer.indicator", Some("overlay.pdf_viewer"))
+                    .snapshot(
+                        ui::snap_id!("overlay.pdf_viewer.indicator"),
+                        Some(ui::snap_id!("overlay.pdf_viewer")),
+                    )
                     .snapshot_text(indicator_text.clone())
                     .child(indicator_text),
             )
@@ -329,8 +338,8 @@ impl PlaygroundView {
                         );
                     }))
                     .snapshot(
-                        "overlay.pdf_viewer.thumbnails_toggle",
-                        Some("overlay.pdf_viewer"),
+                        ui::snap_id!("overlay.pdf_viewer.thumbnails_toggle"),
+                        Some(ui::snap_id!("overlay.pdf_viewer")),
                     )
                     .snapshot_focused(state.thumbnails_open)
                     .child(
@@ -377,8 +386,8 @@ impl PlaygroundView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.text_primary)
                         .snapshot(
-                            "overlay.pdf_viewer.header_title",
-                            Some("overlay.pdf_viewer"),
+                            ui::snap_id!("overlay.pdf_viewer.header_title"),
+                            Some(ui::snap_id!("overlay.pdf_viewer")),
                         )
                         .snapshot_text(Key::EditorPdfViewerTitle.t(locale))
                         .child(Key::EditorPdfViewerTitle.t(locale)),
@@ -499,7 +508,10 @@ impl PlaygroundView {
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .snapshot("overlay.pdf_viewer", Some("root.canvas"));
+            .snapshot(
+                ui::snap_id!("overlay.pdf_viewer"),
+                Some(ui::snap_id!("root.canvas")),
+            );
 
         if geom.is_phone {
             let grabber = div()

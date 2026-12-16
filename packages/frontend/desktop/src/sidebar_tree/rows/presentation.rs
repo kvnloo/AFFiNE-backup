@@ -94,7 +94,10 @@ impl RowPresentation<'_, '_> {
                 let shell = self.cx.entity();
                 let el = div()
                     .id(id)
-                    .snapshot(id, Some("desktop.sidebar.scroll"))
+                    .snapshot(
+                        ui::snap_id!("{id}"),
+                        Some(ui::snap_id!("desktop.sidebar.scroll")),
+                    )
                     .snapshot_text(label)
                     .mt(px(8.0))
                     .h(px(30.0))
@@ -150,7 +153,7 @@ impl RowPresentation<'_, '_> {
         let open = self.sidebar.expanded_sections.contains(&section);
         let row = div()
             .id(key.element_id())
-            .snapshot(snap_id, Some("desktop.sidebar.scroll"))
+            .snapshot(snap_id, Some(ui::snap_id!("desktop.sidebar.scroll")))
             .snapshot_text(label)
             .w_full()
             .h(px(24.0))
@@ -181,15 +184,23 @@ impl RowPresentation<'_, '_> {
                 let show = self.show_actions(&key);
                 self.hover_row(row, key).when(show, |el| {
                     let (parent_id, icon) = match section {
-                        SidebarSection::Favorites => ("desktop.sidebar.sec.favorites", icons::PLUS),
-                        SidebarSection::Folders => {
-                            ("desktop.sidebar.sec.folders", icons::ADD_ORGANIZE)
+                        SidebarSection::Favorites => {
+                            (ui::snap_id!("desktop.sidebar.sec.favorites"), icons::PLUS)
                         }
-                        SidebarSection::Collections => {
-                            ("desktop.sidebar.sec.collections", icons::ADD_COLLECTION)
+                        SidebarSection::Folders => (
+                            ui::snap_id!("desktop.sidebar.sec.folders"),
+                            icons::ADD_ORGANIZE,
+                        ),
+                        SidebarSection::Collections => (
+                            ui::snap_id!("desktop.sidebar.sec.collections"),
+                            icons::ADD_COLLECTION,
+                        ),
+                        SidebarSection::Tags => {
+                            (ui::snap_id!("desktop.sidebar.sec.tags"), icons::ADD_TAG)
                         }
-                        SidebarSection::Tags => ("desktop.sidebar.sec.tags", icons::ADD_TAG),
-                        SidebarSection::Others => ("desktop.sidebar.sec.others", icons::PLUS),
+                        SidebarSection::Others => {
+                            (ui::snap_id!("desktop.sidebar.sec.others"), icons::PLUS)
+                        }
                     };
                     let button =
                         add_button_el(22.0, icon, palette).snapshot(add_snap_id, Some(parent_id));
@@ -250,7 +261,7 @@ impl RowPresentation<'_, '_> {
             matches!(self.active_route, DesktopRoute::Doc(id) if id == &doc.id),
             palette.hover_color,
         )
-        .snapshot(snap_id, Some("desktop.sidebar.scroll"))
+        .snapshot(snap_id, Some(ui::snap_id!("desktop.sidebar.scroll")))
         .pl(px(indent(depth)))
         .child(disclosure)
         .child(title_label(
@@ -292,7 +303,7 @@ impl RowPresentation<'_, '_> {
             self.active_route == &route,
             palette.hover_color,
         )
-        .snapshot(snap_id, Some("desktop.sidebar.scroll"))
+        .snapshot(snap_id, Some(ui::snap_id!("desktop.sidebar.scroll")))
         .child(disclosure)
         .child(title_label(
             label,
@@ -375,7 +386,7 @@ impl RowPresentation<'_, '_> {
     ) -> ui::Stateful<ui::Div> {
         let palette = self.palette;
         let row = row_shell(key.element_id(), active, palette.hover_color)
-            .snapshot(snap_id, Some("desktop.sidebar.scroll"))
+            .snapshot(snap_id, Some(ui::snap_id!("desktop.sidebar.scroll")))
             .pl(px(indent(depth)))
             .child(self.node_icon(key, icon, expanded))
             .when(!label.is_empty(), |el| {

@@ -71,7 +71,7 @@ pub(super) fn table_header(
                 .id(select_id)
                 .snapshot(
                     ui::snap_id!("desktop.explorer.overview.select_all"),
-                    Some(ROOT),
+                    Some(ui::snap_id!("{ROOT}")),
                 )
                 .size(px(28.))
                 .flex()
@@ -95,7 +95,10 @@ pub(super) fn table_header(
         )
         .child(
             button(sort_id, Key::ShellWorkbenchTitle.t(locale), palette, true)
-                .snapshot(ui::snap_id!("desktop.explorer.overview.sort"), Some(ROOT))
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.overview.sort"),
+                    Some(ui::snap_id!("{ROOT}")),
+                )
                 .gap(px(4.))
                 .children(sort.map(|asc| {
                     glyph(
@@ -130,7 +133,7 @@ pub(super) fn render_popup(
                 let id = ui::snap_id!("desktop.explorer.overview.color.{color}");
                 div()
                     .id(("overview-palette-color", ui::hash(&color)))
-                    .snapshot(id, Some(ROOT))
+                    .snapshot(id, Some(ui::snap_id!("{ROOT}")))
                     .size(px(24.))
                     .flex()
                     .items_center()
@@ -207,7 +210,7 @@ pub(super) fn render_popup(
                     danger,
                     palette,
                 )
-                .snapshot(snapshot, Some(ROOT))
+                .snapshot(snapshot, Some(ui::snap_id!("{ROOT}")))
                 .snapshot_text(label)
                 .when(enable, |b| {
                     b.tab_stop(true).on_click(row_action(controls, id, action))
@@ -513,7 +516,10 @@ pub(super) fn name_fields(
 
     let color = div()
         .id("desktop.explorer.overview.palette")
-        .snapshot("desktop.explorer.overview.palette", Some(ROOT))
+        .snapshot(
+            ui::snap_id!("desktop.explorer.overview.palette"),
+            Some(ui::snap_id!("{ROOT}")),
+        )
         .h(px(28.))
         .when(creating, |b| {
             b.w(px(30.))
@@ -558,7 +564,10 @@ pub(super) fn name_fields(
         palette,
         true,
     )
-    .snapshot("desktop.explorer.overview.cancel", Some(ROOT))
+    .snapshot(
+        ui::snap_id!("desktop.explorer.overview.cancel"),
+        Some(ui::snap_id!("{ROOT}")),
+    )
     .when(creating, |b| {
         b.h(px(28.))
             .px(px(12.))
@@ -583,7 +592,10 @@ pub(super) fn name_fields(
         valid,
         Some(primary_bg),
     )
-    .snapshot("desktop.explorer.overview.save", Some(ROOT))
+    .snapshot(
+        ui::snap_id!("desktop.explorer.overview.save"),
+        Some(ui::snap_id!("{ROOT}")),
+    )
     .when(creating, |b| {
         b.h(px(28.))
             .px(px(12.))

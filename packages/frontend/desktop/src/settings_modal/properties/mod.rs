@@ -66,7 +66,7 @@ pub(in crate::settings_modal) fn menu_panel(
     );
     div()
         .id(id)
-        .snapshot(ui::snap_id!("{id}"), Some(MODAL_ID))
+        .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("{MODAL_ID}")))
         .occlude()
         .min_w(px(180.0))
         .flex()
@@ -142,7 +142,7 @@ pub(in crate::settings_modal) fn menu_item(
     let item = apply_menu_row_hover(
         div()
             .id(("desktop.settings.properties.menu.item", ui::hash(&entry.id)))
-            .snapshot(entry.snap.clone(), Some(MODAL_ID))
+            .snapshot(entry.snap.clone(), Some(ui::snap_id!("{MODAL_ID}")))
             .snapshot_text(text)
             .snapshot_focused(highlighted)
             .flex()

@@ -215,7 +215,7 @@ pub(super) fn edgeless_section(
                 .id("eg-defaults")
                 .snapshot(
                     ui::snap_id!("desktop.settings.editor.edgeless_defaults"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .flex()
                 .flex_col()

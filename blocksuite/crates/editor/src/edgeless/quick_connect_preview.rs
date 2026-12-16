@@ -118,8 +118,8 @@ pub fn build_quick_connect_ghost_preview(
         .w(px(w))
         .h(px(h))
         .snapshot(
-            "edgeless.auto_complete.ghost_preview",
-            Some(EDGELESS_VIEWPORT_ID),
+            ui::snap_id!("edgeless.auto_complete.ghost_preview"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
         )
         .child(
             canvas(

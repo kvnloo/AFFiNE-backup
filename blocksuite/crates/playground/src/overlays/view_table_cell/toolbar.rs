@@ -179,8 +179,8 @@ impl PlaygroundView {
                                 .items_center()
                                 .justify_center()
                                 .snapshot(
-                                    format_args!("overlay.table_col_resize.{}", c_hit.column_id),
-                                    Some("root.canvas"),
+                                    ui::snap_id!("overlay.table_col_resize.{}", c_hit.column_id),
+                                    Some(ui::snap_id!("root.canvas")),
                                 )
                                 .child(div().w(px(2.0)).h(px(table_vis_h)).bg(guide_color)),
                         ),
@@ -269,8 +269,8 @@ impl PlaygroundView {
                         .items_center()
                         .justify_center()
                         .snapshot(
-                            format_args!("overlay.table_hover.{snap_suffix}"),
-                            Some("root.canvas"),
+                            ui::snap_id!("overlay.table_hover.{snap_suffix}"),
+                            Some(ui::snap_id!("root.canvas")),
                         )
                         .snapshot_text("+")
                         .child(
@@ -395,7 +395,10 @@ impl PlaygroundView {
                     .text_size(px(TYPOGRAPHY.font_xs_px))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(tip_fg)
-                    .snapshot("overlay.table_hover.drag_tip", Some("root.canvas"))
+                    .snapshot(
+                        ui::snap_id!("overlay.table_hover.drag_tip"),
+                        Some(ui::snap_id!("root.canvas")),
+                    )
                     .snapshot_text(&tip)
                     .child(tip),
             );
@@ -478,7 +481,10 @@ impl PlaygroundView {
                             .items_center()
                             .justify_center()
                             .gap(px(2.5))
-                            .snapshot("overlay.table_hover.col_pill", Some("root.canvas"))
+                            .snapshot(
+                                ui::snap_id!("overlay.table_hover.col_pill"),
+                                Some(ui::snap_id!("root.canvas")),
+                            )
                             .children([dot(), dot(), dot()]),
                     ),
             );
@@ -537,7 +543,10 @@ impl PlaygroundView {
                             .items_center()
                             .justify_center()
                             .gap(px(2.5))
-                            .snapshot("overlay.table_hover.row_pill", Some("root.canvas"))
+                            .snapshot(
+                                ui::snap_id!("overlay.table_hover.row_pill"),
+                                Some(ui::snap_id!("root.canvas")),
+                            )
                             .children([dot(), dot(), dot()]),
                     ),
             );

@@ -80,8 +80,8 @@ impl PlaygroundView {
                             .w(px(rect.w))
                             .h(px(rect.h))
                             .snapshot(
-                                format_args!("{}.{}", block.snapshot_id(), suffix),
-                                Some(parent),
+                                ui::snap_id!("{}.{}", block.snapshot_id(), suffix),
+                                Some(ui::snap_id!("{parent}")),
                             )
                             .snapshot_text(text)
                             .into_any_element(),

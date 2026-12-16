@@ -206,7 +206,7 @@ fn render_confirm_card(
     let title_owned = spec.title.to_owned();
     let mut card = div()
         .id(ids.dialog)
-        .snapshot(ids.dialog_snap, Some("desktop.shell.root"))
+        .snapshot(ids.dialog_snap, Some(ui::snap_id!("desktop.shell.root")))
         .snapshot_text(title_owned.clone())
         .relative()
         .w(px((f32::from(viewport.width) - 20.0).clamp(0.0, 480.0)))

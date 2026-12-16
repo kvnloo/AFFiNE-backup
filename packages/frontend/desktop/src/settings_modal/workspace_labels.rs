@@ -79,7 +79,7 @@ pub(super) fn render(shell: &DesktopShellView, palette: DesktopPalette) -> Optio
             div()
                 .snapshot(
                     ui::snap_id!("desktop.settings.preference.label.{index}"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .snapshot_text(label)
                 .flex()

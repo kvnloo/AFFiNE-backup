@@ -75,7 +75,10 @@ impl Panel<'_> {
             }
         }
         let prefix = self.properties.location.snapshot_prefix();
-        let parent = Some(self.properties.location.parent_snapshot());
+        let parent = Some(ui::snap_id!(
+            "{}",
+            self.properties.location.parent_snapshot()
+        ));
         let mut cell = div()
             .flex()
             .items_center()

@@ -118,7 +118,7 @@ impl SettingsModal {
             .id(more_key)
             .snapshot(
                 ui::snap_id!("desktop.settings.properties.item.{id}.more"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .snapshot_focused(focused)
             .track_focus(&stop.handle)
@@ -163,7 +163,7 @@ impl SettingsModal {
             .id(("desktop.settings.properties.item", id_hash))
             .snapshot(
                 ui::snap_id!("desktop.settings.properties.item.{id}"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .relative()
             .flex()
@@ -194,7 +194,7 @@ impl SettingsModal {
                     .text_size(px(12.0))
                     .snapshot(
                         ui::snap_id!("desktop.settings.properties.item.{id}.visibility"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .snapshot_text(visibility)
                     .child(visibility),
@@ -331,7 +331,7 @@ impl SettingsModal {
                 div()
                     .snapshot(
                         ui::snap_id!("desktop.settings.properties.menu.name"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .snapshot_text(name.clone())
                     .flex()
@@ -364,7 +364,7 @@ impl SettingsModal {
                     .text_color(palette.text_secondary)
                     .snapshot(
                         ui::snap_id!("desktop.settings.properties.menu.type"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .snapshot_text(kind_name)
                     .child(glyph(kind_icon(&entry.kind), 16.0, palette.text_secondary))

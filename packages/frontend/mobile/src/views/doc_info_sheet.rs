@@ -198,7 +198,10 @@ pub(super) fn info_row_frame(
         .pe(px(14.0), dir)
         .gap(px(10.0))
         .when(published, |row| {
-            row.snapshot(ui::snap_id!("{id}"), Some("mobile.sheet.panel"))
+            row.snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
         })
         .when_some(a11y_bounds, |row, bounds| {
             row.child(a11y_bounds_probe_clipped(id, bounds.clone()))
@@ -465,7 +468,10 @@ pub(super) fn render_doc_info_content(
                     .h(px(ROW_H))
                     .flex_shrink(0.0)
                     .when(visible(top), |row| {
-                        row.snapshot(ui::snap_id!("{id}"), Some("mobile.sheet.panel"))
+                        row.snapshot(
+                            ui::snap_id!("{id}"),
+                            Some(ui::snap_id!("mobile.sheet.panel")),
+                        )
                     })
                     .child(row)
                     .child(a11y_bounds_probe_clipped(id, a11y_bounds.clone())),

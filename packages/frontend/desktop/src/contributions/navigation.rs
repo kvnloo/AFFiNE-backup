@@ -230,7 +230,7 @@ pub(crate) fn render_corner_widget(
             .occlude()
             .snapshot(
                 ui::snap_id!("desktop.corner_widget.{}", id),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .child(view)
             .into_any_element(),

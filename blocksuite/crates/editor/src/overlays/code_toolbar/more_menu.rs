@@ -101,8 +101,8 @@ fn toggle_switch(suffix: &'static str, on: bool, palette: &Palette) -> AnyElemen
         .w(px(28.0))
         .h(px(16.0))
         .snapshot(
-            format_args!("overlay.code_more_menu.{suffix}.toggle"),
-            Some("overlay.code_more_menu"),
+            ui::snap_id!("overlay.code_more_menu.{suffix}.toggle"),
+            Some(ui::snap_id!("overlay.code_more_menu")),
         )
         .snapshot_focused(on)
         .child(
@@ -158,8 +158,8 @@ fn build_menu_row_shell(
         .child(icon(glyph, 16.0, palette.icon))
         .child(label_box)
         .snapshot(
-            format_args!("overlay.code_more_menu.{suffix}"),
-            Some("overlay.code_more_menu"),
+            ui::snap_id!("overlay.code_more_menu.{suffix}"),
+            Some(ui::snap_id!("overlay.code_more_menu")),
         )
         .snapshot_text(label);
     if let Some(on) = toggle {
@@ -336,7 +336,10 @@ impl Overlays {
             .border_color(palette.border)
             .shadow(palette.theme.shadows("--affine-overlay-shadow").into())
             .opacity(progress)
-            .snapshot("overlay.code_more_menu", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.code_more_menu"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .snapshot_focused(interactive);
         root.style().max_size.width = Some(px(max_w).into());
         root.style().max_size.height = Some(px(max_h).into());
@@ -524,7 +527,7 @@ mod tests {
                 .border_color(palette.border)
                 .flex()
                 .flex_col()
-                .snapshot("overlay.code_more_menu", None)
+                .snapshot(ui::snap_id!("overlay.code_more_menu"), None)
                 .child(build_menu_row_shell(
                     "line_number",
                     1,

@@ -263,8 +263,8 @@ impl PlaygroundView {
                         }));
                     if fully_visible_in_viewport(&target_vp, viewport_width, viewport_height) {
                         el = el.snapshot(
-                            format_args!("{}.collapse", block.snapshot_id()),
-                            Some(PAGE_SURFACE_ID),
+                            ui::snap_id!("{}.collapse", block.snapshot_id()),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                         );
                     }
                     if own_marker.is_none() {
@@ -326,8 +326,8 @@ impl PlaygroundView {
                             }));
                         if fully_visible_in_viewport(&target_vp, viewport_width, viewport_height) {
                             el = el.snapshot(
-                                format_args!("{}.{suffix}", block.snapshot_id()),
-                                Some(PAGE_SURFACE_ID),
+                                ui::snap_id!("{}.{suffix}", block.snapshot_id()),
+                                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                             );
                         }
                         elements.push(el.into_any_element());
@@ -388,8 +388,8 @@ impl PlaygroundView {
                         if fully_visible_in_viewport(&block_vp, viewport_width, viewport_height) {
                             card = card
                                 .snapshot(
-                                    format_args!("{}.bookmark_card", block.snapshot_id()),
-                                    Some(PAGE_SURFACE_ID),
+                                    ui::snap_id!("{}.bookmark_card", block.snapshot_id()),
+                                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                                 )
                                 .snapshot_focused(selected);
                         }
@@ -436,8 +436,8 @@ impl PlaygroundView {
                     if fully_visible_in_viewport(&block_vp, viewport_width, viewport_height) {
                         card = card
                             .snapshot(
-                                format_args!("{}.attachment_card", block.snapshot_id()),
-                                Some(PAGE_SURFACE_ID),
+                                ui::snap_id!("{}.attachment_card", block.snapshot_id()),
+                                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                             )
                             .snapshot_focused(selected);
                     }
@@ -488,8 +488,8 @@ impl PlaygroundView {
                         if fully_visible_in_viewport(&block_vp, viewport_width, viewport_height) {
                             card = card
                                 .snapshot(
-                                    format_args!("{}.embed_card", block.snapshot_id()),
-                                    Some(PAGE_SURFACE_ID),
+                                    ui::snap_id!("{}.embed_card", block.snapshot_id()),
+                                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                                 )
                                 .snapshot_focused(selected);
                         }
@@ -514,8 +514,8 @@ impl PlaygroundView {
                         }));
                     if fully_visible_in_viewport(&block_vp, viewport_width, viewport_height) {
                         shield = shield.snapshot(
-                            format_args!("{}.embed_shield", block.snapshot_id()),
-                            Some(PAGE_SURFACE_ID),
+                            ui::snap_id!("{}.embed_shield", block.snapshot_id()),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                         );
                     }
                     elements.push(shield.into_any_element());
@@ -587,8 +587,8 @@ impl PlaygroundView {
                         );
                     if fully_visible_in_viewport(&cap_vp, viewport_width, viewport_height) {
                         cap = cap.snapshot(
-                            format_args!("{}.caption", block.snapshot_id()),
-                            Some(PAGE_SURFACE_ID),
+                            ui::snap_id!("{}.caption", block.snapshot_id()),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                         );
                     }
                     elements.push(cap.into_any_element());

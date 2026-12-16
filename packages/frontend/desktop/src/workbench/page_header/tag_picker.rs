@@ -89,7 +89,7 @@ pub(super) fn render(
                         ))
                         .snapshot(
                             ui::snap_id!("desktop.page_header.tag_picker.item.{tag_id}"),
-                            Some("desktop.page_header.tag_picker"),
+                            Some(ui::snap_id!("desktop.page_header.tag_picker")),
                         )
                         .h(px(results.row_height))
                         .flex_shrink(0.0)
@@ -153,7 +153,7 @@ pub(super) fn render(
                         .id("page_header.tag_picker.create")
                         .snapshot(
                             ui::snap_id!("desktop.page_header.tag_picker.create"),
-                            Some("desktop.page_header.tag_picker"),
+                            Some(ui::snap_id!("desktop.page_header.tag_picker")),
                         )
                         .h(px(results.row_height))
                         .flex_shrink(0.0)
@@ -190,7 +190,7 @@ pub(super) fn render(
         .id("page_header.tag_picker")
         .snapshot(
             ui::snap_id!("desktop.page_header.tag_picker"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .track_focus(&shell.page_header_focus)
         .absolute()

@@ -112,8 +112,8 @@ pub(crate) fn build_link_popup_open_dropdown<V: OverlayHost>(
         raw_progress.max(0.01),
         true,
         same_doc,
-        "overlay.link_popup",
-        "overlay.link_popup.open_menu_panel",
+        ui::snap_id!("overlay.link_popup"),
+        ui::snap_id!("overlay.link_popup.open_menu_panel"),
         OpenDocMenuConfig {
             target: OpenTarget::Doc,
             panel_id: "link-popup-open-menu-panel",
@@ -325,7 +325,7 @@ pub(crate) fn is_same_open_doc(
 pub(crate) fn render_open_doc_single_button<V: OverlayHost>(
     id: &'static str,
     snap_id: SnapshotId,
-    snap_parent: &'static str,
+    snap_parent: SnapshotId,
     target: OpenTarget,
     locale: Locale,
     same_doc: bool,
@@ -359,7 +359,7 @@ pub(crate) fn render_open_doc_split_button<V: OverlayHost>(
     menu_id: &'static str,
     open_snap: SnapshotId,
     menu_snap: SnapshotId,
-    snap_parent: &'static str,
+    snap_parent: SnapshotId,
     target: OpenTarget,
     locale: Locale,
     same_doc: bool,
@@ -383,7 +383,7 @@ pub(crate) fn render_open_doc_split_button<V: OverlayHost>(
         palette,
         cx,
     )
-    .snapshot(open_snap, Some(snap_parent))
+    .snapshot(open_snap, Some(snap_parent.clone()))
     .snapshot_focused(false)
     .snapshot_text(target.button_label(locale));
     let right = render_open_doc_chevron_inner(
@@ -692,8 +692,8 @@ pub(crate) fn render_open_doc_dropdown<V: OverlayHost>(
     progress: f32,
     interactive: bool,
     same_doc: bool,
-    panel_parent: &'static str,
-    row_parent: &'static str,
+    panel_parent: SnapshotId,
+    row_parent: SnapshotId,
     config: OpenDocMenuConfig,
     palette: &Palette,
     cx: &mut Context<V>,
@@ -745,7 +745,7 @@ pub(crate) fn render_open_doc_dropdown<V: OverlayHost>(
             palette,
             cx,
         )
-        .snapshot(row.snap_id, Some(row_parent))
+        .snapshot(row.snap_id, Some(row_parent.clone()))
         .snapshot_focused(false)
         .snapshot_text(&label);
         content = content.child(item);

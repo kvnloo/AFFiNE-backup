@@ -16,13 +16,13 @@ struct ScrollProbeView;
 /// A 100 x 100 box over 300 x 300 content that records `<id>.content`.
 fn probe(id: &'static str, overflow: Overflow) -> ui::Div {
     let mut el = div()
-        .snapshot(id, None)
+        .snapshot(ui::snap_id!("{id}"), None)
         .w(px(100.0))
         .h(px(100.0))
         .flex_shrink(0.0)
         .child(
             div()
-                .snapshot(format!("{id}.content"), Some(id))
+                .snapshot(ui::snap_id!("{id}.content"), Some(ui::snap_id!("{id}")))
                 .w(px(300.0))
                 .h(px(300.0))
                 .flex_shrink(0.0),
@@ -38,7 +38,7 @@ impl Render for ScrollProbeView {
         // A fixed 24 high clip at the top of a scroller that scrolls 224.
         let fixed_in_scroller = div()
             .id("fixed_in_scroller")
-            .snapshot("fixed_in_scroller", None)
+            .snapshot(ui::snap_id!("fixed_in_scroller"), None)
             .flex()
             .flex_col()
             .w(px(100.0))
@@ -47,7 +47,10 @@ impl Render for ScrollProbeView {
             .child(
                 div().flex_shrink(0.0).h(px(24.0)).overflow_hidden().child(
                     div()
-                        .snapshot("fixed_in_scroller.row", Some("fixed_in_scroller"))
+                        .snapshot(
+                            ui::snap_id!("fixed_in_scroller.row"),
+                            Some(ui::snap_id!("fixed_in_scroller")),
+                        )
                         .mt(px(5.0))
                         .h(px(24.0)),
                 ),
@@ -172,14 +175,20 @@ impl Render for BuiltInScrollView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let presses = self.0.clone();
         let band = div()
-            .snapshot("scroller.band", Some("scroller.content"))
+            .snapshot(
+                ui::snap_id!("scroller.band"),
+                Some(ui::snap_id!("scroller.content")),
+            )
             .h(px(20.0))
             .bg(rgb(0xff0000))
             .on_mouse_down(MouseButton::Left, move |_, _, _| {
                 presses.set(presses.get() + 1)
             });
         let content = div()
-            .snapshot("scroller.content", Some("scroller"))
+            .snapshot(
+                ui::snap_id!("scroller.content"),
+                Some(ui::snap_id!("scroller")),
+            )
             .flex_shrink(0.0)
             .w(px(100.0))
             .h(px(300.0))
@@ -187,7 +196,7 @@ impl Render for BuiltInScrollView {
             .child(band);
         let mut scroller = div()
             .id("scroller")
-            .snapshot("scroller", None)
+            .snapshot(ui::snap_id!("scroller"), None)
             .w(px(100.0))
             .h(px(100.0))
             .child(content);
@@ -274,14 +283,14 @@ struct MixedAxesView(bool);
 impl Render for MixedAxesView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let row = div()
-            .snapshot("axis.row", Some("axis"))
+            .snapshot(ui::snap_id!("axis.row"), Some(ui::snap_id!("axis")))
             .relative()
             .left(px(140.0))
             .w(px(20.0))
             .h(px(20.0));
         let mut scroller = div()
             .id("axis")
-            .snapshot("axis", None)
+            .snapshot(ui::snap_id!("axis"), None)
             .w(px(100.0))
             .h(px(100.0))
             .flex_shrink(0.0)
@@ -338,7 +347,10 @@ struct CachedInner;
 impl Render for CachedInner {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .snapshot("cached.inner", Some("cached.outer"))
+            .snapshot(
+                ui::snap_id!("cached.inner"),
+                Some(ui::snap_id!("cached.outer")),
+            )
             .w(px(40.0))
             .h(px(40.0))
     }
@@ -349,7 +361,7 @@ struct CachedOuter(Entity<CachedInner>);
 impl Render for CachedOuter {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .snapshot("cached.outer", None)
+            .snapshot(ui::snap_id!("cached.outer"), None)
             .w(px(80.0))
             .h(px(80.0))
             .child(self.0.clone().cached(StyleRefinement::default()))
@@ -439,7 +451,7 @@ struct SplicedInner;
 impl Render for SplicedInner {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .snapshot("spliced.inner", None)
+            .snapshot(ui::snap_id!("spliced.inner"), None)
             .w(px(40.0))
             .h(px(40.0))
     }

@@ -166,8 +166,8 @@ impl PlaygroundView {
         }
         if fully_visible_in_viewport(&bar_rect, vp_w, vp_h) {
             lang_btn = lang_btn.snapshot(
-                format_args!("{}.toolbar.language", block.snapshot_id()),
-                Some(PAGE_SURFACE_ID),
+                ui::snap_id!("{}.toolbar.language", block.snapshot_id()),
+                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
             );
         }
 
@@ -191,8 +191,8 @@ impl PlaygroundView {
         if fully_visible_in_viewport(&bar_rect, vp_w, vp_h) {
             copy_btn = copy_btn
                 .snapshot(
-                    format_args!("{}.toolbar.copy", block.snapshot_id()),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("{}.toolbar.copy", block.snapshot_id()),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 )
                 .snapshot_text(
                     if copied {
@@ -248,8 +248,8 @@ impl PlaygroundView {
         if fully_visible_in_viewport(&bar_rect, vp_w, vp_h) {
             more_btn = more_btn
                 .snapshot(
-                    format_args!("{}.toolbar.more", block.snapshot_id()),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("{}.toolbar.more", block.snapshot_id()),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 )
                 .snapshot_text(Key::EditorCommonMore.t(self.locale));
         }
@@ -313,8 +313,8 @@ impl PlaygroundView {
                 if fully_visible_in_viewport(&bar_rect, vp_w, vp_h) {
                     host_btn = host_btn
                         .snapshot(
-                            format_args!("{}.toolbar.{}", block.snapshot_id(), action.id),
-                            Some(PAGE_SURFACE_ID),
+                            ui::snap_id!("{}.toolbar.{}", block.snapshot_id(), action.id),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                         )
                         .snapshot_text(action.label);
                 }
@@ -345,8 +345,8 @@ impl PlaygroundView {
         bar.style().justify_content = Some(JustifyContent::SpaceBetween);
         if fully_visible_in_viewport(&bar_rect, vp_w, vp_h) {
             bar = bar.snapshot(
-                format_args!("{}.toolbar", block.snapshot_id()),
-                Some(PAGE_SURFACE_ID),
+                ui::snap_id!("{}.toolbar", block.snapshot_id()),
+                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
             );
         }
         elements.push(bar.into_any_element());
@@ -394,8 +394,8 @@ impl PlaygroundView {
         if fully_visible_in_viewport(&img_vp, vp_w, vp_h) {
             card = card
                 .snapshot(
-                    format_args!("{}.image_card", block.snapshot_id()),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("{}.image_card", block.snapshot_id()),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 )
                 .snapshot_focused(selected);
         }
@@ -471,8 +471,8 @@ impl PlaygroundView {
                     .child(knob);
                 if fully_visible_in_viewport(&h_rect, vp_w, vp_h) {
                     handle = handle.snapshot(
-                        format_args!("{}.{suffix}", block.snapshot_id()),
-                        Some(PAGE_SURFACE_ID),
+                        ui::snap_id!("{}.{suffix}", block.snapshot_id()),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                     );
                 }
                 elements.push(handle.into_any_element());
@@ -581,7 +581,10 @@ impl PlaygroundView {
                             .child(icon_el("PlusIcon", 14.0, palette.icon));
                         if fully_visible_in_viewport(&plus_rect, vp_w, vp_h) {
                             plus = plus
-                                .snapshot("overlay.add_block_button", Some(PAGE_SURFACE_ID))
+                                .snapshot(
+                                    ui::snap_id!("overlay.add_block_button"),
+                                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                                )
                                 .snapshot_text(block.block_id.clone());
                         }
                         elements.push(plus.into_any_element());
@@ -624,7 +627,10 @@ impl PlaygroundView {
                     );
                 if fully_visible_in_viewport(&handle_rect, vp_w, vp_h) {
                     handle = handle
-                        .snapshot("overlay.drag_handle", Some(PAGE_SURFACE_ID))
+                        .snapshot(
+                            ui::snap_id!("overlay.drag_handle"),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                        )
                         .snapshot_focused(dragging)
                         .snapshot_text(block.block_id.clone());
                 }
@@ -646,7 +652,10 @@ impl PlaygroundView {
                 elements.push(
                     place_rect(line_vp)
                         .bg(palette.brand)
-                        .snapshot("overlay.drop_indicator", Some(PAGE_SURFACE_ID))
+                        .snapshot(
+                            ui::snap_id!("overlay.drop_indicator"),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                        )
                         .into_any_element(),
                 );
             }

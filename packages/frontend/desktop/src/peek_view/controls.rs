@@ -165,7 +165,7 @@ fn control(
     let anchor = tooltip.anchor.clone();
     let mut button = div()
         .id(id)
-        .snapshot(snapshot, Some("desktop.peek.modal"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.peek.modal")))
         .relative()
         .w(px(CONTROL_SIZE))
         .h(px(CONTROL_SIZE))
@@ -295,7 +295,7 @@ impl ui::Render for ControlTooltip {
                 tooltip_bubble(self.label, self.theme)
                     .snapshot(
                         ui::snap_id!("desktop.peek.control.tooltip"),
-                        Some("desktop.peek.modal"),
+                        Some(ui::snap_id!("desktop.peek.modal")),
                     )
                     .snapshot_text(self.label),
             )

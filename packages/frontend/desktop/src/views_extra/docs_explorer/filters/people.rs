@@ -151,7 +151,10 @@ pub(super) fn header(
                         .children((!value.is_empty()).then(|| {
                             div()
                                 .id("filters.people.clear")
-                                .snapshot(ui::snap_id!("{root}.clear"), Some(root))
+                                .snapshot(
+                                    ui::snap_id!("{root}.clear"),
+                                    Some(ui::snap_id!("{root}")),
+                                )
                                 .snapshot_text(Key::ShellWorkbenchClear.t(fcx.locale))
                                 .px(px(6.0))
                                 .rounded(px(4.0))
@@ -168,7 +171,7 @@ pub(super) fn header(
                         .child(
                             div()
                                 .id("filters.people.done")
-                                .snapshot(ui::snap_id!("{root}.done"), Some(root))
+                                .snapshot(ui::snap_id!("{root}.done"), Some(ui::snap_id!("{root}")))
                                 .snapshot_text(Key::ShellLabelsDone.t(fcx.locale))
                                 .flex()
                                 .size(px(28.0))

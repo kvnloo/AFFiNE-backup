@@ -193,7 +193,10 @@ pub(super) fn render_doc_properties(
             .h(relative(1.0))
             .gap(px(10.0))
             .when(visible(*top), |row| {
-                row.snapshot(ui::snap_id!("{definition_id}"), Some("mobile.sheet.panel"))
+                row.snapshot(
+                    ui::snap_id!("{definition_id}"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
+                )
             })
             .child(a11y_bounds_probe_clipped(
                 definition_id,
@@ -233,7 +236,10 @@ pub(super) fn render_doc_properties(
             .h(relative(1.0))
             .justify_end()
             .when(visible(*top), |row| {
-                row.snapshot(ui::snap_id!("{id}"), Some("mobile.sheet.panel"))
+                row.snapshot(
+                    ui::snap_id!("{id}"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
+                )
             })
             .child(a11y_bounds_probe_clipped(id, a11y_bounds.clone()))
             .when(!checkbox, |row| {

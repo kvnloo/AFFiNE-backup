@@ -153,7 +153,7 @@ pub(super) fn submenu_trigger(
     let m_key = menu_entity.clone();
     let mut row = div()
         .id(id)
-        .snapshot(snapshot, Some("desktop.explorer.menu"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.explorer.menu")))
         .track_focus(&focus)
         .tab_stop(true)
         .relative()
@@ -266,7 +266,7 @@ pub(super) fn property_pill(
     let token = |name, fallback| crate::theme_color(tokens, name, fallback);
     let pill = div()
         .id(id)
-        .snapshot(snapshot, Some("desktop.explorer.menu"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.explorer.menu")))
         .h(px(28.0))
         .px(px(12.0))
         .rounded(px(8.0))
@@ -404,7 +404,7 @@ pub(super) fn render_grouping_list(
             .id(("desktop.explorer.display.group", idx))
             .snapshot(
                 ui::snap_id!("desktop.explorer.display.group.{key}"),
-                Some(SUBMENU_ROOT),
+                Some(ui::snap_id!("{SUBMENU_ROOT}")),
             )
             .h(px(28.0))
             .px(px(8.0))
@@ -545,7 +545,7 @@ pub(super) fn render_ordering_list(
             .id(("desktop.explorer.display.order", idx))
             .snapshot(
                 ui::snap_id!("desktop.explorer.display.order.{key}"),
-                Some(SUBMENU_ROOT),
+                Some(ui::snap_id!("{SUBMENU_ROOT}")),
             )
             .h(px(28.0))
             .px(px(8.0))
@@ -634,7 +634,7 @@ pub(super) fn render_quick_actions_list(
             )))
             .snapshot(
                 ui::snap_id!("desktop.explorer.display.qa.{key}"),
-                Some(SUBMENU_ROOT),
+                Some(ui::snap_id!("{SUBMENU_ROOT}")),
             )
             .h(px(28.0))
             .px(px(8.0))

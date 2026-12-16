@@ -58,7 +58,10 @@ fn links(locale: Locale, palette: DesktopPalette) -> ui::Div {
             let label = label.t(locale);
             div()
                 .id(id)
-                .snapshot(ui::snap_id!("desktop.admin.{id}"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("desktop.admin.{id}"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_text(label)
                 .h(px(40.0))
                 .px(px(12.0))
@@ -121,7 +124,10 @@ fn rows(about: &ServerAbout, locale: Locale, palette: DesktopPalette) -> Vec<ui:
                         .h(px(28.0))
                         .flex()
                         .items_center()
-                        .snapshot(ui::snap_id!("desktop.admin.about.release"), Some(MODAL_ID))
+                        .snapshot(
+                            ui::snap_id!("desktop.admin.about.release"),
+                            Some(ui::snap_id!("{MODAL_ID}")),
+                        )
                         .text_color(palette.accent)
                         .cursor_pointer()
                         .child(Key::SettingsAdminUpgradeView.t(locale))
@@ -151,7 +157,10 @@ fn rows(about: &ServerAbout, locale: Locale, palette: DesktopPalette) -> Vec<ui:
         info_row(
             Key::SettingsAdminServerVersion.t(locale),
             div()
-                .snapshot(ui::snap_id!("desktop.admin.about.version"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("desktop.admin.about.version"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_text(about.server_version.clone())
                 .child(about.server_version.clone()),
             palette,
@@ -170,7 +179,10 @@ fn rows(about: &ServerAbout, locale: Locale, palette: DesktopPalette) -> Vec<ui:
         info_row(
             Key::SettingsAdminLicense.t(locale),
             div()
-                .snapshot(ui::snap_id!("desktop.admin.about.license"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("desktop.admin.about.license"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_text(license.clone())
                 .child(license),
             palette,

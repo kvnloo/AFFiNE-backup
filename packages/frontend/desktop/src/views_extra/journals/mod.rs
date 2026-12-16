@@ -111,7 +111,7 @@ impl RenderOnce for JournalPlaceholder {
         )
         .snapshot(
             ui::snap_id!("desktop.journals.create"),
-            Some("desktop.journals.view"),
+            Some(ui::snap_id!("desktop.journals.view")),
         );
         let create = if writable {
             let date = date.to_owned();
@@ -224,7 +224,7 @@ impl RenderOnce for JournalPlaceholder {
             .id("desktop.journals.view")
             .snapshot(
                 ui::snap_id!("desktop.journals.view"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .flex()
             .flex_col()

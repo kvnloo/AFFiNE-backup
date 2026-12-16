@@ -174,7 +174,7 @@ impl Render for DragPreview {
                     .id("dnd-preview-badge")
                     .snapshot(
                         ui::snap_id!("desktop.dnd.preview.badge"),
-                        Some("desktop.dnd.preview"),
+                        Some(ui::snap_id!("desktop.dnd.preview")),
                     )
                     .snapshot_text(label)
                     .flex_shrink(0.0)
@@ -193,7 +193,7 @@ impl Render for DragPreview {
                 .id("dnd-preview")
                 .snapshot(
                     ui::snap_id!("desktop.dnd.preview"),
-                    Some("desktop.shell.root"),
+                    Some(ui::snap_id!("desktop.shell.root")),
                 )
                 .absolute()
                 .top(self.position.y + px(POINTER_OFFSET.1));
@@ -240,7 +240,7 @@ impl Render for DragPreview {
                 .id("dnd-editor-drop-indicator")
                 .snapshot(
                     ui::snap_id!("desktop.dnd.editor_drop.indicator"),
-                    Some("desktop.dnd.editor_drop"),
+                    Some(ui::snap_id!("desktop.dnd.editor_drop")),
                 )
                 .absolute()
                 .left(mark.left() - area.left())
@@ -260,7 +260,7 @@ impl Render for DragPreview {
                 .id("dnd-editor-drop")
                 .snapshot(
                     ui::snap_id!("desktop.dnd.editor_drop"),
-                    Some("desktop.shell.root"),
+                    Some(ui::snap_id!("desktop.shell.root")),
                 )
                 .absolute()
                 .left(area.left())
@@ -319,7 +319,7 @@ pub(crate) fn render_split_indicator(
             .id("dnd-split-indicator")
             .snapshot(
                 ui::snap_id!("desktop.dnd.split_indicator"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .absolute()
             .top_0()

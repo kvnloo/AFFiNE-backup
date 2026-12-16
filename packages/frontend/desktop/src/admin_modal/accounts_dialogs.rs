@@ -476,7 +476,10 @@ pub(super) fn render(
         }));
     let card = div()
         .id("desktop.admin.dialog")
-        .snapshot(ui::snap_id!("desktop.admin.dialog"), Some(MODAL_ID))
+        .snapshot(
+            ui::snap_id!("desktop.admin.dialog"),
+            Some(ui::snap_id!("{MODAL_ID}")),
+        )
         .snapshot_text(title.clone())
         .w(px(440.0))
         .max_h(px(560.0))

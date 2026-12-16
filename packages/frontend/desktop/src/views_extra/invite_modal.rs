@@ -39,7 +39,7 @@ pub(crate) fn render_invite_modal(
         .id("invite-close")
         .snapshot(
             ui::snap_id!("desktop.invite.close"),
-            Some(MODAL_SNAPSHOT_ID),
+            Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
         )
         .snapshot_text(Key::CollabSurfacesClose.t(locale))
         .size(px(30.0))
@@ -81,7 +81,7 @@ pub(crate) fn render_invite_modal(
                     .id("invite-signed-out-card")
                     .snapshot(
                         ui::snap_id!("desktop.invite.signed_out_card"),
-                        Some(MODAL_SNAPSHOT_ID),
+                        Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
                     )
                     .snapshot_text(workspace_on_host.clone())
                     .p(px(14.0))
@@ -123,7 +123,7 @@ pub(crate) fn render_invite_modal(
                 .id("invite-loading")
                 .snapshot(
                     ui::snap_id!("desktop.invite.loading"),
-                    Some(MODAL_SNAPSHOT_ID),
+                    Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
                 )
                 .snapshot_text(Key::CollabSurfacesLoading.t(locale))
                 .py(px(16.0))
@@ -196,7 +196,7 @@ pub(crate) fn render_invite_modal(
                     .id("invite-outcome")
                     .snapshot(
                         ui::snap_id!("desktop.invite.outcome"),
-                        Some(MODAL_SNAPSHOT_ID),
+                        Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
                     )
                     .snapshot_text(msg.clone())
                     .p(px(14.0))
@@ -248,7 +248,7 @@ pub(crate) fn render_invite_modal(
             .id("invite-preview")
             .snapshot(
                 ui::snap_id!("desktop.invite.preview"),
-                Some(MODAL_SNAPSHOT_ID),
+                Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
             )
             .snapshot_text(ws_name.clone())
             .p(px(14.0))
@@ -329,7 +329,7 @@ pub(crate) fn render_invite_modal(
                 .id("invite-error")
                 .snapshot(
                     ui::snap_id!("desktop.invite.error"),
-                    Some(MODAL_SNAPSHOT_ID),
+                    Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
                 )
                 .snapshot_text(err.clone())
                 .text_size(px(12.0))
@@ -342,7 +342,7 @@ pub(crate) fn render_invite_modal(
         .id(MODAL_ID)
         .snapshot(
             ui::snap_id!("{MODAL_SNAPSHOT_ID}"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .occlude()
         .w(px(card_w))

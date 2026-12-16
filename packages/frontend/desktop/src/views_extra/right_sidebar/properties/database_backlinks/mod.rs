@@ -171,7 +171,10 @@ impl Panel<'_> {
         let open = cells.is_some();
         let palette = self.properties.palette;
         let prefix = self.properties.location.snapshot_prefix();
-        let parent = Some(self.properties.location.parent_snapshot());
+        let parent = Some(ui::snap_id!(
+            "{}",
+            self.properties.location.parent_snapshot()
+        ));
         let stop = self.focus_stop((key, "header"));
         let focused = stop.handle.is_focused(self.window);
         let name = if row.database_name.is_empty() {
@@ -320,7 +323,10 @@ impl Panel<'_> {
             .id(&stop.handle)
             .snapshot(
                 ui::snap_id!("{prefix}.database.{key}.ref"),
-                Some(self.properties.location.parent_snapshot()),
+                Some(ui::snap_id!(
+                    "{}",
+                    self.properties.location.parent_snapshot()
+                )),
             )
             .snapshot_text(title.clone())
             .snapshot_focused(focused)
@@ -373,7 +379,10 @@ impl Panel<'_> {
         let name = div()
             .snapshot(
                 ui::snap_id!("{prefix}.database.{key}.name"),
-                Some(self.properties.location.parent_snapshot()),
+                Some(ui::snap_id!(
+                    "{}",
+                    self.properties.location.parent_snapshot()
+                )),
             )
             .flex()
             .items_center()
@@ -395,7 +404,10 @@ impl Panel<'_> {
         div()
             .snapshot(
                 ui::snap_id!("{prefix}.database.{key}"),
-                Some(self.properties.location.parent_snapshot()),
+                Some(ui::snap_id!(
+                    "{}",
+                    self.properties.location.parent_snapshot()
+                )),
             )
             .flex()
             .items_start()
@@ -532,7 +544,10 @@ impl Panel<'_> {
                     "{}.database.{key}.progress",
                     self.properties.location.snapshot_prefix()
                 ),
-                Some(self.properties.location.parent_snapshot()),
+                Some(ui::snap_id!(
+                    "{}",
+                    self.properties.location.parent_snapshot()
+                )),
             )
             .snapshot_text(format!("{percent}%"))
             .flex()

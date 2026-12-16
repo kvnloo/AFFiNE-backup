@@ -131,7 +131,7 @@ pub(super) fn selector(
         .id(TRIGGER_RUNTIME_ID)
         .snapshot(
             ui::snap_id!("desktop.settings.appearance.language"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .snapshot_focused(focused)
         .track_focus(&stop.handle)
@@ -292,7 +292,7 @@ pub(super) fn selector(
             .id(MENU_RUNTIME_ID)
             .snapshot(
                 ui::snap_id!("desktop.settings.appearance.language.menu"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .occlude()
             .w(px(250.0))

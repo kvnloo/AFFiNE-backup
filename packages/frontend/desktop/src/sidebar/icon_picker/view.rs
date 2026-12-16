@@ -51,7 +51,10 @@ impl Render for IconPicker {
             tabs = tabs.child(
                 div()
                     .id(id)
-                    .snapshot(ui::snap_id!("{prefix}.{id}"), Some(prefix))
+                    .snapshot(
+                        ui::snap_id!("{prefix}.{id}"),
+                        Some(ui::snap_id!("{prefix}")),
+                    )
                     .snapshot_text(text)
                     .relative()
                     .h(px(32.0))
@@ -92,7 +95,10 @@ impl Render for IconPicker {
             .child(
                 div()
                     .id("remove")
-                    .snapshot(ui::snap_id!("{prefix}.remove"), Some(prefix))
+                    .snapshot(
+                        ui::snap_id!("{prefix}.remove"),
+                        Some(ui::snap_id!("{prefix}")),
+                    )
                     .snapshot_text(Key::ShellMenuRemove.t(locale))
                     .rounded(px(4.0))
                     .px(px(6.0))
@@ -113,7 +119,10 @@ impl Render for IconPicker {
             |input| {
                 div()
                     .id("search")
-                    .snapshot(ui::snap_id!("{prefix}.search"), Some(prefix))
+                    .snapshot(
+                        ui::snap_id!("{prefix}.search"),
+                        Some(ui::snap_id!("{prefix}")),
+                    )
                     .h(px(32.0))
                     .flex_1()
                     .min_w_0()
@@ -172,7 +181,10 @@ impl Render for IconPicker {
         search = search.child(
             div()
                 .id(trigger_id)
-                .snapshot(ui::snap_id!("{prefix}.{trigger_id}"), Some(prefix))
+                .snapshot(
+                    ui::snap_id!("{prefix}.{trigger_id}"),
+                    Some(ui::snap_id!("{prefix}")),
+                )
                 .snapshot_text(trigger_label)
                 .relative()
                 .child(measure_trigger(control_bounds.clone()))
@@ -202,7 +214,10 @@ impl Render for IconPicker {
         let recent = (!recent.is_empty()).then(|| {
             let mut group = div()
                 .id("recent")
-                .snapshot(ui::snap_id!("{prefix}.recent"), Some(prefix))
+                .snapshot(
+                    ui::snap_id!("{prefix}.recent"),
+                    Some(ui::snap_id!("{prefix}")),
+                )
                 .flex_shrink(0.0)
                 .flex()
                 .flex_col()
@@ -266,7 +281,10 @@ impl Render for IconPicker {
         }
         let results = div()
             .id("results")
-            .snapshot(ui::snap_id!("{prefix}.results"), Some(prefix))
+            .snapshot(
+                ui::snap_id!("{prefix}.results"),
+                Some(ui::snap_id!("{prefix}")),
+            )
             .relative()
             .h(px(height_for_results))
             .overflow_hidden()
@@ -286,7 +304,10 @@ impl Render for IconPicker {
         let weak = cx.weak_entity();
         div()
             .id(prefix)
-            .snapshot(ui::snap_id!("{prefix}"), Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("{prefix}"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .relative()
             .w(px(width))
             .h(px(height))
@@ -400,7 +421,7 @@ impl IconPicker {
         let pick = self.pick.clone();
         let mut cell = div()
             .id((if recent { "recent_entry" } else { "entry" }, index))
-            .snapshot(snapshot, Some(prefix))
+            .snapshot(snapshot, Some(ui::snap_id!("{prefix}")))
             .snapshot_text(data.display_glyph().unwrap_or_default().to_owned())
             .size(px(CELL))
             .flex_shrink(0.0)
@@ -418,7 +439,10 @@ impl IconPicker {
             .child(glyph)
             .on_click(move |_, window, app| pick(Some(data.clone()), window, app));
         if selected && !recent && entry.is_current(self.current.as_ref()) {
-            cell = cell.child(div().snapshot(ui::snap_id!("{prefix}.current"), Some(prefix)));
+            cell = cell.child(div().snapshot(
+                ui::snap_id!("{prefix}.current"),
+                Some(ui::snap_id!("{prefix}")),
+            ));
         }
         cell
     }
@@ -429,7 +453,10 @@ impl IconPicker {
         let tab = self.tab;
         let mut row = div()
             .id("swatches")
-            .snapshot(ui::snap_id!("{prefix}.swatches"), Some(prefix))
+            .snapshot(
+                ui::snap_id!("{prefix}.swatches"),
+                Some(ui::snap_id!("{prefix}")),
+            )
             .absolute()
             .right(px(12.0))
             .top(px(89.0))
@@ -482,7 +509,10 @@ impl IconPicker {
             row = row.child(
                 div()
                     .id((key, index))
-                    .snapshot(ui::snap_id!("{prefix}.{key}.{index}"), Some(prefix))
+                    .snapshot(
+                        ui::snap_id!("{prefix}.{key}.{index}"),
+                        Some(ui::snap_id!("{prefix}")),
+                    )
                     .size(px(24.0))
                     .rounded(px(4.0))
                     .flex()

@@ -144,7 +144,10 @@ impl SettingsModal {
             .child(div().min_w_0().truncate().child(label))
         };
         let nav = div()
-            .snapshot(ui::snap_id!("desktop.settings.navigation"), Some(MODAL_ID))
+            .snapshot(
+                ui::snap_id!("desktop.settings.navigation"),
+                Some(ui::snap_id!("{MODAL_ID}")),
+            )
             .flex()
             .flex_col()
             .flex_shrink(0.0)
@@ -237,7 +240,7 @@ fn workspace_header(name: &str) -> Div {
     div()
         .snapshot(
             ui::snap_id!("desktop.settings.navigation.workspace"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .snapshot_text(name.to_owned())
         .px(px(8.0))

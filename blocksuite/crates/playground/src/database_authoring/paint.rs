@@ -269,7 +269,7 @@ pub(super) fn paint_inline_box_elements(
             .h(px(caret_h))
             .bg(palette.brand.opacity(caret_alpha));
         if let Some(snap_id) = snapshot_caret_id {
-            caret_el = caret_el.snapshot(snap_id, Some(PAGE_SURFACE_ID));
+            caret_el = caret_el.snapshot(snap_id, Some(ui::snap_id!("{PAGE_SURFACE_ID}")));
         }
         out.push(caret_el.into_any_element());
     }
@@ -337,7 +337,10 @@ impl PlaygroundView {
             .when(!title, |el| el.border(px(1.5)).border_color(palette.brand));
         if v.fully_visible(&clipped) {
             ring = ring
-                .snapshot("page.database_cell_focus", Some(PAGE_SURFACE_ID))
+                .snapshot(
+                    ui::snap_id!("page.database_cell_focus"),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                )
                 .snapshot_focused(true)
                 .snapshot_text(session.anchored.input.display_text());
         }
@@ -413,7 +416,10 @@ impl PlaygroundView {
                             .w(px(1.5))
                             .h(px(lh.min((cell_world.h - 2.0).max(12.0))))
                             .bg(palette.brand.opacity(caret_alpha))
-                            .snapshot("page.database_cell_caret", Some(PAGE_SURFACE_ID))
+                            .snapshot(
+                                ui::snap_id!("page.database_cell_caret"),
+                                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                            )
                             .into_any_element(),
                     );
                 }
@@ -595,7 +601,7 @@ impl PlaygroundView {
                     cx.stop_propagation();
                 }));
             if idx == 0 {
-                shield = shield.snapshot("overlay.database_popover", None);
+                shield = shield.snapshot(ui::snap_id!("overlay.database_popover"), None);
                 if self.is_touch_host()
                     && self.database_record_sheet.is_none()
                     && self.has_open_select_popover()
@@ -755,8 +761,8 @@ impl PlaygroundView {
                         .w(px(node.rect.w))
                         .h(px(node.rect.h))
                         .snapshot(
-                            format_args!("overlay.database_popover.{}", node.suffix),
-                            Some("overlay.database_popover"),
+                            ui::snap_id!("overlay.database_popover.{}", node.suffix),
+                            Some(ui::snap_id!("overlay.database_popover")),
                         );
                     if let Some(text) = &node.text {
                         el = el.snapshot_text(text.as_str());

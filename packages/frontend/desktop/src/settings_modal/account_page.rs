@@ -488,7 +488,7 @@ fn plan_badge(
         .id("desktop.settings.account.plan")
         .snapshot(
             ui::snap_id!("desktop.settings.account.plan"),
-            Some(super::MODAL_ID),
+            Some(ui::snap_id!("{}", super::MODAL_ID)),
         )
         .snapshot_text(label)
         .flex_shrink(0.0)

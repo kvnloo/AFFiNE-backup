@@ -429,7 +429,10 @@ impl PlaygroundView {
                 this.doc_panel_tab = this.doc_panel_tab.is_none().then_some(DocPanelTab::Outline);
                 cx.notify();
             }))
-            .snapshot("chrome.doc_panel_toggle", Some("chrome.topbar"))
+            .snapshot(
+                ui::snap_id!("chrome.doc_panel_toggle"),
+                Some(ui::snap_id!("chrome.topbar")),
+            )
             .snapshot_focused(active)
             .snapshot_text(Key::EditorDocPanelOutline.t(self.locale));
         if compact {
@@ -498,7 +501,7 @@ impl PlaygroundView {
                 }))
                 .snapshot(
                     ui::snap_id!("overlay.doc_panel.tab.{id}"),
-                    Some("overlay.doc_panel"),
+                    Some(ui::snap_id!("overlay.doc_panel")),
                 )
                 .snapshot_focused(is_active)
                 .snapshot_text(label)
@@ -566,7 +569,10 @@ impl PlaygroundView {
                                         cx.notify();
                                     }
                                 }))
-                                .snapshot(row.snapshot_id.to_owned(), Some("overlay.doc_panel"))
+                                .snapshot(
+                                    row.snapshot_id.to_owned(),
+                                    Some(ui::snap_id!("overlay.doc_panel")),
+                                )
                                 .snapshot_text(label.clone())
                                 .child(label),
                         );
@@ -608,7 +614,7 @@ impl PlaygroundView {
                                 div()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(palette.text_primary)
-                                    .snapshot(snap_id, Some("overlay.doc_panel"))
+                                    .snapshot(snap_id, Some(ui::snap_id!("overlay.doc_panel")))
                                     .snapshot_text(val.clone())
                                     .child(val),
                             ),
@@ -655,7 +661,10 @@ impl PlaygroundView {
                 .flex_col()
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .snapshot("overlay.doc_panel", Some("root.canvas"))
+                .snapshot(
+                    ui::snap_id!("overlay.doc_panel"),
+                    Some(ui::snap_id!("root.canvas")),
+                )
                 .child(
                     div()
                         .p(px(6.0))
@@ -693,7 +702,10 @@ impl PlaygroundView {
                                     this.doc_panel_tab = None;
                                     cx.notify();
                                 }))
-                                .snapshot("overlay.doc_panel.close", Some("overlay.doc_panel"))
+                                .snapshot(
+                                    ui::snap_id!("overlay.doc_panel.close"),
+                                    Some(ui::snap_id!("overlay.doc_panel")),
+                                )
                                 .snapshot_text(Key::EditorCommonClose.t(self.locale))
                                 .child(
                                     ui::canvas(

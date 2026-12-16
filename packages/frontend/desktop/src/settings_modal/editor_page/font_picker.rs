@@ -526,7 +526,7 @@ impl SettingsModal {
         let theme = self.shell.read(app).state().theme;
         let panel = div()
             .id(MENU_ID)
-            .snapshot(ui::snap_id!("{MENU_ID}"), Some(MODAL_ID))
+            .snapshot(ui::snap_id!("{MENU_ID}"), Some(ui::snap_id!("{MODAL_ID}")))
             .occlude()
             .w(width)
             .min_w_0()
@@ -686,7 +686,7 @@ impl SettingsModal {
                 option = option
                     .snapshot(
                         ui::snap_id!("desktop.settings.font.family.option.{index}"),
-                        Some(MENU_ID),
+                        Some(ui::snap_id!("{MENU_ID}")),
                     )
                     .snapshot_text(name.clone())
                     .snapshot_focused(open.highlighted.as_ref() == Some(name));
@@ -710,7 +710,7 @@ impl SettingsModal {
         div()
             .snapshot(
                 ui::snap_id!("desktop.settings.font.family.results"),
-                Some(MENU_ID),
+                Some(ui::snap_id!("{MENU_ID}")),
             )
             .snapshot_scroll_range(point(px(0.0), px(offset)), point(px(0.0), px(max)))
             .h(px(height))

@@ -328,7 +328,7 @@ pub fn find_bar(
                         .hover(move |style| style.bg(hover))
                         .on_click(move |_, window, cx| dispatch(action, window, cx))
                 })
-                .snapshot(snapshot, Some(PANEL))
+                .snapshot(snapshot, Some(ui::snap_id!("{PANEL}")))
                 .snapshot_text(label)
                 .child(content)
         };
@@ -422,11 +422,14 @@ pub fn find_bar(
         })
         .snapshot(
             ui::snap_id!("overlay.page_find"),
-            Some(if layout.edgeless {
-                crate::edgeless::EDGELESS_VIEWPORT_ID
-            } else {
-                crate::block_flow::PAGE_SURFACE_ID
-            }),
+            Some(ui::snap_id!(
+                "{}",
+                if layout.edgeless {
+                    crate::edgeless::EDGELESS_VIEWPORT_ID
+                } else {
+                    crate::block_flow::PAGE_SURFACE_ID
+                }
+            )),
         );
     let row = row
         .child(
@@ -459,7 +462,10 @@ pub fn find_bar(
                 .text_size(px(12.0))
                 .text_align(ui::TextAlign::Center)
                 .text_color(palette.text_secondary)
-                .snapshot(ui::snap_id!("overlay.page_find.count"), Some(PANEL))
+                .snapshot(
+                    ui::snap_id!("overlay.page_find.count"),
+                    Some(ui::snap_id!("{PANEL}")),
+                )
                 .snapshot_text(badge.as_str())
                 .child(badge)
         }))
@@ -537,7 +543,7 @@ pub fn find_bar(
                         .hover(move |style| style.bg(hover))
                         .on_click(move |_, window, cx| dispatch(action, window, cx))
                 })
-                .snapshot(snapshot, Some(PANEL))
+                .snapshot(snapshot, Some(ui::snap_id!("{PANEL}")))
                 .snapshot_text(label)
                 .child(label)
         };
@@ -584,7 +590,7 @@ pub fn find_bar(
                         .text_color(palette.text_secondary)
                         .snapshot(
                             ui::snap_id!("overlay.page_find.replace_status"),
-                            Some(PANEL),
+                            Some(ui::snap_id!("{PANEL}")),
                         )
                         .snapshot_text(layout.status.as_str())
                         .child(layout.status),
@@ -686,7 +692,7 @@ fn input_field(
             .w_full()
             .h(px(30.0)),
         )
-        .snapshot(snapshot, Some(PANEL))
+        .snapshot(snapshot, Some(ui::snap_id!("{PANEL}")))
         .snapshot_text(shown.as_str())
         .into_any_element()
 }

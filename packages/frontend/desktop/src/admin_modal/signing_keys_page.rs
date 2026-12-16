@@ -82,7 +82,7 @@ fn key_row(
     div()
         .snapshot(
             ui::snap_id!("desktop.admin.keys.row.{index}"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .snapshot_text(key.id.clone())
         .flex()

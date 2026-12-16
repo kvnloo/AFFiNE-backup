@@ -122,7 +122,7 @@ pub fn build_zoom_controls<V: 'static>(
             })
             .snapshot(
                 ui::snap_id!("chrome.edgeless_zoom.{snap_suffix}"),
-                Some("chrome.edgeless_zoom"),
+                Some(ui::snap_id!("chrome.edgeless_zoom")),
             )
             .snapshot_text(&label)
             .child(if let Some(icon) = icon {
@@ -158,7 +158,7 @@ pub fn build_zoom_controls<V: 'static>(
         .on_click(cx.listener(on_fit))
         .snapshot(
             ui::snap_id!("chrome.edgeless_zoom.fit"),
-            Some("chrome.edgeless_zoom"),
+            Some(ui::snap_id!("chrome.edgeless_zoom")),
         )
         .snapshot_text(Key::EditorEdgelessZoomFitToScreen.t(locale))
         .child(
@@ -197,7 +197,7 @@ pub fn build_zoom_controls<V: 'static>(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .snapshot(
             ui::snap_id!("chrome.edgeless_zoom"),
-            Some(EDGELESS_VIEWPORT_ID),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
         )
         .child(fit_btn)
         .child(

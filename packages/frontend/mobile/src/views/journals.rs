@@ -98,7 +98,10 @@ pub(super) fn render_journals(
     // `PageHeader` with the month of the selected date centered (`i18nTime`, month accuracy).
     let mut header = row_dir(dir)
         .id("mobile.journals.header")
-        .snapshot("mobile.journals.header", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.journals.header"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .relative()
         .w_full()
         .h(px(44.0))
@@ -128,7 +131,10 @@ pub(super) fn render_journals(
         header = header.child(
             div()
                 .id("mobile.journals.today_btn")
-                .snapshot("mobile.journals.today_btn", Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("mobile.journals.today_btn"),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .relative()
                 .h(px(44.0))
                 .min_w(px(44.0))
@@ -216,7 +222,10 @@ pub(super) fn render_journals(
         days = days.child(
             div()
                 .id(day_id.clone())
-                .snapshot(day_id.clone(), Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("{day_id}"),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .relative()
                 .flex_1()
                 .min_w(px(0.0))
@@ -243,7 +252,10 @@ pub(super) fn render_journals(
     }
     let day_strip = div()
         .id(JOURNALS_WEEK_STRIP)
-        .snapshot(JOURNALS_WEEK_STRIP, Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("{JOURNALS_WEEK_STRIP}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .relative()
         .w_full()
         .flex_shrink(0.0)
@@ -307,7 +319,10 @@ pub(super) fn render_journals(
 
     let today_card = div()
         .id("mobile.journals.today_card")
-        .snapshot("mobile.journals.today_card", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.journals.today_card"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .w_full()
         .p(px(if compact { 10.0 } else { 14.0 }))
         .rounded(px(12.0))
@@ -351,7 +366,10 @@ pub(super) fn render_journals(
 
     let create_btn = div()
         .id(cta_id)
-        .snapshot(cta_id, Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("{cta_id}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .relative()
         .w_full()
         .h(px(46.0))
@@ -389,7 +407,10 @@ pub(super) fn render_journals(
     let conflicts_row = state.has_journal_conflicts_on(&btn_conflict_date).then(|| {
         row_dir(dir)
             .id("mobile.journals.conflicts_btn")
-            .snapshot("mobile.journals.conflicts_btn", Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("mobile.journals.conflicts_btn"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .relative()
             .w_full()
             .h(px(46.0))

@@ -98,8 +98,8 @@ impl Overlays {
                     if fully_visible {
                         el = el
                             .snapshot(
-                                format_args!("overlay.bookmark_toolbar.{suffix}"),
-                                Some("overlay.bookmark_toolbar"),
+                                ui::snap_id!("overlay.bookmark_toolbar.{suffix}"),
+                                Some(ui::snap_id!("overlay.bookmark_toolbar")),
                             )
                             .snapshot_focused(active)
                             .snapshot_text(label);
@@ -148,8 +148,8 @@ impl Overlays {
                     if fully_visible {
                         el = el
                             .snapshot(
-                                format_args!("overlay.bookmark_toolbar.{suffix}"),
-                                Some("overlay.bookmark_toolbar"),
+                                ui::snap_id!("overlay.bookmark_toolbar.{suffix}"),
+                                Some(ui::snap_id!("overlay.bookmark_toolbar")),
                             )
                             .snapshot_focused(active);
                     }
@@ -303,7 +303,10 @@ impl Overlays {
             .flex()
             .items_center()
             .gap(px(gap))
-            .snapshot("overlay.bookmark_toolbar", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.bookmark_toolbar"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .child(strip)
             .child(
                 div()

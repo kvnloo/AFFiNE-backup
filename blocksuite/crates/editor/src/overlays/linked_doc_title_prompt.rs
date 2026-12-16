@@ -155,8 +155,8 @@ impl Overlays {
             .overflow_hidden()
             .text_size(px(TYPOGRAPHY.font_xs_px))
             .snapshot(
-                "overlay.bookmark_prompt.input",
-                Some("overlay.bookmark_prompt"),
+                ui::snap_id!("overlay.bookmark_prompt.input"),
+                Some(ui::snap_id!("overlay.bookmark_prompt")),
             )
             .snapshot_focused(true)
             .snapshot_text(shown)
@@ -185,16 +185,16 @@ impl Overlays {
             .border_color(palette.border)
             .text_color(palette.text_primary)
             .snapshot(
-                "overlay.bookmark_prompt.cancel",
-                Some("overlay.bookmark_prompt"),
+                ui::snap_id!("overlay.bookmark_prompt.cancel"),
+                Some(ui::snap_id!("overlay.bookmark_prompt")),
             )
             .snapshot_text(cancel_label);
         let mut confirm = button("linked_doc_title_confirm", confirm_label)
             .bg(palette.brand)
             .text_color(palette.on_accent)
             .snapshot(
-                "overlay.bookmark_prompt.apply",
-                Some("overlay.bookmark_prompt"),
+                ui::snap_id!("overlay.bookmark_prompt.apply"),
+                Some(ui::snap_id!("overlay.bookmark_prompt")),
             )
             .snapshot_text(confirm_label);
         if interactive {
@@ -220,7 +220,10 @@ impl Overlays {
             .border_color(palette.border)
             .shadow(palette.theme.shadows("--affine-overlay-shadow").into())
             .opacity(progress)
-            .snapshot("overlay.bookmark_prompt", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.bookmark_prompt"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .snapshot_focused(interactive)
             .child(
                 div()

@@ -255,7 +255,7 @@ pub(super) fn render_context_menu<V: OverlayHost>(
             .text_size(px(TYPOGRAPHY.font_sm_px))
             .text_color(fg)
             .when(is_selected, |el| el.bg(hover_bg))
-            .snapshot(snap_id, Some("overlay.context_menu"))
+            .snapshot(snap_id, Some(ui::snap_id!("overlay.context_menu")))
             .snapshot_focused(is_selected)
             .snapshot_text(label);
         if interactive && enabled {
@@ -309,7 +309,10 @@ pub(super) fn render_context_menu<V: OverlayHost>(
                 .into(),
         )
         .opacity(progress)
-        .snapshot("overlay.context_menu", Some("root.canvas"))
+        .snapshot(
+            ui::snap_id!("overlay.context_menu"),
+            Some(ui::snap_id!("root.canvas")),
+        )
         .snapshot_focused(interactive);
     if interactive {
         root = root
@@ -415,7 +418,10 @@ pub(super) fn render_context_toast(
     let max_h = (viewport.h - 2.0 * POPOVER_EDGE_MARGIN).max(40.0);
     let pill = line_toast_surface(message.clone(), &surface_palette, max_w)
         .id("editor-context-toast")
-        .snapshot("overlay.context_menu.toast", Some("root.canvas"))
+        .snapshot(
+            ui::snap_id!("overlay.context_menu.toast"),
+            Some(ui::snap_id!("root.canvas")),
+        )
         .snapshot_text(message);
     measured_popover(pill, move |measured| {
         let w = f32::from(measured.width);

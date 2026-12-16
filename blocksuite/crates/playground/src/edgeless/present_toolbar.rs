@@ -111,8 +111,8 @@ impl PlaygroundView {
         let strip = div()
             .id("presentation-controls")
             .snapshot(
-                "chrome.edgeless_toolbar.presentation",
-                Some(EDGELESS_VIEWPORT_ID),
+                ui::snap_id!("chrome.edgeless_toolbar.presentation"),
+                Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
             )
             .flex()
             .items_center()
@@ -223,8 +223,8 @@ impl PlaygroundView {
                 .shadow(self.theme.shadows("--affine-menu-shadow").into())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .snapshot(
-                    format_args!("chrome.edgeless_toolbar.presentation.{name}"),
-                    Some("chrome.edgeless_toolbar.presentation"),
+                    ui::snap_id!("chrome.edgeless_toolbar.presentation.{name}"),
+                    Some(ui::snap_id!("chrome.edgeless_toolbar.presentation")),
                 )
                 .child(
                     div()
@@ -341,8 +341,10 @@ impl PlaygroundView {
                 .cursor_pointer()
                 .when(index == state.index, |el| el.bg(hover))
                 .snapshot(
-                    format_args!("chrome.edgeless_toolbar.presentation.order_menu.frame.{index}"),
-                    Some("chrome.edgeless_toolbar.presentation.order_menu"),
+                    ui::snap_id!("chrome.edgeless_toolbar.presentation.order_menu.frame.{index}"),
+                    Some(ui::snap_id!(
+                        "chrome.edgeless_toolbar.presentation.order_menu"
+                    )),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.editor_focus.focus(window, cx);
@@ -426,8 +428,8 @@ fn action(
     let mut button = div()
         .id(name)
         .snapshot(
-            format_args!("chrome.edgeless_toolbar.presentation.{name}"),
-            Some("chrome.edgeless_toolbar.presentation"),
+            ui::snap_id!("chrome.edgeless_toolbar.presentation.{name}"),
+            Some(ui::snap_id!("chrome.edgeless_toolbar.presentation")),
         )
         .size(px(24.0))
         .flex_shrink(0.0)

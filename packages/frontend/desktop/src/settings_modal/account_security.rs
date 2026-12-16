@@ -302,7 +302,7 @@ fn error_retry_row(
         .items_center()
         .justify_between()
         .gap(px(10.0))
-        .snapshot(error_snap, Some(MODAL_ID))
+        .snapshot(error_snap, Some(ui::snap_id!("{MODAL_ID}")))
         .child(
             div()
                 .min_w_0()
@@ -341,7 +341,7 @@ impl SettingsModal {
         let content = if loading && quota.is_none() {
             muted_line(Key::SettingsRowQuotaLoading.t(locale), palette).snapshot(
                 ui::snap_id!("desktop.settings.account.quota.loading"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
         } else if let Some(err) = error.filter(|_| quota.is_none()) {
             let (weak, retry_scope) = (self.shell.downgrade(), scope.clone());
@@ -380,7 +380,7 @@ impl SettingsModal {
             div()
                 .snapshot(
                     ui::snap_id!("desktop.settings.account.quota"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .snapshot_text(summary.clone())
                 .flex()
@@ -449,7 +449,7 @@ impl SettingsModal {
             rows.push(
                 muted_line(Key::SettingsRowDevicesLoading.t(locale), palette).snapshot(
                     ui::snap_id!("desktop.settings.account.devices.loading"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 ),
             );
         } else if let Some(err) = error
@@ -477,7 +477,7 @@ impl SettingsModal {
                 div()
                     .snapshot(
                         ui::snap_id!("desktop.settings.account.devices.error"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .snapshot_text(err.to_owned())
                     .text_size(px(12.0))
@@ -609,7 +609,7 @@ impl SettingsModal {
             .id(("account-session-row", idx))
             .snapshot(
                 ui::snap_id!("desktop.settings.account.device.{idx}"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .flex()
             .items_center()

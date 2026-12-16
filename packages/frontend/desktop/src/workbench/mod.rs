@@ -365,7 +365,7 @@ impl Render for DesktopShellView {
         let palette = palette_for(self.state.theme);
         let mut root = div()
             .id("shell-root")
-            .snapshot("desktop.shell.root", None)
+            .snapshot(ui::snap_id!("desktop.shell.root"), None)
             .track_focus(&self.focus_handle)
             .capture_any_mouse_down(reference_modifiers(
                 self.editor_host.reference_shift.clone(),
@@ -593,8 +593,8 @@ impl Render for DesktopShellView {
                 .snapshot_surface(ui::snap_id!("pane.{idx}"))
                 .id(ui::SharedString::from(format!("desktop.pane.{idx}")))
                 .snapshot(
-                    format_args!("desktop.pane.{idx}"),
-                    Some("desktop.workbench"),
+                    ui::snap_id!("desktop.pane.{idx}"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .w(px(pane_w))
                 .flex_shrink(0.0)
@@ -656,7 +656,10 @@ impl Render for DesktopShellView {
         );
         let workbench = div()
             .id("desktop.workbench")
-            .snapshot("desktop.workbench", Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("desktop.workbench"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .relative()
             .flex_1()
             .min_w_0()

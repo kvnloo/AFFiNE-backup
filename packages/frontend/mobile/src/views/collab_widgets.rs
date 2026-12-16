@@ -33,7 +33,10 @@ pub(super) fn tappable(
     let id: SharedString = id.into();
     let el = el
         .id(id.clone())
-        .snapshot(ui::snap_id!("{id}"), Some("mobile.sheet.panel"))
+        .snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
+        )
         .relative()
         .child(a11y_bounds_probe(id.as_ref(), a11y_bounds.clone()));
     if !accepts_input {

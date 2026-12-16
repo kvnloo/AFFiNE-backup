@@ -187,7 +187,10 @@ impl RenderOnce for CloudModal {
             let close_shell = close_shell.clone();
             div()
                 .id(close_id)
-                .snapshot(ui::snap_id!("desktop.shell.cloud_close"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("desktop.shell.cloud_close"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_text(Key::CloudSignInClose.t(locale))
                 .focus_visible(move |style| style.border_1().border_color(palette.accent))
                 .size(px(if sign_in_modal { 24.0 } else { 32.0 }))
@@ -217,7 +220,7 @@ impl RenderOnce for CloudModal {
             .id(MODAL_ID)
             .snapshot(
                 ui::snap_id!("desktop.shell.cloud_dialog"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .track_focus(&focus)
             .tab_group()
@@ -272,7 +275,10 @@ impl RenderOnce for CloudModal {
                         .child(sign_in_logo(tokens))
                         .child(
                             div()
-                                .snapshot(ui::snap_id!("desktop.shell.cloud_title"), Some(MODAL_ID))
+                                .snapshot(
+                                    ui::snap_id!("desktop.shell.cloud_title"),
+                                    Some(ui::snap_id!("{MODAL_ID}")),
+                                )
                                 .snapshot_text(title)
                                 .text_size(px(20.0))
                                 .line_height(px(28.0))
@@ -299,7 +305,10 @@ impl RenderOnce for CloudModal {
                 .gap(px(8.0))
                 .child(
                     div()
-                        .snapshot(ui::snap_id!("desktop.shell.cloud_title"), Some(MODAL_ID))
+                        .snapshot(
+                            ui::snap_id!("desktop.shell.cloud_title"),
+                            Some(ui::snap_id!("{MODAL_ID}")),
+                        )
                         .snapshot_text(title)
                         .text_size(px(20.0))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -317,7 +326,10 @@ impl RenderOnce for CloudModal {
             .child(div().flex_1().flex().flex_col().child(body))
             .children(error.filter(|_| !sign_in_modal).map(|error| {
                 div()
-                    .snapshot(ui::snap_id!("desktop.shell.cloud_error"), Some(MODAL_ID))
+                    .snapshot(
+                        ui::snap_id!("desktop.shell.cloud_error"),
+                        Some(ui::snap_id!("{MODAL_ID}")),
+                    )
                     .snapshot_text(error.clone())
                     .text_size(px(13.0))
                     .text_color(palette.danger)

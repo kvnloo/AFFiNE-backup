@@ -77,7 +77,7 @@ pub(super) fn render_tabs(
         .id("mobile.explorer.header")
         .snapshot(
             ui::snap_id!("mobile.explorer.header"),
-            Some("mobile.shell.root"),
+            Some(ui::snap_id!("mobile.shell.root")),
         )
         .relative()
         .w_full()
@@ -93,7 +93,10 @@ pub(super) fn render_tabs(
         let selected = &target == crate::explorer_model::current_target(state);
         let mut tab = div()
             .id(id)
-            .snapshot(ui::snap_id!("{id}"), Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .relative()
             .min_w(px(0.0))
             .h(relative(1.0))
@@ -208,7 +211,7 @@ fn render_card(
             .when(published, |el| {
                 el.snapshot(
                     ui::snap_id!("{actions_id}"),
-                    Some("mobile.explorer.scroll_viewport"),
+                    Some(ui::snap_id!("mobile.explorer.scroll_viewport")),
                 )
             })
             .absolute()
@@ -282,7 +285,7 @@ fn render_card(
             .when(published, |el| {
                 el.snapshot(
                     ui::snap_id!("{}", row.id),
-                    Some("mobile.explorer.scroll_viewport"),
+                    Some(ui::snap_id!("mobile.explorer.scroll_viewport")),
                 )
                 .when_some(meta.updated_label.as_deref(), |el, label| {
                     el.snapshot_text(label)
@@ -465,7 +468,10 @@ pub(super) fn render_menu(
         };
         let mut row = row_dir(env.dir)
             .id(id)
-            .snapshot(ui::snap_id!("{id}"), Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .w_full()
             .h(px(44.0))
@@ -713,7 +719,10 @@ pub(super) fn docs_more_button(
 ) -> impl IntoElement {
     div()
         .id(DOCS_MORE_BTN)
-        .snapshot(ui::snap_id!("{DOCS_MORE_BTN}"), Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("{DOCS_MORE_BTN}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .absolute()
         .top(px(0.0))
         .inset_e(px(DOCS_MORE_BTN_INSET_E), env.dir)

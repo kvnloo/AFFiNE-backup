@@ -117,7 +117,10 @@ impl PlaygroundView {
         };
         out.push(
             placed(&slot_world)
-                .snapshot("page.caption_focus", Some(PAGE_SURFACE_ID))
+                .snapshot(
+                    ui::snap_id!("page.caption_focus"),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                )
                 .snapshot_focused(true)
                 .snapshot_text(ed.input.display_text())
                 .into_any_element(),
@@ -179,7 +182,10 @@ impl PlaygroundView {
                 out.push(
                     placed(&caret_world)
                         .bg(palette.brand.opacity(caret_alpha))
-                        .snapshot("page.caption_caret", Some(PAGE_SURFACE_ID))
+                        .snapshot(
+                            ui::snap_id!("page.caption_caret"),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                        )
                         .into_any_element(),
                 );
             }
@@ -225,8 +231,11 @@ impl PlaygroundView {
                 size(px(slot_rect.w), px(slot_rect.h)),
             ))
             .snapshot(
-                "edgeless.caption_focus",
-                Some(blocksuite_editor::edgeless::EDGELESS_VIEWPORT_ID),
+                ui::snap_id!("edgeless.caption_focus"),
+                Some(ui::snap_id!(
+                    "{}",
+                    blocksuite_editor::edgeless::EDGELESS_VIEWPORT_ID
+                )),
             )
             .snapshot_focused(true)
             .snapshot_text(ed.input.display_text())
@@ -241,8 +250,11 @@ impl PlaygroundView {
                         placed(r)
                             .bg(palette.brand.opacity(caret_alpha))
                             .snapshot(
-                                "edgeless.caption_caret",
-                                Some(blocksuite_editor::edgeless::EDGELESS_VIEWPORT_ID),
+                                ui::snap_id!("edgeless.caption_caret"),
+                                Some(ui::snap_id!(
+                                    "{}",
+                                    blocksuite_editor::edgeless::EDGELESS_VIEWPORT_ID
+                                )),
                             )
                             .into_any_element(),
                     );

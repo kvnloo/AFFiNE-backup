@@ -354,7 +354,10 @@ impl DesktopShellView {
         };
         let card = div()
             .id("desktop.collection_editor")
-            .snapshot("desktop.collection_editor", Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("desktop.collection_editor"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .occlude()
             .relative()
             .flex()
@@ -373,8 +376,8 @@ impl DesktopShellView {
         let mask = div()
             .id("desktop.collection_editor.backdrop")
             .snapshot(
-                "desktop.collection_editor.backdrop",
-                Some("desktop.shell.root"),
+                ui::snap_id!("desktop.collection_editor.backdrop"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .absolute()
             .inset_0()
@@ -423,7 +426,7 @@ fn mode_switch(rules: bool, ecx: &EditorCx) -> impl IntoElement {
         let ecx = ecx.clone();
         div()
             .id(id)
-            .snapshot(snapshot, Some("desktop.collection_editor"))
+            .snapshot(snapshot, Some(ui::snap_id!("desktop.collection_editor")))
             .when(active, |item| item.snapshot_focused(true))
             .flex()
             .flex_1()
@@ -493,8 +496,8 @@ fn action_buttons(editor: &CollectionEditor, ecx: &EditorCx) -> impl IntoElement
                 true,
             )
             .snapshot(
-                "desktop.collection_editor.cancel",
-                Some("desktop.collection_editor"),
+                ui::snap_id!("desktop.collection_editor.cancel"),
+                Some(ui::snap_id!("desktop.collection_editor")),
             )
             .min_w(px(80.0))
             .border_1()
@@ -510,8 +513,8 @@ fn action_buttons(editor: &CollectionEditor, ecx: &EditorCx) -> impl IntoElement
                 Some(palette.accent),
             )
             .snapshot(
-                "desktop.collection_editor.save",
-                Some("desktop.collection_editor"),
+                ui::snap_id!("desktop.collection_editor.save"),
+                Some(ui::snap_id!("desktop.collection_editor")),
             )
             .min_w(px(80.0))
             .when(can_save, |button| {
@@ -613,7 +616,7 @@ fn virtual_rows_with_leading(
     let view = view.clone();
     div()
         .id(id)
-        .snapshot(snapshot, Some("desktop.collection_editor"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.collection_editor")))
         .h(px(height))
         .w_full()
         .overflow_hidden()
@@ -670,7 +673,7 @@ fn empty_state(
     palette: DesktopPalette,
 ) -> impl IntoElement {
     div()
-        .snapshot(snapshot, Some("desktop.collection_editor"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.collection_editor")))
         .flex()
         .flex_col()
         .flex_1()

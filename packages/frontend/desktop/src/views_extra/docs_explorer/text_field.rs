@@ -122,7 +122,7 @@ impl Render for TextField {
         };
         let field = div()
             .id(ui::ElementId::Name(id.clone()))
-            .snapshot(id, Some(parent))
+            .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("{parent}")))
             .when_some(text, |field, text| field.snapshot_text(text))
             .flex()
             .items_center()

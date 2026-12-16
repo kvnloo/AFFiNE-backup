@@ -103,7 +103,10 @@ pub(super) fn build_inline_label_editor_overlay(
                 })
             },
         )
-        .snapshot("edgeless.inline_edit", Some(EDGELESS_VIEWPORT_ID))
+        .snapshot(
+            ui::snap_id!("edgeless.inline_edit"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+        )
         .snapshot_text(LabelSnapshotText(editor))
         .child(
             canvas(
@@ -349,7 +352,10 @@ fn format_toolbar(
                 .rounded(px(TOOLBAR_CHROME_BTN_RADIUS))
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
-                .snapshot(format_args!("{ID}.{}", action.id()), Some(ID))
+                .snapshot(
+                    ui::snap_id!("{ID}.{}", action.id()),
+                    Some(ui::snap_id!("{ID}")),
+                )
                 .snapshot_focused(active)
                 .snapshot_text(action.label(locale))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -380,7 +386,7 @@ fn format_toolbar(
         1.0,
         true,
         ui::snap_id!("edgeless.label_format.highlight_menu"),
-        ID,
+        ui::snap_id!("{ID}"),
         palette,
     )
     .child(
@@ -418,8 +424,8 @@ fn format_toolbar(
                     .text_size(px(TYPOGRAPHY.font_xs_px))
                     .cursor_pointer()
                     .snapshot(
-                        format_args!("{ID}.highlight_menu.background.{}", color.id()),
-                        Some("edgeless.label_format.highlight_menu"),
+                        ui::snap_id!("{ID}.highlight_menu.background.{}", color.id()),
+                        Some(ui::snap_id!("edgeless.label_format.highlight_menu")),
                     )
                     .snapshot_text(color.label().t(locale))
                     .snapshot_focused(active)

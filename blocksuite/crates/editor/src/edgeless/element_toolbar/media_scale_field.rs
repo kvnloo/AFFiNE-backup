@@ -203,8 +203,8 @@ pub(super) fn build_media_scale_field<V: EdgelessElementToolbarHost>(
             }),
         )
         .snapshot(
-            "chrome.edgeless_element_toolbar.sub.scale_input",
-            Some("chrome.edgeless_element_toolbar.sub_menu"),
+            ui::snap_id!("chrome.edgeless_element_toolbar.sub.scale_input"),
+            Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
         )
         .snapshot_focused(focused)
         .snapshot_text(shown)

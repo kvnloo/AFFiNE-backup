@@ -153,7 +153,7 @@ impl PlaygroundView {
                 {
                     out.push(
                         paint_hover_fill(sr, 0.0, palette.hover)
-                            .snapshot("overlay.table_header_hover", None)
+                            .snapshot(ui::snap_id!("overlay.table_header_hover"), None)
                             .into_any_element(),
                     );
                     // Right-edge `.control-r` 4 px × 32 % resize grip bar.
@@ -212,7 +212,7 @@ impl PlaygroundView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .snapshot("overlay.table_row_drag_handle", None)
+                            .snapshot(ui::snap_id!("overlay.table_row_drag_handle"), None)
                             .child(
                                 div()
                                     .w(px(bar_w))
@@ -328,7 +328,7 @@ impl PlaygroundView {
                 {
                     out.push(
                         paint_hover_fill(sr, 8.0 * scale, palette.hover.opacity(0.55))
-                            .snapshot("overlay.kanban_card_hover", None)
+                            .snapshot(ui::snap_id!("overlay.kanban_card_hover"), None)
                             .into_any_element(),
                     );
                 }
@@ -377,7 +377,7 @@ impl PlaygroundView {
                     let tint_alpha = if *is_today { 0.09 } else { 0.02 };
                     out.push(
                         paint_hover_fill(sr, 0.0, palette.brand.opacity(tint_alpha))
-                            .snapshot("overlay.calendar_day_hover", None)
+                            .snapshot(ui::snap_id!("overlay.calendar_day_hover"), None)
                             .into_any_element(),
                     );
                 }
@@ -426,7 +426,7 @@ impl PlaygroundView {
                             .text_size(px(TYPOGRAPHY.font_xs_px * scale))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(ink)
-                            .snapshot("overlay.calendar_day_new_row", None)
+                            .snapshot(ui::snap_id!("overlay.calendar_day_new_row"), None)
                             .child(Key::EditorDatabaseCalendarNewRow.t(self.locale))
                             .children(day)
                             .into_any_element(),
@@ -446,7 +446,7 @@ impl PlaygroundView {
                 {
                     out.push(
                         paint_hover_fill(sr, 4.0 * scale, palette.brand.opacity(0.18))
-                            .snapshot("overlay.calendar_event_hover", None)
+                            .snapshot(ui::snap_id!("overlay.calendar_event_hover"), None)
                             .into_any_element(),
                     );
                     if !readonly && sr.w >= 20.0 * scale {
@@ -492,7 +492,7 @@ impl PlaygroundView {
                                         color,
                                     )
                                     .snapshot(
-                                        format_args!("overlay.calendar_event_resize_{edge}"),
+                                        ui::snap_id!("overlay.calendar_event_resize_{edge}"),
                                         None,
                                     )
                                     .into_any_element(),

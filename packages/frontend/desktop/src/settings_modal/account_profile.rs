@@ -70,7 +70,7 @@ fn picture_button(
 ) -> Stateful<Div> {
     let button = div()
         .id(id)
-        .snapshot(ui::snap_id!("{id}"), Some(MODAL_ID))
+        .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_text(label)
         .border_1()
         .border_color(palette.border)
@@ -356,7 +356,7 @@ impl SettingsModal {
                     div()
                         .snapshot(
                             ui::snap_id!("desktop.settings.account.profile.saved"),
-                            Some(MODAL_ID),
+                            Some(ui::snap_id!("{MODAL_ID}")),
                         )
                         .snapshot_text(Key::SettingsCloudSaved.t(locale))
                         .text_size(px(12.0))
@@ -367,7 +367,7 @@ impl SettingsModal {
         let editor = div()
             .snapshot(
                 ui::snap_id!("desktop.settings.account.profile"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .flex()
             .items_center()
@@ -447,7 +447,7 @@ impl SettingsModal {
                 None => div()
                     .snapshot(
                         ui::snap_id!("desktop.settings.account.sign_in.loading"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .text_size(px(13.0))
                     .text_color(palette.text_secondary)
@@ -530,7 +530,7 @@ impl SettingsModal {
                     div()
                         .snapshot(
                             ui::snap_id!("desktop.settings.account.mail_sent"),
-                            Some(MODAL_ID),
+                            Some(ui::snap_id!("{MODAL_ID}")),
                         )
                         .snapshot_text(text)
                         .text_size(px(12.0))

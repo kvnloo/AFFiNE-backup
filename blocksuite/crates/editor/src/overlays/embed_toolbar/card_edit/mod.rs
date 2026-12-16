@@ -601,8 +601,8 @@ impl Overlays {
             .shadow(palette.theme.shadows("--affine-overlay-shadow").into())
             .opacity(progress)
             .snapshot(
-                "overlay.embed_toolbar.card_edit_prompt",
-                Some("root.canvas"),
+                ui::snap_id!("overlay.embed_toolbar.card_edit_prompt"),
+                Some(ui::snap_id!("root.canvas")),
             )
             .snapshot_focused(interactive)
             .child(title)
@@ -682,7 +682,10 @@ fn card_alias_title_field<V: OverlayHost>(
         .items_center()
         .overflow_hidden()
         .text_size(px(TYPOGRAPHY.font_sm_px))
-        .snapshot(snap, Some("overlay.embed_toolbar.card_edit_prompt"))
+        .snapshot(
+            snap,
+            Some(ui::snap_id!("overlay.embed_toolbar.card_edit_prompt")),
+        )
         .snapshot_focused(focused)
         .snapshot_text(shown)
         .child(inner)
@@ -762,7 +765,10 @@ fn card_alias_button<V: OverlayHost>(
         .text_size(px(TYPOGRAPHY.font_xs_px))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
-        .snapshot(snap, Some("overlay.embed_toolbar.card_edit_prompt"))
+        .snapshot(
+            snap,
+            Some(ui::snap_id!("overlay.embed_toolbar.card_edit_prompt")),
+        )
         .snapshot_text(label)
         .child(label);
     if enabled {

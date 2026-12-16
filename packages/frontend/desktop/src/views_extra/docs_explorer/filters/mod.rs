@@ -415,7 +415,10 @@ pub(super) fn render(
         .text_color(palette.text_secondary);
     let add = div()
         .id("filters.add")
-        .snapshot(ui::snap_id!("{root}.add_filter"), Some(root))
+        .snapshot(
+            ui::snap_id!("{root}.add_filter"),
+            Some(ui::snap_id!("{root}")),
+        )
         .flex()
         .items_center()
         .gap(px(4.0))
@@ -456,7 +459,10 @@ fn condition(
         let fcx = fcx.clone();
         div()
             .id((id, index))
-            .snapshot(ui::snap_id!("{root}.{id}.{index}"), Some(root))
+            .snapshot(
+                ui::snap_id!("{root}.{id}.{index}"),
+                Some(ui::snap_id!("{root}")),
+            )
             .snapshot_text(label.clone())
             .min_w_0()
             .truncate()
@@ -480,7 +486,10 @@ fn condition(
     };
     let mut chip = max_width(div(), ui::relative(1.0))
         .id(("filters.condition", index))
-        .snapshot(ui::snap_id!("{root}.filter.{index}"), Some(root))
+        .snapshot(
+            ui::snap_id!("{root}.filter.{index}"),
+            Some(ui::snap_id!("{root}")),
+        )
         .flex()
         .items_center()
         .gap(px(4.0))
@@ -636,7 +645,7 @@ fn remove_button(index: usize, fcx: &FilterCx) -> impl IntoElement {
     let (palette, root, fcx) = (fcx.palette, fcx.root, fcx.clone());
     div()
         .id(("filters.remove", index))
-        .snapshot(fcx.remove_id(index), Some(root))
+        .snapshot(fcx.remove_id(index), Some(ui::snap_id!("{root}")))
         .flex()
         .flex_shrink(0.0)
         .items_center()

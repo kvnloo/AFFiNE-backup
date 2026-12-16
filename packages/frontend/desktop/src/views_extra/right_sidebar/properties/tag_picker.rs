@@ -154,7 +154,7 @@ impl Properties {
             };
             let row = if visible {
                 inner
-                    .snapshot(snap_id, Some(list_snapshot))
+                    .snapshot(snap_id, Some(ui::snap_id!("{list_snapshot}")))
                     .snapshot_focused(highlighted == Some(index))
             } else {
                 inner
@@ -199,7 +199,10 @@ impl Properties {
                 .child(
                     div()
                         .id(list_snapshot)
-                        .snapshot(list_snapshot, Some(self.location.parent_snapshot()))
+                        .snapshot(
+                            ui::snap_id!("{list_snapshot}"),
+                            Some(ui::snap_id!("{}", self.location.parent_snapshot())),
+                        )
                         .h(px(height))
                         .overflow_hidden()
                         .on_scroll(move |event, _, app| {

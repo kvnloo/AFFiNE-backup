@@ -214,7 +214,7 @@ impl Render for CloudTextInput {
         };
         let mut root = div()
             .id(self.id.clone())
-            .snapshot(self.snapshot.to_owned(), Some(MODAL_ID))
+            .snapshot(self.snapshot.to_owned(), Some(ui::snap_id!("{MODAL_ID}")))
             .snapshot_text(self.placeholder)
             .snapshot_focused(focused)
             .relative()

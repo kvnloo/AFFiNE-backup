@@ -33,7 +33,10 @@ pub(super) fn render_fullscreen_overlay(
 ) -> ui::AnyElement {
     let mut container = div()
         .id("mobile.sheet.fullscreen")
-        .snapshot("mobile.sheet.fullscreen", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.sheet.fullscreen"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .track_focus(contrib_focus)
         .absolute()
         .inset_0()
@@ -78,7 +81,10 @@ pub(super) fn render_bottom_dock(
     let p = progress.clamp(0.0, 1.0);
     let mut panel = div()
         .id("mobile.sheet.dock_panel")
-        .snapshot("mobile.sheet.dock_panel", Some("mobile.sheet.dock"))
+        .snapshot(
+            ui::snap_id!("mobile.sheet.dock_panel"),
+            Some(ui::snap_id!("mobile.sheet.dock")),
+        )
         .track_focus(contrib_focus)
         .relative()
         .w_full()
@@ -104,7 +110,10 @@ pub(super) fn render_bottom_dock(
     };
     div()
         .id("mobile.sheet.dock")
-        .snapshot("mobile.sheet.dock", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.sheet.dock"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .relative()
         .w_full()
         .flex_shrink(0.0)
@@ -149,7 +158,10 @@ pub(super) fn render_sheet_frame(
         if state.cloud.can_add_self_hosted() {
             let mut add_srv = div()
                 .id("mobile.sheet.ws.add_server_btn")
-                .snapshot("mobile.sheet.ws.add_server_btn", Some("mobile.sheet.panel"))
+                .snapshot(
+                    ui::snap_id!("mobile.sheet.ws.add_server_btn"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
+                )
                 .relative()
                 .w(px(44.0))
                 .h(px(44.0))
@@ -182,7 +194,10 @@ pub(super) fn render_sheet_frame(
         }
         let mut close_btn = div()
             .id("mobile.sheet.done_btn")
-            .snapshot("mobile.sheet.done_btn", Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("mobile.sheet.done_btn"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .w(px(44.0))
             .h(px(44.0))
@@ -264,7 +279,10 @@ pub(super) fn render_sheet_frame(
             };
             let mut done_btn = div()
                 .id("mobile.sheet.done_btn")
-                .snapshot("mobile.sheet.done_btn", Some("mobile.sheet.panel"))
+                .snapshot(
+                    ui::snap_id!("mobile.sheet.done_btn"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
+                )
                 .absolute()
                 .top(px(0.0))
                 .inset_e(px(0.0), dir)
@@ -364,7 +382,10 @@ pub(super) fn render_sheet_frame(
     .inset_0();
     let scroll_content = div()
         .id("mobile.sheet.scroll_viewport")
-        .snapshot("mobile.sheet.scroll_viewport", Some("mobile.sheet.panel"))
+        .snapshot(
+            ui::snap_id!("mobile.sheet.scroll_viewport"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
+        )
         .relative()
         .w_full()
         .flex_1()
@@ -429,7 +450,10 @@ pub(super) fn render_sheet_frame(
     let padding_bottom = if compact { 12.0 } else { 16.0 } + bottom_inset;
     let mut panel = div()
         .id("mobile.sheet.panel")
-        .snapshot("mobile.sheet.panel", Some("mobile.sheet.backdrop"))
+        .snapshot(
+            ui::snap_id!("mobile.sheet.panel"),
+            Some(ui::snap_id!("mobile.sheet.backdrop")),
+        )
         .relative()
         .w_full()
         .max_h(px(sheet_panel_max_height(
@@ -452,7 +476,10 @@ pub(super) fn render_sheet_frame(
         .child(
             div()
                 .id("mobile.sheet.grabber")
-                .snapshot("mobile.sheet.grabber", Some("mobile.sheet.panel"))
+                .snapshot(
+                    ui::snap_id!("mobile.sheet.grabber"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
+                )
                 .relative()
                 .w_full()
                 .h(px(5.0))
@@ -480,7 +507,10 @@ pub(super) fn render_sheet_frame(
 
     let mut backdrop = div()
         .id("mobile.sheet.backdrop")
-        .snapshot("mobile.sheet.backdrop", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.sheet.backdrop"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .absolute()
         .inset_0()
         .bg(scrim_bg)

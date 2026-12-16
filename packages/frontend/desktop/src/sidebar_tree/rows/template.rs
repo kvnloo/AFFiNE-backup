@@ -40,7 +40,10 @@ pub(super) fn entrance(
         open,
         palette,
     )
-    .snapshot("desktop.sidebar.templates", Some("desktop.sidebar.scroll"))
+    .snapshot(
+        ui::snap_id!("desktop.sidebar.templates"),
+        Some(ui::snap_id!("desktop.sidebar.scroll")),
+    )
     .snapshot_text(Key::ShellWorkbenchTemplate.t(locale))
     .relative()
     .child(
@@ -86,7 +89,10 @@ pub(crate) fn render_template_menu(
     let locale = Locale::parse(language);
     let mut panel = div()
         .id("desktop.sidebar.template_menu")
-        .snapshot("desktop.sidebar.template_menu", Some("desktop.sidebar"))
+        .snapshot(
+            ui::snap_id!("desktop.sidebar.template_menu"),
+            Some(ui::snap_id!("desktop.sidebar")),
+        )
         .w(px(280.0))
         .flex()
         .flex_col()

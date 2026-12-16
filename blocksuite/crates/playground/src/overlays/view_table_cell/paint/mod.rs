@@ -276,8 +276,8 @@ impl PlaygroundView {
                             .h(px(table.h))
                             .when(drag.is_some(), |d| d.bg(blue))
                             .snapshot(
-                                format_args!("overlay.table_col_resize.{}", hit.column_id),
-                                Some("root.canvas"),
+                                ui::snap_id!("overlay.table_col_resize.{}", hit.column_id),
+                                Some(ui::snap_id!("root.canvas")),
                             ),
                     )
                     .into_any_element(),
@@ -347,8 +347,8 @@ impl PlaygroundView {
                         }),
                     )
                     .snapshot(
-                        format_args!("overlay.table_hover.{snap_suffix}"),
-                        Some("root.canvas"),
+                        ui::snap_id!("overlay.table_hover.{snap_suffix}"),
+                        Some(ui::snap_id!("root.canvas")),
                     )
                     .snapshot_text("+")
                     .child(
@@ -423,8 +423,8 @@ impl PlaygroundView {
                         this.click_table_axis_pill(axis, win, cx);
                     }))
                     .snapshot(
-                        format_args!("overlay.table_hover.{snap_suffix}"),
-                        Some("root.canvas"),
+                        ui::snap_id!("overlay.table_hover.{snap_suffix}"),
+                        Some(ui::snap_id!("root.canvas")),
                     )
                     .child(dot())
                     .child(dot())
@@ -607,8 +607,10 @@ impl PlaygroundView {
                     highlight = highlight.rounded(border);
                 }
                 if frame.fully_visible(&clipped) {
-                    highlight =
-                        highlight.snapshot("page.table_area_selection", Some(PAGE_SURFACE_ID));
+                    highlight = highlight.snapshot(
+                        ui::snap_id!("page.table_area_selection"),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                    );
                 }
                 out.push(highlight.into_any_element());
             }
@@ -623,7 +625,10 @@ impl PlaygroundView {
             let mut ring = place(clipped).border(px(1.5)).border_color(palette.brand);
             if frame.fully_visible(&clipped) {
                 ring = ring
-                    .snapshot("page.table_cell_focus", Some(PAGE_SURFACE_ID))
+                    .snapshot(
+                        ui::snap_id!("page.table_cell_focus"),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                    )
                     .snapshot_focused(true)
                     .snapshot_text(format_args!("{}", LazyInputDisplay(&cell.input)));
             }
@@ -669,7 +674,10 @@ impl PlaygroundView {
                 } else {
                     let mut d = place(c).bg(palette.brand.opacity(0.22));
                     if frame.fully_visible(&c) && std::mem::take(&mut first) {
-                        d = d.snapshot("page.selection", Some(PAGE_SURFACE_ID));
+                        d = d.snapshot(
+                            ui::snap_id!("page.selection"),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                        );
                     }
                     out.push(d.into_any_element());
                 }
@@ -687,7 +695,10 @@ impl PlaygroundView {
                 .w(px(1.5))
                 .bg(palette.brand.opacity(caret_alpha));
             if frame.fully_visible(&caret_rect) {
-                caret_el = caret_el.snapshot("page.table_cell_caret", Some(PAGE_SURFACE_ID));
+                caret_el = caret_el.snapshot(
+                    ui::snap_id!("page.table_cell_caret"),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
+                );
             }
             out.push(caret_el.into_any_element());
         }

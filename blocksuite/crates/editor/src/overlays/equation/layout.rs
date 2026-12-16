@@ -423,8 +423,8 @@ impl Overlays {
             .overflow_hidden()
             .text_size(px(TYPOGRAPHY.font_sm_px))
             .snapshot(
-                "overlay.equation_editor.input",
-                Some("overlay.equation_editor"),
+                ui::snap_id!("overlay.equation_editor.input"),
+                Some(ui::snap_id!("overlay.equation_editor")),
             )
             .snapshot_focused(true)
             .snapshot_text(text)
@@ -460,8 +460,8 @@ impl Overlays {
             .items_center()
             .justify_center()
             .snapshot(
-                "overlay.equation_editor.done",
-                Some("overlay.equation_editor"),
+                ui::snap_id!("overlay.equation_editor.done"),
+                Some(ui::snap_id!("overlay.equation_editor")),
             )
             .snapshot_text(Key::EditorCommonDone.t(scene.locale))
             .child(done_glyph);
@@ -498,7 +498,10 @@ impl Overlays {
             .border_color(palette.border)
             .shadow(palette.theme.shadows("--affine-toolbar-shadow").into())
             .opacity(progress)
-            .snapshot("overlay.equation_editor", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.equation_editor"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .snapshot_focused(interactive)
             .child(top_row)
             .child(hint_row);

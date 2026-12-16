@@ -29,7 +29,7 @@ pub(in crate::views_extra) struct FloatingToolbar {
     pub selection: Option<usize>,
     pub snapshot: SnapshotId,
     pub count_snapshot: SnapshotId,
-    pub parent: &'static str,
+    pub parent: SnapshotId,
     pub locale: Locale,
     pub palette: DesktopPalette,
     pub theme: ThemeMode,
@@ -73,7 +73,7 @@ impl FloatingToolbar {
         });
         let number = StyledText::new(label.clone()).with_highlights(count);
         let (close, restore, delete) = buttons(ToolbarButtons {
-            parent: self.parent,
+            parent: self.parent.clone(),
             palette,
             icon_color: theme_color(tokens, "--affine-icon-color", tokens.text_secondary),
             accepts_input: frame.style.accepts_input,
@@ -81,7 +81,7 @@ impl FloatingToolbar {
         });
         let mut surface = div()
             .id("selection-toolbar")
-            .snapshot(self.snapshot, Some(self.parent))
+            .snapshot(self.snapshot, Some(self.parent.clone()))
             .flex()
             .items_center()
             .gap(px(4.0))
@@ -140,7 +140,7 @@ impl FloatingToolbar {
 }
 
 pub(in crate::views_extra) struct ToolbarButtons {
-    parent: &'static str,
+    parent: SnapshotId,
     palette: DesktopPalette,
     icon_color: ui::Hsla,
     accepts_input: bool,
@@ -165,7 +165,7 @@ impl ToolbarButtons {
         };
         let button = div()
             .id(id)
-            .snapshot(snapshot, Some(self.parent))
+            .snapshot(snapshot, Some(self.parent.clone()))
             .size(px(32.0))
             .flex()
             .flex_shrink(0.0)

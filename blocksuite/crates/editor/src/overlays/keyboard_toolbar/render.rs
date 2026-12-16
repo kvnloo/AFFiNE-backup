@@ -281,7 +281,7 @@ impl Overlays {
             }))
             .snapshot(
                 ui::snap_id!("overlay.keyboard_toolbar"),
-                Some("root.canvas"),
+                Some(ui::snap_id!("root.canvas")),
             );
 
         if in_sub {
@@ -339,7 +339,7 @@ impl Overlays {
             button = button
                 .snapshot(
                     ui::snap_id!("overlay.keyboard_toolbar.{id}"),
-                    Some("overlay.keyboard_toolbar"),
+                    Some(ui::snap_id!("overlay.keyboard_toolbar")),
                 )
                 .snapshot_focused(active)
                 .snapshot_text(label);

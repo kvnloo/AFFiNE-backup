@@ -49,7 +49,7 @@ pub(super) fn settings_error_text(error: &SettingsError, locale: Locale) -> &'st
 /// A red line with `text`, with a snapshot ID for tests and audits.
 pub(super) fn error_line(id: ui::SnapshotId, text: &'static str, palette: DesktopPalette) -> Div {
     div()
-        .snapshot(id, Some(MODAL_ID))
+        .snapshot(id, Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_text(text)
         .min_w_0()
         .flex_1()
@@ -140,7 +140,7 @@ impl SettingsModal {
             let hint = div()
                 .snapshot(
                     ui::snap_id!("desktop.settings.notifications.signed_out"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .snapshot_text(Key::SettingsCloudNotificationsSignIn.t(locale))
                 .flex()
@@ -209,7 +209,7 @@ impl SettingsModal {
                 div()
                     .snapshot(
                         ui::snap_id!("desktop.settings.notifications.loading"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .text_size(px(13.0))
                     .text_color(palette.text_secondary)

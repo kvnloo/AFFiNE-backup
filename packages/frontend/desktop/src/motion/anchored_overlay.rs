@@ -433,7 +433,7 @@ mod tests {
                 let under_clicks = self.under_clicks.clone();
                 let panel = div()
                     .id("probe.overlay")
-                    .snapshot("probe.overlay", None)
+                    .snapshot(ui::snap_id!("probe.overlay"), None)
                     .occlude()
                     .w(px(320.0))
                     .h(px(120.0))
@@ -698,7 +698,7 @@ mod tests {
                 let sub_trigger = self.submenu_trigger.clone();
                 let parent_panel = div()
                     .id("probe.parent")
-                    .snapshot("probe.parent", None)
+                    .snapshot(ui::snap_id!("probe.parent"), None)
                     .occlude()
                     .w(px(220.0))
                     .p(px(6.0))
@@ -721,7 +721,7 @@ mod tests {
                     );
                 let submenu_panel = div()
                     .id("probe.submenu")
-                    .snapshot("probe.submenu", None)
+                    .snapshot(ui::snap_id!("probe.submenu"), None)
                     .occlude()
                     .w(px(180.0))
                     .h(px(90.0))

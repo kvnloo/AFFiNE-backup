@@ -279,8 +279,8 @@ impl Overlays {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(emit_val(cx, icon_btn_ev))
             .snapshot(
-                "overlay.callout_toolbar.icon",
-                Some("overlay.callout_toolbar"),
+                ui::snap_id!("overlay.callout_toolbar.icon"),
+                Some(ui::snap_id!("overlay.callout_toolbar")),
             )
             .snapshot_focused(picker_open)
             .snapshot_text(icon_snap_label);
@@ -310,8 +310,8 @@ impl Overlays {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(emit_val(cx, del_ev))
             .snapshot(
-                "overlay.callout_toolbar.delete",
-                Some("overlay.callout_toolbar"),
+                ui::snap_id!("overlay.callout_toolbar.delete"),
+                Some(ui::snap_id!("overlay.callout_toolbar")),
             )
             .child(icon("DeleteIcon", 16.0, danger));
 
@@ -383,7 +383,7 @@ impl Overlays {
                             el = el
                                 .snapshot(
                                     ui::snap_id!("overlay.callout_toolbar.bg.{name}"),
-                                    Some("overlay.callout_toolbar"),
+                                    Some(ui::snap_id!("overlay.callout_toolbar")),
                                 )
                                 .snapshot_focused(selected)
                                 .snapshot_text(name);
@@ -417,7 +417,10 @@ impl Overlays {
                 .flex()
                 .items_center()
                 .gap(px(gap))
-                .snapshot("overlay.callout_toolbar", Some("root.canvas"))
+                .snapshot(
+                    ui::snap_id!("overlay.callout_toolbar"),
+                    Some(ui::snap_id!("root.canvas")),
+                )
                 .child(icon_btn)
                 .child(
                     div()
@@ -506,7 +509,7 @@ impl Overlays {
                 toolbar_icon_button(
                     "callout-tb-color",
                     ui::snap_id!("overlay.callout_toolbar.color"),
-                    "overlay.callout_toolbar",
+                    ui::snap_id!("overlay.callout_toolbar"),
                     Key::EditorCalloutToolbarBackgroundColor.t(scene.locale),
                     FlowRect::new(cursor_x, btn_y, menu_btn_w, btn),
                     color_open,
@@ -524,7 +527,7 @@ impl Overlays {
             let emoji_btn = toolbar_icon_button(
                 "callout-tb-icon",
                 ui::snap_id!("overlay.callout_toolbar.icon"),
-                "overlay.callout_toolbar",
+                ui::snap_id!("overlay.callout_toolbar"),
                 Key::EditorCalloutToolbarChangeIcon.t(scene.locale),
                 FlowRect::new(cursor_x, btn_y, menu_btn_w, btn),
                 picker_open,
@@ -551,7 +554,7 @@ impl Overlays {
                 toolbar_icon_button(
                     "callout-tb-more",
                     ui::snap_id!("overlay.callout_toolbar.more"),
-                    "overlay.callout_toolbar",
+                    ui::snap_id!("overlay.callout_toolbar"),
                     Key::EditorCommonMore.t(scene.locale),
                     FlowRect::new(cursor_x, btn_y, btn, btn),
                     more_open,
@@ -593,7 +596,7 @@ impl Overlays {
                         1.0,
                         true,
                         ui::snap_id!("overlay.callout_toolbar.color_menu"),
-                        "overlay.callout_toolbar",
+                        ui::snap_id!("overlay.callout_toolbar"),
                         palette,
                     )
                     .child(
@@ -621,7 +624,7 @@ impl Overlays {
                         panel = panel.child(toolbar_menu_row(
                             format!("callout-bg-{name}"),
                             ui::snap_id!("overlay.callout_toolbar.bg.{name}"),
-                            "overlay.callout_toolbar.color_menu",
+                            ui::snap_id!("overlay.callout_toolbar.color_menu"),
                             label,
                             duotone_text_badge(palette.text_primary, fill, border),
                             selected,
@@ -660,13 +663,13 @@ impl Overlays {
                         1.0,
                         true,
                         ui::snap_id!("overlay.callout_toolbar.more_menu"),
-                        "overlay.callout_toolbar",
+                        ui::snap_id!("overlay.callout_toolbar"),
                         palette,
                     )
                     .child(toolbar_menu_row(
                         "callout-tb-delete",
                         ui::snap_id!("overlay.callout_toolbar.delete"),
-                        "overlay.callout_toolbar.more_menu",
+                        ui::snap_id!("overlay.callout_toolbar.more_menu"),
                         Key::EditorCommonDelete.t(scene.locale),
                         icon("DeleteIcon", TOOLBAR_MENU_ICON, palette.icon).into_any_element(),
                         false,

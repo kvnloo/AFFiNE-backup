@@ -797,7 +797,7 @@ pub trait InteractiveElement: Sized {
     /// Captures the caller's `file:line` via `#[track_caller]`. Compiles to a no-op otherwise.
     #[cfg(any(test, feature = "harness"))]
     #[track_caller]
-    fn snapshot(mut self, id: impl Into<SharedString>, parent_id: Option<&'static str>) -> Self {
+    fn snapshot(mut self, id: crate::SnapshotId, parent_id: Option<crate::SnapshotId>) -> Self {
         let loc = core::panic::Location::caller();
         self.interactivity().snapshot_spec = Some(Box::new(crate::harness::SnapshotSpec {
             id: id.into(),
@@ -811,7 +811,7 @@ pub trait InteractiveElement: Sized {
 
     #[cfg(not(any(test, feature = "harness")))]
     #[inline(always)]
-    fn snapshot(self, _id: impl Into<SharedString>, _parent_id: Option<&'static str>) -> Self {
+    fn snapshot(self, _id: crate::SnapshotId, _parent_id: Option<crate::SnapshotId>) -> Self {
         self
     }
 

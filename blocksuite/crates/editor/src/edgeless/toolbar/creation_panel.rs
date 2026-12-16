@@ -54,7 +54,7 @@ pub(super) fn panel(
         .justify_center()
         .gap(px(2.0))
         .cursor_default()
-        .snapshot(snap_id, Some(EDGELESS_VIEWPORT_ID))
+        .snapshot(snap_id, Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")))
 }
 
 pub(in crate::edgeless) fn button(
@@ -170,7 +170,7 @@ pub(super) fn connector_panel<V: EdgelessToolbarHost>(
             button(id, label.t(locale), BTN_SIZE, active, true, palette)
                 .snapshot(
                     ui::snap_id!("chrome.edgeless_toolbar.connector_mode.{id}"),
-                    Some(parent),
+                    Some(ui::snap_id!("{parent}")),
                 )
                 .child(icon(connector_mode_icon(mode), color))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -198,7 +198,7 @@ pub(super) fn connector_panel<V: EdgelessToolbarHost>(
             )
             .snapshot(
                 ui::snap_id!("chrome.edgeless_toolbar.connector_width.{width}"),
-                Some(parent),
+                Some(ui::snap_id!("{parent}")),
             )
             .snapshot_text(format_args!("{width}px"))
             .child(div().size(diameter).rounded(diameter / 2.0).bg(color))
@@ -269,7 +269,7 @@ fn swatches<V: EdgelessToolbarHost>(
         };
         row = row.child(
             button((color_id, i), swatch.key, 24.0, selected, interactive, palette)
-                .snapshot(ui::snap_id!("{parent}.color.{}", swatch.key), Some(parent))
+                .snapshot(ui::snap_id!("{parent}.color.{}", swatch.key), Some(ui::snap_id!("{parent}")))
                 .child(dot)
                 .when(interactive, |item| {
                     item.on_click(cx.listener(move |this, _, _, cx| {

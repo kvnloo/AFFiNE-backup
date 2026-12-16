@@ -72,7 +72,10 @@ impl RenderOnce for SplitIndicator {
         let marker_bounds = menu.read(app).marker_bounds.clone();
         let mut marker = div()
             .id(self.element)
-            .snapshot(self.snapshot, Some("desktop.workbench.topbar"))
+            .snapshot(
+                self.snapshot,
+                Some(ui::snap_id!("desktop.workbench.topbar")),
+            )
             .snapshot_text(Key::DesktopMenuSplitHint.t(locale))
             .relative()
             .w(px(60.0))
@@ -164,7 +167,10 @@ impl RenderOnce for SplitIndicator {
                 let menu = menu.clone();
                 panel = panel.child(
                     nav_row(id, icon.svg.as_bytes(), label, false, palette)
-                        .snapshot(id, Some("desktop.split_view.menu"))
+                        .snapshot(
+                            ui::snap_id!("{id}"),
+                            Some(ui::snap_id!("desktop.split_view.menu")),
+                        )
                         .snapshot_text(label)
                         .on_click(move |_, window, app| {
                             menu.update(app, |menu, cx| menu.close(window, cx));

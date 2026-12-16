@@ -160,7 +160,10 @@ pub(super) fn render_slash_preview_card(
         .rounded(px(4.0))
         .bg(background)
         .opacity(progress)
-        .snapshot("overlay.slash_menu.preview", Some("root.canvas"))
+        .snapshot(
+            ui::snap_id!("overlay.slash_menu.preview"),
+            Some(ui::snap_id!("root.canvas")),
+        )
         .snapshot_text(caption)
         .child(
             canvas(

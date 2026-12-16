@@ -96,7 +96,10 @@ pub(super) fn user_info_button(
 
     div()
         .id("sidebar-user-info")
-        .snapshot(ui::snap_id!("sidebar-user-info"), Some("desktop.sidebar"))
+        .snapshot(
+            ui::snap_id!("sidebar-user-info"),
+            Some(ui::snap_id!("desktop.sidebar")),
+        )
         .w(px(28.0))
         .h(px(28.0))
         .flex_shrink(0.0)
@@ -271,7 +274,7 @@ fn cloud_usage(quota: &Quota, locale: Locale, palette: DesktopPalette) -> ui::Di
         |limit| format!("{used} / {}", format(limit)),
     );
     div()
-        .snapshot("desktop.sidebar.cloud_usage", None)
+        .snapshot(ui::snap_id!("desktop.sidebar.cloud_usage"), None)
         .snapshot_text(summary.clone())
         .px(px(8.0))
         .py(px(6.0))
@@ -409,8 +412,8 @@ fn enable_cloud_button(
     div()
         .id("desktop.sidebar.enable_cloud")
         .snapshot(
-            "desktop.sidebar.enable_cloud",
-            Some("desktop.sidebar.workspace_menu"),
+            ui::snap_id!("desktop.sidebar.enable_cloud"),
+            Some(ui::snap_id!("desktop.sidebar.workspace_menu")),
         )
         .snapshot_text(label)
         .flex()
@@ -593,7 +596,7 @@ pub(super) fn workspace_list(
                 )
                 .snapshot(
                     ui::snap_id!("desktop.sidebar.cloud_workspace.{}", key),
-                    Some("desktop.sidebar.workspace_menu"),
+                    Some(ui::snap_id!("desktop.sidebar.workspace_menu")),
                 )
                 .flex_shrink(0.0)
                 .when(needs_avatar, |row| {
@@ -638,8 +641,8 @@ pub(super) fn workspace_list(
                     palette,
                 )
                 .snapshot(
-                    "desktop.sidebar.cloud_sign_in",
-                    Some("desktop.sidebar.workspace_menu"),
+                    ui::snap_id!("desktop.sidebar.cloud_sign_in"),
+                    Some(ui::snap_id!("desktop.sidebar.workspace_menu")),
                 )
                 .snapshot_text(Key::CloudSignInSignInTitle.t(locale))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -681,7 +684,7 @@ pub(super) fn workspace_list(
             )
             .snapshot(
                 ui::snap_id!("desktop.sidebar.workspace.{}", workspace.id),
-                Some("desktop.sidebar.workspace_menu"),
+                Some(ui::snap_id!("desktop.sidebar.workspace_menu")),
             )
             .flex_shrink(0.0)
             .when(!selected, |row| {
@@ -725,8 +728,8 @@ pub(super) fn workspace_list(
             palette,
         )
         .snapshot(
-            "desktop.sidebar.add_server",
-            Some("desktop.sidebar.workspace_menu"),
+            ui::snap_id!("desktop.sidebar.add_server"),
+            Some(ui::snap_id!("desktop.sidebar.workspace_menu")),
         )
         .snapshot_text(Key::ShellWorkbenchAddServer.t(locale))
         .on_click(cx.listener(|this, _, window, cx| {
@@ -759,8 +762,8 @@ pub(super) fn workspace_list(
                 palette,
             )
             .snapshot(
-                "desktop.sidebar.cloud_sign_in",
-                Some("desktop.sidebar.workspace_menu"),
+                ui::snap_id!("desktop.sidebar.cloud_sign_in"),
+                Some(ui::snap_id!("desktop.sidebar.workspace_menu")),
             )
             .snapshot_text(Key::ShellWorkbenchAddAccount.t(locale))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -780,8 +783,8 @@ pub(super) fn workspace_list(
                 palette,
             )
             .snapshot(
-                "desktop.sidebar.create_workspace",
-                Some("desktop.sidebar.workspace_menu"),
+                ui::snap_id!("desktop.sidebar.create_workspace"),
+                Some(ui::snap_id!("desktop.sidebar.workspace_menu")),
             )
             .snapshot_text(Key::ShellWorkbenchCreateWorkspace.t(locale))
             .on_click(cx.listener(|this, _, window, cx| {

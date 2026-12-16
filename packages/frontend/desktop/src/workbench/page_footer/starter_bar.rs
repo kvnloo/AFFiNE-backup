@@ -331,7 +331,7 @@ pub(super) fn render_starter_bar(
     let badge = |id: ElementId, snap: ui::SnapshotId, label: &'static str, active: bool| {
         div()
             .id(id)
-            .snapshot(snap, Some("desktop.workbench"))
+            .snapshot(snap, Some(ui::snap_id!("desktop.workbench")))
             .snapshot_text(label)
             .flex()
             .items_center()
@@ -459,7 +459,10 @@ pub(super) fn render_starter_bar(
 
     let mut root = div()
         .id(starter_id(pane_idx, "starter-bar-root"))
-        .snapshot(starter_snap(pane_idx, ""), Some("desktop.workbench"))
+        .snapshot(
+            starter_snap(pane_idx, ""),
+            Some(ui::snap_id!("desktop.workbench")),
+        )
         .flex()
         .flex_col()
         .gap(px(6.0))
@@ -481,7 +484,7 @@ pub(super) fn render_starter_bar(
             .id(starter_id(pane_idx, "starter-bar-template-menu"))
             .snapshot(
                 starter_snap(pane_idx, ".template_menu"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .flex()
             .flex_col()
@@ -524,7 +527,7 @@ pub(super) fn render_starter_bar(
                             SharedString::new_static("starter-bar-template-item"),
                             ui::hash(&(pane_idx, tpl_id.as_str())),
                         ))
-                        .snapshot(item_snap, Some("desktop.workbench"))
+                        .snapshot(item_snap, Some(ui::snap_id!("desktop.workbench")))
                         .snapshot_text(label.clone())
                         .flex()
                         .items_center()
@@ -977,7 +980,10 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div()
                     .id("contrib.sample_starter_panel")
-                    .snapshot("contrib.sample_starter_panel", Some("desktop.workbench"))
+                    .snapshot(
+                        ui::snap_id!("contrib.sample_starter_panel"),
+                        Some(ui::snap_id!("desktop.workbench")),
+                    )
                     .w(px(240.0))
                     .h(px(80.0))
             }

@@ -242,7 +242,7 @@ pub(super) fn render_backlink_doc_section(
                 .id(link_row_element_id(pane_idx, "backlinks", target_id))
                 .snapshot(
                     backlink_snap(pane_idx, &format!(".{target_id}")),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .snapshot_text(label.clone())
                 .flex()
@@ -300,7 +300,7 @@ pub(super) fn render_backlink_doc_section(
                 ))
                 .snapshot(
                     backlink_snap(pane_idx, &format!(".toggle.{target_id}")),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .snapshot_text(count_text.clone())
                 .flex()
@@ -339,7 +339,7 @@ pub(super) fn render_backlink_doc_section(
         let mut previews = div()
             .snapshot(
                 backlink_snap(pane_idx, &format!(".preview.{target_id}")),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .flex()
             .flex_col()
@@ -367,7 +367,7 @@ pub(super) fn render_backlink_doc_section(
                             pane_idx,
                             &format!(".excerpt.{target_id}.{}", excerpt.block_id),
                         ),
-                        Some("desktop.workbench"),
+                        Some(ui::snap_id!("desktop.workbench")),
                     )
                     .snapshot_text(preview_label.clone())
                     .px(px(10.0))

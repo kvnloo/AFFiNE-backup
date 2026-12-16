@@ -166,7 +166,7 @@ pub(super) fn submenu(
         .id("export-submenu")
         .snapshot(
             ui::snap_id!("desktop.header.export"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .min_w(px(218.0))
         .flex()
@@ -258,7 +258,10 @@ impl RenderOnce for ShareTabs {
                     let tab_shell = self.shell.downgrade();
                     div()
                         .id(id)
-                        .snapshot(ui::snap_id!("{id}"), Some("desktop.header.share"))
+                        .snapshot(
+                            ui::snap_id!("{id}"),
+                            Some(ui::snap_id!("desktop.header.share")),
+                        )
                         .snapshot_text(label)
                         .h_full()
                         .px(px(4.0))
@@ -344,7 +347,7 @@ impl RenderOnce for ExportDescription {
             .id("desktop.header.share.export_desc")
             .snapshot(
                 ui::snap_id!("desktop.header.share.export_desc"),
-                Some("desktop.header.share"),
+                Some(ui::snap_id!("desktop.header.share")),
             )
             .snapshot_text(Key::DocExportShareViaExportDesc.t(locale))
             .flex_shrink(0.0)
@@ -420,7 +423,7 @@ impl RenderOnce for ExportRows {
                                 .id("desktop.header.share.print_desc")
                                 .snapshot(
                                     ui::snap_id!("desktop.header.share.print_desc"),
-                                    Some("desktop.header.share.export_scroll"),
+                                    Some(ui::snap_id!("desktop.header.share.export_scroll")),
                                 )
                                 .snapshot_text(Key::DocExportShareViaPrintDesc.t(locale))
                                 .px(px(6.0))

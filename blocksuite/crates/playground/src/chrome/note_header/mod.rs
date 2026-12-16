@@ -118,8 +118,8 @@ impl PlaygroundView {
         }
         if fully_visible {
             pill = pill.snapshot(
-                format_args!("edgeless.note.{note_id}.more_indicator"),
-                Some(EDGELESS_VIEWPORT_ID),
+                ui::snap_id!("edgeless.note.{note_id}.more_indicator"),
+                Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
             );
         }
         header_control(pill, geom, hover, palette, None)
@@ -185,8 +185,8 @@ impl PlaygroundView {
                 .w(px(control_width));
                 if visible {
                     element = element.snapshot(
-                        format_args!("edgeless.note.{note_id}.header.{name}"),
-                        Some(EDGELESS_VIEWPORT_ID),
+                        ui::snap_id!("edgeless.note.{note_id}.header.{name}"),
+                        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
                     );
                 }
                 header_control(element, geom, hover, palette, Some(label))
@@ -267,8 +267,8 @@ impl PlaygroundView {
         .children(buttons);
         if visible {
             bar = bar.snapshot(
-                format_args!("edgeless.note.{note_id}.header"),
-                Some(EDGELESS_VIEWPORT_ID),
+                ui::snap_id!("edgeless.note.{note_id}.header"),
+                Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
             );
             if let Some(title) = title {
                 bar = bar.snapshot_text(title);
@@ -327,8 +327,8 @@ impl PlaygroundView {
                 .w(px(control_width));
                 if visible {
                     element = element.snapshot(
-                        format_args!("edgeless.block.{block_id}.header.{name}"),
-                        Some(EDGELESS_VIEWPORT_ID),
+                        ui::snap_id!("edgeless.block.{block_id}.header.{name}"),
+                        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
                     );
                 }
                 element
@@ -428,8 +428,8 @@ impl PlaygroundView {
         if visible {
             bar = bar
                 .snapshot(
-                    format_args!("edgeless.block.{block_id}.header"),
-                    Some(EDGELESS_VIEWPORT_ID),
+                    ui::snap_id!("edgeless.block.{block_id}.header"),
+                    Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
                 )
                 .snapshot_text(title);
         }
@@ -584,8 +584,8 @@ impl PlaygroundView {
                                     .w(px(w))
                                     .h(px(h))
                                     .snapshot(
-                                        format_args!("edgeless.note.{}.document_title", item.id),
-                                        Some(EDGELESS_VIEWPORT_ID),
+                                        ui::snap_id!("edgeless.note.{}.document_title", item.id),
+                                        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
                                     )
                                     .snapshot_text(title.body.plain.as_str())
                                     .into_any_element(),

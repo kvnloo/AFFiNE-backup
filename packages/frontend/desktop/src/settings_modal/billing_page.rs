@@ -184,7 +184,7 @@ pub(super) fn tag(text: &'static str, tone: Tone, palette: DesktopPalette) -> Di
 /// A bordered card for a plan or a license.
 pub(super) fn card(id: SharedString, palette: DesktopPalette) -> Div {
     div()
-        .snapshot(ui::snap_id!("{id}"), Some(MODAL_ID))
+        .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("{MODAL_ID}")))
         .flex()
         .flex_col()
         .gap(px(4.0))
@@ -402,7 +402,10 @@ impl SettingsModal {
                     },
                     palette,
                 )
-                .snapshot(ui::snap_id!("{prefix}.no_plan"), Some(MODAL_ID)),
+                .snapshot(
+                    ui::snap_id!("{prefix}.no_plan"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                ),
             );
         }
         info.extend(subscriptions.iter().enumerate().map(|(index, sub)| {
@@ -487,8 +490,10 @@ impl SettingsModal {
         let palette = self.palette;
         if page == 0 && invoices.total_count == 0 {
             return vec![
-                secondary_line(Key::CloudBillingNoInvoices.t(locale), palette)
-                    .snapshot(ui::snap_id!("{prefix}.no_invoices"), Some(MODAL_ID)),
+                secondary_line(Key::CloudBillingNoInvoices.t(locale), palette).snapshot(
+                    ui::snap_id!("{prefix}.no_invoices"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                ),
             ];
         }
         // `InvoiceInfo::id` is unique within one page only, so the rows are keyed by their
@@ -546,7 +551,10 @@ impl SettingsModal {
             );
             rows.push(
                 div()
-                    .snapshot(ui::snap_id!("{prefix}.pagination"), Some(MODAL_ID))
+                    .snapshot(
+                        ui::snap_id!("{prefix}.pagination"),
+                        Some(ui::snap_id!("{MODAL_ID}")),
+                    )
                     .flex()
                     .items_center()
                     .justify_between()
@@ -555,7 +563,10 @@ impl SettingsModal {
                     .child({
                         let range = range.unwrap_or_default();
                         secondary_line(range.clone(), palette)
-                            .snapshot(ui::snap_id!("{prefix}.range"), Some(MODAL_ID))
+                            .snapshot(
+                                ui::snap_id!("{prefix}.range"),
+                                Some(ui::snap_id!("{MODAL_ID}")),
+                            )
                             .snapshot_text(range)
                     })
                     .child(div().flex().gap(px(8.0)).child(previous).child(next)),
@@ -601,7 +612,10 @@ impl SettingsModal {
                 .child(Key::CloudBillingPaymentFailed.t(locale))
         });
         div()
-            .snapshot(ui::snap_id!("{prefix}.invoice.{index}"), Some(MODAL_ID))
+            .snapshot(
+                ui::snap_id!("{prefix}.invoice.{index}"),
+                Some(ui::snap_id!("{MODAL_ID}")),
+            )
             .snapshot_text(summary.clone())
             .flex()
             .items_center()
@@ -626,6 +640,8 @@ impl SettingsModal {
 }
 
 pub(super) fn loading(prefix: &'static str, locale: Locale, palette: DesktopPalette) -> Div {
-    secondary_line(Key::CloudBillingLoading.t(locale), palette)
-        .snapshot(ui::snap_id!("{prefix}.loading"), Some(MODAL_ID))
+    secondary_line(Key::CloudBillingLoading.t(locale), palette).snapshot(
+        ui::snap_id!("{prefix}.loading"),
+        Some(ui::snap_id!("{MODAL_ID}")),
+    )
 }

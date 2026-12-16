@@ -76,8 +76,8 @@ fn linked_doc_input_mask_elements(
         if std::mem::take(&mut first) {
             mask = mask
                 .snapshot(
-                    "overlay.linked_doc_menu.input_mask",
-                    Some("overlay.linked_doc_menu"),
+                    ui::snap_id!("overlay.linked_doc_menu.input_mask"),
+                    Some(ui::snap_id!("overlay.linked_doc_menu")),
                 )
                 .snapshot_text(format_args!("@{}", menu.query));
         }
@@ -212,7 +212,10 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                 .into(),
         )
         .opacity(progress)
-        .snapshot("overlay.linked_doc_menu", Some("root.canvas"))
+        .snapshot(
+            ui::snap_id!("overlay.linked_doc_menu"),
+            Some(ui::snap_id!("root.canvas")),
+        )
         .snapshot_focused(interactive)
         .snapshot_text(menu.query.as_str());
     if interactive {
@@ -269,8 +272,8 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                 if fully_visible {
                     hdr = hdr
                         .snapshot(
-                            format_args!("overlay.linked_doc_menu.group.{group_id}"),
-                            Some("overlay.linked_doc_menu"),
+                            ui::snap_id!("overlay.linked_doc_menu.group.{group_id}"),
+                            Some(ui::snap_id!("overlay.linked_doc_menu")),
                         )
                         .snapshot_text(title.as_str());
                 }
@@ -335,8 +338,8 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         if fully_visible {
                             row = row
                                 .snapshot(
-                                    format_args!("overlay.linked_doc_menu.item.{document_index}"),
-                                    Some("overlay.linked_doc_menu"),
+                                    ui::snap_id!("overlay.linked_doc_menu.item.{document_index}"),
+                                    Some(ui::snap_id!("overlay.linked_doc_menu")),
                                 )
                                 .snapshot_focused(is_selected)
                                 .snapshot_text(display_label.as_str());
@@ -405,8 +408,8 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         if fully_visible {
                             row = row
                                 .snapshot(
-                                    "overlay.linked_doc_menu.more",
-                                    Some("overlay.linked_doc_menu"),
+                                    ui::snap_id!("overlay.linked_doc_menu.more"),
+                                    Some(ui::snap_id!("overlay.linked_doc_menu")),
                                 )
                                 .snapshot_focused(is_selected)
                                 .snapshot_text(more_label.as_str());
@@ -432,8 +435,8 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         if fully_visible {
                             row = row
                                 .snapshot(
-                                    format_args!("overlay.linked_doc_menu.journal.{journal_index}"),
-                                    Some("overlay.linked_doc_menu"),
+                                    ui::snap_id!("overlay.linked_doc_menu.journal.{journal_index}"),
+                                    Some(ui::snap_id!("overlay.linked_doc_menu")),
                                 )
                                 .snapshot_focused(is_selected)
                                 .snapshot_text(display_text.as_str());
@@ -479,8 +482,8 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         if fully_visible {
                             row = row
                                 .snapshot(
-                                    "overlay.linked_doc_menu.date_picker",
-                                    Some("overlay.linked_doc_menu"),
+                                    ui::snap_id!("overlay.linked_doc_menu.date_picker"),
+                                    Some(ui::snap_id!("overlay.linked_doc_menu")),
                                 )
                                 .snapshot_focused(is_selected)
                                 .snapshot_text(label);
@@ -506,8 +509,8 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         if fully_visible {
                             row = row
                                 .snapshot(
-                                    "overlay.linked_doc_menu.create",
-                                    Some("overlay.linked_doc_menu"),
+                                    ui::snap_id!("overlay.linked_doc_menu.create"),
+                                    Some(ui::snap_id!("overlay.linked_doc_menu")),
                                 )
                                 .snapshot_focused(is_selected)
                                 .snapshot_text(create_label.as_str());
@@ -538,8 +541,8 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         if fully_visible {
                             row = row
                                 .snapshot(
-                                    "overlay.linked_doc_menu.create_edgeless",
-                                    Some("overlay.linked_doc_menu"),
+                                    ui::snap_id!("overlay.linked_doc_menu.create_edgeless"),
+                                    Some(ui::snap_id!("overlay.linked_doc_menu")),
                                 )
                                 .snapshot_focused(is_selected)
                                 .snapshot_text(create_label.as_str());
@@ -564,8 +567,8 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         if fully_visible {
                             row = row
                                 .snapshot(
-                                    "overlay.linked_doc_menu.import",
-                                    Some("overlay.linked_doc_menu"),
+                                    ui::snap_id!("overlay.linked_doc_menu.import"),
+                                    Some(ui::snap_id!("overlay.linked_doc_menu")),
                                 )
                                 .snapshot_focused(is_selected)
                                 .snapshot_text(label);

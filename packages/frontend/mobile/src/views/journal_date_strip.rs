@@ -62,7 +62,10 @@ pub(super) fn render_journal_date_strip(
                        cx: &mut Context<MobileShellView>| {
         div()
             .id(id)
-            .snapshot(id, Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .relative()
             .w(px(44.0))
             .h(px(44.0))
@@ -93,8 +96,8 @@ pub(super) fn render_journal_date_strip(
             row_dir(dir)
                 .id("mobile.page.journal_strip.calendar_btn")
                 .snapshot(
-                    "mobile.page.journal_strip.calendar_btn",
-                    Some("mobile.shell.root"),
+                    ui::snap_id!("mobile.page.journal_strip.calendar_btn"),
+                    Some(ui::snap_id!("mobile.shell.root")),
                 )
                 .relative()
                 .h(px(44.0))
@@ -131,7 +134,10 @@ pub(super) fn render_journal_date_strip(
         title_row = title_row.child(
             div()
                 .id(id)
-                .snapshot(id, Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("{id}"),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .relative()
                 .h(px(44.0))
                 .min_w(px(44.0))
@@ -202,7 +208,10 @@ pub(super) fn render_journal_date_strip(
             let mut cell = div()
                 .id(id.clone())
                 .when(visible, |cell| {
-                    cell.snapshot(id.clone(), Some("mobile.shell.root"))
+                    cell.snapshot(
+                        ui::snap_id!("{id}"),
+                        Some(ui::snap_id!("mobile.shell.root")),
+                    )
                 })
                 .relative()
                 .flex_1()
@@ -267,7 +276,10 @@ pub(super) fn render_journal_date_strip(
         grid.child(
             div()
                 .id(id)
-                .snapshot(id, Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("{id}"),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .relative()
                 .w_full()
                 .h(px(visible_height))
@@ -289,7 +301,10 @@ pub(super) fn render_journal_date_strip(
     Some(
         div()
             .id("mobile.page.journal_strip")
-            .snapshot("mobile.page.journal_strip", Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("mobile.page.journal_strip"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .w_full()
             .flex_shrink(0.0)
             .ps(px(4.0), dir)

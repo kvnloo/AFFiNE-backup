@@ -208,7 +208,7 @@ impl RenderOnce for OutlinePanel {
                             .id("desktop.inspector.outline.settings")
                             .snapshot(
                                 ui::snap_id!("desktop.inspector.outline.settings"),
-                                Some("desktop.inspector"),
+                                Some(ui::snap_id!("desktop.inspector")),
                             )
                             .snapshot_text(Key::DocPageHeaderPreviewSettings.t(locale))
                             .relative()
@@ -253,7 +253,7 @@ impl RenderOnce for OutlinePanel {
                     .id("desktop.inspector.outline.sort")
                     .snapshot(
                         ui::snap_id!("desktop.inspector.outline.sort"),
-                        Some("desktop.inspector"),
+                        Some(ui::snap_id!("desktop.inspector")),
                     )
                     .snapshot_text(Key::DocPageHeaderVisibilityAndSort.t(locale))
                     .tab_stop(true)
@@ -327,7 +327,7 @@ impl RenderOnce for OutlinePanel {
                 .w(px(220.0))
                 .snapshot(
                     ui::snap_id!("desktop.inspector.outline.settings_menu"),
-                    Some("desktop.inspector"),
+                    Some(ui::snap_id!("desktop.inspector")),
                 )
                 .p(px(8.0))
                 .rounded(px(8.0))
@@ -346,7 +346,7 @@ impl RenderOnce for OutlinePanel {
                         .id("desktop.inspector.outline.setting.show_icons")
                         .snapshot(
                             ui::snap_id!("desktop.inspector.outline.setting.show_icons"),
-                            Some("desktop.inspector.outline.settings_menu"),
+                            Some(ui::snap_id!("desktop.inspector.outline.settings_menu")),
                         )
                         .snapshot_text(show_icons_label)
                         .gap(px(4.0))
@@ -385,7 +385,7 @@ impl RenderOnce for OutlinePanel {
                     .id("desktop.inspector.outline.empty")
                     .snapshot(
                         ui::snap_id!("desktop.inspector.outline.empty"),
-                        Some("desktop.inspector"),
+                        Some(ui::snap_id!("desktop.inspector")),
                     )
                     .snapshot_text(empty_outline)
                     .text_color(palette.text_muted)
@@ -418,7 +418,7 @@ impl RenderOnce for OutlinePanel {
                     ))
                     .snapshot(
                         ui::snap_id!("desktop.inspector.heading.{block_id}"),
-                        Some("desktop.inspector"),
+                        Some(ui::snap_id!("desktop.inspector")),
                     )
                     .h(px(HEADING_ROW_HEIGHT))
                     .flex_shrink(0.0)
@@ -470,7 +470,7 @@ impl RenderOnce for OutlinePanel {
                         let id = &h.block_id;
                         row.child(type_icon(heading_icon(h.level), palette).snapshot(
                             ui::snap_id!("desktop.inspector.heading.{id}.type_icon"),
-                            Some("desktop.inspector"),
+                            Some(ui::snap_id!("desktop.inspector")),
                         ))
                     });
                 if writable && sorting_enabled {
@@ -568,7 +568,7 @@ impl RenderOnce for OutlinePanel {
                         div()
                             .snapshot(
                                 ui::snap_id!("desktop.inspector.outline.notes"),
-                                Some("desktop.inspector"),
+                                Some(ui::snap_id!("desktop.inspector")),
                             )
                             .flex()
                             .flex_col()

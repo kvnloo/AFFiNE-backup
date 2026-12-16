@@ -140,7 +140,10 @@ impl SettingsModal {
             let key_stop = enable_stop.clone();
             let btn = div()
                 .id(ENABLE_CLOUD_PREF_ID)
-                .snapshot(ui::snap_id!("{ENABLE_CLOUD_PREF_ID}"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("{ENABLE_CLOUD_PREF_ID}"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_focused(focused)
                 .snapshot_text(Key::CollabLocalShareEnableCloud.t(locale))
                 .track_focus(&enable_stop.handle)
@@ -328,7 +331,10 @@ impl SettingsModal {
         let delete_row = if readonly || role_pending {
             div()
                 .id(danger_id)
-                .snapshot(ui::snap_id!("{danger_id}"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("{danger_id}"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .opacity(0.45)
                 .cursor(ui::CursorStyle::Arrow)
         } else {
@@ -343,7 +349,10 @@ impl SettingsModal {
             let key_stop = stop.clone();
             div()
                 .id(danger_id)
-                .snapshot(ui::snap_id!("{danger_id}"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("{danger_id}"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_focused(focused)
                 .track_focus(&stop.handle)
                 .relative()
@@ -454,7 +463,10 @@ impl SettingsModal {
             let key_stop = stop.clone();
             let reset_row = div()
                 .id(RESET_SYNC_ID)
-                .snapshot(ui::snap_id!("{RESET_SYNC_ID}"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("{RESET_SYNC_ID}"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_focused(focused)
                 .track_focus(&stop.handle)
                 .relative()

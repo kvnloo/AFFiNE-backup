@@ -176,7 +176,7 @@ pub(super) fn render_tab_menu(
         .id("desktop.app_tabs.menu")
         .snapshot(
             ui::snap_id!("desktop.app_tabs.menu"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .track_focus(&focus)
         .min_w(px(MENU_WIDTH))
@@ -221,7 +221,7 @@ pub(super) fn render_tab_menu(
                     .id(id)
                     .snapshot(
                         ui::snap_id!("desktop.app_tabs.menu.{id}"),
-                        Some("desktop.app_tabs.menu"),
+                        Some(ui::snap_id!("desktop.app_tabs.menu")),
                     )
                     .snapshot_text(label)
                     .h(px(ROW_HEIGHT))
@@ -261,7 +261,7 @@ pub(super) fn render_tab_menu(
                                 .id("desktop.app_tabs.menu.dismiss")
                                 .snapshot(
                                     ui::snap_id!("desktop.app_tabs.menu.dismiss"),
-                                    Some("desktop.shell.root"),
+                                    Some(ui::snap_id!("desktop.shell.root")),
                                 )
                                 .absolute()
                                 .inset_0()

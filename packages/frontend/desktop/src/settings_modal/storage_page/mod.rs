@@ -77,7 +77,7 @@ impl SettingsModal {
         let panel = setting_row(title.clone(), detail, palette)
             .snapshot(
                 ui::snap_id!("desktop.settings.storage.panel"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .snapshot_text(ui::snap_id!("{title}\n{detail}"));
         let mut sections = vec![section(None, [panel], palette)];
@@ -111,7 +111,7 @@ impl SettingsModal {
                 )
                 .snapshot(
                     ui::snap_id!("desktop.settings.storage.sync_cloud"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .snapshot_text(Key::CollabLocalShareSyncAffineCloud.t(locale))],
                 palette,
@@ -271,13 +271,13 @@ impl SettingsModal {
                 )
                 .snapshot(
                     ui::snap_id!("desktop.settings.storage.documents"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .snapshot_text(count),
                 setting_row(label, bytes.clone(), palette)
                     .snapshot(
                         ui::snap_id!("desktop.settings.storage.blobs"),
-                        Some(MODAL_ID),
+                        Some(ui::snap_id!("{MODAL_ID}")),
                     )
                     .snapshot_text(bytes),
             ],

@@ -142,7 +142,10 @@ pub(super) fn render_active_sheet(
                 let trail_id = format!("mobile.sheet.trail.{idx}");
                 let mut row = row_dir(dir)
                     .id(trail_id.clone())
-                    .snapshot(trail_id.clone(), Some("mobile.sheet.panel"))
+                    .snapshot(
+                        ui::snap_id!("{trail_id}"),
+                        Some(ui::snap_id!("mobile.sheet.panel")),
+                    )
                     .relative()
                     .h(px(44.0))
                     .flex_shrink(0.0)
@@ -222,7 +225,10 @@ pub(super) fn render_active_sheet(
                     let loc_id = format!("mobile.sheet.loc.{idx}");
                     let mut row = row_dir(dir)
                         .id(loc_id.clone())
-                        .snapshot(loc_id.clone(), Some("mobile.sheet.panel"))
+                        .snapshot(
+                            ui::snap_id!("{loc_id}"),
+                            Some(ui::snap_id!("mobile.sheet.panel")),
+                        )
                         .relative()
                         .h(px(46.0))
                         .flex_shrink(0.0)
@@ -300,7 +306,10 @@ pub(super) fn render_active_sheet(
                     let owner_id = format!("mobile.sheet.owner_loc.{idx}");
                     let mut row = row_dir(dir)
                         .id(owner_id.clone())
-                        .snapshot(owner_id.clone(), Some("mobile.sheet.panel"))
+                        .snapshot(
+                            ui::snap_id!("{owner_id}"),
+                            Some(ui::snap_id!("mobile.sheet.panel")),
+                        )
                         .relative()
                         .h(px(44.0))
                         .flex_shrink(0.0)
@@ -381,7 +390,10 @@ pub(super) fn render_active_sheet(
             if derivation.can_return_to_trail {
                 let mut btn = div()
                     .id("mobile.sheet.use_trail_btn")
-                    .snapshot("mobile.sheet.use_trail_btn", Some("mobile.sheet.panel"))
+                    .snapshot(
+                        ui::snap_id!("mobile.sheet.use_trail_btn"),
+                        Some(ui::snap_id!("mobile.sheet.panel")),
+                    )
                     .relative()
                     .w_full()
                     .h(px(44.0))

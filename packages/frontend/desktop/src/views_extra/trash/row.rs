@@ -59,7 +59,7 @@ pub(super) fn trash_row(
     let select = button(("DesktopTrashSelect", identity), "", palette, writable)
         .snapshot(
             ui::snap_id!("desktop.trash.select.{}", doc.id),
-            Some("desktop.trash.view"),
+            Some(ui::snap_id!("desktop.trash.view")),
         )
         .child(selection_icon(checked, palette));
     let select = match toggle.clone() {
@@ -76,7 +76,7 @@ pub(super) fn trash_row(
         .id(("DesktopTrashOpen", identity))
         .snapshot(
             ui::snap_id!("desktop.trash.open.{}", doc.id),
-            Some("desktop.trash.view"),
+            Some(ui::snap_id!("desktop.trash.view")),
         )
         .snapshot_text(title_text.clone())
         .flex()
@@ -92,7 +92,7 @@ pub(super) fn trash_row(
             div()
                 .snapshot(
                     ui::snap_id!("desktop.trash.icon.{}", doc.id),
-                    Some("desktop.trash.view"),
+                    Some(ui::snap_id!("desktop.trash.view")),
                 )
                 .flex_shrink(0.0)
                 .child(doc_icon_or_svg(
@@ -139,7 +139,7 @@ pub(super) fn trash_row(
         max_width(div(), ui::relative(0.35))
             .snapshot(
                 ui::snap_id!("desktop.trash.tags.{}", doc.id),
-                Some("desktop.trash.view"),
+                Some(ui::snap_id!("desktop.trash.view")),
             )
             .flex()
             .min_w_0()
@@ -177,7 +177,7 @@ pub(super) fn trash_row(
     let date = |snapshot, ms| {
         let label = display_time(ms);
         div()
-            .snapshot(snapshot, Some("desktop.trash.view"))
+            .snapshot(snapshot, Some(ui::snap_id!("desktop.trash.view")))
             .snapshot_text(label.clone())
             .text_size(px(12.0))
             .text_color(palette.text_muted)
@@ -214,7 +214,7 @@ pub(super) fn trash_row(
         .id(("DesktopTrashRow", identity))
         .snapshot(
             ui::snap_id!("desktop.trash.row.{}", doc.id),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .flex()
         .items_center()
@@ -269,7 +269,7 @@ fn quick_action(
     }
     let mut button = div()
         .id(id)
-        .snapshot(snapshot, Some("desktop.trash.view"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.trash.view")))
         .flex()
         .flex_shrink(0.0)
         .size(px(28.0))

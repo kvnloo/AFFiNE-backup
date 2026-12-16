@@ -350,7 +350,10 @@ impl DesktopShellView {
         let hidden = (width + 2.0 * FLOATING_INSET) * (1.0 - progress);
         div()
             .id("desktop.sidebar.floating")
-            .snapshot("desktop.sidebar.floating", Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("desktop.sidebar.floating"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .absolute()
             .left(px(FLOATING_INSET - hidden))
             .top(px(top))

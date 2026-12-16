@@ -273,7 +273,10 @@ fn render_icon(
     let label = icon.display_glyph().unwrap_or_default().to_owned();
     if target.readonly {
         div()
-            .snapshot(target.snapshot("icon"), Some("desktop.workbench"))
+            .snapshot(
+                target.snapshot("icon"),
+                Some(ui::snap_id!("desktop.workbench")),
+            )
             .snapshot_text(label)
             .size(px(ICON_SIZE))
             .flex()

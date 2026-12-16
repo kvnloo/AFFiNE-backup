@@ -161,7 +161,7 @@ impl Overlays {
             }))
             .snapshot(
                 ui::snap_id!("overlay.keyboard_toolbar.panel"),
-                Some("root.canvas"),
+                Some(ui::snap_id!("root.canvas")),
             )
             .child(body)
     }
@@ -201,7 +201,7 @@ fn paint_group<'a, V: OverlayHost>(
                         header
                             .snapshot(
                                 ui::snap_id!("overlay.keyboard_toolbar.group.{group_id}"),
-                                Some("overlay.keyboard_toolbar.panel"),
+                                Some(ui::snap_id!("overlay.keyboard_toolbar.panel")),
                             )
                             .snapshot_text(title)
                     },
@@ -263,7 +263,7 @@ fn panel_tile<V: OverlayHost>(
         .when(record_snapshot, |el| {
             el.snapshot(
                 ui::snap_id!("overlay.keyboard_toolbar.panel.{group_id}.{}", tile.id),
-                Some("overlay.keyboard_toolbar.panel"),
+                Some(ui::snap_id!("overlay.keyboard_toolbar.panel")),
             )
             .snapshot_text(tile.name.clone())
         });

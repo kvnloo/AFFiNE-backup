@@ -221,7 +221,7 @@ fn build_menu_panel(
     let return_focus = controls.focus.clone();
     div()
         .id(panel_id)
-        .snapshot(snapshot, Some("desktop.workbench"))
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
         .occlude()
         .flex()
         .flex_col()

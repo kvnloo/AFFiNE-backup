@@ -99,7 +99,7 @@ fn workspace_photo_button(
     let button = if disabled {
         div()
             .id(id)
-            .snapshot(ui::snap_id!("{id}"), Some(MODAL_ID))
+            .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("{MODAL_ID}")))
             .track_focus(&stop.handle)
             .snapshot_focused(stop.handle.is_focused(window))
             .opacity(0.55)
@@ -652,7 +652,7 @@ impl SettingsModal {
             div()
                 .snapshot(
                     ui::snap_id!("desktop.settings.preference.name_feedback"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .snapshot_text(text)
                 .text_size(px(12.0))

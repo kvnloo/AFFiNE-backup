@@ -231,7 +231,10 @@ fn ghost(
         .top(px(rect.y))
         .w(px(rect.w))
         .h(px(rect.h))
-        .snapshot(marker, Some(EDGELESS_VIEWPORT_ID));
+        .snapshot(
+            ui::snap_id!("{marker}"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+        );
     let label = |key: Key, color| {
         div()
             .text_size(px(15.0 * camera.zoom))
@@ -365,7 +368,10 @@ pub(super) fn build_auto_complete_panel(
         .shadow(theme.shadows("--affine-shadow-2").into())
         .font_family(FONT_SANS)
         .text_color(palette.text_primary)
-        .snapshot(id, Some(EDGELESS_VIEWPORT_ID));
+        .snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+        );
     for (i, choice) in AutoCompleteChoice::ALL.into_iter().enumerate() {
         let item = AutoCompletePanel::choice_rect(rect, i);
         let mut row = div()
@@ -378,7 +384,10 @@ pub(super) fn build_auto_complete_panel(
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .snapshot(format_args!("{id}.{}", choice.id()), Some(id));
+            .snapshot(
+                ui::snap_id!("{id}.{}", choice.id()),
+                Some(ui::snap_id!("{id}")),
+            );
         if let AutoCompleteChoice::Target(target) = choice {
             let icon = target.icon(panel.source_scribbled);
             let color = palette.icon;

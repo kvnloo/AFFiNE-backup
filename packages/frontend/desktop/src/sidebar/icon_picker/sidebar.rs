@@ -218,8 +218,8 @@ pub(in crate::sidebar) fn rename_icon_button(
     div()
         .id("desktop.sidebar.rename_icon")
         .snapshot(
-            "desktop.sidebar.rename_icon",
-            Some("desktop.sidebar.rename_menu"),
+            ui::snap_id!("desktop.sidebar.rename_icon"),
+            Some(ui::snap_id!("desktop.sidebar.rename_menu")),
         )
         .snapshot_text(Key::DocPageHeaderAddIcon.t(locale))
         .size(px(30.0))

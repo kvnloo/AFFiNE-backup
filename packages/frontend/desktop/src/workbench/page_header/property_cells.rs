@@ -89,7 +89,7 @@ impl<'a> Table<'a> {
                 .keyed_element_id("page_header.prop_row", row.id.clone()))
             .snapshot(
                 self.target.snapshot_prop(&row.id),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .flex()
             .items_start()
@@ -169,7 +169,7 @@ impl<'a> Table<'a> {
                     .keyed_element_id("page_header.prop_value", row.id.clone()))
                 .snapshot(
                     self.target.snapshot_prop_value(&row.id),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
         };
         let cell = cell
@@ -398,7 +398,7 @@ impl<'a> Table<'a> {
                 .keyed_element_id("page_header.prop_value", row.id.clone()))
             .snapshot(
                 self.target.snapshot_prop_value(&row.id),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .flex_1()
             .min_w_0()
@@ -441,7 +441,10 @@ impl<'a> Table<'a> {
                 } else {
                     div()
                         .id(self.target.keyed_element_id(part, row.id.clone()))
-                        .snapshot(self.target.snapshot(&key), Some("desktop.workbench"))
+                        .snapshot(
+                            self.target.snapshot(&key),
+                            Some(ui::snap_id!("desktop.workbench")),
+                        )
                 };
                 PropertyRadioOption {
                     group: format!("{key}.{}", self.target.pane_idx).into(),
@@ -501,7 +504,7 @@ impl<'a> Table<'a> {
                 .keyed_element_id("page_header.tag", tag.id.clone()))
             .snapshot(
                 self.target.snapshot_tag(tag.id.as_ref()),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .snapshot_text(label.clone())
             .flex()
@@ -542,7 +545,7 @@ impl<'a> Table<'a> {
                     .keyed_element_id("page_header.tag_remove", tag.id.clone()))
                 .snapshot(
                     self.target.snapshot_tag_remove(tag.id.as_ref()),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .size(px(TAG_REMOVE_SIZE))
                 .flex_shrink(0.0)

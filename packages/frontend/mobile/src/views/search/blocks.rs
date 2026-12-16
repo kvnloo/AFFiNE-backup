@@ -252,7 +252,7 @@ pub(super) fn render_block_list(
         if in_view {
             item = item.snapshot(
                 ui::snap_id!("mobile.search.block.{}.{}", row.doc_id, row.block_id),
-                Some("mobile.shell.root"),
+                Some(ui::snap_id!("mobile.shell.root")),
             );
         }
         if idx > 0 {

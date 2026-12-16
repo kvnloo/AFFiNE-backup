@@ -554,7 +554,7 @@ impl PageFind {
                         let kind = if active { "current" } else { "match" };
                         highlight = highlight.snapshot(
                             ui::snap_id!("page.find.{kind}.{index}.{line}"),
-                            Some(crate::block_flow::PAGE_SURFACE_ID),
+                            Some(ui::snap_id!("{}", crate::block_flow::PAGE_SURFACE_ID)),
                         );
                     }
                     result.push(highlight.into_any_element());

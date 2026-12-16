@@ -132,9 +132,18 @@ impl PlaygroundView {
             .w(px(r - x))
             .h(px(b - y));
         let box_el = match preview_kind {
-            0 => box_el.snapshot("overlay.table_toolbar.axis_selection", Some("root.canvas")),
-            1 => box_el.snapshot("overlay.table_hover.trim_preview", Some("root.canvas")),
-            _ => box_el.snapshot("overlay.table_hover.grow_preview", Some("root.canvas")),
+            0 => box_el.snapshot(
+                ui::snap_id!("overlay.table_toolbar.axis_selection"),
+                Some(ui::snap_id!("root.canvas")),
+            ),
+            1 => box_el.snapshot(
+                ui::snap_id!("overlay.table_hover.trim_preview"),
+                Some(ui::snap_id!("root.canvas")),
+            ),
+            _ => box_el.snapshot(
+                ui::snap_id!("overlay.table_hover.grow_preview"),
+                Some(ui::snap_id!("root.canvas")),
+            ),
         };
         Some(
             box_el

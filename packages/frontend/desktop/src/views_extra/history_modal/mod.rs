@@ -153,7 +153,7 @@ pub(crate) fn render_history_modal(
         .id(MODAL_ID)
         .snapshot(
             ui::snap_id!("{MODAL_SNAPSHOT_ID}"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .relative()
         .occlude()
@@ -174,7 +174,7 @@ pub(crate) fn render_history_modal(
             div()
                 .snapshot(
                     ui::snap_id!("desktop.history.error"),
-                    Some(MODAL_SNAPSHOT_ID),
+                    Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
                 )
                 .snapshot_text(error.clone())
                 .px(px(24.0))
@@ -209,7 +209,7 @@ pub(crate) fn render_history_modal(
                         div()
                             .snapshot(
                                 ui::snap_id!("desktop.history.confirm_bar"),
-                                Some(MODAL_SNAPSHOT_ID),
+                                Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
                             )
                             .w(px((width - 24.0).clamp(0.0, 400.0)))
                             .px(px(26.0))
@@ -272,7 +272,7 @@ pub(crate) fn render_history_modal(
         .inset_0()
         .snapshot(
             ui::snap_id!("desktop.history.backdrop"),
-            Some("desktop.shell.root"),
+            Some(ui::snap_id!("desktop.shell.root")),
         )
         .occlude()
         .bg(palette.scrim)

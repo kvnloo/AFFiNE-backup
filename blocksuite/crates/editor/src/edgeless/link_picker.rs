@@ -292,7 +292,10 @@ pub fn build_link_picker<V: EdgelessLinkPickerHost>(
         .flex_col()
         .cursor_default()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .snapshot("edgeless.link_picker", Some(EDGELESS_VIEWPORT_ID))
+        .snapshot(
+            ui::snap_id!("edgeless.link_picker"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+        )
         .child(
             div()
                 .h(px(QUERY_H))
@@ -303,7 +306,10 @@ pub fn build_link_picker<V: EdgelessLinkPickerHost>(
                 .border_color(palette.border)
                 .text_size(px(15.0))
                 .text_color(query_color)
-                .snapshot("edgeless.link_picker.query", Some("edgeless.link_picker"))
+                .snapshot(
+                    ui::snap_id!("edgeless.link_picker.query"),
+                    Some(ui::snap_id!("edgeless.link_picker")),
+                )
                 .child(query_text),
         );
     let shadows = theme.shadows("--affine-overlay-shadow");
@@ -337,7 +343,10 @@ pub fn build_link_picker<V: EdgelessLinkPickerHost>(
                 .items_center()
                 .text_size(px(14.0))
                 .text_color(palette.text_secondary)
-                .snapshot("edgeless.link_picker.empty", Some("edgeless.link_picker"))
+                .snapshot(
+                    ui::snap_id!("edgeless.link_picker.empty"),
+                    Some(ui::snap_id!("edgeless.link_picker")),
+                )
                 .snapshot_text(Key::EditorEdgelessLinkPickerNoResults.t(locale))
                 .child(Key::EditorEdgelessLinkPickerNoResults.t(locale)),
         );
@@ -388,7 +397,7 @@ pub fn build_link_picker<V: EdgelessLinkPickerHost>(
                         this.edgeless_link_picker_choose(row, window, cx);
                     }),
                 )
-                .snapshot(snap_id, Some("edgeless.link_picker"))
+                .snapshot(snap_id, Some(ui::snap_id!("edgeless.link_picker")))
                 .snapshot_focused(is_selected)
                 .snapshot_text(label.as_str())
                 .child(

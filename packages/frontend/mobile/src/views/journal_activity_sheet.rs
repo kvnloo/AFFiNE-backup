@@ -116,7 +116,10 @@ pub(super) fn render_journal_activity_content(
                 .pe(px(14.0), dir)
                 .gap(px(10.0))
                 .when(visible(top), |row| {
-                    row.snapshot(ui::snap_id!("{id}"), Some("mobile.sheet.panel"))
+                    row.snapshot(
+                        ui::snap_id!("{id}"),
+                        Some(ui::snap_id!("mobile.sheet.panel")),
+                    )
                 })
                 .child(a11y_bounds_probe_clipped(id, a11y_bounds.clone()))
                 .child(

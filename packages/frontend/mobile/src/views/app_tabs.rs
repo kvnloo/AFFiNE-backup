@@ -43,7 +43,10 @@ pub(super) fn render_bottom_tabbar(
 ) -> impl IntoElement {
     let mut bar = row_dir(dir)
         .id("mobile.tabbar")
-        .snapshot("mobile.tabbar", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.tabbar"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .relative()
         .w_full()
         .h(px(TAB_BAR_HEIGHT))
@@ -75,7 +78,7 @@ pub(super) fn render_bottom_tabbar(
         bar = bar.child(
             div()
                 .id(id)
-                .snapshot(id, Some("mobile.tabbar"))
+                .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("mobile.tabbar")))
                 .relative()
                 .flex_1()
                 .h(px(44.0))

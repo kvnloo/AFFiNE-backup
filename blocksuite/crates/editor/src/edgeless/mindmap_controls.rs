@@ -247,8 +247,8 @@ pub(super) fn mindmap_control_elements(
             })
             .cursor_pointer()
             .snapshot(
-                format_args!("edgeless.mindmap.toggle.{id}"),
-                Some(EDGELESS_VIEWPORT_ID),
+                ui::snap_id!("edgeless.mindmap.toggle.{id}"),
+                Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
             );
         elements.push(badge.into_any_element());
     }
@@ -322,7 +322,10 @@ pub(super) fn mindmap_control_elements(
                     .absolute()
                     .inset_0(),
                 )
-                .snapshot(id, Some(EDGELESS_VIEWPORT_ID))
+                .snapshot(
+                    ui::snap_id!("{id}"),
+                    Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+                )
                 .into_any_element(),
         );
     }

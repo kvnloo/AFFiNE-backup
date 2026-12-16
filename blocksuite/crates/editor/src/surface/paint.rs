@@ -405,7 +405,7 @@ pub fn surface_element(
                     .top(p.y)
                     .w(b.size.width)
                     .h(b.size.height)
-                    .snapshot(format_args!("edgeless.surface.{id}"), None)
+                    .snapshot(ui::snap_id!("edgeless.surface.{id}"), None)
                     .into_any_element(),
             );
         }

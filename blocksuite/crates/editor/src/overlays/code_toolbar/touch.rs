@@ -137,7 +137,10 @@ impl Overlays {
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(click_handler)
-                        .snapshot(format_args!("{snap_prefix}.{suffix}"), Some("root.canvas"))
+                        .snapshot(
+                            ui::snap_id!("{snap_prefix}.{suffix}"),
+                            Some(ui::snap_id!("root.canvas")),
+                        )
                         .snapshot_focused(active)
                         .snapshot_text(label)
                         .child(face)
@@ -189,8 +192,8 @@ impl Overlays {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(click_handler)
                             .snapshot(
-                                format_args!("{snap_prefix}.toolbar.{}", action.id),
-                                Some("root.canvas"),
+                                ui::snap_id!("{snap_prefix}.toolbar.{}", action.id),
+                                Some(ui::snap_id!("root.canvas")),
                             )
                             .snapshot_text(action.label)
                             .child(face)
@@ -241,7 +244,10 @@ impl Overlays {
                         .on_click(click_handler)
                         .child(div().min_w(px(0.0)).truncate().child(lang_display.clone()))
                         .child(div().flex_none().child(chevron))
-                        .snapshot(format_args!("{snap_prefix}.language"), Some("root.canvas"))
+                        .snapshot(
+                            ui::snap_id!("{snap_prefix}.language"),
+                            Some(ui::snap_id!("root.canvas")),
+                        )
                         .snapshot_text(lang_display)
                         .into_any_element()
                 }),
@@ -288,7 +294,10 @@ impl Overlays {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(click_handler)
                         .child(preview_label)
-                        .snapshot(format_args!("{snap_prefix}.preview"), Some("root.canvas"))
+                        .snapshot(
+                            ui::snap_id!("{snap_prefix}.preview"),
+                            Some(ui::snap_id!("root.canvas")),
+                        )
                         .snapshot_focused(in_preview)
                         .snapshot_text(preview_label)
                         .into_any_element()
@@ -412,7 +421,10 @@ impl Overlays {
             .flex()
             .items_center()
             .gap(px(gap))
-            .snapshot(format_args!("{snap_prefix}.toolbar"), Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("{snap_prefix}.toolbar"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .child(strip);
 
         if !scene.page_readonly {
@@ -433,7 +445,10 @@ impl Overlays {
                 .hover(move |s| s.bg(hover_bg))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(target.on_click(cx, del_ev))
-                .snapshot(format_args!("{snap_prefix}.delete"), Some("root.canvas"))
+                .snapshot(
+                    ui::snap_id!("{snap_prefix}.delete"),
+                    Some(ui::snap_id!("root.canvas")),
+                )
                 .snapshot_text(Key::EditorCommonDelete.t(scene.locale))
                 .child(icon("DeleteIcon", 16.0, danger));
             root = root

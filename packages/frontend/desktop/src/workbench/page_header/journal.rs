@@ -160,7 +160,10 @@ impl RenderOnce for JournalValue {
         let snapshot = |part| target.snapshot_prop_part(&row, part);
         let mut check = div()
             .id(target.element_id("page_header.journal.checkbox"))
-            .snapshot(snapshot("checkbox"), Some("desktop.workbench"))
+            .snapshot(
+                snapshot("checkbox"),
+                Some(ui::snap_id!("desktop.workbench")),
+            )
             .flex()
             .flex_shrink(0.0)
             .size(px(24.0))
@@ -215,7 +218,7 @@ impl RenderOnce for JournalValue {
         let label = calendar_date(locale, &date).unwrap_or_else(|| date.to_string());
         let mut date_button = div()
             .id(target.element_id("page_header.journal.date"))
-            .snapshot(snapshot("date"), Some("desktop.workbench"))
+            .snapshot(snapshot("date"), Some(ui::snap_id!("desktop.workbench")))
             .snapshot_text(label.clone())
             .relative()
             .flex()
@@ -283,7 +286,10 @@ impl RenderOnce for JournalValue {
         root.child(
             div()
                 .id(target.element_id("page_header.journal.duplicate"))
-                .snapshot(snapshot("duplicate"), Some("desktop.workbench"))
+                .snapshot(
+                    snapshot("duplicate"),
+                    Some(ui::snap_id!("desktop.workbench")),
+                )
                 .snapshot_text(label)
                 .flex_shrink(0.0)
                 .cursor_pointer()

@@ -40,7 +40,7 @@ impl RowPresentation<'_, '_> {
             el.when(add_child, |el| {
                 let button = add_button_el(24.0, icons::PLUS, self.palette).snapshot(
                     ui::snap_id!("desktop.sidebar.node.add"),
-                    Some("desktop.sidebar.scroll"),
+                    Some(ui::snap_id!("desktop.sidebar.scroll")),
                 );
                 el.child(add_target_action(
                     self.cx.entity(),
@@ -50,11 +50,10 @@ impl RowPresentation<'_, '_> {
                     self.palette.hover_overlay,
                 ))
             })
-            .child(
-                self.more_button(target)
-                    .size(px(24.0))
-                    .snapshot("desktop.sidebar.node.more", Some("desktop.sidebar.scroll")),
-            )
+            .child(self.more_button(target).size(px(24.0)).snapshot(
+                ui::snap_id!("desktop.sidebar.node.more"),
+                Some(ui::snap_id!("desktop.sidebar.scroll")),
+            ))
         })
     }
 

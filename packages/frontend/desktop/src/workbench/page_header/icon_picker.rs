@@ -179,7 +179,7 @@ pub(super) fn picker_search_bar(
     let mouse = entity.clone();
     div()
         .id(id)
-        .snapshot(snapshot, Some(parent))
+        .snapshot(snapshot, Some(ui::snap_id!("{parent}")))
         .h(px(height))
         .flex_shrink(0.0)
         .px(px(8.0))

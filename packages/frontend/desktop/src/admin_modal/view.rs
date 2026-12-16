@@ -113,7 +113,10 @@ fn nav(
             let selected = tab == current;
             div()
                 .id(("desktop.admin.nav", index))
-                .snapshot(ui::snap_id!("desktop.admin.nav.{index}"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("desktop.admin.nav.{index}"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_text(label)
                 .h(px(30.0))
                 .px(px(8.0))
@@ -152,7 +155,10 @@ fn nav(
         .border_color(palette.border)
         .child(
             div()
-                .snapshot(ui::snap_id!("desktop.admin.title"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("desktop.admin.title"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .snapshot_text(title)
                 .px(px(8.0))
                 .pb(px(12.0))
@@ -212,7 +218,10 @@ impl RenderOnce for AdminModal {
         let close_shell = shell.clone();
         let modal = div()
             .id(MODAL_ID)
-            .snapshot(MODAL_ID, Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("{MODAL_ID}"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .relative()
             .w(px(width))
             .h(px(height))
@@ -263,7 +272,10 @@ impl RenderOnce for AdminModal {
             .child(
                 div()
                     .id("desktop.admin.close")
-                    .snapshot(ui::snap_id!("desktop.admin.close"), Some(MODAL_ID))
+                    .snapshot(
+                        ui::snap_id!("desktop.admin.close"),
+                        Some(ui::snap_id!("{MODAL_ID}")),
+                    )
                     .snapshot_text(Key::SettingsAdminClose.t(locale))
                     .absolute()
                     .top(px(12.0))

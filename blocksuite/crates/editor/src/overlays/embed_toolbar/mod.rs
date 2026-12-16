@@ -332,8 +332,8 @@ impl Overlays {
                 1.0,
                 true,
                 embed_same_doc,
-                "overlay.embed_toolbar",
-                "overlay.embed_toolbar.open_menu",
+                ui::snap_id!("overlay.embed_toolbar"),
+                ui::snap_id!("overlay.embed_toolbar.open_menu"),
                 super::link_popup::OpenDocMenuConfig {
                     target: OpenTarget::Doc,
                     panel_id: "embed-open-menu",
@@ -382,7 +382,7 @@ impl Overlays {
                     "embed-tb-open-menu",
                     ui::snap_id!("overlay.embed_toolbar.open"),
                     ui::snap_id!("overlay.embed_toolbar.open_menu_trigger"),
-                    "overlay.embed_toolbar",
+                    ui::snap_id!("overlay.embed_toolbar"),
                     OpenTarget::Doc,
                     scene.locale,
                     embed_same_doc,
@@ -402,7 +402,7 @@ impl Overlays {
                 super::link_popup::render_open_doc_single_button(
                     "embed-tb-open",
                     ui::snap_id!("overlay.embed_toolbar.open"),
-                    "overlay.embed_toolbar",
+                    ui::snap_id!("overlay.embed_toolbar"),
                     OpenTarget::Doc,
                     scene.locale,
                     embed_same_doc,
@@ -445,7 +445,7 @@ impl Overlays {
                 .on_click(emit_val(cx, open_ev))
                 .snapshot(
                     ui::snap_id!("overlay.embed_toolbar.preview"),
-                    Some("overlay.embed_toolbar"),
+                    Some(ui::snap_id!("overlay.embed_toolbar")),
                 )
                 .snapshot_text(&preview_label)
                 .child(div().w_full().truncate().child(preview_label))
@@ -478,7 +478,7 @@ impl Overlays {
                 link_group.push(toolbar_icon_button(
                     id,
                     snap,
-                    "overlay.embed_toolbar",
+                    ui::snap_id!("overlay.embed_toolbar"),
                     label,
                     FlowRect::new(cursor_x, btn_y, btn, btn),
                     false,
@@ -535,7 +535,7 @@ impl Overlays {
                     .on_click(emit_val(cx, toggle_view_ev))
                     .snapshot(
                         ui::snap_id!("overlay.embed_toolbar.view"),
-                        Some("overlay.embed_toolbar"),
+                        Some(ui::snap_id!("overlay.embed_toolbar")),
                     )
                     .snapshot_focused(view_open)
                     .snapshot_text(view_label)
@@ -554,7 +554,7 @@ impl Overlays {
                 toolbar_icon_button(
                     "embed-tb-style",
                     ui::snap_id!("overlay.embed_toolbar.style"),
-                    "overlay.embed_toolbar",
+                    ui::snap_id!("overlay.embed_toolbar"),
                     Key::EditorCommonCardStyle.t(scene.locale),
                     FlowRect::new(cursor_x, btn_y, btn, btn),
                     style_open,
@@ -584,7 +584,7 @@ impl Overlays {
         groups.push(vec![toolbar_icon_button(
             "embed-tb-caption",
             ui::snap_id!("overlay.embed_toolbar.caption"),
-            "overlay.embed_toolbar",
+            ui::snap_id!("overlay.embed_toolbar"),
             Key::EditorCommonCaption.t(scene.locale),
             FlowRect::new(cursor_x, btn_y, btn, btn),
             has_caption,
@@ -611,7 +611,7 @@ impl Overlays {
             toolbar_icon_button(
                 "embed-tb-more",
                 ui::snap_id!("overlay.embed_toolbar.more"),
-                "overlay.embed_toolbar",
+                ui::snap_id!("overlay.embed_toolbar"),
                 Key::EditorCommonMore.t(scene.locale),
                 FlowRect::new(cursor_x, btn_y, btn, btn),
                 more_open,
@@ -709,14 +709,14 @@ impl Overlays {
                 1.0,
                 true,
                 ui::snap_id!("overlay.embed_toolbar.view_menu"),
-                "overlay.embed_toolbar",
+                ui::snap_id!("overlay.embed_toolbar"),
                 palette,
             );
             for (suffix, label, selected, action) in rows {
                 panel = panel.child(choice_row(
                     format!("embed-view-{suffix}"),
                     ui::snap_id!("overlay.embed_toolbar.view.{suffix}"),
-                    "overlay.embed_toolbar.view_menu",
+                    ui::snap_id!("overlay.embed_toolbar.view_menu"),
                     label,
                     selected,
                     OverlayEvent::EmbedToolbarAction {
@@ -752,11 +752,11 @@ impl Overlays {
                 1.0,
                 true,
                 ui::snap_id!("overlay.embed_toolbar.style_menu"),
-                "overlay.embed_toolbar",
+                ui::snap_id!("overlay.embed_toolbar"),
                 palette,
             )
             .child(card_style_options(
-                "overlay.embed_toolbar.style_menu",
+                ui::snap_id!("overlay.embed_toolbar.style_menu"),
                 [
                     ui::snap_id!("overlay.embed_toolbar.style.horizontal"),
                     ui::snap_id!("overlay.embed_toolbar.style.list"),

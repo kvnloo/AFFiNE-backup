@@ -281,7 +281,10 @@ pub(super) fn icon_action_btn<V: EdgelessElementToolbarHost>(
             cx.stop_propagation();
             this.edgeless_element_action(action.clone(), window, cx);
         }))
-        .snapshot(snap_id, Some("chrome.edgeless_element_toolbar"))
+        .snapshot(
+            snap_id,
+            Some(ui::snap_id!("chrome.edgeless_element_toolbar")),
+        )
         .snapshot_text(label)
         .child(
             canvas(
@@ -327,7 +330,7 @@ pub(super) fn host_action_btn<V: EdgelessElementToolbarHost>(
         }))
         .snapshot(
             ui::snap_id!("chrome.edgeless_element_toolbar.{}", action_id),
-            Some("chrome.edgeless_element_toolbar"),
+            Some(ui::snap_id!("chrome.edgeless_element_toolbar")),
         )
         .snapshot_text(label)
         .child(action.render_toolbar_content(ICON_SIZE, TYPOGRAPHY.font_xs_px, palette));
@@ -367,7 +370,10 @@ pub(super) fn custom_icon_btn<V: EdgelessElementToolbarHost>(
             cx.stop_propagation();
             this.edgeless_element_action(action.clone(), window, cx);
         }))
-        .snapshot(snap_id, Some("chrome.edgeless_element_toolbar"))
+        .snapshot(
+            snap_id,
+            Some(ui::snap_id!("chrome.edgeless_element_toolbar")),
+        )
         .snapshot_text(label)
         .child(child);
     btn.when(show_tooltips, |btn| attach_tooltip(btn, label, palette))
@@ -409,7 +415,10 @@ pub(super) fn swatch_btn<V: EdgelessElementToolbarHost>(
                 cx,
             );
         }))
-        .snapshot(snap_id, Some("chrome.edgeless_element_toolbar"))
+        .snapshot(
+            snap_id,
+            Some(ui::snap_id!("chrome.edgeless_element_toolbar")),
+        )
         .snapshot_text(label)
         .child(
             canvas(
@@ -578,7 +587,10 @@ pub(super) fn text_action_btn<V: EdgelessElementToolbarHost>(
             cx.stop_propagation();
             this.edgeless_element_action(action.clone(), window, cx);
         }))
-        .snapshot(snap_id, Some("chrome.edgeless_element_toolbar"))
+        .snapshot(
+            snap_id,
+            Some(ui::snap_id!("chrome.edgeless_element_toolbar")),
+        )
         .snapshot_text(&label)
         .when(has_icon, |btn| {
             btn.child(
@@ -727,11 +739,14 @@ pub(super) fn text_color_btn<V: EdgelessElementToolbarHost>(
     let label = Key::EditorElementToolbarTextColor.t(locale);
     let hover_bg = palette.hover;
     let (id, snapshot_id) = if slot == ElementColorSlot::Stroke {
-        ("el-tb-stroke", "chrome.edgeless_element_toolbar.stroke")
+        (
+            "el-tb-stroke",
+            ui::snap_id!("chrome.edgeless_element_toolbar.stroke"),
+        )
     } else {
         (
             "el-tb-text-color",
-            "chrome.edgeless_element_toolbar.text_color",
+            ui::snap_id!("chrome.edgeless_element_toolbar.text_color"),
         )
     };
     let btn = div()
@@ -754,7 +769,10 @@ pub(super) fn text_color_btn<V: EdgelessElementToolbarHost>(
                 cx,
             );
         }))
-        .snapshot(snapshot_id, Some("chrome.edgeless_element_toolbar"))
+        .snapshot(
+            snapshot_id,
+            Some(ui::snap_id!("chrome.edgeless_element_toolbar")),
+        )
         .snapshot_text(label)
         .when(active, |btn| btn.bg(hover_bg))
         .child(

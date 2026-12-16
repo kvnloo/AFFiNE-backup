@@ -38,7 +38,10 @@ pub(super) fn doc_card(
     let favorite = div()
         .id(favorite_id.clone())
         .when(visible, |el| {
-            el.snapshot(favorite_id.clone(), Some("mobile.home.scroll"))
+            el.snapshot(
+                ui::snap_id!("{favorite_id}"),
+                Some(ui::snap_id!("mobile.home.scroll")),
+            )
         })
         .relative()
         .size(px(32.0))
@@ -69,7 +72,10 @@ pub(super) fn doc_card(
     let mut card = div()
         .id(card_id.clone())
         .when(visible, |el| {
-            el.snapshot(card_id.clone(), Some("mobile.home.scroll"))
+            el.snapshot(
+                ui::snap_id!("{card_id}"),
+                Some(ui::snap_id!("mobile.home.scroll")),
+            )
         })
         .relative()
         .w(px(CARD_W))

@@ -303,8 +303,8 @@ fn render_local_share_content(
     let mut enable_btn = div()
         .id("mobile.sheet.share.enable_cloud_btn")
         .snapshot(
-            "mobile.sheet.share.enable_cloud_btn",
-            Some("mobile.sheet.panel"),
+            ui::snap_id!("mobile.sheet.share.enable_cloud_btn"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
         )
         .relative()
         .w_full()
@@ -429,7 +429,10 @@ fn render_local_share_content(
         let selected = selected_mode == mode;
         let mut seg = div()
             .id(id)
-            .snapshot(id, Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .flex_1()
             .h(px(32.0))
@@ -472,8 +475,8 @@ fn render_local_share_content(
     let mut copy_btn = row_dir(dir)
         .id("mobile.sheet.share.copy_local_link_btn")
         .snapshot(
-            "mobile.sheet.share.copy_local_link_btn",
-            Some("mobile.sheet.panel"),
+            ui::snap_id!("mobile.sheet.share.copy_local_link_btn"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
         )
         .relative()
         .w_full()

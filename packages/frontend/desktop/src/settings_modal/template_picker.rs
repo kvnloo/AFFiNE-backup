@@ -270,7 +270,7 @@ pub(super) fn toggle_switch_snap(
         .flex()
         .items_center()
         .id(id)
-        .snapshot(snap, Some(MODAL_ID))
+        .snapshot(snap, Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_focused(focused)
         .child(pill);
     if disabled {
@@ -371,7 +371,7 @@ pub(super) fn template_selector(
 
     let mut trigger = div()
         .id(id)
-        .snapshot(ui::snap_id!("{id}"), Some(MODAL_ID))
+        .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_focused(focused)
         .relative()
         .flex()
@@ -579,7 +579,7 @@ pub(super) fn template_selector(
         if template_docs.is_empty() {
             items_list = items_list.child(
                 div()
-                    .snapshot(empty_snap, Some(MODAL_ID))
+                    .snapshot(empty_snap, Some(ui::snap_id!("{MODAL_ID}")))
                     .px(px(8.0))
                     .py(px(6.0))
                     .flex_shrink(0.0)
@@ -614,7 +614,7 @@ pub(super) fn template_selector(
                     true,
                     palette,
                 )
-                .snapshot(remove_snap, Some(MODAL_ID))
+                .snapshot(remove_snap, Some(ui::snap_id!("{MODAL_ID}")))
                 .when(highlight == remove_idx, |row| row.bg(palette.hover_color))
                 .on_click(move |_, _, app| remove_pick(None, app)),
             );
@@ -628,7 +628,7 @@ pub(super) fn template_selector(
         let out_scroll = tpl_scroll.clone();
         let menu_box = div()
             .id(menu_id)
-            .snapshot(menu_snap, Some(MODAL_ID))
+            .snapshot(menu_snap, Some(ui::snap_id!("{MODAL_ID}")))
             .occlude()
             .w(px(210.0))
             .flex()

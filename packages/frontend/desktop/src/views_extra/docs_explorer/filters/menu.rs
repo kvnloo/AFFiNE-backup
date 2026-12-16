@@ -459,7 +459,7 @@ pub(crate) fn render(
     let close = fcx.clone();
     let mut panel = div()
         .id("filters.menu")
-        .snapshot(ui::snap_id!("{root}.menu"), Some(root))
+        .snapshot(ui::snap_id!("{root}.menu"), Some(ui::snap_id!("{root}")))
         .occlude()
         .flex()
         .flex_col()
@@ -546,7 +546,7 @@ pub(crate) fn render(
         list = list.child(
             div()
                 .id(("filters.menu.item", row))
-                .snapshot(fcx.menu_item_id(row), Some(menu_parent))
+                .snapshot(fcx.menu_item_id(row), Some(ui::snap_id!("{menu_parent}")))
                 .snapshot_text(item.label.clone())
                 .snapshot_focused(item.checked)
                 .flex()
@@ -598,7 +598,10 @@ pub(crate) fn render(
     let panel = panel.child(
         div()
             .id("filters.menu.rows")
-            .snapshot(ui::snap_id!("{root}.menu.rows"), Some(menu_parent))
+            .snapshot(
+                ui::snap_id!("{root}.menu.rows"),
+                Some(ui::snap_id!("{menu_parent}")),
+            )
             .flex_shrink(0.0)
             .h(px(height))
             .overflow_hidden()

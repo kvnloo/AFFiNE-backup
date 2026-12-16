@@ -251,7 +251,10 @@ impl Overlays {
             .border_color(chrome_border_color(palette))
             .shadow(palette.theme.shadows("--affine-overlay-shadow").into())
             .opacity(progress)
-            .snapshot("overlay.format_toolbar", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.format_toolbar"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .snapshot_focused(interactive);
         if interactive {
             root = root
@@ -297,7 +300,7 @@ impl Overlays {
                     .gap(px(1.0))
                     .snapshot(
                         ui::snap_id!("overlay.format_toolbar.{}", action.id()),
-                        Some("overlay.format_toolbar"),
+                        Some(ui::snap_id!("overlay.format_toolbar")),
                     )
                     .snapshot_focused(active)
                     .snapshot_text(action.label(locale))
@@ -326,7 +329,7 @@ impl Overlays {
                     g_host.push(toolbar_icon_button(
                         action.id,
                         ui::snap_id!("overlay.format_toolbar.{}", action.id),
-                        "overlay.format_toolbar",
+                        ui::snap_id!("overlay.format_toolbar"),
                         action.label,
                         FlowRect::new(cursor_x, btn_y, btn_w, btn),
                         false,
@@ -422,7 +425,7 @@ impl Overlays {
                     inline_row = inline_row.child(toolbar_icon_button(
                         action.id(),
                         ui::snap_id!("overlay.format_toolbar.{}", action.id()),
-                        "overlay.format_toolbar",
+                        ui::snap_id!("overlay.format_toolbar"),
                         action.label(locale),
                         FlowRect::new(bx, btn_y, btn, btn),
                         active,
@@ -470,7 +473,7 @@ impl Overlays {
                     g_conv.push(toolbar_icon_button(
                         FormatAction::CreateTable.id(),
                         ui::snap_id!("overlay.format_toolbar.create_table"),
-                        "overlay.format_toolbar",
+                        ui::snap_id!("overlay.format_toolbar"),
                         FormatAction::CreateTable.label(locale),
                         FlowRect::new(cursor_x, btn_y, btn, btn),
                         false,
@@ -485,7 +488,7 @@ impl Overlays {
                 g_conv.push(toolbar_icon_button(
                     FormatAction::CreateLinkedDoc.id(),
                     ui::snap_id!("overlay.format_toolbar.create_linked_doc"),
-                    "overlay.format_toolbar",
+                    ui::snap_id!("overlay.format_toolbar"),
                     FormatAction::CreateLinkedDoc.label(locale),
                     FlowRect::new(cursor_x, btn_y, btn, btn),
                     false,
@@ -503,7 +506,7 @@ impl Overlays {
                 groups.push(vec![toolbar_icon_button(
                     "comment",
                     ui::snap_id!("overlay.format_toolbar.comment"),
-                    "overlay.format_toolbar",
+                    ui::snap_id!("overlay.format_toolbar"),
                     Key::EditorFormatToolbarComment.t(locale),
                     FlowRect::new(cursor_x, btn_y, btn, btn),
                     false,
@@ -529,7 +532,7 @@ impl Overlays {
                     toolbar_icon_button(
                         FormatAction::More.id(),
                         ui::snap_id!("overlay.format_toolbar.more"),
-                        "overlay.format_toolbar",
+                        ui::snap_id!("overlay.format_toolbar"),
                         FormatAction::More.label(locale),
                         FlowRect::new(cursor_x, btn_y, btn, btn),
                         more_active,

@@ -157,8 +157,8 @@ pub(super) fn build_brush_panel<V: EdgelessToolbarHost>(
         panel = panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     }
     let mut panel = panel.snapshot(
-        "chrome.edgeless_toolbar.brush_panel",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_toolbar.brush_panel"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     for (id, label, tool, icon, active) in [
@@ -187,7 +187,7 @@ pub(super) fn build_brush_panel<V: EdgelessToolbarHost>(
         )
         .snapshot(
             ui::snap_id!("chrome.edgeless_toolbar.brush_tool.{id}"),
-            Some("chrome.edgeless_toolbar.brush_panel"),
+            Some(ui::snap_id!("chrome.edgeless_toolbar.brush_panel")),
         )
         .child(super::toolbar::creation_panel::icon(
             icon,
@@ -230,8 +230,8 @@ pub(super) fn build_brush_panel<V: EdgelessToolbarHost>(
                 }))
             })
             .snapshot(
-                format_args!("chrome.edgeless_toolbar.brush_width.{width_px}"),
-                Some("chrome.edgeless_toolbar.brush_panel"),
+                ui::snap_id!("chrome.edgeless_toolbar.brush_width.{width_px}"),
+                Some(ui::snap_id!("chrome.edgeless_toolbar.brush_panel")),
             )
             .snapshot_text(format_args!("{width_px}px"))
             .child(
@@ -296,8 +296,8 @@ pub(super) fn build_brush_panel<V: EdgelessToolbarHost>(
                 }))
             })
             .snapshot(
-                format_args!("chrome.edgeless_toolbar.brush_color.{name}"),
-                Some("chrome.edgeless_toolbar.brush_panel"),
+                ui::snap_id!("chrome.edgeless_toolbar.brush_color.{name}"),
+                Some(ui::snap_id!("chrome.edgeless_toolbar.brush_panel")),
             )
             .child(
                 canvas(

@@ -299,7 +299,10 @@ impl RenderOnce for TreePopup {
                 enabled,
                 command.dangerous(),
             )
-            .snapshot(key, Some("desktop.sidebar.tree_menu"))
+            .snapshot(
+                ui::snap_id!("{key}"),
+                Some(ui::snap_id!("desktop.sidebar.tree_menu")),
+            )
             .snapshot_text(label);
             if is_add_others {
                 let hover_shell = shell.clone();
@@ -399,7 +402,7 @@ impl RenderOnce for TreePopup {
                 .id("sidebar-tree-add-others-menu")
                 .snapshot(
                     ui::snap_id!("desktop.sidebar.tree_menu.add_others_menu"),
-                    Some("desktop.sidebar.tree_menu"),
+                    Some(ui::snap_id!("desktop.sidebar.tree_menu")),
                 )
                 .flex()
                 .flex_col()
@@ -423,7 +426,10 @@ impl RenderOnce for TreePopup {
                     true,
                     false,
                 )
-                .snapshot(key, Some("desktop.sidebar.tree_menu.add_others_menu"))
+                .snapshot(
+                    ui::snap_id!("{key}"),
+                    Some(ui::snap_id!("desktop.sidebar.tree_menu.add_others_menu")),
+                )
                 .snapshot_text(label)
                 .on_click(move |_, window, app| {
                     shell.update(app, |this, cx| {

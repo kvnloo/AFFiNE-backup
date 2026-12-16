@@ -352,7 +352,10 @@ pub fn build_auto_complete_arrows(
                 .w(px(14.0))
                 .h(px(14.0)),
             );
-        el = el.snapshot(dir.snapshot_id(), Some(EDGELESS_VIEWPORT_ID));
+        el = el.snapshot(
+            ui::snap_id!("{}", dir.snapshot_id()),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+        );
         out.push(el.into_any_element());
     }
     out

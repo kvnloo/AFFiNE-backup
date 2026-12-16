@@ -58,7 +58,10 @@ impl Render for NameInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let field = div()
             .id("desktop.sidebar.rename")
-            .snapshot("desktop.sidebar.rename", Some("desktop.sidebar.tree_menu"))
+            .snapshot(
+                ui::snap_id!("desktop.sidebar.rename"),
+                Some(ui::snap_id!("desktop.sidebar.tree_menu")),
+            )
             .relative()
             .h(px(30.0))
             .rounded(px(4.0))

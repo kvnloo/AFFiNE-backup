@@ -236,7 +236,7 @@ pub(super) fn render_workspace_selector_content(
             .id("mobile.sheet.ws.sign_in_btn")
             .snapshot(
                 ui::snap_id!("mobile.sheet.ws.sign_in_btn"),
-                Some("mobile.sheet.panel"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
             )
             .relative()
             .w_full()
@@ -453,7 +453,10 @@ fn render_workspace_group_rows(
         let show_enable_cloud = !is_cloud && selected;
         let mut row = row_dir(dir)
             .id(row_id.clone())
-            .snapshot(ui::snap_id!("{row_id}"), Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{row_id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .h(px(48.0))
             .flex_shrink(0.0)
@@ -512,7 +515,7 @@ fn render_workspace_group_rows(
                 .id("mobile.sheet.ws.enable_cloud_btn")
                 .snapshot(
                     ui::snap_id!("mobile.sheet.ws.enable_cloud_btn"),
-                    Some("mobile.sheet.panel"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
                 )
                 .relative()
                 .h(px(44.0))
@@ -563,7 +566,10 @@ fn render_workspace_group_rows(
     if let Some((btn_id, scope_clone)) = new_cloud {
         let mut new_cloud_btn = row_dir(dir)
             .id(btn_id.clone())
-            .snapshot(ui::snap_id!("{btn_id}"), Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{btn_id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .w_full()
             .h(px(44.0))
@@ -656,7 +662,7 @@ pub(super) fn render_add_server_content(
         .id("mobile.sheet.add_server.back_btn")
         .snapshot(
             ui::snap_id!("mobile.sheet.add_server.back_btn"),
-            Some("mobile.sheet.panel"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
         )
         .relative()
         .h(px(44.0))

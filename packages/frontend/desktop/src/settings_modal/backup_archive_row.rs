@@ -77,7 +77,10 @@ impl ArchiveRows<'_> {
         let actions = self.menu(ui, index, &item, (more_bounds.clone(), row_bounds.clone()));
         let more = div()
             .id(("backup-archive-more", index))
-            .snapshot(ui::snap_id!("{PREFIX}.item.{index}.more"), Some(MODAL_ID))
+            .snapshot(
+                ui::snap_id!("{PREFIX}.item.{index}.more"),
+                Some(ui::snap_id!("{MODAL_ID}")),
+            )
             .snapshot_focused(
                 stop.as_ref()
                     .is_some_and(|stop| stop.handle.is_focused(ui.window)),
@@ -115,7 +118,10 @@ impl ArchiveRows<'_> {
             );
         let row = row(12.0)
             .id(opener_id)
-            .snapshot(ui::snap_id!("{PREFIX}.item.{index}"), Some(MODAL_ID))
+            .snapshot(
+                ui::snap_id!("{PREFIX}.item.{index}"),
+                Some(ui::snap_id!("{MODAL_ID}")),
+            )
             .snapshot_text(ui::snap_id!("{title}\n{subtitle}"))
             .justify_between()
             .min_h(px(52.0))
@@ -220,7 +226,7 @@ fn menu_item(
             .id(id)
             .snapshot(
                 ui::snap_id!("{PREFIX}.item.{index}.{action}"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .snapshot_text(label)
             .rounded(px(4.0))

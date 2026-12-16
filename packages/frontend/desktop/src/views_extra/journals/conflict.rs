@@ -132,7 +132,7 @@ pub(super) fn conflict_menu(
                     nav_row(kind, icon.svg.as_bytes(), label, false, palette)
                 };
                 panel = panel.child(
-                    row.snapshot(snapshot, Some(panel_id))
+                    row.snapshot(snapshot, Some(ui::snap_id!("{panel_id}")))
                         .snapshot_text(label)
                         .when(!writable, |row| row.opacity(0.55))
                         .when(writable, |row| {

@@ -45,7 +45,7 @@ pub(crate) fn render_public_doc_reader(
         .id("public-reader-topbar")
         .snapshot(
             ui::snap_id!("desktop.public_reader.topbar"),
-            Some(READER_SNAPSHOT_ID),
+            Some(ui::snap_id!("{READER_SNAPSHOT_ID}")),
         )
         .h(px(48.0))
         .w_full()
@@ -100,7 +100,7 @@ pub(crate) fn render_public_doc_reader(
             .id("public-reader-loading")
             .snapshot(
                 ui::snap_id!("desktop.public_reader.loading"),
-                Some(READER_SNAPSHOT_ID),
+                Some(ui::snap_id!("{READER_SNAPSHOT_ID}")),
             )
             .flex_1()
             .w_full()
@@ -118,7 +118,7 @@ pub(crate) fn render_public_doc_reader(
             .id("public-reader-unavailable")
             .snapshot(
                 ui::snap_id!("desktop.public_reader.unavailable"),
-                Some(READER_SNAPSHOT_ID),
+                Some(ui::snap_id!("{READER_SNAPSHOT_ID}")),
             )
             .snapshot_text(message.clone())
             .flex_1()
@@ -191,7 +191,7 @@ pub(crate) fn render_public_doc_reader(
                             .id("public-reader-title")
                             .snapshot(
                                 ui::snap_id!("desktop.public_reader.title"),
-                                Some(READER_SNAPSHOT_ID),
+                                Some(ui::snap_id!("{READER_SNAPSHOT_ID}")),
                             )
                             .snapshot_text(doc.title.clone())
                             .text_size(px(28.0))
@@ -241,7 +241,7 @@ pub(crate) fn render_public_doc_reader(
                         .id("public-reader-pagination")
                         .snapshot(
                             ui::snap_id!("desktop.public_reader.pagination"),
-                            Some(READER_SNAPSHOT_ID),
+                            Some(ui::snap_id!("{READER_SNAPSHOT_ID}")),
                         )
                         .snapshot_text(range_label.clone())
                         .pt(px(12.0))
@@ -317,7 +317,7 @@ pub(crate) fn render_public_doc_reader(
             .id(READER_ID)
             .snapshot(
                 ui::snap_id!("{READER_SNAPSHOT_ID}"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .absolute()
             .inset_0()
@@ -344,7 +344,7 @@ fn render_public_paragraph(
             .id(("public-reader-para", global_idx))
             .snapshot(
                 ui::snap_id!("desktop.public_reader.para.{global_idx}"),
-                Some(READER_SNAPSHOT_ID),
+                Some(ui::snap_id!("{READER_SNAPSHOT_ID}")),
             )
             .snapshot_text(para.text.clone())
             .text_size(px(15.0))
@@ -363,7 +363,7 @@ fn render_public_paragraph(
         .id(("public-reader-para", global_idx))
         .snapshot(
             ui::snap_id!("desktop.public_reader.para.{global_idx}"),
-            Some(READER_SNAPSHOT_ID),
+            Some(ui::snap_id!("{READER_SNAPSHOT_ID}")),
         )
         .snapshot_text(a11y_label)
         .p(px(12.0))

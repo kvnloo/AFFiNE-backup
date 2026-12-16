@@ -688,13 +688,13 @@ impl Element for ChromeTooltipElement {
             let (id, snap_id, snap_parent) = match self.owner {
                 TooltipOwner::Toolbar => (
                     "chrome-tooltip-toolbar",
-                    "chrome.edgeless_toolbar.tooltip",
-                    "chrome.edgeless_toolbar",
+                    ui::snap_id!("chrome.edgeless_toolbar.tooltip"),
+                    ui::snap_id!("chrome.edgeless_toolbar"),
                 ),
                 TooltipOwner::Zoom => (
                     "chrome-tooltip-zoom",
-                    "chrome.edgeless_zoom.tooltip",
-                    "chrome.edgeless_zoom",
+                    ui::snap_id!("chrome.edgeless_zoom.tooltip"),
+                    ui::snap_id!("chrome.edgeless_zoom"),
                 ),
             };
             let shadows = self.theme.shadows("--affine-popover-shadow");

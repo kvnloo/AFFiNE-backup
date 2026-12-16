@@ -45,8 +45,8 @@ pub(super) fn inline_line_width_rail<V: EdgelessElementToolbarHost>(
         .flex()
         .items_center()
         .snapshot(
-            "chrome.edgeless_element_toolbar.stroke_width",
-            Some("chrome.edgeless_element_toolbar"),
+            ui::snap_id!("chrome.edgeless_element_toolbar.stroke_width"),
+            Some(ui::snap_id!("chrome.edgeless_element_toolbar")),
         )
         .children(line_width_buttons(summary, cell, true, palette, cx));
     (width, rail.into_any_element())
@@ -99,8 +99,8 @@ pub(super) fn build_line_width_panel<V: EdgelessElementToolbarHost>(
             .gap(px(GAP)),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.sub_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     sub = sub.children(line_width_buttons(summary, CELL, false, palette, cx));
@@ -212,12 +212,12 @@ fn line_width_buttons<V: EdgelessElementToolbarHost>(
         let button = if inline {
             button.snapshot(
                 ui::snap_id!("chrome.edgeless_element_toolbar.sub.lw_{w_int}"),
-                Some("chrome.edgeless_element_toolbar.stroke_width"),
+                Some(ui::snap_id!("chrome.edgeless_element_toolbar.stroke_width")),
             )
         } else {
             button.snapshot(
                 ui::snap_id!("chrome.edgeless_element_toolbar.sub.lw_{w_int}"),
-                Some("chrome.edgeless_element_toolbar.sub_menu"),
+                Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
             )
         };
         buttons.push(
@@ -276,8 +276,8 @@ pub(super) fn build_font_size_dropdown<V: EdgelessElementToolbarHost>(
             .gap(px(GAP)),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.sub_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     for &fs in &FONT_SIZE_LIST {
@@ -311,7 +311,7 @@ pub(super) fn build_font_size_dropdown<V: EdgelessElementToolbarHost>(
                 }))
                 .snapshot(
                     ui::snap_id!("chrome.edgeless_element_toolbar.sub.fs_{fs_int}"),
-                    Some("chrome.edgeless_element_toolbar.sub_menu"),
+                    Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
                 )
                 .snapshot_text(&label)
                 .child(div().flex_1().child(label))
@@ -447,8 +447,8 @@ pub(super) fn build_align_grid_popover<V: EdgelessElementToolbarHost>(
             .flex_col(),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.sub_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     for (row_index, row_items) in [horizontal.as_slice(), &vertical, &automatic]
@@ -481,7 +481,7 @@ pub(super) fn build_align_grid_popover<V: EdgelessElementToolbarHost>(
                 .justify_center()
                 .snapshot(
                     ui::snap_id!("chrome.edgeless_element_toolbar.sub.{id}"),
-                    Some("chrome.edgeless_element_toolbar.sub_menu"),
+                    Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
                 )
                 .snapshot_text(tip)
                 .child(token_icon(glyph, ICON_SIZE, fg));

@@ -439,7 +439,10 @@ impl RenderOnce for Properties {
         let date = |id: &str, ms| {
             let label = doc_date_label(state_ref, ms);
             div()
-                .snapshot(ui::snap_id!("{prefix}.value.{id}"), parent_snapshot)
+                .snapshot(
+                    ui::snap_id!("{prefix}.value.{id}"),
+                    parent_snapshot.map(|p| ui::snap_id!("{p}")),
+                )
                 .snapshot_text(label.clone())
                 .child(label)
         };
@@ -547,7 +550,10 @@ impl RenderOnce for Properties {
                         .flex()
                         .items_center()
                         .gap(px(4.0))
-                        .snapshot(ui::snap_id!("{prefix}.value.{id}"), parent_snapshot)
+                        .snapshot(
+                            ui::snap_id!("{prefix}.value.{id}"),
+                            parent_snapshot.map(|p| ui::snap_id!("{p}")),
+                        )
                         .snapshot_text(
                             label
                                 .unwrap_or(Key::DocPageHeaderNoRecord.t(locale))
@@ -583,7 +589,7 @@ impl RenderOnce for Properties {
                         &self.shell,
                         &self.doc,
                         &self.workspace,
-                        (ids, parent_snapshot),
+                        (ids, parent_snapshot.map(|p| ui::snap_id!("{p}"))),
                         state_ref.state.effective_page_full_width(&self.doc),
                         writable,
                         locale,
@@ -604,7 +610,10 @@ impl RenderOnce for Properties {
                     palette,
                 )
             }
-            .snapshot(ui::snap_id!("{prefix}.builtin.{id}"), parent_snapshot)
+            .snapshot(
+                ui::snap_id!("{prefix}.builtin.{id}"),
+                parent_snapshot.map(|p| ui::snap_id!("{p}")),
+            )
             .into_any_element();
             rows_list = rows_list.child(wrap_reorder(prop, id, builtin.label));
             if builtin.kind == "tags" {

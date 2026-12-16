@@ -88,7 +88,7 @@ pub(super) fn render(
 
     let title = Key::SettingsWorkspacePropertyType.t(locale).to_uppercase();
     let header = div()
-        .snapshot(ui::snap_id!("{ROOT}.header"), Some(ROOT))
+        .snapshot(ui::snap_id!("{ROOT}.header"), Some(ui::snap_id!("{ROOT}")))
         .snapshot_text(title.clone())
         .flex()
         .flex_shrink(0.0)
@@ -144,7 +144,7 @@ pub(super) fn render(
             .id(ElementId::from(SharedString::from(format!(
                 "{ROOT}.{kind}"
             ))))
-            .snapshot(ui::snap_id!("{ROOT}.{kind}"), Some(ROOT))
+            .snapshot(ui::snap_id!("{ROOT}.{kind}"), Some(ui::snap_id!("{ROOT}")))
             .snapshot_text(name)
             .flex()
             .flex_shrink(0.0)
@@ -216,7 +216,10 @@ pub(super) fn render(
             .absolute()
             .left(px(left))
             .top(px(top))
-            .snapshot(ui::snap_id!("{ROOT}"), Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("{ROOT}"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .child(menu)
             .into_any_element(),
         cx,

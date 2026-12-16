@@ -167,7 +167,7 @@ pub(super) fn sign_in_button_view(
     let icon_size = if link { 16.0 } else { 24.0 };
     div()
         .id(id)
-        .snapshot(snapshot, Some(MODAL_ID))
+        .snapshot(snapshot, Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_text(label.clone())
         .when(!link, |button| button.w_full())
         .min_h(px(if link { 26.0 } else { 40.0 }))
@@ -314,7 +314,10 @@ impl<'a> SignInCtx<'a> {
 
     pub(super) fn error(self, error: String) -> Div {
         div()
-            .snapshot(ui::snap_id!("desktop.shell.cloud_error"), Some(MODAL_ID))
+            .snapshot(
+                ui::snap_id!("desktop.shell.cloud_error"),
+                Some(ui::snap_id!("{MODAL_ID}")),
+            )
             .snapshot_text(error.clone())
             .text_size(px(12.0))
             .line_height(px(20.0))
@@ -345,7 +348,7 @@ impl<'a> SignInCtx<'a> {
             .id("desktop.shell.cloud_password_visibility")
             .snapshot(
                 ui::snap_id!("desktop.shell.cloud_password_visibility"),
-                Some(MODAL_ID),
+                Some(ui::snap_id!("{MODAL_ID}")),
             )
             .snapshot_text(label)
             .size(px(40.0))
@@ -437,7 +440,7 @@ pub(super) fn or_divider(snapshot: SnapshotId, tokens: SignInTokens) -> Div {
     row.style().align_items = Some(AlignItems::Center);
     row.h(px(20.0))
         .gap(px(12.0))
-        .snapshot(snapshot, Some(MODAL_ID))
+        .snapshot(snapshot, Some(ui::snap_id!("{MODAL_ID}")))
         .snapshot_text("or")
         .child(line())
         .child(
@@ -530,7 +533,7 @@ pub(super) fn legal_links_view(
                             focused: bool| {
         div()
             .id(id)
-            .snapshot(snapshot, Some(MODAL_ID))
+            .snapshot(snapshot, Some(ui::snap_id!("{MODAL_ID}")))
             .snapshot_text(text)
             .snapshot_focused(focused)
             .track_focus(&focus)
@@ -555,7 +558,7 @@ pub(super) fn legal_links_view(
         .w_full()
         .snapshot(
             ui::snap_id!("desktop.shell.cloud_legal_text"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .snapshot_text(full_text)
         .text_align(TextAlign::Center)

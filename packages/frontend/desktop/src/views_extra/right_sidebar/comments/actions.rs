@@ -158,7 +158,10 @@ impl RenderOnce for Actions {
                 palette,
                 !self.busy,
             )
-            .snapshot(ui::snap_id!("desktop.comments.resolve.{id}"), Some(ROOT))
+            .snapshot(
+                ui::snap_id!("desktop.comments.resolve.{id}"),
+                Some(ui::snap_id!("{ROOT}")),
+            )
             .snapshot_text(label);
             buttons = buttons.child(control.when(!self.busy, |control| {
                 control.on_click(move |_, _, app| {
@@ -223,7 +226,7 @@ impl RenderOnce for Actions {
         )
         .snapshot(
             ui::snap_id!("desktop.comments.actions.{}", self.id),
-            Some(ROOT),
+            Some(ui::snap_id!("{ROOT}")),
         )
         .snapshot_text(Key::ShellWorkbenchQsGroupActions.t(self.locale))
         .snapshot_focused(trigger_focus.is_focused(window))
@@ -277,7 +280,7 @@ impl RenderOnce for Actions {
             .min_w(px(136.0))
             .snapshot(
                 ui::snap_id!("desktop.comments.action_menu.{}", self.id),
-                Some(ROOT),
+                Some(ui::snap_id!("{ROOT}")),
             )
             .on_key_down(move |event, window, app| {
                 let backward = match event.keystroke.key.as_str() {
@@ -311,7 +314,7 @@ impl RenderOnce for Actions {
             let row = apply_menu_row_hover(
                 div()
                     .id((name, key))
-                    .snapshot(action.snapshot_id(&self.id), Some(ROOT))
+                    .snapshot(action.snapshot_id(&self.id), Some(ui::snap_id!("{ROOT}")))
                     .snapshot_text(label)
                     .h(px(30.0))
                     .w_full()

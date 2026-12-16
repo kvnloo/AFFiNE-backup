@@ -107,7 +107,10 @@ impl RenderOnce for CommentsPanel {
         if has_threads {
             filter_bar = filter_bar.child(
                 button("desktop.comments.filter", "", palette, true)
-                    .snapshot(ui::snap_id!("desktop.comments.filter"), Some(ROOT))
+                    .snapshot(
+                        ui::snap_id!("desktop.comments.filter"),
+                        Some(ui::snap_id!("{ROOT}")),
+                    )
                     .size(px(26.0))
                     .px(px(0.0))
                     .child(
@@ -162,7 +165,7 @@ impl RenderOnce for CommentsPanel {
             let filter_state = filter_state.clone();
             menu = menu.child(
                 button(key, label, palette, true)
-                    .snapshot(ui::snap_id!("{key}"), Some(ROOT))
+                    .snapshot(ui::snap_id!("{key}"), Some(ui::snap_id!("{ROOT}")))
                     .snapshot_text(label)
                     .snapshot_focused(checked)
                     .h(px(30.0))
@@ -285,7 +288,10 @@ impl RenderOnce for CommentsPanel {
             .then(|| self.render_composer(locale, window, app))
             .flatten();
         div()
-            .snapshot(ui::snap_id!("{ROOT}"), Some("desktop.inspector"))
+            .snapshot(
+                ui::snap_id!("{ROOT}"),
+                Some(ui::snap_id!("desktop.inspector")),
+            )
             .flex()
             .flex_col()
             .flex_1()

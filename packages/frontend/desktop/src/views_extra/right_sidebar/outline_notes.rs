@@ -53,7 +53,7 @@ pub(super) fn note_card(
         ))
         .snapshot(
             ui::snap_id!("desktop.inspector.outline.note.{note_id}"),
-            Some("desktop.inspector"),
+            Some(ui::snap_id!("desktop.inspector")),
         )
         .snapshot_text(excerpt.clone())
         .flex()

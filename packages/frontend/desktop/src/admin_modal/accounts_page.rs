@@ -62,7 +62,10 @@ fn seats((used, limit): (u32, u32), locale: Locale, palette: DesktopPalette) -> 
     };
     let text = affine_i18n::settings_admin_seats(locale, &used, &limit);
     div()
-        .snapshot(ui::snap_id!("desktop.admin.accounts.seats"), Some(MODAL_ID))
+        .snapshot(
+            ui::snap_id!("desktop.admin.accounts.seats"),
+            Some(ui::snap_id!("{MODAL_ID}")),
+        )
         .snapshot_text(text.clone())
         .flex()
         .flex_col()
@@ -136,7 +139,7 @@ fn user_row(
         .id(("desktop.admin.accounts.row", index))
         .snapshot(
             ui::snap_id!("desktop.admin.accounts.row.{index}"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .snapshot_text(user.email.clone())
         .flex()
@@ -332,7 +335,7 @@ fn user_actions(
     div()
         .snapshot(
             ui::snap_id!("desktop.admin.accounts.actions"),
-            Some(MODAL_ID),
+            Some(ui::snap_id!("{MODAL_ID}")),
         )
         .flex()
         .flex_col()

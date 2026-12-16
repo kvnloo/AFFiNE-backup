@@ -62,7 +62,10 @@ pub(super) fn render_page(
 
     let header = row_dir(dir)
         .id("mobile.page.header")
-        .snapshot("mobile.page.header", Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("mobile.page.header"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .w_full()
         .h(px(PAGE_HEADER_H))
         .flex_shrink(0.0)
@@ -76,7 +79,10 @@ pub(super) fn render_page(
             // `NavigationBackButton`: a 24 px icon with 10 px padding, no label.
             div()
                 .id("mobile.page.back_btn")
-                .snapshot("mobile.page.back_btn", Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("mobile.page.back_btn"),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .relative()
                 .size(px(44.0))
                 .flex_shrink(0.0)
@@ -123,7 +129,7 @@ pub(super) fn render_page(
                         .id("mobile.page.header_title")
                         .snapshot(
                             ui::snap_id!("mobile.page.header_title"),
-                            Some("mobile.shell.root"),
+                            Some(ui::snap_id!("mobile.shell.root")),
                         )
                         .truncate()
                         .child(title)
@@ -144,7 +150,10 @@ pub(super) fn render_page(
                 );
                 let mut pill = row_dir(dir)
                     .id("mobile.page.collaborators")
-                    .snapshot("mobile.page.collaborators", Some("mobile.shell.root"))
+                    .snapshot(
+                        ui::snap_id!("mobile.page.collaborators"),
+                        Some(ui::snap_id!("mobile.shell.root")),
+                    )
                     .h(px(30.0))
                     .px(px(5.0))
                     .rounded(px(15.0))
@@ -185,7 +194,7 @@ pub(super) fn render_page(
                         div()
                             .snapshot(
                                 ui::snap_id!("mobile.page.collaborators.avatar.{id}"),
-                                Some("mobile.page.collaborators"),
+                                Some(ui::snap_id!("mobile.page.collaborators")),
                             )
                             .w(px(22.0))
                             .h(px(22.0))
@@ -222,7 +231,10 @@ pub(super) fn render_page(
                 trailing = trailing.child(
                     div()
                         .id("mobile.page.readonly_toggle")
-                        .snapshot("mobile.page.readonly_toggle", Some("mobile.shell.root"))
+                        .snapshot(
+                            ui::snap_id!("mobile.page.readonly_toggle"),
+                            Some(ui::snap_id!("mobile.shell.root")),
+                        )
                         .relative()
                         .w(px(44.0))
                         .h(px(44.0))
@@ -268,7 +280,10 @@ pub(super) fn render_page(
                 trailing = trailing.child(
                     div()
                         .id(PAGE_SHARE_ID)
-                        .snapshot(ui::snap_id!("{PAGE_SHARE_ID}"), Some("mobile.shell.root"))
+                        .snapshot(
+                            ui::snap_id!("{PAGE_SHARE_ID}"),
+                            Some(ui::snap_id!("mobile.shell.root")),
+                        )
                         .relative()
                         .w(px(44.0))
                         .h(px(44.0))
@@ -303,7 +318,10 @@ pub(super) fn render_page(
                     trailing = trailing.child(
                         div()
                             .id(action_id)
-                            .snapshot(action_id, Some("mobile.shell.root"))
+                            .snapshot(
+                                ui::snap_id!("{action_id}"),
+                                Some(ui::snap_id!("mobile.shell.root")),
+                            )
                             .relative()
                             .w(px(44.0))
                             .h(px(44.0))
@@ -332,7 +350,10 @@ pub(super) fn render_page(
                 trailing = trailing.child(
                     div()
                         .id("mobile.page.more_btn")
-                        .snapshot("mobile.page.more_btn", Some("mobile.shell.root"))
+                        .snapshot(
+                            ui::snap_id!("mobile.page.more_btn"),
+                            Some(ui::snap_id!("mobile.shell.root")),
+                        )
                         .relative()
                         .w(px(44.0))
                         .h(px(44.0))
@@ -398,7 +419,10 @@ pub(super) fn render_page(
     if doc.is_none() {
         let not_found_body = div()
             .id("mobile.page.not_found")
-            .snapshot("mobile.page.not_found", Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("mobile.page.not_found"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .flex_1()
             .min_h(px(0.0))
             .p(px(24.0))
@@ -422,7 +446,10 @@ pub(super) fn render_page(
             .child(
                 div()
                     .id("mobile.page.not_found_back_btn")
-                    .snapshot("mobile.page.not_found_back_btn", Some("mobile.shell.root"))
+                    .snapshot(
+                        ui::snap_id!("mobile.page.not_found_back_btn"),
+                        Some(ui::snap_id!("mobile.shell.root")),
+                    )
                     .relative()
                     .h(px(44.0))
                     .min_w(px(120.0))
@@ -460,7 +487,10 @@ pub(super) fn render_page(
 
         let restore_btn = div()
             .id(restore_id.clone())
-            .snapshot(ui::snap_id!("{restore_id}"), Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("{restore_id}"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .relative()
             .h(px(44.0))
             .min_w(px(64.0))
@@ -490,7 +520,10 @@ pub(super) fn render_page(
 
         let delete_btn = div()
             .id(delete_id.clone())
-            .snapshot(ui::snap_id!("{delete_id}"), Some("mobile.shell.root"))
+            .snapshot(
+                ui::snap_id!("{delete_id}"),
+                Some(ui::snap_id!("mobile.shell.root")),
+            )
             .relative()
             .h(px(44.0))
             .min_w(px(88.0))
@@ -527,7 +560,10 @@ pub(super) fn render_page(
         let banner = if viewport_w >= 360.0 {
             row_dir(dir)
                 .id("mobile.page.trash_banner")
-                .snapshot("mobile.page.trash_banner", Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("mobile.page.trash_banner"),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .w_full()
                 .p(px(if compact_h { 6.0 } else { 10.0 }))
                 .rounded(px(10.0))
@@ -540,7 +576,10 @@ pub(super) fn render_page(
         } else {
             div()
                 .id("mobile.page.trash_banner")
-                .snapshot("mobile.page.trash_banner", Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("mobile.page.trash_banner"),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .w_full()
                 .p(px(if compact_h { 6.0 } else { 10.0 }))
                 .rounded(px(10.0))

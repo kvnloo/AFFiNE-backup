@@ -80,7 +80,10 @@ pub(super) fn render_oauth_section(
         };
         let mut btn = row_dir(dir)
             .id(id)
-            .snapshot(id, Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .min_w(px(44.0))
             .h(px(44.0))

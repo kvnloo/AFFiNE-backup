@@ -163,7 +163,7 @@ impl SettingsModal {
             div()
                 .snapshot(
                     ui::snap_id!("desktop.settings.storage.export_status"),
-                    Some(MODAL_ID),
+                    Some(ui::snap_id!("{MODAL_ID}")),
                 )
                 .snapshot_text(text.clone())
                 .text_size(px(12.0))

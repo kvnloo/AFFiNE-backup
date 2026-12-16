@@ -331,7 +331,7 @@ impl RenderOnce for QuickSearchModal {
             };
             let mut row = div()
                 .id(id)
-                .snapshot(snapshot, Some("desktop.qs.modal"))
+                .snapshot(snapshot, Some(ui::snap_id!("desktop.qs.modal")))
                 .w_full()
                 .h(px(RESULT_ROW))
                 .flex_shrink(0.0)
@@ -447,7 +447,10 @@ impl RenderOnce for QuickSearchModal {
         };
         let mut input = div()
             .id("desktop.qs.input")
-            .snapshot(ui::snap_id!("desktop.qs.input"), Some("desktop.qs.modal"))
+            .snapshot(
+                ui::snap_id!("desktop.qs.input"),
+                Some(ui::snap_id!("desktop.qs.modal")),
+            )
             .snapshot_text(raw_query.to_owned())
             .snapshot_focused(self.presence.accepts_input);
         if self.presence.accepts_input {
@@ -474,7 +477,7 @@ impl RenderOnce for QuickSearchModal {
                     .id("desktop.qs.tag_pill")
                     .snapshot(
                         ui::snap_id!("desktop.qs.tag_pill"),
-                        Some("desktop.qs.input"),
+                        Some(ui::snap_id!("desktop.qs.input")),
                     )
                     .flex_shrink(0.0)
                     .flex()
@@ -553,7 +556,7 @@ impl RenderOnce for QuickSearchModal {
             .id("desktop.qs.backdrop")
             .snapshot(
                 ui::snap_id!("desktop.qs.backdrop"),
-                Some("desktop.shell.root"),
+                Some(ui::snap_id!("desktop.shell.root")),
             )
             .absolute()
             .inset_0()
@@ -592,7 +595,10 @@ impl RenderOnce for QuickSearchModal {
         }
         let modal = div()
             .id("desktop.qs.modal")
-            .snapshot(ui::snap_id!("desktop.qs.modal"), Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("desktop.qs.modal"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .w(px(width))
             .flex()
             .flex_col()

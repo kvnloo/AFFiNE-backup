@@ -388,7 +388,10 @@ impl DesktopShellView {
 
         let close_button = div()
             .id(CLOSE_ID)
-            .snapshot(CLOSE_ID, Some(DIALOG_ID))
+            .snapshot(
+                ui::snap_id!("{CLOSE_ID}"),
+                Some(ui::snap_id!("{DIALOG_ID}")),
+            )
             .track_focus(&prompt.close_focus)
             .tab_index(0)
             .absolute()
@@ -416,7 +419,10 @@ impl DesktopShellView {
             );
 
         let cancel_button = prompt_button(CANCEL_ID, cancel_label, palette, secondary, border)
-            .snapshot(CANCEL_ID, Some(DIALOG_ID))
+            .snapshot(
+                ui::snap_id!("{CANCEL_ID}"),
+                Some(ui::snap_id!("{DIALOG_ID}")),
+            )
             .track_focus(&prompt.cancel_focus)
             .tab_index(0)
             .cursor_pointer()
@@ -429,7 +435,7 @@ impl DesktopShellView {
 
         let save_border = if can_save { primary_border } else { border };
         let save_button = prompt_button(SAVE_ID, save_label, palette, confirm_fill, save_border)
-            .snapshot(SAVE_ID, Some(DIALOG_ID))
+            .snapshot(ui::snap_id!("{SAVE_ID}"), Some(ui::snap_id!("{DIALOG_ID}")))
             .text_color(ui::white())
             .track_focus(&prompt.save_focus);
         let save_button = if can_save {
@@ -460,7 +466,10 @@ impl DesktopShellView {
 
         let card = div()
             .id(DIALOG_ID)
-            .snapshot(DIALOG_ID, Some("desktop.shell.root"))
+            .snapshot(
+                ui::snap_id!("{DIALOG_ID}"),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .snapshot_text(title)
             .track_focus(&prompt.dialog_focus)
             .occlude()

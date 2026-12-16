@@ -589,7 +589,10 @@ mod tests {
                         .relative()
                         .w(px(200.0))
                         .h(px(32.0))
-                        .snapshot("demo.header", Some("mobile.shell.root"))
+                        .snapshot(
+                            ui::snap_id!("demo.header"),
+                            Some(ui::snap_id!("mobile.shell.root")),
+                        )
                         .child(self.semantics.node(
                             "header",
                             SemanticNode {
@@ -607,7 +610,10 @@ mod tests {
                             .relative()
                             .w(px(160.0))
                             .h(px(44.0))
-                            .snapshot("demo.action", Some("mobile.shell.root"))
+                            .snapshot(
+                                ui::snap_id!("demo.action"),
+                                Some(ui::snap_id!("mobile.shell.root")),
+                            )
                             .child(self.semantics.node(
                                 "action",
                                 SemanticNode {

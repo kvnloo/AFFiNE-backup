@@ -325,7 +325,10 @@ impl RenderOnce for FramePanel {
             .child(
                 div()
                     .id(PRESENT_ID)
-                    .snapshot(ui::snap_id!("{PRESENT_ID}"), Some("desktop.inspector"))
+                    .snapshot(
+                        ui::snap_id!("{PRESENT_ID}"),
+                        Some(ui::snap_id!("desktop.inspector")),
+                    )
                     .tab_stop(true)
                     .cursor_pointer()
                     .flex()
@@ -368,7 +371,10 @@ impl RenderOnce for FramePanel {
         let body = if state.read(app).frames.is_empty() {
             div()
                 .id(EMPTY_ID)
-                .snapshot(ui::snap_id!("{EMPTY_ID}"), Some("desktop.inspector"))
+                .snapshot(
+                    ui::snap_id!("{EMPTY_ID}"),
+                    Some(ui::snap_id!("desktop.inspector")),
+                )
                 .snapshot_text(Key::CollabSurfacesFramesEmpty.t(locale))
                 .flex()
                 .flex_col()
@@ -485,7 +491,10 @@ fn frame_list(
     reorder
         .container(div())
         .id(LIST_ID)
-        .snapshot(ui::snap_id!("{LIST_ID}"), Some("desktop.inspector"))
+        .snapshot(
+            ui::snap_id!("{LIST_ID}"),
+            Some(ui::snap_id!("desktop.inspector")),
+        )
         .snapshot_scroll_range(
             ui::point(px(0.0), px(offset)),
             ui::point(px(0.0), px((total_height - viewport).max(0.0))),
@@ -575,7 +584,7 @@ fn frame_card(
             .id(("frame-title", ui::hash(&id)))
             .snapshot(
                 ui::snap_id!("desktop.inspector.frame.title.{id}"),
-                Some(LIST_ID),
+                Some(ui::snap_id!("{LIST_ID}")),
             )
             .child(title.clone());
         if let Some(state) = state {
@@ -630,7 +639,7 @@ fn frame_card(
     };
     super::max_width(div(), px(284.0))
         .id(("frame-item", ui::hash(&id)))
-        .snapshot(key, Some(LIST_ID))
+        .snapshot(key, Some(ui::snap_id!("{LIST_ID}")))
         .snapshot_text(title.clone())
         .on_click(|_, _, app| app.stop_propagation())
         .w_full()

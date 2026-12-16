@@ -327,8 +327,8 @@ pub fn page_elements(
         if viewport.fully_visible(&rect) {
             element = element
                 .snapshot(
-                    format_args!("{}", block.snapshot_id()),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("{}", block.snapshot_id()),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 )
                 .snapshot_text(block.body.plain.as_str());
         }
@@ -398,8 +398,8 @@ pub fn page_elements(
                 .bg(highlight);
             if viewport.fully_visible(rect) {
                 hint = hint.snapshot(
-                    format_args!("page.presence.{}.selection.{index}", mark.client_id),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("page.presence.{}.selection.{index}", mark.client_id),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 );
             }
             elements.push(hint.into_any_element());
@@ -426,8 +426,8 @@ pub fn page_elements(
                 .bg(mark.color);
             if viewport.fully_visible(&anchor.rect) {
                 caret = caret.snapshot(
-                    format_args!("page.presence.{}.caret", mark.client_id),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("page.presence.{}.caret", mark.client_id),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 );
             }
             elements.push(caret.into_any_element());
@@ -443,8 +443,8 @@ pub fn page_elements(
             if viewport.fully_visible(&anchor.label) {
                 label = label
                     .snapshot(
-                        format_args!("page.presence.{}.label", mark.client_id),
-                        Some(PAGE_SURFACE_ID),
+                        ui::snap_id!("page.presence.{}.label", mark.client_id),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                     )
                     .snapshot_text(mark.name);
             }

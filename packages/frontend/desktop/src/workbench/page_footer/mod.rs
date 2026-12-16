@@ -492,7 +492,7 @@ fn render_footer(
 
     let mut container = div()
         .id(footer_root_id(pane_idx))
-        .snapshot(root_snapshot, Some("desktop.workbench"))
+        .snapshot(root_snapshot, Some(ui::snap_id!("desktop.workbench")))
         .w_full()
         .pt(px(12.0))
         .pb(px(8.0))
@@ -534,7 +534,7 @@ fn render_footer(
                 .child(
                     div()
                         .id(footer_toggle_id(pane_idx))
-                        .snapshot(toggle_snapshot, Some("desktop.workbench"))
+                        .snapshot(toggle_snapshot, Some(ui::snap_id!("desktop.workbench")))
                         .snapshot_text(toggle_label)
                         .min_h(px(24.0))
                         .flex()

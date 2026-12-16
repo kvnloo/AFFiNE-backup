@@ -130,7 +130,10 @@ pub(super) fn render_enable_cloud_content(
             let cid = format!("mobile.sheet.enable_cloud.candidate.{idx}");
             let mut row = row_dir(dir)
                 .id(cid.clone())
-                .snapshot(cid.clone(), Some("mobile.sheet.panel"))
+                .snapshot(
+                    ui::snap_id!("{cid}"),
+                    Some(ui::snap_id!("mobile.sheet.panel")),
+                )
                 .relative()
                 .w_full()
                 .h(px(44.0))
@@ -300,7 +303,10 @@ pub(super) fn render_reauth_banner(
     let btn_id = "mobile.banner.reauth_btn";
     row_dir(dir)
         .id(label_id)
-        .snapshot(label_id, Some("mobile.shell.root"))
+        .snapshot(
+            ui::snap_id!("{label_id}"),
+            Some(ui::snap_id!("mobile.shell.root")),
+        )
         .relative()
         .w_full()
         .h(px(REAUTH_BANNER_H))
@@ -357,7 +363,10 @@ pub(super) fn render_reauth_banner(
         .child(
             div()
                 .id(btn_id)
-                .snapshot(btn_id, Some("mobile.shell.root"))
+                .snapshot(
+                    ui::snap_id!("{btn_id}"),
+                    Some(ui::snap_id!("mobile.shell.root")),
+                )
                 .relative()
                 .h(px(44.0))
                 .min_w(px(64.0))

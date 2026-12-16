@@ -241,7 +241,10 @@ pub fn build_note_slicer_overlay<V: EdgelessElementToolbarHost>(
                 );
             }),
         )
-        .snapshot("edgeless.note_slicer", Some(EDGELESS_VIEWPORT_ID))
+        .snapshot(
+            ui::snap_id!("edgeless.note_slicer"),
+            Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
+        )
         .snapshot_text(Key::EditorNoteSlicerSplit.t(locale))
         .child(scissors_icon);
     if !shadows.is_empty() {

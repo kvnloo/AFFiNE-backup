@@ -236,7 +236,7 @@ impl CloudModal {
                             div()
                                 .snapshot(
                                     ui::snap_id!("desktop.shell.cloud_skip_hint"),
-                                    Some(MODAL_ID),
+                                    Some(ui::snap_id!("{MODAL_ID}")),
                                 )
                                 .snapshot_text(Key::CloudSignInSkipHint.t(locale))
                                 .text_size(px(12.0))
@@ -353,7 +353,10 @@ impl CloudModal {
                 .into_any_element(),
             SignInStep::SolvingCaptcha { .. } => form_stack()
                 .id("desktop.shell.captcha")
-                .snapshot(ui::snap_id!("desktop.shell.captcha"), Some(MODAL_ID))
+                .snapshot(
+                    ui::snap_id!("desktop.shell.captcha"),
+                    Some(ui::snap_id!("{MODAL_ID}")),
+                )
                 .child(note(Key::CloudSignInCaptchaRequiredHint.t(locale), palette))
                 .children(error.map(|error| ctx.error(error)))
                 .into_any_element(),
@@ -627,7 +630,7 @@ impl CloudModal {
             .gap(px(8.0))
             .child(
                 div()
-                    .snapshot(label_snapshot, Some(MODAL_ID))
+                    .snapshot(label_snapshot, Some(ui::snap_id!("{MODAL_ID}")))
                     .snapshot_text(label)
                     .text_size(px(14.0))
                     .line_height(px(22.0))

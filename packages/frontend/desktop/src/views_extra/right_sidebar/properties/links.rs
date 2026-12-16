@@ -210,7 +210,7 @@ impl Properties {
         let id = &doc.id;
         row.snapshot(
             ui::snap_id!("{prefix}{id}"),
-            Some(self.location.parent_snapshot()),
+            Some(ui::snap_id!("{}", self.location.parent_snapshot())),
         )
         .snapshot_text(label)
     }
@@ -368,7 +368,7 @@ impl Properties {
             .id(&focus.handle)
             .snapshot(
                 ui::snap_id!("{prefix}.{key}"),
-                Some(self.location.parent_snapshot()),
+                Some(ui::snap_id!("{}", self.location.parent_snapshot())),
             )
             .snapshot_text(label.clone())
             .snapshot_focused(focus.handle.is_focused(window))

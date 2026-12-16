@@ -77,7 +77,7 @@ pub(super) fn render_display_badges(
             stack_pill(Some(icons::EDGELESS), label.to_owned())
                 .snapshot(
                     ui::snap_id!("desktop.list.doc.{doc_id}.badge.edgeless_theme"),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .snapshot_text(label),
         );
@@ -100,7 +100,7 @@ pub(super) fn render_display_badges(
             stack_pill(Some(icons::TEMPLATE), label.to_owned())
                 .snapshot(
                     ui::snap_id!("desktop.list.doc.{doc_id}.badge.template"),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .snapshot_text(label),
         );
@@ -252,7 +252,7 @@ pub(super) fn render_inline_properties(
             let id = &display.doc_id;
             row.min_w_0().overflow_hidden().snapshot(
                 ui::snap_id!("desktop.explorer.inline_properties.{id}"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
         })
         .text_size(px(12.0))

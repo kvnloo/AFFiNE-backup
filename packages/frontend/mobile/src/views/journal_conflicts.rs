@@ -55,7 +55,10 @@ pub(super) fn render_journal_conflicts_content(
             .child(Key::MobileShellJournalDuplicated.t(locale));
         let mut edit = div()
             .id(edit_id.clone())
-            .snapshot(edit_id.clone(), Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{edit_id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .w(px(44.0))
             .h(px(44.0))
@@ -73,7 +76,10 @@ pub(super) fn render_journal_conflicts_content(
             );
         let mut row = row_dir(dir)
             .id(row_id.clone())
-            .snapshot(row_id.clone(), Some("mobile.sheet.panel"))
+            .snapshot(
+                ui::snap_id!("{row_id}"),
+                Some(ui::snap_id!("mobile.sheet.panel")),
+            )
             .relative()
             .h(px(48.0))
             .flex_shrink(0.0)

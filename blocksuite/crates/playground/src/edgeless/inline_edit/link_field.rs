@@ -123,8 +123,8 @@ impl Render for LabelLinkField {
             .rounded(px(4.0))
             .bg(palette.hover)
             .snapshot(
-                "edgeless.label_format.link_input",
-                Some("edgeless.label_format"),
+                ui::snap_id!("edgeless.label_format.link_input"),
+                Some(ui::snap_id!("edgeless.label_format")),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -198,8 +198,8 @@ impl Render for LabelLinkField {
                 .child(label)
         };
         let mut apply = button("apply", Key::EditorCommonApply.t(locale), valid).snapshot(
-            "edgeless.label_format.link_apply",
-            Some("edgeless.label_format"),
+            ui::snap_id!("edgeless.label_format.link_apply"),
+            Some(ui::snap_id!("edgeless.label_format")),
         );
         if valid {
             apply = apply.on_click(cx.listener(move |view, _, window, cx| {
@@ -258,8 +258,8 @@ impl Render for LabelLinkField {
                 row.child(
                     button("remove", Key::EditorCommonRemove.t(locale), true)
                         .snapshot(
-                            "edgeless.label_format.link_remove",
-                            Some("edgeless.label_format"),
+                            ui::snap_id!("edgeless.label_format.link_remove"),
+                            Some(ui::snap_id!("edgeless.label_format")),
                         )
                         .on_click(move |_, window, cx| remove(Some(String::new()), window, cx)),
                 )

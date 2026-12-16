@@ -108,7 +108,10 @@ impl PlaygroundView {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.navigate_back(Some(window), cx);
                 }))
-                .snapshot("chrome.nav_back", Some("chrome.topbar"))
+                .snapshot(
+                    ui::snap_id!("chrome.nav_back"),
+                    Some(ui::snap_id!("chrome.topbar")),
+                )
                 .snapshot_text(Key::EditorCommonBack.t(self.locale))
                 .child(Key::EditorNavBackLabel.t(self.locale))
                 .into_any_element(),

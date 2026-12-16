@@ -50,7 +50,7 @@ fn title_button(
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .snapshot(snap, Some(TITLEBAR))
+        .snapshot(snap, Some(ui::snap_id!("{TITLEBAR}")))
 }
 
 impl PlaygroundView {
@@ -76,7 +76,10 @@ impl PlaygroundView {
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.text_primary)
-                    .snapshot("overlay.pdf_viewer.filename", Some(TITLEBAR))
+                    .snapshot(
+                        ui::snap_id!("overlay.pdf_viewer.filename"),
+                        Some(ui::snap_id!("{TITLEBAR}")),
+                    )
                     .snapshot_text(state.title.as_str())
                     .child(state.title.clone()),
             )
@@ -147,7 +150,10 @@ impl PlaygroundView {
             .font_family(FONT_SANS)
             .text_size(px(TYPOGRAPHY.font_xs_px))
             .text_color(palette.text_secondary)
-            .snapshot(TITLEBAR, Some("overlay.pdf_viewer"))
+            .snapshot(
+                ui::snap_id!("{TITLEBAR}"),
+                Some(ui::snap_id!("overlay.pdf_viewer")),
+            )
             .child(file);
         if !geom.is_phone && self.can_download_blob(&state.source_id) {
             let block = state.block_id.clone();
@@ -243,7 +249,10 @@ impl PlaygroundView {
                         .rounded(px(8.0))
                         .bg(palette.panel)
                         .shadow(palette.theme.shadows("--affine-toolbar-shadow").into())
-                        .snapshot(MORE, Some("overlay.pdf_viewer"))
+                        .snapshot(
+                            ui::snap_id!("{MORE}"),
+                            Some(ui::snap_id!("overlay.pdf_viewer")),
+                        )
                         .child(
                             div()
                                 .id("pdf-viewer-more-download")
@@ -262,7 +271,10 @@ impl PlaygroundView {
                                     this.pdf_viewer.more_open = false;
                                     this.download_media_block(&block, cx);
                                 }))
-                                .snapshot("overlay.pdf_viewer.more.download", Some(MORE))
+                                .snapshot(
+                                    ui::snap_id!("overlay.pdf_viewer.more.download"),
+                                    Some(ui::snap_id!("{MORE}")),
+                                )
                                 .snapshot_text(download)
                                 .child(glyph(&icons::DOWNLOAD, palette))
                                 .child(download),

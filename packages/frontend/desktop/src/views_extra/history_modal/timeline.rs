@@ -41,7 +41,7 @@ pub(super) fn render_timeline(
             .id(("history-entry", idx))
             .snapshot(
                 ui::snap_id!("desktop.history.entry.{idx}"),
-                Some("desktop.history.timeline"),
+                Some(ui::snap_id!("desktop.history.timeline")),
             )
             .snapshot_text(ui::snap_id!("{time}\n{name}"))
             .w_full()
@@ -122,7 +122,7 @@ pub(super) fn render_timeline(
     div()
         .snapshot(
             ui::snap_id!("desktop.history.timeline"),
-            Some(MODAL_SNAPSHOT_ID),
+            Some(ui::snap_id!("{MODAL_SNAPSHOT_ID}")),
         )
         .w(px(width))
         .h_full()
@@ -221,7 +221,7 @@ impl RenderOnce for Days {
                 .id(("history-day", day as u64))
                 .snapshot(
                     ui::snap_id!("desktop.history.day.{day}"),
-                    Some("desktop.history.timeline"),
+                    Some(ui::snap_id!("desktop.history.timeline")),
                 )
                 .snapshot_text(label.clone())
                 .h(px(24.0))

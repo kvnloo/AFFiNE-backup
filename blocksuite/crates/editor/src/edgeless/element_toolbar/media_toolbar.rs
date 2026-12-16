@@ -510,8 +510,8 @@ pub(super) fn build_media_menu<V: EdgelessElementToolbarHost>(
             .gap(px(GAP)),
     )
     .snapshot(
-        "chrome.edgeless_element_toolbar.sub_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     for (key, label, active, action) in rows {
@@ -536,8 +536,8 @@ pub(super) fn build_media_menu<V: EdgelessElementToolbarHost>(
                     this.edgeless_element_action(action.clone(), window, cx);
                 }))
                 .snapshot(
-                    format_args!("chrome.edgeless_element_toolbar.sub.view_{key}"),
-                    Some("chrome.edgeless_element_toolbar.sub_menu"),
+                    ui::snap_id!("chrome.edgeless_element_toolbar.sub.view_{key}"),
+                    Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
                 )
                 .snapshot_text(label)
                 .child(div().flex_1().child(label))
@@ -595,8 +595,8 @@ fn build_card_style_menu<V: EdgelessElementToolbarHost>(
     )
     .id("el-tb-card-style-menu")
     .snapshot(
-        "chrome.edgeless_element_toolbar.sub_menu",
-        Some(EDGELESS_VIEWPORT_ID),
+        ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu"),
+        Some(ui::snap_id!("{EDGELESS_VIEWPORT_ID}")),
     );
 
     panel.style().overflow.x = Some(ui::Overflow::Scroll);
@@ -630,8 +630,8 @@ fn build_card_style_menu<V: EdgelessElementToolbarHost>(
                 );
             }))
             .snapshot(
-                format_args!("chrome.edgeless_element_toolbar.sub.style_{key}"),
-                Some("chrome.edgeless_element_toolbar.sub_menu"),
+                ui::snap_id!("chrome.edgeless_element_toolbar.sub.style_{key}"),
+                Some(ui::snap_id!("chrome.edgeless_element_toolbar.sub_menu")),
             )
             .snapshot_focused(selected)
             .snapshot_text(label);

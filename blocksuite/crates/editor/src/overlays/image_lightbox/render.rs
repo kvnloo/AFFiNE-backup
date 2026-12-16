@@ -107,7 +107,7 @@ impl Overlays {
                 .flex()
                 .items_center()
                 .justify_center()
-                .snapshot(snap, Some("overlay.image_lightbox"))
+                .snapshot(snap, Some(ui::snap_id!("overlay.image_lightbox")))
                 .snapshot_focused(ev.is_some())
                 .snapshot_text(label)
                 .child(glyph);
@@ -156,8 +156,8 @@ impl Overlays {
                 .text_size(px(14.0))
                 .text_color(icon_ink)
                 .snapshot(
-                    "overlay.image_lightbox.cursor",
-                    Some("overlay.image_lightbox"),
+                    ui::snap_id!("overlay.image_lightbox.cursor"),
+                    Some(ui::snap_id!("overlay.image_lightbox")),
                 )
                 .child(editor_image_lightbox_position(
                     scene.locale,
@@ -214,8 +214,8 @@ impl Overlays {
             .text_size(px(14.0))
             .text_color(icon_ink)
             .snapshot(
-                "overlay.image_lightbox.zoom_reset",
-                Some("overlay.image_lightbox"),
+                ui::snap_id!("overlay.image_lightbox.zoom_reset"),
+                Some(ui::snap_id!("overlay.image_lightbox")),
             )
             .snapshot_text(scale_label.clone())
             .child(scale_label);
@@ -301,8 +301,8 @@ impl Overlays {
             .border_color(palette.border)
             .shadow(palette.theme.shadows("--affine-overlay-shadow").into())
             .snapshot(
-                "overlay.image_lightbox.action_bar",
-                Some("overlay.image_lightbox"),
+                ui::snap_id!("overlay.image_lightbox.action_bar"),
+                Some(ui::snap_id!("overlay.image_lightbox")),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(separate_navigation, |el| el.child(row(navigation)))
@@ -347,8 +347,8 @@ impl Overlays {
         }
         let close = close
             .snapshot(
-                "overlay.image_lightbox.close",
-                Some("overlay.image_lightbox"),
+                ui::snap_id!("overlay.image_lightbox.close"),
+                Some(ui::snap_id!("overlay.image_lightbox")),
             )
             .snapshot_text(Key::EditorCommonClose.t(scene.locale))
             .child(close_glyph);
@@ -366,8 +366,8 @@ impl Overlays {
             .rounded(px(6.0))
             .overflow_hidden()
             .snapshot(
-                "overlay.image_lightbox.viewport",
-                Some("overlay.image_lightbox"),
+                ui::snap_id!("overlay.image_lightbox.viewport"),
+                Some(ui::snap_id!("overlay.image_lightbox")),
             )
             .on_click(|_: &ClickEvent, _, cx| cx.stop_propagation())
             .child(
@@ -378,8 +378,8 @@ impl Overlays {
                     .w(px(img_w))
                     .h(px(img_h))
                     .snapshot(
-                        "overlay.image_lightbox.image",
-                        Some("overlay.image_lightbox.viewport"),
+                        ui::snap_id!("overlay.image_lightbox.image"),
+                        Some(ui::snap_id!("overlay.image_lightbox.viewport")),
                     )
                     .when_some(image, |el, image| {
                         el.child(img(image.clone()).w(px(img_w)).h(px(img_h)))
@@ -444,7 +444,10 @@ impl Overlays {
             .items_center()
             .justify_center()
             .pb(px(56.0 + extra_bar_height))
-            .snapshot("overlay.image_lightbox", Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("overlay.image_lightbox"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .snapshot_focused(interactive)
             .child(image_el)
             .child(bottom_bar)

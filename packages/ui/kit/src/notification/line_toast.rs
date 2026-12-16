@@ -266,7 +266,7 @@ pub struct LineToastLayer {
     palette: LineToastPalette,
     bottom_px: f32,
     #[cfg(any(test, feature = "harness"))]
-    snapshot: Option<(&'static str, Option<&'static str>)>,
+    snapshot: Option<(ui::SnapshotId, Option<ui::SnapshotId>)>,
 }
 
 impl LineToastLayer {
@@ -286,9 +286,9 @@ impl LineToastLayer {
         self
     }
 
-    /// Harness snapshot ID of the newest toast (for example `"desktop.line_toast"`).
+    /// Harness snapshot ID of the newest toast (for example `ui::snap_id!("desktop.line_toast")`).
     #[cfg(any(test, feature = "harness"))]
-    pub fn snapshot(mut self, id: &'static str, parent: Option<&'static str>) -> Self {
+    pub fn snapshot(mut self, id: ui::SnapshotId, parent: Option<ui::SnapshotId>) -> Self {
         self.snapshot = Some((id, parent));
         self
     }
@@ -296,7 +296,7 @@ impl LineToastLayer {
     /// No-op outside `test` and `harness` builds so snapshot IDs stay out of shipping binaries.
     #[cfg(not(any(test, feature = "harness")))]
     #[inline(always)]
-    pub fn snapshot(self, _id: &'static str, _parent: Option<&'static str>) -> Self {
+    pub fn snapshot(self, _id: ui::SnapshotId, _parent: Option<ui::SnapshotId>) -> Self {
         self
     }
 }
@@ -324,12 +324,12 @@ impl RenderOnce for LineToastLayer {
             let _ = index;
             let surface = line_toast_surface(toast.message.clone(), &self.palette, max_width);
             #[cfg(any(test, feature = "harness"))]
-            let surface = match self.snapshot.filter(|_| index == newest) {
+            let surface = match self.snapshot.as_ref().filter(|_| index == newest) {
                 Some((id, parent)) => {
                     use ui::InteractiveElement;
                     surface
-                        .id(ui::ElementId::Name(id.into()))
-                        .snapshot(id, parent)
+                        .id(ui::ElementId::Name(id.clone().into()))
+                        .snapshot(id.clone(), parent.clone())
                         .snapshot_text(toast.message.clone())
                         .into_any_element()
                 }

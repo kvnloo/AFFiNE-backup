@@ -80,7 +80,10 @@ impl Render for TestActionPanel {
                 .child(format!("Action item {row}"));
             if row == 16 {
                 item = item
-                    .snapshot("contrib.tall_panel.item.16", Some("desktop.anchored_panel"))
+                    .snapshot(
+                        ui::snap_id!("contrib.tall_panel.item.16"),
+                        Some(ui::snap_id!("desktop.anchored_panel")),
+                    )
                     .cursor_pointer()
                     .on_click(|_, _, _| {
                         LAST_ITEM_CLICKS.with(|count| count.set(count.get() + 1));

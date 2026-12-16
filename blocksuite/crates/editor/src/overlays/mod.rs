@@ -909,7 +909,7 @@ mod pane_dismissal_tests {
                         1.0,
                         true,
                         ui::snap_id!("test"),
-                        "root",
+                        ui::snap_id!("root"),
                         &palette,
                     );
                     self.exempt = vec![anchor, panel_rect];

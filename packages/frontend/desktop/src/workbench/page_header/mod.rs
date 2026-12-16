@@ -202,7 +202,7 @@ impl HeaderTarget {
         let shell = shell.clone();
         div()
             .id(id)
-            .snapshot(snapshot, Some("desktop.workbench"))
+            .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
             .relative()
             .flex_shrink(0.0)
             .flex()

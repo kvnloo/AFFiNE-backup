@@ -144,7 +144,7 @@ impl<V: OverlayHost> PickerPanel<V> {
             if y >= 0.0 && y + self.tile <= self.grid_height {
                 item = item
                     .snapshot(
-                        format_args!(
+                        ui::snap_id!(
                             "overlay.callout_icon_picker.{}.{index}",
                             if recent {
                                 "recent"
@@ -154,7 +154,7 @@ impl<V: OverlayHost> PickerPanel<V> {
                                 "item"
                             }
                         ),
-                        Some(PICKER_ID),
+                        Some(ui::snap_id!("{PICKER_ID}")),
                     )
                     .snapshot_focused(selected)
                     .snapshot_text(label);
@@ -180,7 +180,10 @@ impl<V: OverlayHost> PickerPanel<V> {
                 .justify_center()
                 .text_size(px(SEARCH_FONT))
                 .text_color(palette.text_secondary)
-                .snapshot("overlay.callout_icon_picker.empty", Some(PICKER_ID))
+                .snapshot(
+                    ui::snap_id!("overlay.callout_icon_picker.empty"),
+                    Some(ui::snap_id!("{PICKER_ID}")),
+                )
                 .snapshot_text(empty)
                 .child(empty),
             );

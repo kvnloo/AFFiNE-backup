@@ -253,8 +253,8 @@ impl PlaygroundView {
                 .border_color(palette.brand)
                 .bg(palette.brand.opacity(0.08))
                 .snapshot(
-                    "page.host_highlight",
-                    Some(crate::block_flow::PAGE_SURFACE_ID),
+                    ui::snap_id!("page.host_highlight"),
+                    Some(ui::snap_id!("{}", crate::block_flow::PAGE_SURFACE_ID)),
                 )
                 .into_any_element(),
         )

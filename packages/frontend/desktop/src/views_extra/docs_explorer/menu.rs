@@ -44,7 +44,7 @@ fn new_doc_cards(
             .id(id)
             .snapshot(
                 ui::snap_id!("desktop.explorer.menu.{id}"),
-                Some("desktop.explorer.menu"),
+                Some(ui::snap_id!("desktop.explorer.menu")),
             )
             .snapshot_text(title)
             .flex()
@@ -152,7 +152,7 @@ pub(super) fn render_menu(
     let mut menu = menu_surface("desktop.explorer.menu", theme, palette)
         .snapshot(
             ui::snap_id!("desktop.explorer.menu"),
-            Some("desktop.workbench"),
+            Some(ui::snap_id!("desktop.workbench")),
         )
         .w(px(192.0))
         .text_color(palette.text_primary);
@@ -172,7 +172,7 @@ pub(super) fn render_menu(
         menu_row(id, id, label, icon, style, enabled, id == "trash", palette)
             .snapshot(
                 ui::snap_id!("desktop.explorer.menu.{id}"),
-                Some("desktop.explorer.menu"),
+                Some(ui::snap_id!("desktop.explorer.menu")),
             )
             .snapshot_text(label)
             .when(enabled, |row| row.tab_stop(true))
@@ -276,7 +276,7 @@ pub(super) fn render_menu(
                         div()
                             .snapshot(
                                 ui::snap_id!("desktop.explorer.tag_switch.empty"),
-                                Some("desktop.explorer.menu"),
+                                Some(ui::snap_id!("desktop.explorer.menu")),
                             )
                             .snapshot_text(Key::ShellLabelsFoundZeroResults.t(locale))
                             .px(px(12.0))
@@ -302,7 +302,7 @@ pub(super) fn render_menu(
                                 ))
                                 .snapshot(
                                     ui::snap_id!("desktop.explorer.tag_switch.{tag}"),
-                                    Some("desktop.explorer.menu"),
+                                    Some(ui::snap_id!("desktop.explorer.menu")),
                                 )
                                 .flex()
                                 .items_center()
@@ -423,7 +423,7 @@ pub(super) fn render_selection_controls(
             button("desktop.explorer.select_all", sel_all_label, palette, true)
                 .snapshot(
                     ui::snap_id!("desktop.explorer.select_all"),
-                    Some("desktop.workbench"),
+                    Some(ui::snap_id!("desktop.workbench")),
                 )
                 .on_click(controls.change(move |state, _| {
                     state.selected.replace(if all_selected {
@@ -442,7 +442,7 @@ pub(super) fn render_selection_controls(
             )
             .snapshot(
                 ui::snap_id!("desktop.explorer.add_tag"),
-                Some("desktop.workbench"),
+                Some(ui::snap_id!("desktop.workbench")),
             )
             .when(any_selected, |btn| {
                 controls.popup_button(btn, Menu::Tag, app)

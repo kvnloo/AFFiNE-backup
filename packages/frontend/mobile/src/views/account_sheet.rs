@@ -73,7 +73,10 @@ fn sheet_pill_button_opts(
                 .child(label.to_string()),
         );
     if with_snapshot {
-        btn = btn.snapshot(id, Some("mobile.sheet.panel"));
+        btn = btn.snapshot(
+            ui::snap_id!("{id}"),
+            Some(ui::snap_id!("mobile.sheet.panel")),
+        );
     }
     if bordered {
         btn = btn.border_1().border_color(border);

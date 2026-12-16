@@ -479,7 +479,10 @@ impl DesktopShellView {
         let weak = cx.weak_entity();
         DesktopNotificationLayer::new(&self.notifications.state, palette, now, policy)
             .direction(Direction::Ltr)
-            .snapshot_prefix("desktop.notify.card.", Some("desktop.shell.root"))
+            .snapshot_prefix(
+                ui::snap_id!("desktop.notify.card."),
+                Some(ui::snap_id!("desktop.shell.root")),
+            )
             .on_event(move |event, window, app| {
                 if let DesktopNotificationEvent::MeasureHeight(id, height) = event {
                     let weak = weak.clone();
@@ -512,8 +515,10 @@ impl DesktopShellView {
             foreground: theme_color(t, "--affine-white", Rgba::new(255, 255, 255, 255)),
             shadow: theme_shadow(self.state.theme, "--affine-float-button-shadow"),
         };
-        LineToastLayer::new(&self.notifications.line_toasts, palette, motion::now_ms(cx))
-            .snapshot("desktop.line_toast", Some("desktop.shell.root"))
+        LineToastLayer::new(&self.notifications.line_toasts, palette, motion::now_ms(cx)).snapshot(
+            ui::snap_id!("desktop.line_toast"),
+            Some(ui::snap_id!("desktop.shell.root")),
+        )
     }
 
     pub(super) fn handle_notification_key(

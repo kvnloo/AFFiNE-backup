@@ -197,7 +197,7 @@ fn drop_indicator(left: f32, top: f32, palette: DesktopPalette) -> AnyElement {
         .id("desktop.app_tabs.drop_indicator")
         .snapshot(
             ui::snap_id!("desktop.app_tabs.drop_indicator"),
-            Some("desktop.app_tabs"),
+            Some(ui::snap_id!("desktop.app_tabs")),
         )
         .absolute()
         .top(px(top))

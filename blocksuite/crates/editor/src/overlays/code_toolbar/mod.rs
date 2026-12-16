@@ -367,8 +367,8 @@ impl Overlays {
         if bar_visible {
             lang_btn = lang_btn
                 .snapshot(
-                    format_args!("{}.language", block.snapshot_id()),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("{}.language", block.snapshot_id()),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 )
                 .snapshot_text(lang_display);
         }
@@ -419,8 +419,8 @@ impl Overlays {
                     if bar_visible {
                         el = el
                             .snapshot(
-                                format_args!("{}.{suffix}", block.snapshot_id()),
-                                Some(PAGE_SURFACE_ID),
+                                ui::snap_id!("{}.{suffix}", block.snapshot_id()),
+                                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                             )
                             .snapshot_focused(active)
                             .snapshot_text(label);
@@ -485,8 +485,8 @@ impl Overlays {
                 if bar_visible {
                     btn = btn
                         .snapshot(
-                            format_args!("{}.toolbar.{}", block.snapshot_id(), action.id),
-                            Some(PAGE_SURFACE_ID),
+                            ui::snap_id!("{}.toolbar.{}", block.snapshot_id(), action.id),
+                            Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                         )
                         .snapshot_text(action.label);
                 }
@@ -523,8 +523,8 @@ impl Overlays {
         if bar_visible {
             copy_btn = copy_btn
                 .snapshot(
-                    format_args!("{}.copy", block.snapshot_id()),
-                    Some(PAGE_SURFACE_ID),
+                    ui::snap_id!("{}.copy", block.snapshot_id()),
+                    Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                 )
                 .snapshot_focused(copied)
                 .snapshot_text(
@@ -566,8 +566,8 @@ impl Overlays {
             if bar_visible {
                 el = el
                     .snapshot(
-                        format_args!("{}.{suffix}", block.snapshot_id()),
-                        Some(PAGE_SURFACE_ID),
+                        ui::snap_id!("{}.{suffix}", block.snapshot_id()),
+                        Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
                     )
                     .snapshot_focused(focused)
                     .snapshot_text(label);
@@ -624,8 +624,8 @@ impl Overlays {
             .child(right_group);
         if bar_visible {
             bar = bar.snapshot(
-                format_args!("{}.toolbar", block.snapshot_id()),
-                Some(PAGE_SURFACE_ID),
+                ui::snap_id!("{}.toolbar", block.snapshot_id()),
+                Some(ui::snap_id!("{PAGE_SURFACE_ID}")),
             );
         }
         elements.push(bar.into_any_element());

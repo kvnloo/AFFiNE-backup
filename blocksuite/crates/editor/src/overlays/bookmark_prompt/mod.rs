@@ -483,7 +483,10 @@ impl Overlays {
             .items_center()
             .overflow_hidden()
             .text_size(px(TYPOGRAPHY.font_xs_px))
-            .snapshot(snap_input, Some(snap_root))
+            .snapshot(
+                ui::snap_id!("{snap_input}"),
+                Some(ui::snap_id!("{snap_root}")),
+            )
             .snapshot_focused(true)
             .snapshot_text(shown)
             .child(inner);
@@ -501,7 +504,10 @@ impl Overlays {
             .justify_center()
             .text_size(px(TYPOGRAPHY.font_xs_px))
             .font_weight(FontWeight::MEDIUM)
-            .snapshot(snap_apply, Some(snap_root))
+            .snapshot(
+                ui::snap_id!("{snap_apply}"),
+                Some(ui::snap_id!("{snap_root}")),
+            )
             .snapshot_text(Key::EditorCommonApply.t(scene.locale))
             .child(Key::EditorCommonApply.t(scene.locale));
 
@@ -518,7 +524,10 @@ impl Overlays {
             .justify_center()
             .text_size(px(TYPOGRAPHY.font_xs_px))
             .font_weight(FontWeight::MEDIUM)
-            .snapshot(snap_cancel, Some(snap_root))
+            .snapshot(
+                ui::snap_id!("{snap_cancel}"),
+                Some(ui::snap_id!("{snap_root}")),
+            )
             .snapshot_text(Key::EditorCommonCancel.t(scene.locale))
             .child(Key::EditorCommonCancel.t(scene.locale));
 
@@ -546,7 +555,10 @@ impl Overlays {
             .border_color(palette.border)
             .shadow(palette.theme.shadows("--affine-toolbar-shadow").into())
             .opacity(progress)
-            .snapshot(snap_root, Some("root.canvas"))
+            .snapshot(
+                ui::snap_id!("{snap_root}"),
+                Some(ui::snap_id!("root.canvas")),
+            )
             .snapshot_focused(interactive)
             .child(field)
             .child(apply)
