@@ -307,6 +307,8 @@
   "desktop.qs.toast_page_mode": "ページモード",
   "desktop.selection.collection_count.other": "{count} コレクションを選択中",
   "desktop.selection.tag_count.other": "{count} タグが選択されました",
+  "desktop.sidebar.add_doc_tooltip": "新規ドキュメント",
+  "desktop.sidebar.add_linked_doc_tooltip": "新しいリンクされた文書",
   "desktop.sidebar.add_others": "その他を追加",
   "desktop.sidebar.add_to_favourites": "お気に入りに追加",
   "desktop.sidebar.create_subfolder": "サブフォルダーを作成",

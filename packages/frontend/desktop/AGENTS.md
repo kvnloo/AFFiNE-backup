@@ -9,9 +9,10 @@
 - `route_spec.rs` (native only) reads a text route (`page[:<doc>]`, `edgeless[:<doc>]`, `all-docs`, `journals`, `trash`, `split`, `quick-search`, `peek:<doc>`, `settings[:<tab>]`, `inspector:<tab>`, and `contrib:<nav_id>`) into `RouteSpec` and applies it to `DesktopAppState`. A document that cannot open and an unknown route or tab are errors. It has no `harness` feature gate and no harness dependency.
 - `open_mode.rs` implements `inferOpenMode` from `0.27.5` for the shell. Sidebar entries, sidebar tree rows, and the Docs, Trash, Tags, Collections, and Journal lists use it. Editor references share `click_open_mode`. A plain click opens the active view. `Cmd/Ctrl+Click` opens a background tab outside select mode.
 
-  In a window at least 640 px wide, `Cmd/Ctrl+Alt+Click` opens a split view. Below 640 px it opens the active view. `Alt+Click` follows the same rule. A middle click on a link opens a background tab with any modifier. Document rows apply their selection rules first.
+  In a window at least 640 px wide, `Cmd/Ctrl+Alt+Click` opens a split view. Below 640 px it opens the active view. `Alt+Click` follows the same rule. Document rows apply their selection rules first.
   Split view on `Alt+Click` is an intended difference from `0.27.5`.
-  Opening a background tab on a modified middle click is also an intended difference.
+
+  A middle click on a link opens a background tab with any modifier. `0.27.5` does the same with no modifier, `Cmd/Ctrl`, or `Shift`. Two cases differ from `0.27.5` on purpose. With `Alt`, `0.27.5` opens the active view. With `Cmd/Ctrl+Alt`, the `0.27.5` Electron app opens a split view.
 
   `Shift+Click` on a sidebar document opens the center peek. Other sidebar tree rows take no Shift action. With Cmd, Ctrl, or Alt also held, Shift opens nothing from the sidebar tree. In the document, Trash, Tags, and Collections lists, Shift selects a row if the user can edit. Otherwise Shift opens the active view.
 

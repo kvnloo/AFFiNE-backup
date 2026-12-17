@@ -307,6 +307,8 @@
   "desktop.qs.toast_page_mode": "頁面模式",
   "desktop.selection.collection_count.other": "{count} 個精選已選",
   "desktop.selection.tag_count.other": "{count} 個標籤已選",
+  "desktop.sidebar.add_doc_tooltip": "新建文件",
+  "desktop.sidebar.add_linked_doc_tooltip": "添加連結文件",
   "desktop.sidebar.add_others": "添加其他",
   "desktop.sidebar.add_to_favourites": "加入收藏",
   "desktop.sidebar.create_subfolder": "创建子資料夾",

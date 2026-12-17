@@ -2,7 +2,10 @@
 
 use affine_client::organize::LinkKind;
 use affine_i18n::Key;
-use affine_store::directory::DocMode;
+use affine_store::{
+    directory::DocMode,
+    workspace_db::{FavoriteKind, FavoriteRef},
+};
 use ui::{Context, Pixels, Point, Window};
 use ui_tokens::icons;
 
@@ -12,7 +15,7 @@ use super::{
 };
 use crate::{
     COLLECTION_ICON_SVG, FOLDER_ICON_SVG, INFO_ICON_SVG, TRASH_ICON_SVG,
-    sidebar_tree::TreeGroup,
+    sidebar_tree::{FavoriteExpansion, TreeGroup},
     split_view::{DesktopRoute, DocViewMode},
     workbench::DesktopShellView,
 };
@@ -79,18 +82,29 @@ pub(crate) fn add_doc_or_folder(
         }
         TreeTarget::Group {
             route: DesktopRoute::Tag(tag),
-            ..
+            in_favorites,
+        } => {
+            if create_tagged_page(&mut shell.state, tag) {
+                let sidebar = &mut shell.state.sidebar;
+                if *in_favorites {
+                    sidebar
+                        .expanded_favorites
+                        .insert(FavoriteExpansion::Group(FavoriteRef::new(
+                            FavoriteKind::Tag,
+                            tag.as_str(),
+                        )));
+                } else {
+                    sidebar.expanded_groups.insert(TreeGroup::Tag(tag.clone()));
+                }
+                close_drawer(sidebar, window);
+            }
         }
-        | TreeTarget::FolderLink {
+        // A tag link of a folder has no expansion state.
+        TreeTarget::FolderLink {
             route: DesktopRoute::Tag(tag),
             ..
         } => {
             if create_tagged_page(&mut shell.state, tag) {
-                shell
-                    .state
-                    .sidebar
-                    .expanded_groups
-                    .insert(TreeGroup::Tag(tag.clone()));
                 close_drawer(&mut shell.state.sidebar, window);
             }
         }

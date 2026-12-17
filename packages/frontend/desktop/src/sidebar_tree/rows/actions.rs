@@ -15,7 +15,6 @@ use crate::{
     peek_view::{TOOLTIP_GAP, tooltip_bubble},
     sidebar::{Popup, TreeMenu, TreeTarget},
     sidebar_tree::row_shell::icon_view,
-    split_view::DesktopRoute,
 };
 
 impl RowPresentation<'_> {
@@ -48,16 +47,21 @@ impl RowPresentation<'_> {
                     ui::snap_id!("desktop.sidebar.node.add"),
                     Some(ui::snap_id!("desktop.sidebar.scroll")),
                 );
-                let collection = matches!(target.group_route(), Some(DesktopRoute::Collection(_)));
-                let label = Key::ShellWorkbenchNewDoc.t(self.locale);
+                // `doc-add-tooltip` and the `New doc` tooltips of `0.27.5` collection, folder,
+                // and tag nodes.
+                let label = match target {
+                    TreeTarget::Doc { .. } => Key::DesktopSidebarAddLinkedDocTooltip,
+                    _ => Key::DesktopSidebarAddDocTooltip,
+                }
+                .t(self.locale);
                 let button = add_target_action(
                     self.cx,
                     self.readonly,
-                    button.when(collection, |button| button.snapshot_text(label)),
+                    button.snapshot_text(label),
                     target.clone(),
                     self.palette.hover_overlay,
                 );
-                if collection && !self.readonly && self.sidebar.popup.is_none() {
+                if !self.readonly && self.sidebar.popup.is_none() {
                     el.child(ui::ViewElement::new(AddDocTooltip {
                         button,
                         label,
@@ -122,7 +126,7 @@ impl RenderOnce for AddDocTooltip {
         let visible = state.read(app).visible;
         let (label, theme) = (self.label, self.theme);
         let mut trigger = div()
-            .id("collection-add-tooltip-anchor")
+            .id("add-tooltip-anchor")
             .relative()
             .flex_shrink(0.0)
             .child(self.button);

@@ -14,6 +14,7 @@ use crate::{
     register_desktop_fonts,
 };
 
+mod add_buttons;
 #[cfg(test)]
 mod fixed_entries;
 mod line_toasts;
