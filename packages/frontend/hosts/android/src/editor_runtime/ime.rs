@@ -1,6 +1,56 @@
 //! IME and UTF-16 InputConnection editing methods for [`AndroidEditorRuntime`].
 
-use super::{AndroidEditorRuntime, KEYCODE_DEL, KEYCODE_ENTER};
+use std::ops::Range;
+
+use ui::AppContext;
+
+use crate::ime::{
+    find_index_backward_utf16, find_index_forward_utf16, is_high_surrogate, is_low_surrogate,
+};
+
+use super::{AndroidEditorRuntime, KEYCODE_DEL, KEYCODE_ENTER, KEYCODE_FORWARD_DEL};
+
+#[derive(Clone, Copy)]
+enum DeleteUnit {
+    Utf16,
+    CodePoint,
+}
+
+impl DeleteUnit {
+    fn bounds(
+        self,
+        units: &[u16],
+        anchors: Range<usize>,
+        before: usize,
+        after: usize,
+    ) -> Option<Range<usize>> {
+        match self {
+            Self::CodePoint => Some(
+                find_index_backward_utf16(units, anchors.start, before)?
+                    ..find_index_forward_utf16(units, anchors.end, after)?,
+            ),
+            Self::Utf16 => {
+                let mut start = anchors.start.saturating_sub(before);
+                let mut end = anchors.end.saturating_add(after).min(units.len());
+                if start < anchors.start
+                    && start > 0
+                    && is_low_surrogate(units[start])
+                    && is_high_surrogate(units[start - 1])
+                {
+                    start -= 1;
+                }
+                if end > anchors.end
+                    && end < units.len()
+                    && is_high_surrogate(units[end - 1])
+                    && is_low_surrogate(units[end])
+                {
+                    end += 1;
+                }
+                Some(start..end)
+            }
+        }
+    }
+}
 
 impl AndroidEditorRuntime {
     pub(crate) fn ensure_input_handler(&mut self) {
@@ -86,17 +136,17 @@ impl AndroidEditorRuntime {
         if self.shell_blocks_text_input() {
             return;
         }
+        let text = String::from_utf16_lossy(utf16);
+        if matches!(text.as_str(), "\n" | "\r" | "\r\n") {
+            self.dispatch_key_code(KEYCODE_ENTER, false, false, false);
+            return;
+        }
         self.ensure_input_handler();
         self.preserved_selection_during_composing_region = None;
-        let text = String::from_utf16_lossy(utf16);
         let replace_start = self
             .composing_range()
             .map(|(s, _)| s)
             .unwrap_or_else(|| self.selection_range().0);
-        if text == "\n" || text == "\r" {
-            self.dispatch_key_code(KEYCODE_ENTER, false, false, false);
-            return;
-        }
         let _ = self
             .window
             .with_input_handler(|h| h.replace_text_in_range(None, &text));
@@ -160,7 +210,6 @@ impl AndroidEditorRuntime {
         // Align interior UTF-16 surrogate-pair indices to full scalar boundaries so
         // `text_for_range` and `replace_and_mark_text_in_range` never split an emoji.
         let units = self.utf16_text();
-        let is_low_surrogate = |u: u16| (0xDC00..=0xDFFF).contains(&u);
         let mut lo = lo.min(units.len());
         let mut hi = hi.min(units.len());
         if lo > 0 && lo < units.len() && is_low_surrogate(units[lo]) {
@@ -255,64 +304,111 @@ impl AndroidEditorRuntime {
         self.window.request_frame_now();
     }
 
-    fn is_high_surrogate(u: u16) -> bool {
-        (0xD800..=0xDBFF).contains(&u)
+    pub(crate) fn delete_surrounding_text(&mut self, before: usize, after: usize) {
+        self.delete_surrounding(before, after, DeleteUnit::Utf16);
     }
 
-    fn is_low_surrogate(u: u16) -> bool {
-        (0xDC00..=0xDFFF).contains(&u)
+    pub(crate) fn delete_surrounding_text_in_code_points(
+        &mut self,
+        before: usize,
+        after: usize,
+    ) -> bool {
+        self.delete_surrounding(before, after, DeleteUnit::CodePoint)
     }
 
-    pub(crate) fn delete_surrounding_text(&mut self, before_len: usize, after_len: usize) {
+    fn delete_surrounding(&mut self, before: usize, after: usize, unit: DeleteUnit) -> bool {
         if self.shell_blocks_text_input() {
-            return;
+            return false;
         }
-        self.ensure_input_handler();
-        let units = self.utf16_text();
-        let len = units.len();
-        let (sel_start, sel_end) = self.selection_range();
-        let composing = self.composing_range();
-
-        // AOSP BaseInputConnection: delete outside composing span when composing is active.
-        let (anchor_before, anchor_after) = if let Some((cs, ce)) = composing {
-            (sel_start.min(cs), sel_end.max(ce))
-        } else {
-            (sel_start, sel_end)
+        if before == 0 && after == 0 {
+            return true;
+        }
+        let Some(focus) = self
+            .window
+            .state
+            .borrow()
+            .input_handler
+            .as_ref()
+            .and_then(ui::PlatformInputHandler::focus_id)
+        else {
+            return true;
         };
-
-        let mut del_before_start = anchor_before.saturating_sub(before_len);
-        if del_before_start > 0
-            && del_before_start < len
-            && Self::is_low_surrogate(units[del_before_start])
-            && Self::is_high_surrogate(units[del_before_start - 1])
-        {
-            del_before_start -= 1;
+        let structural_delete = self.app.update(|cx| {
+            let editor = self.root.editor(cx);
+            cx.update_window(self.root.window(), |_, window, cx| {
+                focus.is_focused(window).then(|| {
+                    editor.is_some_and(|view| {
+                        view.read(cx).has_active_structural_delete_selection(window)
+                    })
+                })
+            })
+            .ok()
+            .flatten()
+        });
+        let Some(structural_delete) = structural_delete else {
+            return true;
+        };
+        let key = match (before, after) {
+            (1.., 0) => Some(KEYCODE_DEL),
+            (0, 1..) => Some(KEYCODE_FORWARD_DEL),
+            _ => None,
+        };
+        if structural_delete {
+            if let Some(key) = key
+                && self
+                    .window
+                    .with_input_handler(|h| h.marked_text_range().is_none())
+                    == Some(true)
+            {
+                self.dispatch_key_code(key, false, false, false);
+            }
+            return true;
         }
-        let mut del_after_end = anchor_after.saturating_add(after_len).min(len);
-        if del_after_end > 0
-            && del_after_end < len
-            && Self::is_high_surrogate(units[del_after_end - 1])
-            && Self::is_low_surrogate(units[del_after_end])
-        {
-            del_after_end += 1;
+        let Some((selection, composing, text)) = self
+            .window
+            .with_input_handler(|h| {
+                let selection = h.selected_text_range(true)?.range;
+                let composing = h.marked_text_range().map(|range| (range.start, range.end));
+                let len = h.text_length_utf16().unwrap_or(usize::MAX);
+                let text = h.text_for_range(0..len, &mut None)?;
+                Some((selection, composing, text))
+            })
+            .flatten()
+        else {
+            return true;
+        };
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let len = units.len();
+        let (sel_start, sel_end) = self.preserved_selection_during_composing_region.map_or(
+            (selection.start, selection.end),
+            |(start, end)| {
+                let start = start.min(len);
+                (start, end.min(len).max(start))
+            },
+        );
+        // AOSP measures surrounding text from outside both the selection and the marked span.
+        let (anchor_before, anchor_after) = composing.map_or((sel_start, sel_end), |(cs, ce)| {
+            (sel_start.min(cs), sel_end.max(ce))
+        });
+        if anchor_after > len {
+            return false;
         }
-
+        let Some(bounds) = unit.bounds(&units, anchor_before..anchor_after, before, after) else {
+            return false;
+        };
+        let del_before_start = bounds.start;
+        let del_after_end = bounds.end;
         let removed_before = anchor_before - del_before_start;
         let removed_after = del_after_end - anchor_after;
         if removed_before == 0 && removed_after == 0 {
-            // When Gboard issues `deleteSurroundingText(1, 0)` at the very start of a block
-            // (collapsed caret at offset 0 with no active composing span), bridge it to a
-            // structural Backspace so adjacent non-mergeable block selection and cross-block
-            // merging behave identically to hardware/software KEYCODE_DEL.
+            // A one-direction request with no text to remove has reached its boundary.
             if composing.is_none()
-                && sel_start == 0
-                && sel_end == 0
-                && before_len >= 1
-                && after_len == 0
+                && sel_start == sel_end
+                && let Some(key) = key
             {
-                let _ = self.dispatch_key_code(KEYCODE_DEL, false, false, false);
+                self.dispatch_key_code(key, false, false, false);
             }
-            return;
+            return true;
         }
 
         if let Some((cs, ce)) = composing {
@@ -333,12 +429,14 @@ impl AndroidEditorRuntime {
             let new_sel_s = sel_start.saturating_sub(removed_before);
             let new_sel_e = sel_end.saturating_sub(removed_before);
             let rel = if new_sel_s >= new_cs && new_sel_e <= new_ce {
-                Some((new_sel_s - new_cs)..(new_sel_e - new_cs))
+                self.preserved_selection_during_composing_region = None;
+                (new_sel_s - new_cs)..(new_sel_e - new_cs)
             } else {
-                Some(comp_text.encode_utf16().count()..comp_text.encode_utf16().count())
+                self.preserved_selection_during_composing_region = Some((new_sel_s, new_sel_e));
+                (new_ce - new_cs)..(new_ce - new_cs)
             };
             let _ = self.window.with_input_handler(|h| {
-                h.replace_and_mark_text_in_range(Some(new_cs..new_ce), &comp_text, rel)
+                h.replace_and_mark_text_in_range(Some(new_cs..new_ce), &comp_text, Some(rel))
             });
         } else {
             if removed_after > 0 {
@@ -358,57 +456,6 @@ impl AndroidEditorRuntime {
                 .with_input_handler(|h| h.set_selected_text_range(new_start..new_end));
         }
         self.window.request_frame_now();
-    }
-
-    pub(crate) fn delete_surrounding_text_in_code_points(
-        &mut self,
-        before_code_points: usize,
-        after_code_points: usize,
-    ) -> bool {
-        if self.shell_blocks_text_input() {
-            return false;
-        }
-        self.ensure_input_handler();
-        let units = self.utf16_text();
-        let (sel_start, sel_end) = self.selection_range();
-        let (anchor_before, anchor_after) = if let Some((cs, ce)) = self.composing_range() {
-            (sel_start.min(cs), sel_end.max(ce))
-        } else {
-            (sel_start, sel_end)
-        };
-
-        let mut b_idx = anchor_before;
-        for _ in 0..before_code_points {
-            if b_idx == 0 {
-                break;
-            }
-            b_idx -= 1;
-            if Self::is_low_surrogate(units[b_idx]) {
-                if b_idx == 0 || !Self::is_high_surrogate(units[b_idx - 1]) {
-                    return false;
-                }
-                b_idx -= 1;
-            } else if Self::is_high_surrogate(units[b_idx]) {
-                return false;
-            }
-        }
-        let mut a_idx = anchor_after;
-        for _ in 0..after_code_points {
-            if a_idx >= units.len() {
-                break;
-            }
-            if Self::is_high_surrogate(units[a_idx]) {
-                if a_idx + 1 >= units.len() || !Self::is_low_surrogate(units[a_idx + 1]) {
-                    return false;
-                }
-                a_idx += 2;
-            } else if Self::is_low_surrogate(units[a_idx]) {
-                return false;
-            } else {
-                a_idx += 1;
-            }
-        }
-        self.delete_surrounding_text(anchor_before - b_idx, a_idx - anchor_after);
         true
     }
 }

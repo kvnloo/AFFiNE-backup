@@ -977,6 +977,10 @@ mod tests {
             // Text and composition edits under the sheet are dropped.
             rt.set_composing_text_utf16(&units("ni"), 1);
             rt.commit_text_utf16(&units("LEAK"), 1);
+            for (before, after) in [(1, 0), (0, 1)] {
+                rt.delete_surrounding_text(before, after);
+                assert!(!rt.delete_surrounding_text_in_code_points(before, after));
+            }
             let _ = rt.render_frame();
             assert!(rt.utf16_text().is_empty(), "{sheet:?} input text");
             assert_eq!(rt.composing_range(), None, "{sheet:?} composing text");

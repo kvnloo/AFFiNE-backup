@@ -24,6 +24,8 @@ use crate::{
 };
 
 mod ime;
+#[cfg(test)]
+mod ime_tests;
 
 pub const KEYCODE_DPAD_UP: i32 = 19;
 pub const KEYCODE_DPAD_DOWN: i32 = 20;
@@ -481,11 +483,12 @@ impl AndroidEditorRuntime {
         if key_code != KEYCODE_ESCAPE && self.shell_blocks_text_input() {
             return false;
         }
-        self.preserved_selection_during_composing_region = None;
-        if self.composing_range().is_some()
-            && matches!(key_code, KEYCODE_ENTER | KEYCODE_NUMPAD_ENTER)
+        if matches!(key_code, KEYCODE_ENTER | KEYCODE_NUMPAD_ENTER)
+            && self.composing_range().is_some()
         {
             self.finish_composing_text();
+        } else {
+            self.preserved_selection_during_composing_region = None;
         }
         let event = KeyDownEvent {
             keystroke: Keystroke {

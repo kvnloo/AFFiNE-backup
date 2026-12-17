@@ -21,6 +21,30 @@ impl PlaygroundView {
         )
     }
 
+    /// Tests if the focused editor can delete a document selection by key.
+    pub fn has_active_structural_delete_selection(&self, window: &Window) -> bool {
+        let table_area = self.has_table_area();
+        if !self.editor_focus.is_focused(window)
+            || self.has_non_text_modal_open()
+            || self.has_edgeless_link_picker()
+            || self.overlays.active_text_field().is_some()
+            || (self.table_cell.is_some() && !table_area)
+            || self.caption_editor.is_some()
+            || self.edgeless.authoring.label_editor().is_some()
+            || self.database_input.is_some()
+        {
+            return false;
+        }
+        table_area
+            || ((self.mode != crate::PlaygroundMode::Edgeless
+                || self.edgeless.authoring.editing_spatial_block().is_some())
+                && self.editor.preedit.is_none()
+                && (!self.editor.block_selection.is_empty()
+                    || self.editor.selection.as_ref().is_some_and(|selection| {
+                        selection.anchor.block_id != selection.focus.block_id
+                    })))
+    }
+
     pub(super) fn input_selected_text_range(&self) -> Option<UTF16Selection> {
         if self.has_non_text_modal_open() || self.has_table_area() {
             return None;

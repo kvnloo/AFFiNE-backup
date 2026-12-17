@@ -2412,6 +2412,28 @@ fun main() {
     checkEq(ime.focusedBlockHash() != blockBefore, true, "seq24 H-S2 focused block hash changes on split")
     checkEq(ime.sendKeyEvent(67, false, false, false), true, "seq24 KEYCODE_DEL merges with previous block")
     checkEq(ime.readText(), " hellos", "seq24 block-start DEL merges back to ' hellos'")
+
+    for (codePoints in listOf(false, true)) {
+      fun delete(before: Int, after: Int): Boolean =
+        if (codePoints) ic.deleteSurroundingTextInCodePoints(before, after)
+        else ic.deleteSurroundingText(before, after)
+
+      val firstParagraph = ime.focusedBlockHash()
+      checkEq(ic.commitText("\r\n", 1), true, "seq24 CRLF splits block")
+      checkEq(ic.commitText("tail", 1), true, "seq24 seed next paragraph")
+      checkEq(ic.setSelection(0, 0), true, "seq24 select paragraph start")
+      checkEq(delete(1, 0), true, "seq24 surrounding Backspace")
+      checkEq(ime.readText(), " hellostail", "seq24 surrounding Backspace merges")
+      checkEq(ime.focusedBlockHash(), firstParagraph, "seq24 merge focuses first paragraph")
+
+      checkEq(ic.commitText("\n", 1), true, "seq24 split again at the seam")
+      checkEq(ime.sendKeyEvent(21, false, false, false), true, "seq24 move to first paragraph end")
+      checkEq(delete(0, 1), true, "seq24 surrounding forward Delete")
+      checkEq(ime.readText(), " hellostail", "seq24 surrounding forward Delete merges")
+      checkEq(ime.selectionStart(), 7, "seq24 merge keeps the caret at the seam")
+      checkEq(delete(0, 4), true, "seq24 remove tail within the merged paragraph")
+      checkEq(ime.readText(), " hellos", "seq24 restore initial text for the next API")
+    }
   }
 
   val seq24Handle = NativeBridge.nativeCreateHost()

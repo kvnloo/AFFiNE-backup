@@ -256,71 +256,6 @@ impl AndroidHostState {
         self.sync_selection_overlay_from_ime();
     }
 
-    fn is_high_surrogate(u: u16) -> bool {
-        (0xD800..=0xDBFF).contains(&u)
-    }
-
-    fn is_low_surrogate(u: u16) -> bool {
-        (0xDC00..=0xDFFF).contains(&u)
-    }
-
-    fn find_index_backward_utf16(units: &[u16], from: usize, code_points: usize) -> Option<usize> {
-        let mut idx = from.min(units.len());
-        let mut remaining = code_points;
-        let mut waiting_high = false;
-        while remaining > 0 {
-            if idx == 0 {
-                return if waiting_high { None } else { Some(0) };
-            }
-            idx -= 1;
-            let u = units[idx];
-            if waiting_high {
-                if Self::is_high_surrogate(u) {
-                    waiting_high = false;
-                    remaining -= 1;
-                } else {
-                    return None;
-                }
-            } else if Self::is_low_surrogate(u) {
-                waiting_high = true;
-            } else if Self::is_high_surrogate(u) {
-                return None;
-            } else {
-                remaining -= 1;
-            }
-        }
-        Some(idx)
-    }
-
-    fn find_index_forward_utf16(units: &[u16], from: usize, code_points: usize) -> Option<usize> {
-        let len = units.len();
-        let mut idx = from.min(len);
-        let mut remaining = code_points;
-        let mut waiting_low = false;
-        while remaining > 0 {
-            if idx >= len {
-                return if waiting_low { None } else { Some(len) };
-            }
-            let u = units[idx];
-            idx += 1;
-            if waiting_low {
-                if Self::is_low_surrogate(u) {
-                    waiting_low = false;
-                    remaining -= 1;
-                } else {
-                    return None;
-                }
-            } else if Self::is_high_surrogate(u) {
-                waiting_low = true;
-            } else if Self::is_low_surrogate(u) {
-                return None;
-            } else {
-                remaining -= 1;
-            }
-        }
-        Some(idx)
-    }
-
     /// Deletes `before_code_points` Unicode code points before `min(sel_start, comp_start)`
     /// and `after_code_points` code points after `max(sel_end, comp_end)`, matching AOSP
     /// `BaseInputConnection.deleteSurroundingTextInCodePoints`. Returns `false` with zero
@@ -335,12 +270,10 @@ impl AndroidHostState {
             a = a.min(cs);
             b = b.max(ce);
         }
-        let Some(start) = Self::find_index_backward_utf16(&self.utf16_text, a, before_code_points)
-        else {
+        let Some(start) = find_index_backward_utf16(&self.utf16_text, a, before_code_points) else {
             return false;
         };
-        let Some(end) = Self::find_index_forward_utf16(&self.utf16_text, b, after_code_points)
-        else {
+        let Some(end) = find_index_forward_utf16(&self.utf16_text, b, after_code_points) else {
             return false;
         };
         if end > b {
@@ -375,8 +308,8 @@ impl AndroidHostState {
             let mut del_end = b.saturating_add(after_len).min(self.utf16_text.len());
             if del_end > b
                 && del_end < self.utf16_text.len()
-                && (0xD800..=0xDBFF).contains(&self.utf16_text[del_end - 1])
-                && (0xDC00..=0xDFFF).contains(&self.utf16_text[del_end])
+                && is_high_surrogate(self.utf16_text[del_end - 1])
+                && is_low_surrogate(self.utf16_text[del_end])
             {
                 del_end += 1;
             }
@@ -389,8 +322,8 @@ impl AndroidHostState {
             let mut del_start = a.saturating_sub(before_len);
             if del_start > 0
                 && del_start < a
-                && (0xD800..=0xDBFF).contains(&self.utf16_text[del_start - 1])
-                && (0xDC00..=0xDFFF).contains(&self.utf16_text[del_start])
+                && is_high_surrogate(self.utf16_text[del_start - 1])
+                && is_low_surrogate(self.utf16_text[del_start])
             {
                 del_start -= 1;
             }
@@ -400,6 +333,87 @@ impl AndroidHostState {
             if let Some(cs) = self.composing_start {
                 self.composing_start = Some(cs.saturating_sub(removed));
             }
+        }
+    }
+}
+
+pub(crate) fn is_high_surrogate(unit: u16) -> bool {
+    (0xD800..=0xDBFF).contains(&unit)
+}
+
+pub(crate) fn is_low_surrogate(unit: u16) -> bool {
+    (0xDC00..=0xDFFF).contains(&unit)
+}
+
+pub(crate) fn find_index_backward_utf16(
+    units: &[u16],
+    from: usize,
+    code_points: usize,
+) -> Option<usize> {
+    let mut index = from;
+    for _ in 0..code_points {
+        if index == 0 {
+            break;
+        }
+        index -= 1;
+        if is_low_surrogate(units[index]) {
+            if index == 0 || !is_high_surrogate(units[index - 1]) {
+                return None;
+            }
+            index -= 1;
+        } else if is_high_surrogate(units[index]) {
+            return None;
+        }
+    }
+    Some(index)
+}
+
+pub(crate) fn find_index_forward_utf16(
+    units: &[u16],
+    from: usize,
+    code_points: usize,
+) -> Option<usize> {
+    let mut index = from;
+    for _ in 0..code_points {
+        let Some(&unit) = units.get(index) else {
+            break;
+        };
+        if is_high_surrogate(unit) {
+            if !units.get(index + 1).copied().is_some_and(is_low_surrogate) {
+                return None;
+            }
+            index += 2;
+        } else if is_low_surrogate(unit) {
+            return None;
+        } else {
+            index += 1;
+        }
+    }
+    Some(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AndroidHostState;
+
+    #[test]
+    fn malformed_surrogates_in_either_code_point_scan_leave_all_ime_state_intact() {
+        for (units, caret, before, after) in [
+            ([u16::from(b'a'), 0xD800, u16::from(b'b')], 2, 1, 1),
+            ([u16::from(b'a'), 0xDC00, u16::from(b'b')], 2, 1, 1),
+            ([u16::from(b'a'), 0xD800, u16::from(b'b')], 1, 1, 1),
+            ([u16::from(b'a'), 0xDC00, u16::from(b'b')], 1, 1, 1),
+            ([0xD83D, 0xDE00, u16::from(b'b')], 1, 1, 0),
+            ([0xD83D, 0xDE00, u16::from(b'b')], 1, 0, 1),
+        ] {
+            let mut host = AndroidHostState {
+                utf16_text: units.to_vec(),
+                selected_start: caret,
+                ..Default::default()
+            };
+            assert!(!host.delete_surrounding_text_in_code_points(before, after));
+            assert_eq!(host.utf16_text, units);
+            assert_eq!(host.selection_range(), (caret, caret));
         }
     }
 }

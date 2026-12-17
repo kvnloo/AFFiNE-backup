@@ -908,7 +908,9 @@ class AffineInputConnection(
   override fun sendKeyEvent(event: KeyEvent?): Boolean {
     if (!isActiveSession()) return false
     if (event == null || event.action != KeyEvent.ACTION_DOWN) return false
-    if (ime.composingStart() >= 0) return false
+    val isReturn = event.keyCode == KeyEvent.KEYCODE_ENTER ||
+      event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+    if (!isReturn && ime.composingStart() >= 0) return false
     val handled = ime.sendKeyEvent(
       keyCode = event.keyCode,
       shift = event.isShiftPressed,
@@ -916,6 +918,7 @@ class AffineInputConnection(
       alt = event.isAltPressed,
     )
     if (handled) return true
+    if (ime.composingStart() >= 0) return false
     val ch = event.unicodeChar
     if (ch > 0 && !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed) {
       return ime.commitText(String(Character.toChars(ch)), 1)
