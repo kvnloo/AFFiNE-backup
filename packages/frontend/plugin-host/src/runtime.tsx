@@ -16,6 +16,7 @@ import { listen } from './search';
 import { removeBlockData, snapshotMiddleware } from './snapshot';
 import {
   accountStorage,
+  currentAccount,
   discoverSources,
   isSafeMode,
   watchDevCatalog,
@@ -47,6 +48,12 @@ export const useEditorRevision = () =>
   );
 
 export async function bootPluginHost(platform: Platform) {
+  // Preserve block metadata during imports and duplication even in default
+  // builds and safe mode. The middleware only copies data.
+  transferHooks.snapshots.add(snapshot);
+  if (!BUILD_CONFIG.enablePlugins) {
+    return;
+  }
   try {
     const api = platform === 'desktop' ? desktop() : undefined;
     if (await isSafeMode(api)) {
@@ -115,7 +122,6 @@ export async function bootPluginHost(platform: Platform) {
     editor = new EditorBridge(runtime);
 
     bindPermissions(runtime);
-    transferHooks.snapshots.add(snapshot);
     transferHooks.beforeDelete.add(removeBlockData);
 
     const { sources, account, root } = await discoverSources(
@@ -132,7 +138,7 @@ export async function bootPluginHost(platform: Platform) {
       ]);
       registry = commands;
       // Built-in keyboard shortcuts and palette entries call .run() directly.
-      commands.commandInvoked.subscribe(id => {
+      commands.commandInvoked$.subscribe(id => {
         void runtime.fire('onCommand:' + id).catch(console.error);
       });
       Object.assign(modules, shared.modules);
@@ -246,33 +252,6 @@ export function PluginStartup() {
           }));
       })
       .catch(console.warn);
-    if (runtime.account !== undefined) {
-      import('../../core/src/modules/cloud')
-        .then(({ DefaultServerService, AccountChanged }) => {
-          if (!active) {
-            return;
-          }
-          const server = provider.get(DefaultServerService).server;
-          unsubscribeAccount = server.scope.eventBus.on(
-            AccountChanged,
-            account => {
-              if ((account?.id ?? 'local') !== runtime.account) {
-                location.reload();
-              }
-            }
-          );
-        })
-        .catch(console.warn);
-    }
-    const onWorkspace = () => {
-      const workspace = (window as unknown as { currentWorkspace?: Workspace })
-        .currentWorkspace;
-      if (runtime.binding.workspace !== workspace) {
-        runtime.binding.set(workspace);
-      }
-    };
-    onWorkspace();
-    window.addEventListener('affine:workspace:change', onWorkspace);
     const stop = listen(
       () => runtime.binding.current?.id,
       () => [...runtime.providers]
@@ -285,7 +264,44 @@ export function PluginStartup() {
     const offProviders = runtime.providerUpdates.subscribe(announce);
     const offWorkspace = runtime.binding.opened.subscribe(announce);
     const offClose = runtime.binding.closed.subscribe(announce);
-    runtime.start().catch(console.error);
+    const start = async () => {
+      if (runtime.account !== undefined) {
+        const { DefaultServerService, AccountChanged, AuthService } =
+          await import('../../core/src/modules/cloud');
+        if (!active) {
+          return;
+        }
+        const { scope } = provider.get(DefaultServerService).server;
+        unsubscribeAccount = scope.eventBus.on(AccountChanged, account => {
+          if ((account?.id ?? 'local') !== runtime.account) {
+            active = false;
+            location.reload();
+          }
+        });
+        // A revalidation may already have fired. Confirm a mismatch with the
+        // server because the profile cache can still be empty on first login.
+        const account = scope.get(AuthService).session.account$.value;
+        if ((account?.id ?? 'local') !== runtime.account) {
+          const current = await currentAccount();
+          if (!active) {
+            return;
+          }
+          if (current === undefined) {
+            runtime.errors.push(
+              'Plugin activation deferred: session unavailable. Reload to retry.'
+            );
+            runtime.update();
+            return;
+          }
+          if (current !== runtime.account) {
+            location.reload();
+            return;
+          }
+        }
+      }
+      await runtime.start();
+    };
+    start().catch(console.error);
     return () => {
       active = false;
       unsubscribeAccount?.();
@@ -295,10 +311,27 @@ export function PluginStartup() {
       offWorkspace();
       offClose();
       stop();
-      window.removeEventListener('affine:workspace:change', onWorkspace);
     };
   }, [provider]);
   return host?.entries.size ? <style>{markerStyle}</style> : null;
+}
+
+export function usePluginWorkspace(workspace: unknown) {
+  useEffect(() => {
+    if (!workspace || !host?.entries.size) {
+      return;
+    }
+    const { binding } = host;
+    // A child document can mount first. Keep its selection and permissions.
+    if (binding.workspace !== workspace) {
+      binding.set(workspace as Workspace);
+    }
+    return () => {
+      if (binding.workspace === workspace) {
+        binding.set();
+      }
+    };
+  }, [workspace]);
 }
 
 export function PluginDocument({

@@ -9,6 +9,7 @@ import {
 } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 
+import { I18n } from '@affine/i18n';
 import {
   app,
   dialog,
@@ -284,9 +285,13 @@ export const pluginHandlers = {
   safeMode: async () => safe(),
   choose: async (_: IpcMainInvokeEvent, folder: boolean) => {
     const result = await dialog.showOpenDialog({
-      title: folder ? 'Choose plugin folder' : 'Choose plugin ZIP',
+      title: folder
+        ? I18n['com.affine.plugins.choose-folder']()
+        : I18n['com.affine.plugins.choose-zip'](),
       properties: [folder ? 'openDirectory' : 'openFile'],
-      filters: folder ? [] : [{ name: 'Plugin ZIP', extensions: ['zip'] }],
+      filters: folder
+        ? []
+        : [{ name: I18n['com.affine.plugins.zip'](), extensions: ['zip'] }],
     });
     return result.canceled ? undefined : result.filePaths[0];
   },
@@ -329,15 +334,20 @@ export const pluginHandlers = {
   install: async (_: IpcMainInvokeEvent, source: string, hash?: string) =>
     installFolder(root(), source, hash, async manifest => {
       if (bundled.has(manifest.id)) {
-        throw new Error(
-          'This plugin is included with the app. Update the app to update it.'
-        );
+        throw new Error(I18n['com.affine.plugins.included-update']());
       }
       const { response } = await dialog.showMessageBox({
         type: 'warning',
-        message: `Trust ${manifest.name} ${manifest.version} (${manifest.id})?`,
-        detail: `${manifest.tier} · ${manifest.capabilities.join(', ')}\nPlugins can access your documents. Native entries run with your OS user permissions.`,
-        buttons: ['Cancel', 'Install'],
+        message: I18n['com.affine.plugins.trust-install']({
+          name: manifest.name,
+          version: manifest.version,
+          id: manifest.id,
+        }),
+        detail: [
+          [manifest.tier, ...manifest.capabilities].join(' · '),
+          I18n['com.affine.plugins.install-warning'](),
+        ].join('\n'),
+        buttons: [I18n.Cancel(), I18n['com.affine.plugins.install-confirm']()],
         cancelId: 0,
         defaultId: 0,
       });
@@ -358,9 +368,7 @@ export const pluginHandlers = {
   },
   remove: async (_: IpcMainInvokeEvent, id: string) => {
     if (bundled.has(id)) {
-      throw new Error(
-        'Included plugins can be disabled but cannot be removed.'
-      );
+      throw new Error(I18n['com.affine.plugins.included-remove']());
     }
     await stop(id);
     await rm(installDir(id), { recursive: true, force: true });
