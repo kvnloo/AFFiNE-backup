@@ -15,10 +15,16 @@ import {
   checkWorkers,
 } from './check-contributions.mjs';
 import { installFixtures, matrixId } from './install-fixtures.mjs';
+import {
+  checkInactiveImport,
+  receiveDocument,
+  sendDocument,
+} from './sync-fixture.mjs';
 
 const root = resolve(import.meta.dirname, '../../../..');
 const apps = join(root, 'packages/frontend/apps');
 const desktop = process.argv.includes('--desktop');
+const disabled = process.argv.includes('--disabled');
 const dist = join(
   apps,
   desktop ? 'electron-renderer' : 'web',
@@ -31,8 +37,10 @@ let browser;
 let page;
 let account = 'fixture-account';
 const errors = [];
+const catalogRequests = [];
+const pageErrors = [];
 const watch = candidate => {
-  candidate.on('pageerror', err => errors.push(err.message.slice(0, 250)));
+  candidate.on('pageerror', err => pageErrors.push(err.message.slice(0, 250)));
   candidate.on('console', message => {
     if (
       ['warning', 'error'].includes(message.type()) &&
@@ -42,6 +50,29 @@ const watch = candidate => {
     }
   });
 };
+
+async function checkDisabled(page) {
+  await checkInactiveImport(page);
+  await page.getByTestId('settings-modal-trigger').first().click();
+  await page.getByTestId('experimental-features-trigger').first().waitFor();
+  assert.equal(await page.getByTestId('plugin-settings').count(), 0);
+  assert.equal(
+    await page.evaluate(() => typeof window.__AFFINE_EXT__),
+    'undefined'
+  );
+  if (desktop) {
+    assert.equal(
+      await page.evaluate(() => typeof window.__apis.plugins),
+      'undefined'
+    );
+  }
+  assert.deepEqual(catalogRequests, []);
+  assert.deepEqual(pageErrors, []);
+  console.log(
+    'Default build: no plugin settings, shared modules or catalog requests'
+  );
+}
+
 try {
   const catalog = await installFixtures(dir, apps);
   if (desktop) {
@@ -91,7 +122,13 @@ try {
       for (const win of app.context().pages()) {
         if (
           await win
-            .evaluate(() => !!window.probe?.workspaces.current?.activeDocId)
+            .evaluate(
+              disabled =>
+                disabled
+                  ? !!window.currentWorkspace
+                  : !!window.probe?.workspaces.current?.activeDocId,
+              disabled
+            )
             .catch(() => false)
         ) {
           page = win;
@@ -131,7 +168,7 @@ try {
           await readFile(join(dir, 'logs/main.log'), 'utf8').catch(() => '')
         ).slice(-1800)
       );
-      throw new Error('No active AFFiNE plugin tab');
+      throw new Error('No active AFFiNE workspace tab');
     }
   } else {
     browser = await chromium.launch();
@@ -144,10 +181,16 @@ try {
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       const pathname = url.pathname;
+      if (disabled && pathname.startsWith('/plugins/')) {
+        catalogRequests.push(pathname);
+      }
       if (url.hostname !== 'localhost') {
         return route.abort();
       }
       if (pathname === '/api/auth/session') {
+        if (account === undefined) {
+          return route.fulfill({ status: 503 });
+        }
         return route.fulfill({ json: { user: { id: account } } });
       }
       if (pathname.startsWith('/api/') || pathname === '/graphql') {
@@ -168,17 +211,61 @@ try {
         .fulfill({ path: file })
         .catch(() => route.fulfill({ status: 404 }));
     });
-    await page.goto('http://localhost:33211/', {
+    const url = new URL('http://localhost:33211/');
+    if (disabled) {
+      url.searchParams.set('plugins', 'dev');
+    }
+    await page.goto(url.href, {
       waitUntil: 'domcontentloaded',
     });
   }
 
+  if (disabled) {
+    await checkDisabled(page);
+  } else {
+    await checkEnabled(page);
+  }
+} catch (error) {
+  console.error(
+    pageErrors,
+    errors.slice(-14),
+    await page
+      ?.evaluate(() => [
+        document.body.innerText.slice(0, 300),
+        [...(window.probeHooks ?? [])],
+        window.viewMounts,
+        window.probe?.workspaces.current,
+        window.matrixEditor?.store.id,
+      ])
+      .catch(String)
+  );
+  throw error;
+} finally {
+  await app?.close();
+  await browser?.close();
+  await rm(home, { recursive: true, force: true, maxRetries: 4 });
+}
+
+// Change the session after enablement was read but before the application
+// could subscribe to account events.
+async function reloadWithSessionChange(page, nextAccount) {
+  account = 'other-account';
+  await page.route(
+    `**/plugins/${matrixId}/dist/renderer.js*`,
+    async route => {
+      account = nextAccount;
+      await route.fallback();
+    },
+    { times: 1 }
+  );
+  await page.reload({ waitUntil: 'domcontentloaded' });
+}
+
+async function checkEnabled(page) {
   await checkActivation(page, desktop);
   await checkEditing(page);
   await checkQuickPick(page);
   if (!desktop || process.env.AFFINE_TRANSFER_DIR) {
-    const { sendDocument, receiveDocument } =
-      await import('./sync-fixture.mjs');
     const transfer = desktop ? sendDocument : receiveDocument;
     await transfer(page, process.env.AFFINE_TRANSFER_DIR);
   }
@@ -186,8 +273,11 @@ try {
   await checkWorkers(page, desktop);
   await checkSidebars(page, desktop);
   await checkOverlay(page, root);
-  if (!desktop) {
-    const { checkEditorViews } = await import('./editor-views.mjs');
+  const { checkEditorViews, checkSplitView } =
+    await import('./editor-views.mjs');
+  if (desktop) {
+    await checkSplitView(page);
+  } else {
     await checkEditorViews(page);
   }
 
@@ -220,15 +310,36 @@ try {
       await page.evaluate(() => window.probe.settings.get('greeting')),
       'initial'
     );
-    account = 'fixture-account';
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.currentWorkspace);
-    assert.equal(
-      await page.evaluate(() => typeof window.probeHooks),
-      'undefined'
+    // Fail the session check after discovery has enabled Matrix. A registered
+    // shortcut must not activate it while startup is deferred.
+    await reloadWithSessionChange(page, undefined);
+    await page.waitForFunction(
+      () => window.currentWorkspace && window.probeHooks?.has('configure')
     );
+    await page.getByTestId('settings-modal-trigger').first().click();
+    await page.getByTestId('plugin-settings').first().click();
+    await page
+      .getByRole('alert')
+      .filter({ hasText: 'Plugin activation deferred' })
+      .waitFor();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ControlOrMeta+Shift+KeyY');
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'Plugin host has not started' })
+      .waitFor();
+    assert.equal(
+      await page.evaluate(() => window.probeHooks.has('activate')),
+      false
+    );
+    console.log('Deferred session check blocked a registered plugin shortcut');
+    await reloadWithSessionChange(page, 'fixture-account');
+    await page.waitForFunction(
+      () => window.currentWorkspace && !window.probeHooks
+    );
+    assert.equal(account, 'fixture-account');
     console.log(
-      'Per-account preferences and disabled renderer isolation passed'
+      'Session change during startup reloaded the disabled account without activating its renderer'
     );
     account = 'other-account';
     await page.goto('http://localhost:33211/?plugins=off', {
@@ -236,6 +347,7 @@ try {
     });
     await page.waitForFunction(() => window.currentWorkspace);
     assert.equal(await page.evaluate(() => typeof window.probe), 'undefined');
+    await checkInactiveImport(page);
   } else {
     await app.close();
     app = await _electron.launch({
@@ -278,6 +390,7 @@ try {
       })
     );
     const safe = await Promise.any(candidates);
+    await checkInactiveImport(safe);
     assert.deepEqual(
       await safe.evaluate(async () => [
         await window.__apis.plugins.safeMode(),
@@ -291,22 +404,4 @@ try {
     );
   }
   console.log('Settings, slots, service override and command passed');
-} catch (error) {
-  console.error(
-    errors.slice(-14),
-    await page
-      ?.evaluate(() => [
-        document.body.innerText.slice(0, 300),
-        [...(window.probeHooks ?? [])],
-        window.viewMounts,
-        window.probe?.workspaces.current,
-        window.matrixEditor?.store.id,
-      ])
-      .catch(String)
-  );
-  throw error;
-} finally {
-  await app?.close();
-  await browser?.close();
-  await rm(home, { recursive: true, force: true, maxRetries: 4 });
 }
