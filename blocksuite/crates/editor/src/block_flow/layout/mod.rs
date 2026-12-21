@@ -71,6 +71,8 @@ pub struct BlockFlow {
     surface_ref_index: reuse::SurfaceRefReverseIndex,
     mention_blocks: BTreeSet<String>,
     pub(super) has_embedded_doc: bool,
+    /// Whether the last page pass placed a callout, which sizes itself around its children.
+    pub(super) has_callout: bool,
 }
 
 pub(super) struct FlowPass<'a> {
@@ -83,6 +85,7 @@ pub(super) struct FlowPass<'a> {
     pub(super) previous: HashMap<String, (u64, Rc<BlockBody>)>,
     pub(super) mention_blocks: BTreeSet<String>,
     pub(super) has_embedded_doc: bool,
+    pub(super) has_callout: bool,
     pub(super) next: HashMap<String, (u64, Rc<BlockBody>)>,
     pub(super) database_state: &'a crate::database::DatabaseFlowState,
     pub(super) database_hits: HashMap<String, Vec<crate::database::DatabaseHitTarget>>,
@@ -226,6 +229,7 @@ impl BlockFlow {
             database_active_cells: std::mem::take(&mut self.database_active_cells),
             mention_blocks: std::mem::take(&mut self.mention_blocks),
             has_embedded_doc: false,
+            has_callout: false,
             database_overflow_tabs: std::mem::take(&mut self.database_overflow_tabs),
             database_view_tabs_max_scroll: std::mem::take(&mut self.database_view_tabs_max_scroll),
             code_preview_blocks: &self.code_preview_blocks,
@@ -259,6 +263,7 @@ impl BlockFlow {
             self.bodies = pass.next;
             self.surface_ref_index.rebuild(&self.bodies, input);
             self.has_embedded_doc = pass.has_embedded_doc;
+            self.has_callout = pass.has_callout;
             pass.previous.clear();
             self.bodies_scratch = pass.previous;
         }
@@ -526,6 +531,9 @@ impl<'a> FlowPass<'a> {
             let next_sibling = nodes[idx + 1..].iter().find(|n| !n.is_edgeless_only());
             if matches!(kind, FlowKind::EmbedLinkedDoc | FlowKind::EmbedSyncedDoc) {
                 self.has_embedded_doc = true;
+            }
+            if is_callout {
+                self.has_callout = true;
             }
             self.blocks.push(FlowBlock {
                 block_id: node.id.clone(),

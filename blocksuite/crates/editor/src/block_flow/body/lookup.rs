@@ -7,10 +7,11 @@ use super::{FlowBlock, FlowLayout};
 /// Layouts with fewer blocks scan from the first block: an index costs more than it saves.
 pub(in crate::block_flow) const LOOKUP_MIN_BLOCKS: usize = 64;
 
-/// The block indexes of one layout. The first query builds each index. An index stays valid
-/// while the block order, the block IDs, the block boxes and the code scroll areas stay the
-/// same, as `BlockFlow::relayout_in_place` keeps them. Any other change of `blocks` after a
-/// query must reset this value to its default.
+/// The block indexes of one layout. The first query builds each index. The ID index stays
+/// valid while the block order and the block IDs stay the same. The cull index also needs the
+/// same block boxes and code scroll areas, and the audio index the same audio players.
+/// `BlockFlow::relayout_in_place` keeps the order and drops only the indexes that a new body
+/// changes. Any other change of `blocks` after a query must reset this value to its default.
 #[derive(Default)]
 pub struct FlowLookup {
     /// `(id_hash(block_id), index)` for each block, sorted.
@@ -39,6 +40,23 @@ impl FlowLookup {
             exact_int_y: self.exact_int_y,
             ..Self::default()
         };
+    }
+
+    /// Drop the cull index after a change of block boxes or code scroll areas. Keep the ID
+    /// index, the audio index and [`Self::exact_int_y`].
+    pub(crate) fn invalidate_cull(&mut self) {
+        self.cull.take();
+    }
+
+    /// Drop the audio index after a block gets or loses its audio player.
+    pub(crate) fn invalidate_audio(&mut self) {
+        self.audio_block_indices.take();
+    }
+
+    /// The address of the ID index, or `None` before the first query builds it.
+    #[cfg(test)]
+    pub(in crate::block_flow) fn ids_address(&self) -> Option<*const (u64, u32)> {
+        self.ids.get().map(|ids| ids.as_ptr())
     }
 }
 
