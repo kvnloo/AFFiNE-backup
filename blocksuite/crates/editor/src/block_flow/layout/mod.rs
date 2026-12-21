@@ -1,5 +1,6 @@
 mod fingerprint;
 mod reuse;
+mod splice;
 mod surface_ref_cache;
 mod title;
 mod transcription;
@@ -64,6 +65,7 @@ pub struct BlockFlow {
     pub has_math_cache: Option<(Option<String>, u64, bool)>,
     surface_ref_index: reuse::SurfaceRefReverseIndex,
     mention_blocks: BTreeSet<String>,
+    pub(super) has_embedded_doc: bool,
 }
 
 pub(super) struct FlowPass<'a> {
@@ -75,6 +77,7 @@ pub(super) struct FlowPass<'a> {
     // Incremental passes update this map in place. Full passes move live entries into next.
     pub(super) previous: HashMap<String, (u64, Rc<BlockBody>)>,
     pub(super) mention_blocks: BTreeSet<String>,
+    pub(super) has_embedded_doc: bool,
     pub(super) next: HashMap<String, (u64, Rc<BlockBody>)>,
     pub(super) database_state: &'a crate::database::DatabaseFlowState,
     pub(super) database_hits: HashMap<String, Vec<crate::database::DatabaseHitTarget>>,
@@ -215,6 +218,7 @@ impl BlockFlow {
             database_popover_anchors: std::mem::take(&mut self.database_popover_anchors),
             database_active_cells: std::mem::take(&mut self.database_active_cells),
             mention_blocks: std::mem::take(&mut self.mention_blocks),
+            has_embedded_doc: false,
             database_overflow_tabs: std::mem::take(&mut self.database_overflow_tabs),
             database_view_tabs_max_scroll: std::mem::take(&mut self.database_view_tabs_max_scroll),
             code_preview_blocks: &self.code_preview_blocks,
@@ -246,6 +250,7 @@ impl BlockFlow {
         } else {
             self.bodies = pass.next;
             self.surface_ref_index.rebuild(&self.bodies, input);
+            self.has_embedded_doc = pass.has_embedded_doc;
             pass.previous.clear();
             self.bodies_scratch = pass.previous;
         }
@@ -485,6 +490,9 @@ impl<'a> FlowPass<'a> {
                 BlockContent::Callout { text, .. } if !text.plain.trim().is_empty()
             );
             let next_sibling = nodes[idx + 1..].iter().find(|n| !n.is_edgeless_only());
+            if matches!(kind, FlowKind::EmbedLinkedDoc | FlowKind::EmbedSyncedDoc) {
+                self.has_embedded_doc = true;
+            }
             self.blocks.push(FlowBlock {
                 block_id: node.id.clone(),
                 is_title_block: false,

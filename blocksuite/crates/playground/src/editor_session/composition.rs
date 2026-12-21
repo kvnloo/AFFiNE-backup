@@ -448,6 +448,7 @@ impl PlaygroundView {
             self.editor.preedit = None;
             // Sub-flow blocks (such as `affine:database` row blocks) do not own a standalone
             // top-level `FlowBlock`, so pass `None` to rebuild the parent container block layout.
+            drop(layout);
             self.did_edit(commit, None, w, cx);
             return Ok(());
         }
@@ -549,6 +550,10 @@ impl PlaygroundView {
                 None
             };
 
+        // Release the local `Rc<FlowLayout>` before refreshing so structural splices see an
+        // exclusive layout handle when no external viewer shares it.
+        drop(layout);
+
         let (insert_text, effective_start, extra_delete, linked_doc) =
             if let Some((at_offset, prev_del)) = double_bracket_convert {
                 ("@", at_offset, prev_del, Some((id.clone(), at_offset)))
@@ -586,6 +591,27 @@ impl PlaygroundView {
         let frame_id = text_frame.filter(|_| cross).map(|frame| frame.id.clone());
         let edit_time = capture_time.unwrap_or(now);
         let group = group || capture_time.is_some();
+        let old_epoch = self.doc_epoch;
+        let old_doc_rev = self.doc_rev;
+        let had_dirty_text = self.dirty_text.as_ref().is_some_and(|s| !s.is_empty())
+            || self.pending_flow_splice.is_some();
+        let candidate_splice = (frame_id.is_none()
+            && cross
+            && key == "prop:text"
+            && blocks.survivors.is_empty()
+            && self.mode == PlaygroundMode::Page)
+            .then(|| {
+                self.page_snapshot().and_then(|snap| {
+                    crate::layout_splice::delete_range_splice_candidate(
+                        snap,
+                        &self.flow.local_collapsed,
+                        &id,
+                        &end.block_id,
+                        &blocks.intermediate,
+                    )
+                })
+            })
+            .flatten();
         let page = self.page_mut()?;
         let snapshot = sel.snapshot(page)?;
         if !group {
@@ -660,7 +686,11 @@ impl PlaygroundView {
         self.clear_block_selection_fields();
         self.editor.last_typing = (!cross).then_some(now);
         self.editor.preedit = None;
+        let committed = commit.is_some();
         self.did_edit(commit, (!cross).then_some(&id), w, cx);
+        if committed && cross {
+            self.arm_flow_splice_hint(old_epoch, old_doc_rev, had_dirty_text, candidate_splice);
+        }
         if let Some((block_id, offset, require_match)) = slash {
             self.open_typed_slash_menu(block_id, offset, require_match, cx);
         }

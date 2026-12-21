@@ -21,6 +21,10 @@ pub(crate) enum FlowSpliceOp {
         target_id: String,
         removed_id: String,
     },
+    DeleteRange {
+        edited_id: String,
+        removed_ids: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +54,15 @@ impl FlowSpliceHint {
                 slot: self.slot,
                 target_id,
                 removed_id,
+            },
+            FlowSpliceOp::DeleteRange {
+                edited_id,
+                removed_ids,
+            } => FlowStructuralSplice::DeleteRange {
+                parent_id: &self.parent_id,
+                slot: self.slot,
+                edited_id,
+                removed_ids,
             },
         }
     }
@@ -87,6 +100,61 @@ pub(crate) fn top_level_note_slot(
         if let Some(slot) = child.children.iter().position(|n| n.id == block_id) {
             return Some((child.id.clone(), slot));
         }
+    }
+    None
+}
+
+/// Build a one-shot `DeleteRange` layout splice candidate when `start_id`, `intermediate`, and
+/// `end_id` are contiguous unfolded leaf children of the same top-level Page-visible `affine:note`.
+pub(crate) fn delete_range_splice_candidate(
+    snapshot: &PageSnapshot,
+    local_collapsed: &BTreeSet<String>,
+    start_id: &str,
+    end_id: &str,
+    intermediate: &[String],
+) -> Option<(String, usize, FlowSpliceOp)> {
+    if start_id == end_id {
+        return None;
+    }
+    let root = snapshot.root.as_ref()?;
+    for note in &root.children {
+        if note.is_edgeless_only()
+            || !matches!(note.content, BlockContent::Note { hidden: false, .. })
+        {
+            continue;
+        }
+        let Some(slot) = note.children.iter().position(|n| n.id == start_id) else {
+            continue;
+        };
+        let removed_len = intermediate.len().checked_add(1)?;
+        let range_end = slot.checked_add(1)?.checked_add(removed_len)?;
+        if range_end > note.children.len() {
+            return None;
+        }
+        if !is_unfolded_leaf_node(&note.children[slot], local_collapsed) {
+            return None;
+        }
+        let mut removed_ids = Vec::with_capacity(removed_len);
+        for (offset, mid_id) in intermediate.iter().enumerate() {
+            let child = &note.children[slot + 1 + offset];
+            if child.id != *mid_id || !is_unfolded_leaf_node(child, local_collapsed) {
+                return None;
+            }
+            removed_ids.push(mid_id.clone());
+        }
+        let end_child = &note.children[slot + 1 + intermediate.len()];
+        if end_child.id != end_id || !is_unfolded_leaf_node(end_child, local_collapsed) {
+            return None;
+        }
+        removed_ids.push(end_id.to_owned());
+        return Some((
+            note.id.clone(),
+            slot,
+            FlowSpliceOp::DeleteRange {
+                edited_id: start_id.to_owned(),
+                removed_ids,
+            },
+        ));
     }
     None
 }
@@ -561,6 +629,420 @@ mod tests {
                 assert_eq!(
                     got.hit_document(r.x + 8.0, r.y + 8.0),
                     want.hit_document(r.x + 8.0, r.y + 8.0)
+                );
+            })
+            .unwrap();
+        });
+    }
+
+    fn fresh_full_layout(
+        view: &PlaygroundView,
+        width: f32,
+        w: &ui::Window,
+    ) -> crate::block_flow::FlowLayout {
+        let snapshot = view.snapshot.clone().unwrap();
+        let mut fresh_flow = crate::block_flow::BlockFlow::new();
+        let offset_at = view.utc_offset_resolver();
+        let doc_dir = view
+            .custom_doc_directory
+            .as_deref()
+            .unwrap_or(&view.default_doc_directory);
+        let (_, utc_offset_minutes) = view.local_calendar_clock();
+        let fresh_input = crate::block_flow::FlowInput {
+            typography: Some(view.editor_typography.clone()),
+            snapshot: &snapshot,
+            width,
+            theme: view.theme,
+            page_titles: &view.page_titles,
+            images: &view.images,
+            pdf_previews: Some(&view.pdf_previews),
+            doc_directory: Some(doc_dir),
+            equation_draft: None,
+            env_rev: view.env_rev,
+            direction: w.layout_direction(),
+            locale: view.locale,
+            form_factor: view.form_factor,
+            default_code_line_numbers: view.default_code_line_numbers,
+            utc_offset_minutes,
+            utc_offset_at: Some(&offset_at),
+        };
+        let mut want = fresh_flow.layout_with_title_slot(&fresh_input, w, None, None, false, None);
+        view.page_slots.heights(width).make_room(&mut want);
+        want
+    }
+
+    fn assert_flow_parity(
+        got: &crate::block_flow::FlowLayout,
+        want: &crate::block_flow::FlowLayout,
+        check_ids: &[&str],
+        label: &str,
+    ) {
+        assert_eq!(got.height, want.height, "{label}: height");
+        assert_eq!(got.blocks.len(), want.blocks.len(), "{label}: block len");
+        for (i, (g, w)) in got.blocks.iter().zip(&want.blocks).enumerate() {
+            assert_eq!(g.block_id, w.block_id, "{label}: block[{i}] id");
+            assert_eq!(g.x, w.x, "{label}: block[{i}] x");
+            assert_eq!(g.y, w.y, "{label}: block[{i}] y");
+            assert_eq!(g.body.width, w.body.width, "{label}: block[{i}] width");
+            assert_eq!(g.body.height, w.body.height, "{label}: block[{i}] height");
+            assert_eq!(
+                g.has_gutter_chevron, w.has_gutter_chevron,
+                "{label}: block[{i}] chevron"
+            );
+        }
+        for &id in check_ids {
+            let g = got.block(id).unwrap();
+            let w = want.block(id).unwrap();
+            let len = g.body.plain.encode_utf16().count() as u64;
+            for off in [0, len / 2, len] {
+                let caret = crate::rich_text::CaretPosition {
+                    utf16_offset: off,
+                    affinity: crate::rich_text::WrapAffinity::Downstream,
+                };
+                assert_eq!(
+                    g.caret_rect(caret),
+                    w.caret_rect(caret),
+                    "{label}: caret {id}"
+                );
+            }
+            let r = g.rect();
+            assert_eq!(
+                got.hit_document(r.x + 8.0, r.y + 8.0),
+                want.hit_document(r.x + 8.0, r.y + 8.0),
+                "{label}: hit {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn delete_range_splice_e2e_positions_shared_rc_and_fallback_matrix() {
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                // 1. Head / mid / tail with K = 1, 49, 500 on a large document.
+                let mut state = DocState::new("del-splice-large", 201).unwrap();
+                state
+                    .workspace
+                    .create_page(HOME_PAGE_ID, "Delete Splice", 1)
+                    .unwrap();
+                let page = state.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+                page.add_block(
+                    "root",
+                    BlockSpec::Page {
+                        title: "Delete Splice".into(),
+                    },
+                    None,
+                    None,
+                    1,
+                )
+                .unwrap();
+                page.add_block(
+                    "note",
+                    BlockSpec::Note { xywh: None },
+                    Some("root"),
+                    None,
+                    2,
+                )
+                .unwrap();
+                for i in 0..1_200usize {
+                    page.add_block(
+                        &format!("p{i}"),
+                        BlockSpec::Paragraph {
+                            paragraph_type: ParagraphType::Text,
+                            text: format!("paragraph {i} content"),
+                        },
+                        Some("note"),
+                        None,
+                        (i + 3) as u64,
+                    )
+                    .unwrap();
+                }
+                view.set_document(state, cx);
+                let width = view
+                    .current_page_geometry(f32::from(w.viewport_size().width))
+                    .column_width;
+
+                let cases = [
+                    ("head_k1", "p0", "p1", vec!["p0", "p2"]),
+                    ("mid_k49", "p400", "p449", vec!["p399", "p400", "p450"]),
+                    ("tail_k500", "p699", "p1199", vec!["p698", "p699"]),
+                ];
+                for (name, start_id, end_id, check_ids) in cases {
+                    let before = view.ensure_layout(width, w).unwrap();
+                    let old_blocks_ptr = before.blocks.as_ptr();
+                    drop(before);
+
+                    let sel = DocumentSelection {
+                        anchor: DocPoint::new(start_id, 4),
+                        focus: DocPoint::new(end_id, 6),
+                    };
+                    view.replace_selection(sel, "", w, cx).unwrap();
+                    assert!(
+                        matches!(
+                            view.pending_flow_splice.as_ref().map(|h| &h.op),
+                            Some(super::FlowSpliceOp::DeleteRange { .. })
+                        ),
+                        "{name}: expected DeleteRange splice hint"
+                    );
+                    let got = view.ensure_layout(width, w).unwrap();
+                    assert!(view.pending_flow_splice.is_none());
+                    assert_eq!(
+                        got.blocks.as_ptr(),
+                        old_blocks_ptr,
+                        "{name}: expected in-place Vec<FlowBlock> splice reuse"
+                    );
+                    assert!(
+                        got.stats.laid_out <= 1,
+                        "{name}: expected <= 1 laid out, got {}",
+                        got.stats.laid_out
+                    );
+                    let want = fresh_full_layout(view, width, w);
+                    assert_flow_parity(&got, &want, &check_ids, name);
+                    drop(got);
+                }
+
+                // 2. Shared external Rc holder forces safe fallback leaving old Rc untouched.
+                let shared = view.ensure_layout(width, w).unwrap();
+                let shared_len = shared.blocks.len();
+                let shared_height = shared.height;
+                let shared_p10_y = shared.block("p10").unwrap().y;
+                let sel = DocumentSelection {
+                    anchor: DocPoint::new("p10", 3),
+                    focus: DocPoint::new("p15", 5),
+                };
+                view.replace_selection(sel, "", w, cx).unwrap();
+                let after_shared = view.ensure_layout(width, w).unwrap();
+                assert_eq!(shared.blocks.len(), shared_len);
+                assert_eq!(shared.height, shared_height);
+                assert_eq!(shared.block("p10").unwrap().y, shared_p10_y);
+                let want_shared = fresh_full_layout(view, width, w);
+                assert_flow_parity(
+                    &after_shared,
+                    &want_shared,
+                    &["p9", "p10", "p16"],
+                    "shared_rc",
+                );
+                drop(shared);
+                drop(after_shared);
+
+                // 3. Undo & Redo after DeleteRange stay exact.
+                view.history(false, w, cx).unwrap();
+                let after_undo = view.ensure_layout(width, w).unwrap();
+                let want_undo = fresh_full_layout(view, width, w);
+                assert_flow_parity(&after_undo, &want_undo, &["p10", "p15"], "undo");
+                drop(after_undo);
+
+                view.history(true, w, cx).unwrap();
+                let after_redo = view.ensure_layout(width, w).unwrap();
+                let want_redo = fresh_full_layout(view, width, w);
+                assert_flow_parity(&after_redo, &want_redo, &["p10", "p16"], "redo");
+                drop(after_redo);
+
+                // 4. Consecutive unlaid-out deletes fall back cleanly and match full layout.
+                let sel1 = DocumentSelection {
+                    anchor: DocPoint::new("p20", 2),
+                    focus: DocPoint::new("p22", 4),
+                };
+                view.replace_selection(sel1, "", w, cx).unwrap();
+                let sel2 = DocumentSelection {
+                    anchor: DocPoint::new("p30", 2),
+                    focus: DocPoint::new("p33", 4),
+                };
+                view.replace_selection(sel2, "", w, cx).unwrap();
+                let after_double = view.ensure_layout(width, w).unwrap();
+                let want_double = fresh_full_layout(view, width, w);
+                assert_flow_parity(
+                    &after_double,
+                    &want_double,
+                    &["p20", "p30", "p34"],
+                    "double",
+                );
+                drop(after_double);
+
+                // 5. members_key change between edit and layout forces fallback.
+                let sel_m = DocumentSelection {
+                    anchor: DocPoint::new("p40", 2),
+                    focus: DocPoint::new("p43", 4),
+                };
+                view.replace_selection(sel_m, "", w, cx).unwrap();
+                assert!(view.pending_flow_splice.is_some());
+                view.default_doc_directory
+                    .upsert_member(crate::directory::EditorMemberSummary {
+                        id: "m1".into(),
+                        name: "Lin".into(),
+                        avatar_url: None,
+                    });
+                let after_members = view.ensure_layout(width, w).unwrap();
+                let want_members = fresh_full_layout(view, width, w);
+                assert_flow_parity(
+                    &after_members,
+                    &want_members,
+                    &["p40", "p44"],
+                    "members_key",
+                );
+                drop(after_members);
+
+                // 6. Heading / Numbered list / SurfaceRef / preedit fallback cleanly.
+                view.set_document(seeded_page(20), cx);
+                let _ = view.ensure_layout(width, w).unwrap();
+                let sel_h = DocumentSelection {
+                    anchor: DocPoint::new("p19", 2),
+                    focus: DocPoint::new("num0", 3),
+                };
+                view.replace_selection(sel_h, "", w, cx).unwrap();
+                let after_hn = view.ensure_layout(width, w).unwrap();
+                let want_hn = fresh_full_layout(view, width, w);
+                assert_flow_parity(
+                    &after_hn,
+                    &want_hn,
+                    &["p19", "urlp"],
+                    "heading_and_numbered",
+                );
+                drop(after_hn);
+
+                // 7. Page slots + tail delete keeps zero drift.
+                let slot = PageSlot::new(40.0, 1, |_, _| {
+                    div().h(px(40.0)).w_full().into_any_element()
+                });
+                let footer = PageSlot::new(32.0, 2, |_, _| {
+                    div().h(px(32.0)).w_full().into_any_element()
+                });
+                view.set_page_slots(Some(slot), None);
+                view.set_page_footer_slot(Some(footer));
+                let before_slot = view.ensure_layout(width, w).unwrap();
+                let slot_ptr = before_slot.blocks.as_ptr();
+                drop(before_slot);
+                let sel_tail = DocumentSelection {
+                    anchor: DocPoint::new("urlp", 4),
+                    focus: DocPoint::new("tail", 5),
+                };
+                view.replace_selection(sel_tail, "", w, cx).unwrap();
+                let after_slot = view.ensure_layout(width, w).unwrap();
+                assert_eq!(after_slot.blocks.as_ptr(), slot_ptr);
+                assert!(after_slot.stats.laid_out <= 1);
+                let want_slot = fresh_full_layout(view, width, w);
+                assert_flow_parity(&after_slot, &want_slot, &["urlp"], "slots_tail");
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn delete_range_with_same_page_embed_linked_doc_falls_back_and_refreshes_preview() {
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                let mut state = DocState::new("del-splice-embed", 205).unwrap();
+                state
+                    .workspace
+                    .create_page(HOME_PAGE_ID, "Embed Preview Page", 1)
+                    .unwrap();
+                let page = state.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+                page.add_block(
+                    "root",
+                    BlockSpec::Page {
+                        title: "Embed Preview Page".into(),
+                    },
+                    None,
+                    None,
+                    1,
+                )
+                .unwrap();
+                page.add_block(
+                    "note",
+                    BlockSpec::Note { xywh: None },
+                    Some("root"),
+                    None,
+                    2,
+                )
+                .unwrap();
+                page.add_block(
+                    "p0",
+                    BlockSpec::Paragraph {
+                        paragraph_type: ParagraphType::Text,
+                        text: "AA".into(),
+                    },
+                    Some("note"),
+                    None,
+                    3,
+                )
+                .unwrap();
+                page.add_block(
+                    "p1",
+                    BlockSpec::Paragraph {
+                        paragraph_type: ParagraphType::Text,
+                        text: "BB".into(),
+                    },
+                    Some("note"),
+                    None,
+                    4,
+                )
+                .unwrap();
+                page.add_block(
+                    "embed0",
+                    BlockSpec::EmbedLinkedDoc {
+                        page_id: HOME_PAGE_ID.into(),
+                        style: "horizontal".into(),
+                        caption: String::new(),
+                    },
+                    Some("note"),
+                    None,
+                    5,
+                )
+                .unwrap();
+
+                view.set_document(state, cx);
+                let width = view
+                    .current_page_geometry(f32::from(w.viewport_size().width))
+                    .column_width;
+                let before = view.ensure_layout(width, w).unwrap();
+                let embed_before_h = before.block("embed0").unwrap().body.height;
+                drop(before);
+
+                let sel = DocumentSelection {
+                    anchor: DocPoint::new("p0", 0),
+                    focus: DocPoint::new("p1", 2),
+                };
+                view.replace_selection(sel, "", w, cx).unwrap();
+                let got = view.ensure_layout(width, w).unwrap();
+                // Must fall back to full layout so the same-page EmbedLinkedDoc card re-lays out.
+                assert!(
+                    got.stats.laid_out >= 2,
+                    "expected full fallback relayout of p0 + embed0, got laid_out={}",
+                    got.stats.laid_out
+                );
+                let want = fresh_full_layout(view, width, w);
+                assert_flow_parity(&got, &want, &["p0"], "same_page_embed_linked_doc");
+                let got_embed = got.block("embed0").unwrap();
+                let want_embed = want.block("embed0").unwrap();
+                assert_eq!(got_embed.body.height, want_embed.body.height);
+                assert_eq!(got_embed.body.plain, want_embed.body.plain);
+                assert!(
+                    got_embed.body.height < embed_before_h,
+                    "expected horizontal embed card height to shrink once same-page preview cleared (before={embed_before_h}, after={})",
+                    got_embed.body.height
                 );
             })
             .unwrap();

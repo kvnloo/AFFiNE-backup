@@ -4,7 +4,7 @@ use super::{
     FlowStructuralSplice, FormFactor, Rc, TextPreedit, Window, node_has_gutter_chevron,
 };
 
-fn is_splice_eligible_node(
+pub(super) fn is_splice_eligible_node(
     node: &BlockNode,
     local_collapsed: &BTreeSet<String>,
     local_expanded: &BTreeSet<String>,
@@ -32,7 +32,7 @@ fn is_splice_eligible_node(
     }
 }
 
-fn is_splice_eligible_kind(kind: FlowKind) -> bool {
+pub(super) fn is_splice_eligible_kind(kind: FlowKind) -> bool {
     match kind {
         FlowKind::Paragraph(paragraph_type) => paragraph_type.heading_level().is_none(),
         FlowKind::List(list_type) => {
@@ -42,7 +42,7 @@ fn is_splice_eligible_kind(kind: FlowKind) -> bool {
     }
 }
 
-fn top_level_node_align(node: &BlockNode, default_align: BlockAlign) -> BlockAlign {
+pub(super) fn top_level_node_align(node: &BlockNode, default_align: BlockAlign) -> BlockAlign {
     match &node.content {
         BlockContent::Paragraph { text_align, .. } | BlockContent::List { text_align, .. } => {
             text_align.unwrap_or(default_align)
@@ -236,6 +236,25 @@ impl BlockFlow {
         calendar_can_add: bool,
         text_preedit: Option<&TextPreedit>,
     ) -> Result<Rc<FlowLayout>, (Rc<FlowLayout>, usize)> {
+        if let FlowStructuralSplice::DeleteRange {
+            parent_id,
+            slot,
+            edited_id,
+            removed_ids,
+        } = splice
+        {
+            return self.relayout_delete_range_splice(
+                previous,
+                input,
+                window,
+                parent_id,
+                slot,
+                edited_id,
+                removed_ids,
+                calendar_can_add,
+                text_preedit,
+            );
+        }
         if text_preedit.is_some()
             || input.equation_draft.is_some()
             || input.direction != previous.direction
@@ -259,6 +278,7 @@ impl BlockFlow {
                 target_id,
                 ..
             } => (parent_id, slot, target_id),
+            FlowStructuralSplice::DeleteRange { .. } => unreachable!("handled above"),
         };
         let Some(note) = root.children.iter().find(|child| {
             child.id == parent_id
@@ -286,6 +306,7 @@ impl BlockFlow {
                 Some(b1_node)
             }
             FlowStructuralSplice::Merge { .. } => None,
+            FlowStructuralSplice::DeleteRange { .. } => unreachable!("handled above"),
         };
         let Some(flow_idx) = previous.position(b0_id) else {
             return Err((previous, 0));
@@ -326,6 +347,7 @@ impl BlockFlow {
         let (after_slot, after_flow_idx) = match splice {
             FlowStructuralSplice::Split { .. } => (slot + 2, flow_idx + 1),
             FlowStructuralSplice::Merge { .. } => (slot + 1, flow_idx + 2),
+            FlowStructuralSplice::DeleteRange { .. } => unreachable!("handled above"),
         };
         let next_visible = note
             .children

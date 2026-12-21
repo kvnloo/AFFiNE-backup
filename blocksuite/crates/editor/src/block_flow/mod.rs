@@ -95,6 +95,13 @@ pub enum FlowStructuralSplice<'a> {
         target_id: &'a str,
         removed_id: &'a str,
     },
+    /// Contiguous `removed_ids` after `edited_id` at `slot` were deleted under `parent_id`.
+    DeleteRange {
+        parent_id: &'a str,
+        slot: usize,
+        edited_id: &'a str,
+        removed_ids: &'a [String],
+    },
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_pdf_provider::{
