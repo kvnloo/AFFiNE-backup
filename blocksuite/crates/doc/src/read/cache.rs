@@ -45,6 +45,7 @@ type SearchableProjector =
 pub(crate) struct SnapshotReadCache {
     pub(super) initialized: bool,
     pub(super) leaves: BTreeMap<String, CachedLeafBlock>,
+    pub(crate) non_map_blocks: BTreeSet<String>,
     pub(super) dirty_blocks: BTreeSet<String>,
     pub(super) dirty_surface_elements: BTreeMap<String, SurfaceElementDirtyPatch>,
     pub(super) surface_ids: BTreeSet<String>,
@@ -77,6 +78,7 @@ impl SnapshotReadCache {
     pub(crate) fn clear(&mut self) {
         self.initialized = false;
         self.leaves.clear();
+        self.non_map_blocks.clear();
         self.dirty_blocks.clear();
         self.dirty_surface_elements.clear();
         self.surface_ids.clear();
@@ -334,6 +336,8 @@ impl PageDocSession {
                 if let SessionReadValue::Map(ident) = value {
                     let leaf = decode_leaf_block(self, &id, ident)?;
                     cache.store_leaf(id, leaf);
+                } else {
+                    cache.non_map_blocks.insert(id);
                 }
             }
             cache.initialized = true;
@@ -343,9 +347,9 @@ impl PageDocSession {
         let mut evicted = std::mem::take(&mut cache.evicted_topology);
         for id in std::mem::take(&mut cache.dirty_blocks) {
             let old_topology = evicted.remove(&id);
-            if let Some(SessionReadValue::Map(ident)) =
-                self.inner().get_map_value(self.blocks_target(), &id)?
-            {
+            let value = self.inner().get_map_value(self.blocks_target(), &id)?;
+            cache.non_map_blocks.remove(&id);
+            if let Some(SessionReadValue::Map(ident)) = value {
                 let leaf = decode_leaf_block(self, &id, ident)?;
                 let expected_new_split = cache
                     .pending_topology_patch
@@ -367,6 +371,9 @@ impl PageDocSession {
                 cache.leaves.remove(&id);
                 cache.surface_ids.remove(&id);
                 cache.page_block_ids.remove(&id);
+                if value.is_some() {
+                    cache.non_map_blocks.insert(id);
+                }
             }
         }
         Ok(())
@@ -602,7 +609,7 @@ impl SnapshotReader<'_> {
         Ok(Some(BlockNode {
             id: id.to_string(),
             flavour: block.flavour.clone(),
-            version: block.version,
+            version: block.has_version.then_some(block.version),
             content,
             props,
             children,
@@ -642,6 +649,7 @@ fn read_raw_block(page: &PageDocSession, identity: TypeIdentity) -> DocResult<Ra
     let mut flavour = String::new();
     let mut version = None;
     let mut children = Vec::new();
+    let mut irregular_children = false;
     let mut entries = BTreeMap::new();
     for (key, value) in session.read_map(&TypeTarget::Identity(identity))? {
         match (key.as_str(), value) {
@@ -653,6 +661,8 @@ fn read_raw_block(page: &PageDocSession, identity: TypeIdentity) -> DocResult<Ra
                 for item in session.read_array(&TypeTarget::Identity(array))? {
                     if let SessionReadValue::Any(Any::String(child)) = item {
                         children.push(child);
+                    } else {
+                        irregular_children = true;
                     }
                 }
             }
@@ -663,8 +673,10 @@ fn read_raw_block(page: &PageDocSession, identity: TypeIdentity) -> DocResult<Ra
     }
     Ok(RawBlock {
         flavour,
-        version,
+        version: version.unwrap_or_default(),
+        has_version: version.is_some(),
         children,
+        irregular_children,
         entries,
     })
 }
@@ -711,8 +723,9 @@ pub(super) fn decode_leaf_block(
     };
     Ok(CachedLeafBlock {
         flavour: raw.flavour,
-        version: raw.version,
+        version: raw.has_version.then_some(raw.version),
         children: raw.children,
+        irregular_children: raw.irregular_children,
         sys_created_at,
         payload: LeafPayload::Owned(Box::new(OwnedLeafPayload { props, content })),
         surface: surface.map(Box::new),

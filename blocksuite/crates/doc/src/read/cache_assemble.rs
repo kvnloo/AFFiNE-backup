@@ -15,7 +15,7 @@ use super::{
     BlockContent, BlockLookup, BlockNode, DatabaseRow, MAX_BLOCK_DEPTH, PageSnapshot, RichText,
     SnapshotReader, SurfaceElement, SurfaceElementKind, SurfaceRefRegistration,
     block_lookup::{TrimmedPropsMeta, standard_trimmed_mask},
-    cache::snapshot_reader,
+    cache::{SnapshotReadCache, snapshot_reader},
 };
 
 #[derive(Default)]
@@ -39,14 +39,28 @@ pub(super) enum LeafPayload {
     InAssembled,
 }
 
-pub(super) struct CachedLeafBlock {
+pub(crate) struct CachedLeafBlock {
     pub(super) flavour: String,
     pub(super) version: Option<i64>,
-    pub(super) children: Vec<String>,
+    pub(crate) children: Vec<String>,
     pub(super) sys_created_at: Option<i64>,
     pub(super) payload: LeafPayload,
     pub(super) surface: Option<Box<CachedSurfaceElements>>,
     pub(super) trimmed_flags: u8,
+    pub(crate) irregular_children: bool,
+}
+
+impl SnapshotReadCache {
+    pub(crate) fn topology_leaves(&self) -> Option<&BTreeMap<String, CachedLeafBlock>> {
+        (self.is_initialized()
+            && self.dirty_blocks.is_empty()
+            && self.evicted_topology.is_empty()
+            && self.pending_topology_patch.is_none()
+            && self.incoming_topology_hint.is_none()
+            && self.dirty_surface_elements.is_empty()
+            && self.non_map_blocks.is_empty())
+        .then_some(&self.leaves)
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -377,8 +377,11 @@ impl PageSnapshot {
 
 pub(super) struct RawBlock {
     pub(super) flavour: String,
-    pub(super) version: Option<i64>,
+    // Keep both flags in the space that an optional version would use for its tag.
+    version: i64,
+    has_version: bool,
     pub(super) children: Vec<String>,
+    pub(crate) irregular_children: bool,
     pub(super) entries: BTreeMap<String, SessionReadValue>,
 }
 
@@ -683,7 +686,7 @@ impl SnapshotReader<'_> {
                 None => BlockContent::Unknown(UnknownBlock {
                     id: id.to_string(),
                     flavour: flavour.to_string(),
-                    version: loaded.and_then(|b| b.version),
+                    version: loaded.and_then(|b| b.has_version.then_some(b.version)),
                     children: loaded.map(|b| b.children.clone()).unwrap_or_default(),
                     prop_keys: loaded
                         .map(|b| {

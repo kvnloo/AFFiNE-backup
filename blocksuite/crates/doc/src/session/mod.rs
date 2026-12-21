@@ -12,6 +12,7 @@ mod table_append;
 mod table_axes;
 mod table_cell;
 mod table_cell_ops;
+mod topology;
 mod v1_order;
 mod workspace;
 
@@ -36,7 +37,7 @@ use std::{
 };
 
 use crate::crdt_v1::{TRUSTED_INTEGRATION_MAX_STEPS, new_doc_session};
-use blocks::TxChildGraph;
+use topology::TxChildGraph;
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
