@@ -60,12 +60,18 @@ pub struct WorkspaceDb {
 impl WorkspaceDb {
     /// Create a fresh in-memory workspace DB coordinator with an uninitialized root document.
     pub fn new(space_id: impl Into<String>, user_id: impl Into<String>, client_id: u64) -> Self {
-        let space_id = space_id.into();
-        let user_id = user_id.into();
-        let root = WorkspaceRootDoc::new(space_id.clone(), client_id);
-        Self {
-            space_id,
+        Self::with_root(
+            WorkspaceRootDoc::new(space_id, client_id),
             user_id,
+            client_id,
+        )
+    }
+
+    /// Wrap a loaded root document with no `db$` or `userdata$` tables yet.
+    pub fn with_root(root: WorkspaceRootDoc, user_id: impl Into<String>, client_id: u64) -> Self {
+        Self {
+            space_id: root.space_id().to_owned(),
+            user_id: user_id.into(),
             client_id,
             root,
             db_tables: BTreeMap::new(),
@@ -86,19 +92,8 @@ impl WorkspaceDb {
         root_update: &[u8],
         initial_db_tables: &[(WorkspaceDbTableName, &[u8])],
     ) -> StoreResult<Self> {
-        let space_id = space_id.into();
-        let user_id = user_id.into();
-        let root = WorkspaceRootDoc::from_update_v1(space_id.clone(), client_id, root_update)?;
-        let mut db = Self {
-            space_id,
-            user_id,
-            client_id,
-            root,
-            db_tables: BTreeMap::new(),
-            userdata_tables: BTreeMap::new(),
-            userdata_needs_snapshot: BTreeSet::new(),
-            pending_updates: Vec::new(),
-        };
+        let root = WorkspaceRootDoc::from_update_v1(space_id, client_id, root_update)?;
+        let mut db = Self::with_root(root, user_id, client_id);
         for &(table, update) in initial_db_tables {
             db.load_db_table(table, update)?;
         }

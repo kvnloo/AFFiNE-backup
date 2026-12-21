@@ -19,7 +19,7 @@ use affine_store::{
     sqlite::SqliteDocStorage,
     workspace_db::{
         FavoriteKind, LOCAL_USER_ID, USERDATA_TABLE_NAMES, UserdataTableName,
-        WORKSPACE_DB_TABLE_NAMES, WorkspaceDb, WorkspaceDbTableName,
+        WORKSPACE_DB_TABLE_NAMES, WorkspaceDb, WorkspaceDbTableName, WorkspaceRootDoc,
     },
 };
 use anyhow::{Context as _, Result};
@@ -667,16 +667,11 @@ fn open_sqlite_workspace_with_timeout(
         try_random_client_id().context("failed to generate CSPRNG client_id for SQLite open")?;
 
     let mut db = if !root_bytes.is_empty() {
-        WorkspaceDb::from_root_update_v1(
-            space_id.clone(),
-            LOCAL_USER_ID,
-            client_id,
-            &root_bytes,
-            &[],
-        )
-        .with_context(|| {
-            format!("failed to decode SQLite snapshots/updates for workspace root `{space_id}`")
-        })?
+        let root = WorkspaceRootDoc::from_update_v1_readonly(&*space_id, client_id, &root_bytes)
+            .with_context(|| {
+                format!("failed to decode SQLite snapshots/updates for workspace root `{space_id}`")
+            })?;
+        WorkspaceDb::with_root(root, LOCAL_USER_ID, client_id)
     } else {
         WorkspaceDb::new(space_id.clone(), LOCAL_USER_ID, client_id)
     };

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use blocksuite_playground_doc::crdt_v1::new_doc_session;
+use blocksuite_playground_doc::crdt_v1::{TRUSTED_INTEGRATION_MAX_STEPS, new_doc_session};
 use sha2::{Digest, Sha256};
 use y_octo::{
     Any, DocOptions, DocSession, SessionConfig, SessionReadValue, SessionTxOrigin,
@@ -89,6 +89,10 @@ pub fn rotate_doc_session_client_if_required<Tag: Clone + Send + Sync + 'static>
     Ok(())
 }
 
+const ROOT_SESSION_CONFIG: SessionConfig = SessionConfig {
+    undo: SessionUndoConfig::Disabled,
+};
+
 /// Authoritative coordinator for the AFFiNE workspace root YDoc (`meta.pages` + `spaces[pageId]`).
 pub struct WorkspaceRootDoc {
     space_id: String,
@@ -107,12 +111,11 @@ impl WorkspaceRootDoc {
     pub fn new(space_id: impl Into<String>, client_id: u64) -> Self {
         let space_id = space_id.into();
         let options = DocOptions::from_identity(client_id, space_id.clone());
-        let root = new_doc_session(
-            options,
-            SessionConfig {
-                undo: SessionUndoConfig::Disabled,
-            },
-        );
+        let root = new_doc_session(options, ROOT_SESSION_CONFIG);
+        Self::with_session(space_id, root)
+    }
+
+    fn with_session(space_id: String, root: DocSession<()>) -> Self {
         let baseline_sv = root.encode_state_vector_v1().unwrap_or_default();
         Self {
             space_id,
@@ -148,6 +151,34 @@ impl WorkspaceRootDoc {
             .root
             .encode_state_vector_v1()
             .map_err(|err| StoreError::YOcto(err.to_string()))?;
+        Ok(doc)
+    }
+
+    /// Load an existing root document for read-only use with zero writeback.
+    ///
+    /// Decodes `update` straight into a new session and builds no commit, so it is faster and
+    /// allocates less than [`Self::from_update_v1`]. A formatting cleanup that the load runs
+    /// changes the document as in [`Self::from_update_v1`], but [`Self::has_local_writeback`]
+    /// does not report it.
+    pub fn from_update_v1_readonly(
+        space_id: impl Into<String>,
+        client_id: u64,
+        update: &[u8],
+    ) -> StoreResult<Self> {
+        if update.is_empty() || update == [0, 0] {
+            return Self::from_update_v1(space_id, client_id, update);
+        }
+        let space_id = space_id.into();
+        let mut root = DocSession::from_update_v1_with_max_remote_integration_steps(
+            update,
+            DocOptions::from_identity(client_id, space_id.clone()),
+            ROOT_SESSION_CONFIG,
+            TRUSTED_INTEGRATION_MAX_STEPS,
+        )
+        .map_err(|err| StoreError::InvalidBinary(err.to_string()))?;
+        rotate_doc_session_client_if_required(&mut root)?;
+        let mut doc = Self::with_session(space_id, root);
+        doc.revision = 1;
         Ok(doc)
     }
 
@@ -1381,6 +1412,133 @@ mod tests {
         assert_eq!(listed.len(), 5);
         for entry in &listed {
             assert_eq!(root.get_page(&entry.id).unwrap().as_ref(), Some(entry));
+        }
+    }
+
+    #[test]
+    fn readonly_load_matches_writable_load_state_pages_and_errors() {
+        fn write_pages(root: &mut WorkspaceRootDoc, slot: usize, pages: usize) {
+            for i in 0..pages {
+                let id = format!("p{slot}-{i}");
+                let ts = 1_000 + i as i64;
+                root.create_page(PageIdSource::Explicit(&id), &id, ts)
+                    .unwrap();
+                if i % 5 == 1 {
+                    root.trash_page(&id, ts).unwrap();
+                }
+                if i % 7 == 2 {
+                    root.delete_page(&id).unwrap();
+                }
+            }
+        }
+        // The first client writes the meta and its pages in one session. Each other client
+        // loads the meta with an ID of its own, so no load rotates a client ID.
+        fn pages_with_tombstones(clients: &[u64], pages: usize) -> Vec<u8> {
+            use y_octo::CrdtRead;
+            let mut seed = WorkspaceRootDoc::new("ws-ro", clients[0]);
+            seed.initialize_named_meta("Readonly").unwrap();
+            let base = seed.encode_update_v1().unwrap();
+            write_pages(&mut seed, 0, pages);
+            let mut updates = vec![seed.encode_update_v1().unwrap()];
+            for (slot, &client) in clients.iter().enumerate().skip(1) {
+                let mut replica = WorkspaceRootDoc::from_update_v1("ws-ro", client, &base).unwrap();
+                write_pages(&mut replica, slot, pages);
+                updates.push(replica.encode_update_v1().unwrap());
+            }
+            let refs: Vec<&[u8]> = updates.iter().map(Vec::as_slice).collect();
+            let merged = blocksuite_playground_doc::crdt_v1::merge_crdt_updates_v1(&refs).unwrap();
+            let sv = y_octo::encode_state_vector_from_update_v1(&merged).unwrap();
+            let sv = y_octo::StateVector::read(&mut y_octo::RawDecoder::new(&sv)).unwrap();
+            assert_eq!(sv.len(), clients.len(), "{clients:?}");
+            merged
+        }
+        fn concurrent_bold() -> Vec<u8> {
+            let bold = || y_octo::TextAttributes::from([("bold".to_string(), Any::True)]);
+            let config = SessionConfig::default();
+            let mut a =
+                DocSession::<()>::with_config(DocOptions::from_identity(1, "ws-ro".into()), config);
+            let text: TypeTarget = a.ensure_root("t", YTypeKind::Text).unwrap().into();
+            let base = a.text_insert(&text, 0, "hello").unwrap().unwrap().update;
+            let mut b =
+                DocSession::<()>::with_config(DocOptions::from_identity(2, "ws-ro".into()), config);
+            b.apply_update_v1(&base).unwrap();
+            let from_a = a.text_format(&text, 0, 5, bold()).unwrap().unwrap().update;
+            let from_b = b.text_format(&text, 0, 5, bold()).unwrap().unwrap().update;
+            y_octo::merge_updates_v1([base.as_slice(), from_a.as_slice(), from_b.as_slice()])
+                .unwrap()
+                .encode_v1()
+                .unwrap()
+        }
+
+        let single = pages_with_tombstones(&[11], 60);
+        let multi = pages_with_tombstones(&[11, 12, 13], 40);
+        let bold = concurrent_bold();
+        for (name, bytes) in [
+            ("empty", Vec::new()),
+            ("empty update", vec![0, 0]),
+            ("single client", single),
+            ("multi client", multi),
+            ("concurrent bold", bold),
+        ] {
+            // Client 11 and 1 also write the fixtures, so both loads must pick a new client.
+            for client in [11, 1, 99] {
+                let writable = WorkspaceRootDoc::from_update_v1("ws-ro", client, &bytes).unwrap();
+                let readonly =
+                    WorkspaceRootDoc::from_update_v1_readonly("ws-ro", client, &bytes).unwrap();
+                assert_eq!(
+                    readonly.list_pages().unwrap(),
+                    writable.list_pages().unwrap(),
+                    "{name}"
+                );
+                assert_eq!(readonly.name(), writable.name(), "{name}");
+                assert_eq!(readonly.revision(), writable.revision(), "{name}");
+                assert_eq!(
+                    readonly.encode_state_vector_v1().unwrap(),
+                    writable.encode_state_vector_v1().unwrap(),
+                    "{name}"
+                );
+                // The v1 encoder writes clients in hash order, so two loads of one update
+                // can encode different bytes. Compare the length and cross-apply each
+                // encoding to the other load instead.
+                let encoded = [&readonly, &writable].map(|doc| doc.encode_update_v1().unwrap());
+                assert_eq!(encoded[0].len(), encoded[1].len(), "{name}");
+                for (target, other) in [(&encoded[0], &encoded[1]), (&encoded[1], &encoded[0])] {
+                    let mut merged = WorkspaceRootDoc::from_update_v1("ws-ro", 5, target).unwrap();
+                    let (sv, pages) = (
+                        merged.encode_state_vector_v1().unwrap(),
+                        merged.list_pages().unwrap(),
+                    );
+                    merged.apply_remote_update(other).unwrap();
+                    assert_eq!(merged.encode_state_vector_v1().unwrap(), sv, "{name}");
+                    assert_eq!(merged.list_pages().unwrap(), pages, "{name}");
+                    assert_eq!(merged.encode_update_v1().unwrap().len(), target.len());
+                }
+                assert_eq!(
+                    readonly.subdoc_guids().unwrap(),
+                    writable.subdoc_guids().unwrap()
+                );
+                assert!(!readonly.root.client_required(), "{name}");
+                assert_eq!(
+                    readonly.root.client() == client,
+                    writable.root.client() == client,
+                    "{name}"
+                );
+                assert!(!writable.has_local_writeback().unwrap(), "{name}");
+                assert!(!readonly.has_local_writeback().unwrap(), "{name}");
+            }
+        }
+
+        for bad in [vec![0xff, 0xff, 0xff], vec![1, 1, 11]] {
+            let writable = WorkspaceRootDoc::from_update_v1("ws-ro", 2, &bad).err();
+            let readonly = WorkspaceRootDoc::from_update_v1_readonly("ws-ro", 2, &bad).err();
+            assert!(
+                matches!(writable, Some(StoreError::InvalidBinary(_))),
+                "{bad:?}"
+            );
+            assert!(
+                matches!(readonly, Some(StoreError::InvalidBinary(_))),
+                "{bad:?}"
+            );
         }
     }
 }
