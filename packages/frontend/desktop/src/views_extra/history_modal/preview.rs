@@ -105,6 +105,15 @@ impl RenderOnce for Preview {
                         editor
                     })
                 });
+                if let Some(editor) = &editor {
+                    let (shell, editor) = (self.shell.downgrade(), editor.downgrade());
+                    let generation = self.generation;
+                    app.defer(move |app| {
+                        let _ = shell.update(app, |shell, cx| {
+                            shell.register_inline_mention_history_preview(generation, editor, cx);
+                        });
+                    });
+                }
                 (idx, editor)
             });
             state.update(app, |state, _| state.version = version);

@@ -7,6 +7,7 @@
 
 mod blobs;
 mod directory;
+mod mentions;
 mod mount;
 mod pane_focus;
 mod presentation;
@@ -111,6 +112,7 @@ impl MountedEditor {
 /// Manages mounted interactive `Entity<PlaygroundView>` instances across split panes and `PeekView`.
 #[derive(Default)]
 pub struct DesktopEditorHost {
+    mentions: mentions::DesktopMentions,
     pub(crate) reference_shift: Rc<Cell<bool>>,
     pub(crate) reference_middle_press: Rc<RefCell<Option<MiddlePress>>>,
     pub(crate) workspace_origins: HashMap<String, String>,

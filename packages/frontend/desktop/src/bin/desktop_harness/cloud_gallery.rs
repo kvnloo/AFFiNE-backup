@@ -57,6 +57,7 @@ pub(super) fn attach_collab_fixture(session: &DesktopSession, admin: GalleryAdmi
     update_shell(session, |view, cx| {
         view.attach_cloud(desktop_cloud, cx);
         view.attach_collab_ports(ports, cx);
+        view.attach_mention_members_port(Box::new(GalleryMembers));
     })?;
     update_shell(session, |view, cx| {
         view.select_cloud_workspace(

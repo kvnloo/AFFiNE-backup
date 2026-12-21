@@ -192,6 +192,8 @@
   "collab.local_share.local_cloud_description": "Zum Teilen von Seiten ist AFFiNE Sync erforderlich.",
   "collab.local_share.settings_sign": "Anmelden / Registrieren",
   "collab.local_share.sync_affine_cloud": "Mit AFFiNE Cloud synchronisieren",
+  "collab.mention.no_access": "Dieses Mitglied hat keinen Zugriff auf das Dokument.",
+  "collab.mention.not_notified": "Mitglied nicht benachrichtigt",
   "collab.notification_popover.delete_all": "Alle Benachrichtigungen löschen",
   "collab.notification_popover.description": "Du wirst hier über @Erwähnungen und Einladungen zum Workspace benachrichtigt.",
   "collab.notification_popover.sign_in": "Einloggen",

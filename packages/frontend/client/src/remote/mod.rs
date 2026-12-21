@@ -12,6 +12,7 @@ mod error;
 mod history;
 mod license;
 mod members;
+mod mentions;
 mod notifications;
 mod opaque;
 mod probe;
@@ -65,6 +66,7 @@ pub use members::{
     WorkspaceCapabilities, WorkspaceMember, WorkspaceMembersPort, WorkspaceRole,
     member_action_permissions, member_row_actions,
 };
+pub use mentions::{MentionInput, MentionOutcome, PublicUser, PublicUserLookup};
 pub use notifications::{
     Notification, NotificationDocMode, NotificationInboxSession, NotificationKind,
     NotificationLevel, NotificationTarget, NotificationsPort,

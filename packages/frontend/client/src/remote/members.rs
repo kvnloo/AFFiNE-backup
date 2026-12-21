@@ -1,6 +1,6 @@
 use affine_store::AccountScope;
 
-use super::{RemoteError, RemoteFuture};
+use super::{MentionInput, MentionOutcome, PublicUserLookup, RemoteError, RemoteFuture};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct MemberUserId(pub String);
@@ -332,6 +332,22 @@ pub fn member_row_actions(
 }
 
 pub trait WorkspaceMembersPort {
+    fn public_user_by_id<'a>(
+        &'a mut self,
+        _scope: &'a AccountScope,
+        _id: &'a str,
+    ) -> RemoteFuture<'a, PublicUserLookup> {
+        Box::pin(async { Ok(PublicUserLookup::Unknown) })
+    }
+
+    fn mention_user<'a>(
+        &'a mut self,
+        _scope: &'a AccountScope,
+        _input: &'a MentionInput,
+    ) -> RemoteFuture<'a, MentionOutcome> {
+        Box::pin(async { Ok(MentionOutcome::Unsupported) })
+    }
+
     fn workspace_capabilities<'a>(
         &'a mut self,
         scope: &'a AccountScope,

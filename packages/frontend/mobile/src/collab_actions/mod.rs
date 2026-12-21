@@ -291,6 +291,7 @@ impl MobileShellView {
     pub(crate) fn sync_discussion(&mut self, cx: &mut Context<Self>) {
         self.sync_notification_inbox(cx);
         self.sync_comment_editor(cx);
+        self.sync_inline_mention_context(cx);
     }
 
     pub(crate) fn collab_error_message(&self, error: &CollabError) -> CollabMessage {

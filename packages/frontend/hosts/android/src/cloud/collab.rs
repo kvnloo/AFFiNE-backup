@@ -11,9 +11,10 @@ use affine_client::remote::{
     CreateCommentInput, CreateReplyInput, DocHistoryEntry, DocHistoryPage, DocHistoryPort,
     DocHistorySnapshot, DocPublicationPort, DocShareState, InviteLinkInfo, InviteLinkTtl,
     InviteOutcome, InvitePreview, InviteToken, MemberInviteStatus, MemberPage, MemberQuery,
-    MemberUserId, Notification, NotificationsPort, Page, PageQuery, PublicDocSummary,
-    PublicDocViewMode, Quota, RemoteError, RemoteFuture, RemoteWorkspace, Reply, ServerProbe,
-    ServerProbePort, StreamRequest, WorkspaceCapabilities, WorkspaceMembersPort, WorkspaceRole,
+    MemberUserId, MentionInput, MentionOutcome, Notification, NotificationsPort, Page, PageQuery,
+    PublicDocSummary, PublicDocViewMode, PublicUserLookup, Quota, RemoteError, RemoteFuture,
+    RemoteWorkspace, Reply, ServerProbe, ServerProbePort, StreamRequest, WorkspaceCapabilities,
+    WorkspaceMembersPort, WorkspaceRole,
 };
 use affine_compat_v027::CompatV027Adapter;
 use affine_mobile::state::MobileCloudHost;
@@ -157,7 +158,36 @@ impl CatalogPort for AndroidCloudMobileHost {
     }
 }
 
+/// Forward one scoped port call to the adapter with owned copies of its arguments.
+macro_rules! scoped {
+    ($host:ident.$run:ident($scope:ident) $call:ident($($arg:ident),*)) => {{
+        let scope = $scope.clone();
+        $(let $arg = $arg.to_owned();)*
+        $host.$run(scope.clone(), move |adapter| {
+            let scope = scope.clone();
+            $(let $arg = $arg.clone();)*
+            Box::pin(async move { adapter.$call(&scope, $(&$arg),*).await })
+        })
+    }};
+}
+
 impl WorkspaceMembersPort for AndroidCloudMobileHost {
+    fn public_user_by_id<'a>(
+        &'a mut self,
+        scope: &'a AccountScope,
+        id: &'a str,
+    ) -> RemoteFuture<'a, PublicUserLookup> {
+        scoped!(self.run_scoped(scope) public_user_by_id(id))
+    }
+
+    fn mention_user<'a>(
+        &'a mut self,
+        scope: &'a AccountScope,
+        input: &'a MentionInput,
+    ) -> RemoteFuture<'a, MentionOutcome> {
+        scoped!(self.run_scoped(scope) mention_user(input))
+    }
+
     fn workspace_capabilities<'a>(
         &'a mut self,
         scope: &'a AccountScope,
@@ -522,19 +552,6 @@ impl DocHistoryPort for AndroidCloudMobileHost {
             })
         })
     }
-}
-
-/// Forward one scoped port call to the adapter with owned copies of its arguments.
-macro_rules! scoped {
-    ($host:ident.$run:ident($scope:ident) $call:ident($($arg:ident),*)) => {{
-        let scope = $scope.clone();
-        $(let $arg = $arg.to_owned();)*
-        $host.$run(scope.clone(), move |adapter| {
-            let scope = scope.clone();
-            $(let $arg = $arg.clone();)*
-            Box::pin(async move { adapter.$call(&scope, $(&$arg),*).await })
-        })
-    }};
 }
 
 impl CommentsPort for AndroidCloudMobileHost {

@@ -390,6 +390,7 @@ type ViewsKey = (u64, Option<super::navigation::PropertiesKey>);
 pub(crate) struct DerivedCache {
     pub(crate) active_workspace_avatar_key: Option<String>,
     pub(crate) workspace_avatar_generation: u64,
+    pub(crate) workspace_visit: u64,
     pub(super) member_labels: BTreeMap<String, String>,
     /// The cloud workspace whose published documents the server listed, and their IDs.
     pub(super) shared_docs: Option<(String, std::collections::BTreeSet<String>)>,

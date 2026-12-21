@@ -458,6 +458,7 @@ impl crate::DesktopShellView {
         self.sync_notification_inbox(cx);
         self.sync_cloud_workspace_names(cx);
         self.sync_comments_context(cx);
+        self.sync_inline_mention_context(cx);
     }
 }
 

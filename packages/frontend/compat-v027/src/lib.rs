@@ -13,6 +13,7 @@ mod history;
 pub mod http;
 mod license;
 mod members;
+mod mentions;
 pub mod migration;
 mod notifications;
 pub mod peer;

@@ -192,6 +192,8 @@
   "collab.local_share.local_cloud_description": "ドキュメントを共有するにはAFFiNE Syncが必要です。",
   "collab.local_share.settings_sign": "ログイン / サインイン",
   "collab.local_share.sync_affine_cloud": "AFFiNE Cloudと同期",
+  "collab.mention.no_access": "このメンバーにはこのドキュメントへのアクセス権がありません。",
+  "collab.mention.not_notified": "メンバーに通知できませんでした",
   "collab.notification_popover.delete_all": "すべての通知を削除",
   "collab.notification_popover.description": "ここで@メンションとワークスペースの招待を通知します。",
   "collab.notification_popover.sign_in": "ログイン",

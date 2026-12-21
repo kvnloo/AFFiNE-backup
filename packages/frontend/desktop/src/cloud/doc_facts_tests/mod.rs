@@ -13,8 +13,8 @@ use affine_client::{
     remote::{
         DocPublicationPort, DocShareState, InviteLinkInfo, InviteLinkTtl, InviteOutcome,
         InvitePreview, InviteToken, MemberInviteStatus, MemberPage, MemberQuery, MemberUserId,
-        PublicDocSummary, PublicDocViewMode, RemoteError, RemoteFuture, WorkspaceCapabilities,
-        WorkspaceMember, WorkspaceMembersPort, WorkspaceRole,
+        MentionInput, MentionOutcome, PublicDocSummary, PublicDocViewMode, RemoteError,
+        RemoteFuture, WorkspaceCapabilities, WorkspaceMember, WorkspaceMembersPort, WorkspaceRole,
     },
 };
 use affine_store::AccountScope;
@@ -32,6 +32,7 @@ struct Server {
     held: Cell<bool>,
     wakers: RefCell<Vec<Waker>>,
     member_pages: Cell<u32>,
+    mention_calls: Cell<u32>,
     lists: Cell<u32>,
     /// The number of list reads that fail before one succeeds.
     failing_lists: Cell<u32>,
@@ -163,6 +164,21 @@ impl WorkspaceMembersPort for Members {
                 total_count: total as u32,
                 has_more: skip + take < total,
             })
+        })
+    }
+    fn mention_user<'a>(
+        &'a mut self,
+        _: &'a AccountScope,
+        input: &'a MentionInput,
+    ) -> RemoteFuture<'a, MentionOutcome> {
+        let server = &self.0;
+        let id = server.mention_calls.get() + 1;
+        server.mention_calls.set(id);
+        let answer = server.answer();
+        Box::pin(async move {
+            answer.await;
+            assert_eq!(input.user_id, "bert");
+            Ok(MentionOutcome::Sent(format!("notice-{id}")))
         })
     }
     fn invite_by_emails<'a>(
@@ -453,6 +469,9 @@ impl Shell {
         (self.server.member_pages.get(), self.server.lists.get())
     }
 }
+
+#[cfg(test)]
+mod mentions;
 
 #[test]
 fn document_facts_ports_alone_read_published_docs_and_members_once_per_sign_in() {

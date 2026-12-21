@@ -2,6 +2,7 @@ mod blocks;
 mod clone;
 mod database;
 mod export;
+mod mention_anchor;
 mod order;
 mod replacement;
 mod structure;
@@ -16,6 +17,7 @@ mod topology;
 mod v1_order;
 mod workspace;
 
+pub use mention_anchor::MentionAnchor;
 pub use replacement::{
     TextReplacementSpans, delta_plain_and_utf16_len, is_inline_object_attrs, is_inline_object_run,
     normalize_single_line_text, sanitize_single_line_delta,
@@ -51,7 +53,7 @@ use y_octo::{
 
 use crate::{
     DocError, DocResult,
-    read::{PageSnapshot, SnapshotReadCache},
+    read::{MentionIndex, PageSnapshot, SnapshotReadCache},
     validate_client_id,
 };
 
@@ -271,6 +273,7 @@ pub struct PageDocSession {
     surface_element_order: RefCell<BTreeMap<String, Vec<String>>>,
     table_extra_axis_ids: RefCell<BTreeMap<String, (u64, Vec<String>, Vec<String>)>>,
     snapshot_cache: RefCell<SnapshotReadCache>,
+    mention_index: RefCell<MentionIndex>,
     revision: Cell<u64>,
     local_commits: Cell<u64>,
     order_key_counter: Cell<u64>,
@@ -366,6 +369,7 @@ impl PageDocSession {
             surface_element_order: RefCell::new(BTreeMap::new()),
             table_extra_axis_ids: RefCell::new(BTreeMap::new()),
             snapshot_cache: RefCell::default(),
+            mention_index: RefCell::default(),
             revision: Cell::new(0),
             local_commits: Cell::new(0),
             order_key_counter: Cell::new(0),
@@ -480,6 +484,10 @@ impl PageDocSession {
     /// Target of the `blocks` root `Y.Map` holding every block of this page.
     pub fn blocks_target(&self) -> &TypeTarget {
         &self.blocks_target
+    }
+
+    pub(crate) fn mention_index(&self) -> &RefCell<MentionIndex> {
+        &self.mention_index
     }
 
     pub(crate) fn snapshot_cache_mut(&self) -> std::cell::RefMut<'_, SnapshotReadCache> {

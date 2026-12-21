@@ -1,8 +1,9 @@
 use affine_client::remote::{
     AcceptInviteOutcome, CatalogPort, InviteConfirmationReason, InviteEntryStatus, InviteLinkInfo,
     InviteLinkTtl, InviteOutcome, InvitePreview, InviteToken, MemberInviteStatus, MemberPage,
-    MemberQuery, MemberUserId, RemoteError, RemoteFuture, RemoteResult, ServerDeployment,
-    WorkspaceCapabilities, WorkspaceMember, WorkspaceMembersPort, WorkspaceRole,
+    MemberQuery, MemberUserId, MentionInput, MentionOutcome, PublicUserLookup, RemoteError,
+    RemoteFuture, RemoteResult, ServerDeployment, WorkspaceCapabilities, WorkspaceMember,
+    WorkspaceMembersPort, WorkspaceRole,
 };
 use affine_store::AccountScope;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -288,6 +289,22 @@ impl<T: RawHttpTransport> CompatV027Adapter<T> {
 }
 
 impl<T: RawHttpTransport> WorkspaceMembersPort for CompatV027Adapter<T> {
+    fn public_user_by_id<'a>(
+        &'a mut self,
+        scope: &'a AccountScope,
+        id: &'a str,
+    ) -> RemoteFuture<'a, PublicUserLookup> {
+        self.fetch_public_user(scope, id)
+    }
+
+    fn mention_user<'a>(
+        &'a mut self,
+        scope: &'a AccountScope,
+        input: &'a MentionInput,
+    ) -> RemoteFuture<'a, MentionOutcome> {
+        self.send_mention(scope, input)
+    }
+
     fn workspace_capabilities<'a>(
         &'a mut self,
         scope: &'a AccountScope,

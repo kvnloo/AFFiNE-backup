@@ -192,6 +192,7 @@ impl PlaygroundView {
                 if let Some(menu) = self.overlays.linked_doc_menu_mut() {
                     let max_idx = menu.row_count().saturating_sub(1);
                     let next = (*idx).min(max_idx);
+                    menu.selection_explicit = true;
                     if menu.selected != next {
                         menu.selected = next;
                         menu.reveal_selected = true;
@@ -246,6 +247,11 @@ impl PlaygroundView {
                 if matches!(row_kind, LinkedDocRowKind::MoreMembers) {
                     if let Some(menu) = self.overlays.linked_doc_menu_mut() {
                         menu.members_expanded = true;
+                        if menu.members_has_more {
+                            use std::sync::atomic::{AtomicU64, Ordering};
+                            static NEXT_REQUEST: AtomicU64 = AtomicU64::new(2);
+                            menu.member_request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+                        }
                         menu.reveal_selected = true;
                         let max_idx = menu.row_count().saturating_sub(1);
                         menu.selected = menu.selected.min(max_idx);

@@ -12,10 +12,11 @@ use affine_client::{
         AccountProfile, CaptchaProof, CatalogPort, DocHistoryEntry, DocHistoryPage, DocHistoryPort,
         DocHistorySnapshot, DocPublicationPort, DocShareState, InviteEntryStatus, InviteLinkInfo,
         InviteLinkTtl, InviteOutcome, InvitePreview, InviteToken, LoginExchange, LoginMethod,
-        LoginPreflight, MemberInviteStatus, MemberPage, MemberQuery, MemberUserId, OAuthStart,
-        PublicDocAddress, PublicDocBlob, PublicDocBundle, PublicDocHead, PublicDocReader,
-        PublicDocSummary, PublicDocViewMode, Quota, RefreshAttempt, RemoteError, RemoteFuture,
-        RemoteWorkspace, ServerProbe, ServerProbePort, SessionGrant, SessionInfo, SessionPort,
+        LoginPreflight, MemberInviteStatus, MemberPage, MemberQuery, MemberUserId, MentionInput,
+        MentionOutcome, OAuthStart, PublicDocAddress, PublicDocBlob, PublicDocBundle,
+        PublicDocHead, PublicDocReader, PublicDocSummary, PublicDocViewMode, PublicUser,
+        PublicUserLookup, Quota, RefreshAttempt, RemoteError, RemoteFuture, RemoteWorkspace,
+        ServerProbe, ServerProbePort, SessionGrant, SessionInfo, SessionPort,
         WorkspaceCapabilities, WorkspaceMember, WorkspaceMembersPort, WorkspaceRole,
     },
 };
@@ -370,6 +371,41 @@ impl DesktopCloudHost for GalleryCloud {
 
 pub(super) struct GalleryMembers;
 impl WorkspaceMembersPort for GalleryMembers {
+    fn public_user_by_id<'a>(
+        &'a mut self,
+        _: &'a AccountScope,
+        id: &'a str,
+    ) -> RemoteFuture<'a, PublicUserLookup> {
+        Box::pin(async move {
+            let name = match id {
+                "u-1" => "Lin Chen",
+                "u-2" => "Maya Patel",
+                "u-3" => "Soren Lind",
+                "u-4" => "External Reviewer",
+                _ => return Ok(PublicUserLookup::Removed),
+            };
+            Ok(PublicUserLookup::Found(PublicUser {
+                id: id.into(),
+                name: Some(name.into()),
+                avatar_url: None,
+            }))
+        })
+    }
+
+    fn mention_user<'a>(
+        &'a mut self,
+        _: &'a AccountScope,
+        input: &'a MentionInput,
+    ) -> RemoteFuture<'a, MentionOutcome> {
+        Box::pin(async move {
+            if input.user_id == "u-2" {
+                Ok(MentionOutcome::DocAccessDenied)
+            } else {
+                Ok(MentionOutcome::Sent("gallery-notice".into()))
+            }
+        })
+    }
+
     fn workspace_capabilities<'a>(
         &'a mut self,
         _: &'a AccountScope,

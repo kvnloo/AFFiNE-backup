@@ -19,10 +19,10 @@ use affine_client::{
         AcceptInviteOutcome, DocHistoryEntry, DocHistoryPage, DocHistoryPort, DocHistorySnapshot,
         DocPublicationPort, DocShareState, InviteConfirmationReason, InviteEntryStatus,
         InviteLinkInfo, InviteLinkTtl, InviteOutcome, InvitePreview, InviteToken,
-        MemberInviteStatus, MemberPage, MemberQuery, MemberUserId, PublicDocAddress, PublicDocBlob,
-        PublicDocBundle, PublicDocHead, PublicDocReader, PublicDocSummary, PublicDocViewMode,
-        RemoteError, RemoteFuture, WorkspaceCapabilities, WorkspaceMember, WorkspaceMembersPort,
-        WorkspaceRole,
+        MemberInviteStatus, MemberPage, MemberQuery, MemberUserId, MentionInput, MentionOutcome,
+        PublicDocAddress, PublicDocBlob, PublicDocBundle, PublicDocHead, PublicDocReader,
+        PublicDocSummary, PublicDocViewMode, RemoteError, RemoteFuture, WorkspaceCapabilities,
+        WorkspaceMember, WorkspaceMembersPort, WorkspaceRole,
     },
 };
 use affine_i18n::Key;
@@ -97,6 +97,9 @@ struct Server {
     snapshots: Vec<(i64, Vec<u8>)>,
     archive_gate: Option<Gate>,
     snapshot_gate: Option<Gate>,
+    mention_gate: Option<Gate>,
+    mention_first_outcome: Option<MentionOutcome>,
+    mentions: Vec<MentionInput>,
     local_copies: Vec<String>,
 }
 
@@ -114,6 +117,33 @@ fn done<'a, T: 'a>(value: Result<T, RemoteError>) -> RemoteFuture<'a, T> {
 }
 
 impl WorkspaceMembersPort for Ports {
+    fn mention_user<'a>(
+        &'a mut self,
+        _scope: &'a AccountScope,
+        input: &'a MentionInput,
+    ) -> RemoteFuture<'a, MentionOutcome> {
+        let (first, gate, outcome) = {
+            let mut server = self.0.lock().unwrap();
+            let first = server.mentions.is_empty();
+            server.mentions.push(input.clone());
+            (
+                first,
+                server.mention_gate.clone(),
+                server.mention_first_outcome.clone(),
+            )
+        };
+        Box::pin(async move {
+            if first {
+                if let Some(gate) = gate {
+                    gate.wait().await;
+                }
+                Ok(outcome.unwrap_or(MentionOutcome::DocAccessDenied))
+            } else {
+                Ok(MentionOutcome::Sent("second-notice".into()))
+            }
+        })
+    }
+
     fn workspace_capabilities<'a>(
         &'a mut self,
         _scope: &'a AccountScope,
@@ -1132,6 +1162,320 @@ fn open_page(state: &mut MobileAppState) {
     state.open_document(DOC, 0.0);
     state.open_sheet(MobileSheet::DocActions, 0.0);
     state.settle_animations(1_000.0);
+}
+
+fn insert_two_mentions(shell: &Shell, ports: &Ports) {
+    use ui::PlatformWindow as _;
+
+    shell.tap("page.block.body-p-0");
+    let at = || {
+        let mut window = shell.platform.windows()[0].clone();
+        let mut input = window.take_input_handler().expect("focused document input");
+        input.replace_text_in_range(None, "@");
+        window.set_input_handler(input);
+        shell.settle();
+    };
+    at();
+    shell.tap("overlay.linked_doc_menu.item.member.1");
+    assert_eq!(ports.0.lock().unwrap().mentions.len(), 1);
+    at();
+    shell.tap("overlay.linked_doc_menu.item.member.1");
+    assert_eq!(ports.0.lock().unwrap().mentions.len(), 1);
+}
+
+fn mention_receipts(page: &PageDocSession) -> Vec<Option<String>> {
+    let (_, delta) = page.read_editable_text("body-p-0").unwrap();
+    delta
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|op| {
+            let mention = op.pointer("/attributes/mention")?;
+            assert_eq!(mention["member"], "bob");
+            let text = op["insert"].as_str().unwrap();
+            assert!(text.bytes().all(|byte| byte == b' '));
+            let receipt = mention
+                .get("notification")
+                .and_then(serde_json::Value::as_str);
+            Some(std::iter::repeat_n(receipt.map(str::to_owned), text.len()))
+        })
+        .flatten()
+        .collect()
+}
+
+fn mention_test_page(id: &str, client_id: u64, title: &str, body: &str) -> PageDocSession {
+    let mut page = PageDocSession::new(id, client_id).unwrap();
+    page.add_block(
+        "root",
+        BlockSpec::Page {
+            title: title.into(),
+        },
+        None,
+        None,
+        1,
+    )
+    .unwrap();
+    page.add_block(
+        "note",
+        BlockSpec::Note { xywh: None },
+        Some("root"),
+        None,
+        2,
+    )
+    .unwrap();
+    page.add_block(
+        "body-p-0",
+        BlockSpec::Paragraph {
+            paragraph_type: ParagraphType::Text,
+            text: body.into(),
+        },
+        Some("note"),
+        None,
+        3,
+    )
+    .unwrap();
+    page
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mentions_follow_the_original_document_across_mobile_navigation_and_persist_receipts() {
+    use affine_client::{DirectKind, HostKind, NavTarget, Origin, SqliteWorkspaceStore};
+    use affine_mobile::MobileWorkspaceBridge;
+    use affine_store::workspace_db::PageIdSource;
+
+    const OTHER: &str = "doc-other";
+    for (route, denied) in [
+        ("stay", false),
+        ("home", false),
+        ("other", false),
+        ("return", false),
+        ("other", true),
+        ("trash", false),
+        ("switch", false),
+    ] {
+        let saved = blocksuite_playground_doc::try_random_client_id().unwrap();
+        let dir = std::env::temp_dir().join(format!("affine-mention-{saved}"));
+        let sqlite = SqliteWorkspaceStore::open(&dir, "workspace", "affine-cloud", WS)
+            .await
+            .unwrap();
+        let mut session = sqlite
+            .load_workspace_session(
+                "alice",
+                41,
+                HostKind::Native,
+                "affine-cloud",
+                scope().origin.as_str(),
+                1_000,
+            )
+            .await
+            .unwrap();
+        let a = mention_test_page(DOC, 172, "Plan", "Draft");
+        let b = mention_test_page(OTHER, 173, "Other", "Unchanged");
+        let original_a = a.encode_update_v1().unwrap();
+        let original_b = b.encode_update_v1().unwrap();
+        for (id, title, page) in [(DOC, "Plan", a), (OTHER, "Other", b)] {
+            session
+                .directory()
+                .lock_directory()
+                .db_mut()
+                .create_page(PageIdSource::Explicit(id), title, 1)
+                .unwrap();
+            sqlite
+                .persist_doc_update(id, &page.encode_update_v1().unwrap(), 1_000)
+                .await
+                .unwrap();
+            session.register_loaded_doc(id, page);
+        }
+
+        let gate = Gate::default();
+        let ports = Ports(Arc::new(Mutex::new(Server {
+            members: vec![
+                member("alice", WorkspaceRole::Admin, MemberInviteStatus::Accepted),
+                member(
+                    "bob",
+                    WorkspaceRole::Collaborator,
+                    MemberInviteStatus::Pending,
+                ),
+            ],
+            mention_gate: Some(gate.clone()),
+            mention_first_outcome: Some(if denied {
+                MentionOutcome::DocAccessDenied
+            } else {
+                MentionOutcome::Sent("first-notice".into())
+            }),
+            ..Default::default()
+        })));
+        let shell = Shell::new(cloud_state(0), Some(&ports));
+        shell.update(|view, _| {
+            view.attach_workspace_bridge(MobileWorkspaceBridge::new(session), 1_000)
+                .unwrap();
+            let ws = view.state.active_workspace_mut();
+            ws.set_doc_crdt_update(DOC, original_a);
+            ws.set_doc_crdt_update(OTHER, original_b.clone());
+            view.state.open_document(DOC, 0.0);
+        });
+        shell.settle();
+        let baseline_b =
+            shell.read(|view| view.state.active_workspace().doc_crdt_updates()[OTHER].clone());
+        insert_two_mentions(&shell, &ports);
+
+        match route {
+            "home" => shell.update(|v, _| {
+                v.state
+                    .navigate_target(NavTarget::Home, Origin::Direct(DirectKind::Home))
+            }),
+            "other" | "return" | "trash" => {
+                shell.update(|v, _| v.state.open_document(OTHER, 3_000.0));
+                shell.settle();
+                assert_eq!(
+                    shell
+                        .read(|v| v.state.page_doc_id().map(str::to_owned))
+                        .as_deref(),
+                    Some(OTHER)
+                );
+                if route == "return" {
+                    shell.update(|v, _| v.state.open_document(DOC, 4_000.0));
+                    shell.settle();
+                } else if route == "trash" {
+                    shell.update(|v, _| {
+                        v.state.active_workspace_mut().doc_mut(DOC).unwrap().trashed = true
+                    });
+                }
+            }
+            "switch" => shell.update(|v, _| {
+                let current = v
+                    .state
+                    .workspace_store
+                    .iter()
+                    .position(|ws| ws.summary.id == WS)
+                    .unwrap();
+                v.state.select_workspace(0, 3_000.0);
+                v.state.select_workspace(current, 4_000.0);
+                v.state.open_document(DOC, 4_000.0);
+            }),
+            _ => {}
+        }
+        shell.settle();
+        let stale = matches!(route, "trash" | "switch");
+        let expected = if stale {
+            vec![None, None]
+        } else {
+            vec![
+                (!denied).then(|| "first-notice".into()),
+                Some("second-notice".into()),
+            ]
+        };
+        let doc_from_update = |id: &str, update: &[u8]| {
+            let mut page = PageDocSession::new(id, 999).unwrap();
+            page.apply_remote_update_v1(update).unwrap();
+            page
+        };
+        gate.open();
+        shell.settle();
+        let requests = ports.0.lock().unwrap().mentions.clone();
+        assert_eq!(
+            requests.len(),
+            if stale { 1 } else { 2 },
+            "{route}, denied={denied}"
+        );
+        for input in requests {
+            assert_eq!(
+                (input.doc_id.as_str(), input.user_id.as_str()),
+                (DOC, "bob")
+            );
+        }
+        assert_eq!(
+            shell.read(|view| view.state.notifications.active_count()),
+            usize::from(denied),
+            "{route}"
+        );
+        shell.read(|view| {
+            let updates = view.state.active_workspace().doc_crdt_updates();
+            assert_eq!(
+                mention_receipts(&doc_from_update(DOC, &updates[DOC])),
+                expected,
+                "{route}, denied={denied}"
+            );
+            assert_eq!(updates[OTHER], baseline_b, "{route}");
+            let bridge = view.workspace_bridge().unwrap();
+            let a = bridge.session().doc_update_v1(DOC).unwrap();
+            let b = bridge.session().doc_update_v1(OTHER).unwrap();
+            assert_eq!(
+                mention_receipts(&doc_from_update(DOC, &a)),
+                expected,
+                "bridge {route}, denied={denied}"
+            );
+            assert_eq!(b, original_b, "bridge {route}");
+        });
+
+        let mut bridge =
+            shell.update(|view, _| view.take_workspace_bridge(5_000).unwrap().unwrap());
+        sqlite
+            .flush_session_mutations(bridge.session_mut(), None, 5_000)
+            .await
+            .unwrap();
+        let stored_a = sqlite.load_doc_session(DOC, 1001).await.unwrap().unwrap();
+        assert_eq!(
+            mention_receipts(&stored_a),
+            expected,
+            "SQLite {route}, denied={denied}"
+        );
+        let stored_b = sqlite.load_doc_session(OTHER, 1002).await.unwrap().unwrap();
+        assert_eq!(
+            stored_b.encode_update_v1().unwrap(),
+            original_b,
+            "SQLite {route}"
+        );
+        drop(bridge);
+        drop(sqlite);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn mentions_keep_an_unnotified_chip_and_send_a_second_insertion_after_the_host_returns() {
+    let gate = Gate::default();
+    let ports = Ports(Arc::new(Mutex::new(Server {
+        members: vec![
+            member("alice", WorkspaceRole::Admin, MemberInviteStatus::Accepted),
+            member(
+                "bob",
+                WorkspaceRole::Collaborator,
+                MemberInviteStatus::Pending,
+            ),
+        ],
+        mention_gate: Some(gate.clone()),
+        ..Default::default()
+    })));
+    let mut state = cloud_state(0);
+    open_page(&mut state);
+    state.close_sheet(1_001.0);
+    state.settle_animations(2_000.0);
+    let shell = Shell::new(state, Some(&ports));
+    insert_two_mentions(&shell, &ports);
+
+    gate.open();
+    shell.settle();
+    let requests = ports.0.lock().unwrap().mentions.clone();
+    assert_eq!(requests.len(), 2);
+    for input in requests {
+        assert_eq!(input.user_id, "bob");
+        assert_eq!(input.workspace_id, WS);
+        assert_eq!(input.doc_id, DOC);
+        assert_eq!(input.title, "Plan");
+        assert_eq!(input.block_id, "body-p-0");
+    }
+    shell.read(|view| {
+        assert_eq!(view.state.notifications.active_count(), 1);
+        let update = &view.state.active_workspace().doc_crdt_updates()[DOC];
+        let mut page = PageDocSession::new(DOC, 999).unwrap();
+        page.apply_remote_update_v1(update).unwrap();
+        assert_eq!(
+            mention_receipts(&page),
+            [None, Some("second-notice".into())]
+        );
+    });
 }
 
 #[test]

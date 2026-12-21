@@ -238,6 +238,11 @@ pub trait WorkspaceDocDirectory {
         Vec::new()
     }
 
+    /// Whether the server has another page of member results.
+    fn member_search_has_more(&self, _query: &str) -> bool {
+        false
+    }
+
     /// Monotonic revision bumped whenever member names or states change.
     fn members_revision(&self) -> u64 {
         0

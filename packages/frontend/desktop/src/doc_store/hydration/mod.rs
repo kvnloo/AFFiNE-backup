@@ -248,6 +248,7 @@ impl DesktopDocStore {
             };
             docs.insert(id, entry);
         }
+        self.derived.workspace_visit = self.derived.workspace_visit.wrapping_add(1);
         self.directory = directory;
         self.docs = docs;
         self.folder_rows = folder_rows;

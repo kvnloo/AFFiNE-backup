@@ -308,6 +308,7 @@ impl MobileBackCoordinator {
 pub struct MobileAppState {
     pub workspace_store: Vec<WorkspaceData>,
     pub active_workspace_idx: usize,
+    pub(crate) workspace_visit: u64,
     pub active_tab: MobileTab,
     pub route: MobileRoute,
     pub active_sheet: MobileSheet,
@@ -414,6 +415,7 @@ impl MobileAppState {
             return;
         }
         self.active_workspace_idx = idx;
+        self.workspace_visit = self.workspace_visit.wrapping_add(1);
         self.home.switch_workspace(&self.workspace_store[idx].scope);
         self.page_session = PageSession::default();
         self.cloud.clear_collaborators();

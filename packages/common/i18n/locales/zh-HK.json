@@ -192,6 +192,8 @@
   "collab.local_share.local_cloud_description": "分享文件需要開啟 AFFiNE 同步。",
   "collab.local_share.settings_sign": "登入 / 建立帳戶",
   "collab.local_share.sync_affine_cloud": "透過 AFFiNE Cloud 同步",
+  "collab.mention.no_access": "該成員沒有此文件的存取權限。",
+  "collab.mention.not_notified": "成員未收到通知",
   "collab.notification_popover.delete_all": "刪除所有通知",
   "collab.notification_popover.description": "此處將通知您有關@提及和工作區邀請。",
   "collab.notification_popover.sign_in": "登入",

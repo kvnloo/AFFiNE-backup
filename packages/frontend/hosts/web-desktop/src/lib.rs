@@ -62,6 +62,8 @@ mod peer;
 mod ports;
 #[cfg(target_arch = "wasm32")]
 mod search;
+#[cfg(any(target_arch = "wasm32", test))]
+mod session_notices;
 #[cfg(target_arch = "wasm32")]
 mod socket;
 #[cfg(target_arch = "wasm32")]
@@ -245,6 +247,7 @@ mod mount {
                 }
                 let mut ports = DesktopCollabPorts::default();
                 let mut doc_facts_ports = None;
+                let mut mention_members_port = None;
                 if let Some(transport) = transport {
                     let reader =
                         CompatV027PublicReader::new(transport, ApiClientKind::Web, now_ms as i64);
@@ -321,6 +324,7 @@ mod mount {
                             )
                     }) {
                         ports.members = Some(Box::new(services()));
+                        mention_members_port = Some(Box::new(services()));
                         ports.publication = Some(Box::new(services()));
                         doc_facts_ports = Some(DocFactsPorts {
                             members: Some(Box::new(services())),
@@ -438,6 +442,9 @@ mod mount {
                     }
                 }
                 shell.attach_collab_ports(ports, cx);
+                if let Some(port) = mention_members_port {
+                    shell.attach_mention_members_port(port);
+                }
                 if let Some(ports) = doc_facts_ports {
                     shell.attach_doc_facts_ports(ports, cx);
                 }

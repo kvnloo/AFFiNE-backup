@@ -37,6 +37,7 @@ pub(super) enum EditorShellEvent {
 #[derive(Default)]
 pub(crate) struct MobileDirShared {
     docs: Vec<EditorDocSummary>,
+    mentions: affine_client::mention_members::MentionDirectory,
     previews: HashMap<String, EditorDocPreview>,
     displays: HashMap<String, EditorDocDisplay>,
     journal_dates: HashMap<String, EditorDocId>,
@@ -50,6 +51,23 @@ pub(crate) struct MobileDirShared {
     /// this directory created. A new document never takes one of them.
     reserved_ids: HashSet<String>,
     pub(super) pending_events: Vec<EditorShellEvent>,
+}
+
+impl MobileDirShared {
+    pub(super) fn mention_scope(
+        &self,
+    ) -> Option<(affine_client::mention_members::MentionScope, u64)> {
+        self.mentions.scope()
+    }
+
+    pub(super) fn set_mention_directory(
+        &mut self,
+        directory: &affine_client::mention_members::MentionDirectory,
+    ) {
+        if !self.mentions.is_same(directory) {
+            self.mentions = directory.clone();
+        }
+    }
 }
 
 fn allocate_doc_id(
@@ -112,6 +130,22 @@ impl MobileShellDocDirectory {
 }
 
 impl WorkspaceDocDirectory for MobileShellDocDirectory {
+    fn resolve_mention_user(&self, user_id: &str) -> playground::directory::MentionUserState {
+        self.shared.borrow().mentions.identity(user_id)
+    }
+
+    fn search_members(&self, query: &str) -> Vec<playground::directory::EditorMemberSummary> {
+        self.shared.borrow().mentions.menu(query).members
+    }
+
+    fn member_search_has_more(&self, query: &str) -> bool {
+        self.shared.borrow().mentions.menu_has_more(query)
+    }
+
+    fn members_revision(&self) -> u64 {
+        self.shared.borrow().mentions.revision()
+    }
+
     fn has_doc(&self, id: &EditorDocId) -> bool {
         self.shared.borrow().previews.contains_key(id.as_str())
     }

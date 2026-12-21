@@ -112,6 +112,28 @@ fn bind_awareness(
 }
 
 impl WorkspaceDocDirectory for ReadonlyPreviewDirectory {
+    fn resolve_mention_user(
+        &self,
+        user_id: &str,
+    ) -> blocksuite_editor::directory::MentionUserState {
+        self.0.resolve_mention_user(user_id)
+    }
+
+    fn members_revision(&self) -> u64 {
+        self.0.members_revision()
+    }
+
+    fn search_members(
+        &self,
+        query: &str,
+    ) -> Vec<blocksuite_editor::directory::EditorMemberSummary> {
+        self.0.search_members(query)
+    }
+
+    fn member_search_has_more(&self, query: &str) -> bool {
+        self.0.member_search_has_more(query)
+    }
+
     fn has_doc(&self, id: &EditorDocId) -> bool {
         self.0.has_doc(id)
     }
@@ -274,6 +296,12 @@ impl DesktopEditorHost {
         let fullscreen_observer = fullscreen.clone();
         let pg_theme = playground_theme_for(effective_theme);
         let initial = entity.update(cx, |view, cx| {
+            super::mentions::bind_mention_handler(
+                view,
+                shell.clone(),
+                cx.weak_entity(),
+                directory.clone(),
+            );
             view.set_block_link_origin(origin);
             view.set_edgeless_capture_flag(capture.clone());
             view.set_web_desktop_link_mode(cfg!(target_arch = "wasm32"));
@@ -439,7 +467,9 @@ impl DesktopEditorHost {
                 }
             }
             this.sync_editors_from_observer(cx);
+            this.sync_inline_mentions(cx);
         });
+        crate::DesktopShellView::defer_inline_mention_sync(cx);
         Some(MountedEditor {
             #[cfg(not(target_family = "wasm"))]
             sqlite_media,
@@ -688,4 +718,59 @@ fn bind_doc_info(
         })
         .detach();
     }));
+}
+
+#[cfg(test)]
+mod mention_preview_tests {
+    use affine_client::{
+        mention_members::{MentionMembers, MentionReadResult, MentionScope},
+        remote::{PublicUser, PublicUserLookup},
+    };
+    use affine_store::{AccountScope, CanonicalOrigin};
+
+    use super::*;
+
+    #[test]
+    fn readonly_preview_reads_member_state_and_revision_from_shared_directory() {
+        let source = directory::DesktopDirectory::new("workspace".into());
+        let preview = ReadonlyPreviewDirectory(source.clone());
+        let mut members = MentionMembers::default();
+        source.set_mention_directory(Some(members.directory_ref()));
+        members.set_scope(
+            Some(MentionScope {
+                account: AccountScope {
+                    origin: CanonicalOrigin::parse("https://team.example.com").unwrap(),
+                    user_id: "actor".into(),
+                },
+                workspace: "workspace".into(),
+                account_generation: Some(1),
+                workspace_generation: 1,
+                workspace_readonly: false,
+            }),
+            None,
+        );
+        members.set_demand(["recipient".to_owned()].into(), Default::default());
+        let revision = preview.members_revision();
+        let read = members.next_read().unwrap();
+        members.complete(
+            &read,
+            MentionReadResult::Identity(PublicUserLookup::Found(PublicUser {
+                id: "recipient".into(),
+                name: Some("Maya".into()),
+                avatar_url: None,
+            })),
+        );
+        assert!(members.publish());
+        assert!(preview.members_revision() > revision);
+        assert_eq!(
+            preview.resolve_mention_user("recipient"),
+            source.resolve_mention_user("recipient")
+        );
+        assert_eq!(
+            preview.resolve_mention_user("recipient"),
+            blocksuite_editor::directory::MentionUserState::Found {
+                name: "Maya".into()
+            }
+        );
+    }
 }

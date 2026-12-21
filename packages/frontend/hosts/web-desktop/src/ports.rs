@@ -23,9 +23,12 @@ use affine_compat_v027::{
 };
 use affine_desktop::cloud::{AccountScope, CanonicalOrigin, IdConverter};
 
-use crate::http_transport::{WebHttp, WebHttpTransport};
+use crate::{
+    http_transport::{WebHttp, WebHttpTransport},
+    session_notices::noticed,
+};
 
-pub(crate) type SessionNotices = Rc<RefCell<Vec<(AccountScope, Option<String>, RemoteError)>>>;
+pub(crate) type SessionNotices = crate::session_notices::SessionNotices<AccountScope>;
 
 pub(crate) struct CookiePorts {
     adapter: CompatV027Adapter<WebHttp>,
@@ -186,22 +189,6 @@ impl BlobPort for CookiePorts {
     }
 }
 
-fn noticed<'a, T: 'a>(
-    notices: SessionNotices,
-    scope: &'a AccountScope,
-    result: RemoteFuture<'a, T>,
-) -> RemoteFuture<'a, T> {
-    Box::pin(async move {
-        let result = result.await;
-        if let Err(error @ (RemoteError::SessionExpired | RemoteError::AccountDeleted)) = &result {
-            notices
-                .borrow_mut()
-                .push((scope.clone(), None, error.clone()));
-        }
-        result
-    })
-}
-
 // Keep the adapter's sign-in flow across calls. Bind a scope before each scoped call.
 macro_rules! forward {
     ($trait:ident; $($name:ident($first:ident: $first_ty:ty $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
@@ -212,16 +199,12 @@ macro_rules! forward {
                 let scope = forward!(@scope $first, $first);
                 self.prepare(scope);
                 let result = self.adapter.$name($first, $($arg),*);
-                let notices = self.notices.clone();
-                Box::pin(async move {
-                    let result = result.await;
-                    if forward!(@collab $trait)
-                        && let (Some(scope), Err(error @ (RemoteError::SessionExpired | RemoteError::AccountDeleted))) = (scope, &result)
-                    {
-                        notices.borrow_mut().push((scope.clone(), None, error.clone()));
-                    }
-                    result
-                })
+                if forward!(@collab $trait)
+                    && let Some(scope) = scope
+                {
+                    return noticed(self.notices.clone(), scope, result);
+                }
+                result
             })*
         }
     };
@@ -270,6 +253,8 @@ forward! {
 
 forward! {
     WorkspaceMembersPort;
+    public_user_by_id(scope: &'a AccountScope, id: &'a str) -> PublicUserLookup;
+    mention_user(scope: &'a AccountScope, input: &'a MentionInput) -> MentionOutcome;
     workspace_capabilities(scope: &'a AccountScope, workspace_id: &'a str) -> WorkspaceCapabilities;
     list_members(scope: &'a AccountScope, workspace_id: &'a str, query: MemberQuery) -> MemberPage;
     invite_by_emails(scope: &'a AccountScope, workspace_id: &'a str, emails: &'a [String]) -> Vec<InviteOutcome>;

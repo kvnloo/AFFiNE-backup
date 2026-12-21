@@ -26,6 +26,7 @@ mod journal_date_strip;
 mod journals;
 mod media_ingest;
 mod members_sheet;
+mod mentions;
 mod native_export;
 #[cfg(not(target_family = "wasm"))]
 mod native_media;

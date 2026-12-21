@@ -261,6 +261,7 @@ impl DesktopDocStore {
         std::mem::swap(&mut self.link_graph, &mut incoming.link_graph);
         self.workspace_buckets.insert(old_idx, incoming);
         self.active_workspace_idx = index;
+        self.derived.workspace_visit = self.derived.workspace_visit.wrapping_add(1);
         self.derived.workspace_avatar_generation =
             self.derived.workspace_avatar_generation.wrapping_add(1);
         self.derived.member_labels.clear();
@@ -442,6 +443,7 @@ impl DesktopDocStore {
                 kind: WorkspaceKind::Local,
             }];
             self.active_workspace_idx = 0;
+            self.derived.workspace_visit = self.derived.workspace_visit.wrapping_add(1);
             self.directory = bucket.directory;
             self.docs = bucket.docs;
             self.folder_rows = bucket.folder_rows;

@@ -30,6 +30,7 @@ pub mod history;
 pub mod host;
 mod ids;
 pub mod links;
+pub mod mention_members;
 pub mod nav;
 pub mod organize;
 pub mod remote;

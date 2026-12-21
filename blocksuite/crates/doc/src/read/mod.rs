@@ -102,6 +102,8 @@ mod cache_splice;
 mod database;
 mod database_views;
 mod heading;
+mod mentions;
+pub(crate) use mentions::MentionIndex;
 mod mindmap_conflicts;
 mod rich_blocks;
 pub(crate) use self::{cache::SnapshotReadCache, cache_splice::DirectTopologyHint};

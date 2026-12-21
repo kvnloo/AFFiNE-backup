@@ -264,6 +264,7 @@ impl NativeCloud {
             },
             cx,
         );
+        shell.attach_mention_members_port(Box::new(self.ports()));
         shell.attach_doc_facts_ports(
             DocFactsPorts {
                 members: Some(Box::new(self.ports())),

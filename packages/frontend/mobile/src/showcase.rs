@@ -422,6 +422,7 @@ pub fn seed_showcase_state(locale: Locale, theme: ThemeMode, today_date: &str) -
     let mut state = MobileAppState {
         workspace_store: vec![primary, personal],
         active_workspace_idx: 0,
+        workspace_visit: 0,
         active_tab: MobileTab::Home,
         route: MobileRoute::Home,
         active_sheet: MobileSheet::None,

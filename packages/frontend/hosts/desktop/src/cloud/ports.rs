@@ -182,6 +182,8 @@ forward! {
 
 forward! {
     WorkspaceMembersPort;
+    public_user_by_id(scope: &'a AccountScope, id: &'a str) -> PublicUserLookup;
+    mention_user(scope: &'a AccountScope, input: &'a MentionInput) -> MentionOutcome;
     workspace_capabilities(scope: &'a AccountScope, workspace_id: &'a str) -> WorkspaceCapabilities;
     list_members(scope: &'a AccountScope, workspace_id: &'a str, query: MemberQuery) -> MemberPage;
     invite_by_emails(scope: &'a AccountScope, workspace_id: &'a str, emails: &'a [String]) -> Vec<InviteOutcome>;

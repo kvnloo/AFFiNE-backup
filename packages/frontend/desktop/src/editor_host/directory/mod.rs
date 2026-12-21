@@ -81,6 +81,7 @@ struct ShownReferences {
 pub(super) struct DesktopDirectory {
     pub(super) workspace_id: String,
     catalog: Rc<RefCell<Catalog>>,
+    mentions: Rc<RefCell<Option<affine_client::mention_members::MentionDirectory>>>,
 }
 
 /// Resolve `store`'s workspace directory and synchronize `today` without borrowing `&mut DesktopEditorHost`.
@@ -113,7 +114,29 @@ impl DesktopDirectory {
         Self {
             workspace_id,
             catalog: Rc::default(),
+            mentions: Rc::default(),
         }
+    }
+
+    pub(in crate::editor_host) fn set_mention_directory(
+        &self,
+        directory: Option<&affine_client::mention_members::MentionDirectory>,
+    ) {
+        let mut current = self.mentions.borrow_mut();
+        let unchanged = match (current.as_ref(), directory) {
+            (Some(current), Some(next)) => current.is_same(next),
+            (None, None) => true,
+            _ => false,
+        };
+        if !unchanged {
+            *current = directory.cloned();
+        }
+    }
+
+    pub(in crate::editor_host) fn mention_scope(
+        &self,
+    ) -> Option<(affine_client::mention_members::MentionScope, u64)> {
+        self.mentions.borrow().as_ref()?.scope()
     }
 
     pub(super) fn sync_today(&self, today: Option<CivilDate>) {
@@ -355,6 +378,40 @@ impl DesktopDirectory {
 }
 
 impl WorkspaceDocDirectory for DesktopDirectory {
+    fn resolve_mention_user(
+        &self,
+        user_id: &str,
+    ) -> blocksuite_editor::directory::MentionUserState {
+        self.mentions.borrow().as_ref().map_or(
+            blocksuite_editor::directory::MentionUserState::Unknown,
+            |directory| directory.identity(user_id),
+        )
+    }
+
+    fn search_members(
+        &self,
+        query: &str,
+    ) -> Vec<blocksuite_editor::directory::EditorMemberSummary> {
+        self.mentions
+            .borrow()
+            .as_ref()
+            .map_or_else(Vec::new, |directory| directory.menu(query).members)
+    }
+
+    fn member_search_has_more(&self, query: &str) -> bool {
+        self.mentions
+            .borrow()
+            .as_ref()
+            .is_some_and(|directory| directory.menu_has_more(query))
+    }
+
+    fn members_revision(&self) -> u64 {
+        self.mentions
+            .borrow()
+            .as_ref()
+            .map_or(0, |directory| directory.revision())
+    }
+
     fn has_doc(&self, id: &EditorDocId) -> bool {
         self.catalog.borrow().docs.has_doc(id)
     }

@@ -504,9 +504,14 @@ pub(super) fn render_linked_doc<V: OverlayHost>(
                         );
                     }
                     LinkedDocRowKind::MoreMembers => {
-                        let count_str = menu.more_members_count_text();
-                        let more_label =
-                            i18n::editor_linked_doc_menu_more_members_hint(locale, &count_str);
+                        let more_label = if menu.members_has_more {
+                            i18n::Key::EditorCommonMore.t(locale).to_string()
+                        } else {
+                            i18n::editor_linked_doc_menu_more_members_hint(
+                                locale,
+                                &menu.more_members_count_text(),
+                            )
+                        };
                         if fully_visible {
                             row = row
                                 .snapshot(

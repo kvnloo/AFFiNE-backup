@@ -1,4 +1,4 @@
-use blocksuite_playground_doc::session::SelectionSnapshot;
+use blocksuite_playground_doc::session::{MentionAnchor, SelectionSnapshot};
 use ui::{Context, Window};
 
 use crate::PlaygroundView;
@@ -15,6 +15,10 @@ pub type ImportDocHandler = Box<dyn FnMut(ImportDocCompletion, &mut Window, &mut
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionInsertedEvent {
     pub doc_id: String,
+    pub title: String,
+    pub page_instance: u64,
+    pub view_revision: u64,
+    pub anchor: MentionAnchor,
     pub block_id: String,
     pub table_cell: Option<(String, String)>,
     pub utf16_offset: u64,
@@ -89,6 +93,12 @@ impl PlaygroundView {
         cx: &Context<Self>,
     ) -> LinkedDocMenuState {
         let members = self.doc_directory().search_members(&query);
+        let members_has_more = self.doc_directory().member_search_has_more(&query);
+        let member_request = self
+            .overlays
+            .linked_doc_menu()
+            .filter(|menu| members_expanded && menu.query.trim() == query.trim())
+            .map_or(1, |menu| menu.member_request);
         let mut menu = LinkedDocMenuState {
             block_id,
             table_cell,
@@ -96,10 +106,13 @@ impl PlaygroundView {
             query,
             query_in_document,
             selected: 0,
+            selection_explicit: false,
             scroll: 0.0,
             reveal_selected: true,
             expanded,
             members_expanded,
+            member_request,
+            members_has_more,
             can_import: self.on_import_doc.is_some() && !self.page_readonly,
             is_touch: self.is_touch_host(),
             calendar_now: self.local_calendar_now(cx),
@@ -108,16 +121,7 @@ impl PlaygroundView {
             presence,
             rect: None,
         };
-        if !menu.query.trim().is_empty()
-            && menu.results.items.is_empty()
-            && menu.members.is_empty()
-            && let Some(idx) = menu
-                .rows()
-                .iter()
-                .position(|row| matches!(row, LinkedDocRowKind::CreatePage))
-        {
-            menu.selected = idx;
-        }
+        menu.selected = menu.default_selection();
         menu
     }
 
@@ -229,9 +233,24 @@ impl PlaygroundView {
         if !committed {
             return Ok(false);
         }
-        if let Some(mut handler) = self.on_mention_inserted.take() {
+        if self.on_mention_inserted.is_some()
+            && let Some(page) = self.page()
+            && let Some(anchor) =
+                page.capture_mention_anchor(block_id, table_cell, offset, member_id)?
+        {
+            let page_instance = page.instance_id();
+            let mut handler = self
+                .on_mention_inserted
+                .take()
+                .expect("mention handler is set");
             let event = MentionInsertedEvent {
                 doc_id: self.page_id.clone().unwrap_or_default(),
+                title: self
+                    .page_snapshot()
+                    .map_or_else(String::new, |page| page.title().to_owned()),
+                page_instance,
+                view_revision: self.doc_rev(),
+                anchor,
                 block_id: block_id.to_string(),
                 table_cell: table_cell.cloned(),
                 utf16_offset: offset,

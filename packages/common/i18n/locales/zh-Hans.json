@@ -192,6 +192,8 @@
   "collab.local_share.local_cloud_description": "共享文档需要开启 AFFiNE 同步。",
   "collab.local_share.settings_sign": "登录 / 注册",
   "collab.local_share.sync_affine_cloud": "通过 AFFiNE Cloud 同步",
+  "collab.mention.no_access": "该成员没有访问此文档的权限。",
+  "collab.mention.not_notified": "成员未收到通知",
   "collab.notification_popover.delete_all": "删除所有通知",
   "collab.notification_popover.description": "您将在这里收到 @提及 和工作区邀请的通知。",
   "collab.notification_popover.sign_in": "登录",

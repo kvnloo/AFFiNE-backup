@@ -98,10 +98,13 @@ pub struct LinkedDocMenuState {
     pub query: String,
     pub query_in_document: bool,
     pub selected: usize,
+    pub selection_explicit: bool,
     pub scroll: f32,
     pub reveal_selected: bool,
     pub expanded: bool,
     pub members_expanded: bool,
+    pub member_request: u64,
+    pub members_has_more: bool,
     /// Whether the active host can import files into workspace docs from `@` -> `Import`.
     pub can_import: bool,
     /// True under touch / mobile form factors to preserve `>= 44 pt` row targets.
@@ -115,6 +118,18 @@ pub struct LinkedDocMenuState {
 }
 
 impl LinkedDocMenuState {
+    pub fn default_selection(&self) -> usize {
+        if !self.query.trim().is_empty() && self.results.items.is_empty() && self.members.is_empty()
+        {
+            return self
+                .rows()
+                .iter()
+                .position(|row| *row == LinkedDocRowKind::CreatePage)
+                .unwrap_or(0);
+        }
+        0
+    }
+
     pub fn visible_doc_count(&self) -> usize {
         if !self.query.trim().is_empty() && self.expanded {
             self.results.items.len()
@@ -157,11 +172,15 @@ impl LinkedDocMenuState {
     }
 
     pub fn has_more_members_row(&self) -> bool {
-        !self.members_expanded && self.members.len() > LINKED_DOC_MAX_DISPLAY
+        self.members_has_more
+            || (!self.members_expanded && self.members.len() > LINKED_DOC_MAX_DISPLAY)
     }
 
     pub fn more_members_count_text(&self) -> String {
-        let remaining = self.members.len().saturating_sub(LINKED_DOC_MAX_DISPLAY);
+        let remaining = self
+            .members
+            .len()
+            .saturating_sub(self.visible_member_count());
         if remaining > LINKED_DOC_MORE_COUNT_CAP {
             format!("{LINKED_DOC_MORE_COUNT_CAP}+")
         } else {
@@ -656,10 +675,13 @@ mod tests {
             query: query.to_string(),
             query_in_document: true,
             selected: 0,
+            selection_explicit: false,
             scroll: 0.0,
             reveal_selected: false,
             expanded,
             members_expanded: false,
+            member_request: 1,
+            members_has_more: false,
             can_import,
             is_touch: false,
             calendar_now,

@@ -11,7 +11,7 @@ impl DesktopDocStore {
     /// step and queue the update for the connected session. Returns whether the document changed.
     pub(crate) fn attach_comment(&mut self, selection: &CommentSelection, id: &str) -> bool {
         let doc_id = selection.document_id.as_str();
-        self.commit_comment_edit(doc_id, |entry| {
+        self.commit_inline_mark(doc_id, |entry| {
             entry
                 .try_session_mut()
                 .is_some_and(|session| matches!(selection.attach(session, id), Ok(Some(_))))
@@ -33,7 +33,7 @@ impl DesktopDocStore {
             Some(false) => Any::False,
             None => Any::Null,
         };
-        self.commit_comment_edit(doc_id, |entry| {
+        self.commit_inline_mark(doc_id, |entry| {
             let spans = entry
                 .snapshot()
                 .root
@@ -62,19 +62,30 @@ impl DesktopDocStore {
         })
     }
 
-    fn commit_comment_edit(
+    pub(crate) fn commit_inline_mark(
         &mut self,
         doc_id: &str,
         edit: impl FnOnce(&mut LiveDocEntry) -> bool,
     ) -> bool {
+        self.try_commit_inline_mark(doc_id, |entry| Ok(edit(entry)))
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn try_commit_inline_mark(
+        &mut self,
+        doc_id: &str,
+        edit: impl FnOnce(&mut LiveDocEntry) -> anyhow::Result<bool>,
+    ) -> anyhow::Result<bool> {
         if self.is_readonly_sqlite()
             || !self
                 .docs
                 .get(doc_id)
                 .is_some_and(|entry| !entry.meta.trashed)
-            || self.ensure_doc_hydrated(doc_id) != Ok(true)
+            || !self
+                .ensure_doc_hydrated(doc_id)
+                .map_err(anyhow::Error::msg)?
         {
-            return false;
+            return Ok(false);
         }
         self.ensure_local_session_doc_loaded(doc_id);
         let Some(entry) = self
@@ -82,31 +93,20 @@ impl DesktopDocStore {
             .get_mut(doc_id)
             .filter(|entry| !entry.meta.trashed)
         else {
-            return false;
+            return Ok(false);
         };
-        let Ok(before) = entry
-            .ensure_session()
-            .and_then(|session| Ok(session.encode_state_vector_v1()?))
-        else {
-            return false;
-        };
-        if !edit(entry) {
-            return false;
+        let before = entry.ensure_session()?.encode_state_vector_v1()?;
+        if !edit(entry)? {
+            return Ok(false);
         }
-        let Some(session) = entry.try_session() else {
-            return false;
-        };
-        let Ok(snapshot) = session.read_page_snapshot_arc() else {
-            return false;
-        };
+        let session = entry.ensure_session()?;
+        let snapshot = session.read_page_snapshot_arc()?;
         let revision = session.revision();
-        let delta = session.encode_diff_v1(&before).ok();
+        let delta = session.encode_diff_v1(&before)?;
         entry.set_snapshot(snapshot);
         entry.revision = revision;
-        if let Some(delta) = delta {
-            self.enqueue_doc_update(doc_id, delta);
-        }
-        true
+        self.enqueue_doc_update(doc_id, delta);
+        Ok(true)
     }
 }
 

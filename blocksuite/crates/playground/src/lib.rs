@@ -15,6 +15,7 @@ pub use block_flow::{
 pub use block_link::{BlockLink, ParsedBlockLink, default_block_link_origin};
 mod chrome;
 mod comments;
+mod mentions;
 pub use comments::CommentSelection;
 mod database_authoring;
 mod doc_panel;
@@ -44,6 +45,8 @@ mod image_cache;
 mod layout_cache;
 mod layout_splice;
 mod media_picker;
+#[cfg(test)]
+mod mention_members_s2_tests;
 #[cfg(test)]
 mod mention_members_tests;
 mod options;

@@ -197,6 +197,7 @@ pub(super) fn create_mobile_playground(
     cx.new(|cx| {
         let mut pv = PlaygroundView::with_options(options, cx);
         pv.set_doc_directory(Box::new(MobileShellDocDirectory::new(shared)));
+        super::mentions::bind_mention_handler(&mut pv, &shell, &open_shared);
         super::notices::bind_editor_notices(&mut pv, scope, shell, cx);
         pv.set_on_active_doc_changed(Box::new(move |doc_id| {
             open_shared
@@ -343,12 +344,13 @@ struct DirectorySnapshot {
 pub(crate) struct EmbeddedPageEditor {
     entity: Option<Entity<PlaygroundView>>,
     pub(crate) dir: Rc<RefCell<MobileDirShared>>,
+    pub(super) mentions: super::mentions::MobileMentions,
     loaded_doc: Option<(Scope, String)>,
     /// CRDT cache revision of the loaded document that the editor content already contains.
     synced_crdt_rev: Option<u64>,
     dir_snapshot: Option<DirectorySnapshot>,
     last_seen_view_sv: Vec<u8>,
-    last_doc_rev: u64,
+    pub(super) last_doc_rev: u64,
     /// Gates last applied to the editor; `None` until the first sync of a new editor.
     applied_gates: Option<EditorGates>,
     selection_ui: NativeSelectionUi,
@@ -508,6 +510,7 @@ impl EmbeddedPageEditor {
                         return;
                     }
                     shell.follow_keyboard_toolbar(&editor, cx);
+                    shell.sync_inline_mentions(cx);
                     let crate::state::MobileRoute::Page(active_doc_id) = shell.state.route.clone()
                     else {
                         return;
@@ -573,6 +576,7 @@ impl EmbeddedPageEditor {
                     shell.page_editor.synced_crdt_rev = crdt_rev;
                     shell.page_editor.last_doc_rev = rev;
                     syncing_obs.set(false);
+                    shell.sync_inline_mentions(cx);
                     cx.notify();
                 },
             );
@@ -670,6 +674,7 @@ impl EmbeddedPageEditor {
             (doc_rev, next_sv)
         });
         if switched_doc || remote_changed {
+            super::mentions::defer_mention_sync(cx);
             self.loaded_doc = Some((ws.scope.clone(), doc_id.to_string()));
             self.synced_crdt_rev = crdt_rev;
             self.last_seen_view_sv = next_sv.unwrap_or_default();
