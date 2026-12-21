@@ -1,4 +1,5 @@
 mod fingerprint;
+mod insert_splice;
 mod reparent_splice;
 mod reuse;
 mod splice;
@@ -25,7 +26,10 @@ use crate::theme::Palette;
 
 use super::rich_blocks::FlowEnvironment;
 use super::*;
-use super::{collapse::page_flow_sections, surface_ref::for_each_surface_ref_preview_block};
+use super::{
+    collapse::{is_folded, page_flow_sections},
+    surface_ref::for_each_surface_ref_preview_block,
+};
 
 /// World-space page layout with per-block reuse across passes.
 #[derive(Default)]
@@ -103,6 +107,8 @@ pub(super) struct FlowPass<'a> {
     pub(super) y: f32,
     /// Bottom margin of the previous sibling, `None` at the start of a flow root.
     pub(super) pending_margin: Option<f32>,
+    /// Whether each value that this pass adds to `y` is an exact whole number.
+    pub(super) exact_int_y: bool,
     pub(super) embed_depth: usize,
     pub(super) visited_embeds: BTreeSet<String>,
     pub(super) text_preedit: Option<&'a TextPreedit>,
@@ -239,6 +245,7 @@ impl BlockFlow {
             stats: FlowStats::default(),
             y: 0.0,
             pending_margin: None,
+            exact_int_y: true,
             embed_depth,
             visited_embeds,
             text_preedit,
@@ -323,6 +330,10 @@ impl BlockFlow {
                     title_spec.margin_bottom,
                 );
             }
+            pass.exact_int_y &= is_exact_f32_int(title_spec.margin_top)
+                && is_exact_f32_int(title_spec.margin_bottom)
+                && title_height.is_none_or(is_exact_f32_int)
+                && is_exact_f32_int(pass.y);
             for nodes in page_flow_sections(root) {
                 pass.pending_margin = None;
                 pass.flow(nodes, 0.0, input.width, 0, default_align, env);
@@ -410,16 +421,33 @@ impl BlockFlow {
     }
 }
 
+/// Whether `v` is a whole number that `f32` adds to another such number without rounding:
+/// the sum of two values up to `2^23` stays inside the exact `2^24` range.
+pub(super) fn is_exact_f32_int(v: f32) -> bool {
+    v.is_finite() && (0.0..=8_388_608.0).contains(&v) && v.fract() == 0.0
+}
+
 impl<'a> FlowPass<'a> {
     fn take_layout(&mut self) -> FlowLayout {
         debug_assert!(self.blocks.windows(2).all(|w| w[0].y <= w[1].y));
+        // The pass checks each value it adds to `y`; the stored blocks show the rest.
+        let exact_int_y = self.exact_int_y
+            && is_exact_f32_int(self.y)
+            && self.blocks.iter().all(|b| {
+                is_exact_f32_int(b.y)
+                    && is_exact_f32_int(b.body.height)
+                    && is_exact_f32_int(b.body.margin_top)
+                    && is_exact_f32_int(b.body.margin_bottom)
+            });
+        let mut lookup = FlowLookup::default();
+        lookup.set_exact_int_y(exact_int_y);
         FlowLayout {
             blocks: std::mem::take(&mut self.blocks),
             width: self.input.width,
             height: self.y,
             direction: self.direction,
             stats: self.stats,
-            lookup: Default::default(),
+            lookup,
         }
     }
 
@@ -479,6 +507,11 @@ impl<'a> FlowPass<'a> {
             };
             let (margin_top, height, margin_bottom, kind) =
                 (body.margin_top, body.height, body.margin_bottom, body.kind);
+            // Check the raw height here: a callout later stores its wrapped height instead.
+            self.exact_int_y &= is_exact_f32_int(margin_top)
+                && is_exact_f32_int(height)
+                && is_exact_f32_int(margin_bottom)
+                && is_exact_f32_int(self.y);
             let gap = self
                 .pending_margin
                 .map_or(margin_top, |previous| previous.max(margin_top));
@@ -569,6 +602,7 @@ impl<'a> FlowPass<'a> {
                     }
                     self.blocks[block_idx].body = Rc::new(wrapped);
                     self.y = block_top + wrapped_h;
+                    self.exact_int_y &= is_exact_f32_int(wrapped_h) && is_exact_f32_int(self.y);
                     self.pending_margin = Some(super::rich_blocks::CALLOUT_MARGIN_Y);
                 } else if matches!(node.content, BlockContent::Attachment { .. }) {
                     // An embedded audio attachment renders only its last `affine:transcription`

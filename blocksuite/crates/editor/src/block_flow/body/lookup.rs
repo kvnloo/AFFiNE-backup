@@ -18,6 +18,28 @@ pub struct FlowLookup {
     cull: OnceCell<CullIndex>,
     /// Indices in `blocks` of the embedded audio players.
     audio_block_indices: OnceCell<Box<[usize]>>,
+    /// Whether the page pass placed each block with whole-pixel `f32` values that add up
+    /// without rounding, so that a later shift by a whole number gives the same `y` as a
+    /// new pass. `false` by default.
+    exact_int_y: bool,
+}
+
+impl FlowLookup {
+    pub fn exact_int_y(&self) -> bool {
+        self.exact_int_y
+    }
+
+    pub fn set_exact_int_y(&mut self, exact: bool) {
+        self.exact_int_y = exact;
+    }
+
+    /// Drop the indexes after a change of `blocks`, and keep [`Self::exact_int_y`].
+    pub fn clear_indexes(&mut self) {
+        *self = Self {
+            exact_int_y: self.exact_int_y,
+            ..Self::default()
+        };
+    }
 }
 
 /// The running maximum of the block bottoms of one layout, in block order, alongside the
@@ -229,6 +251,31 @@ mod tests {
                     "{name} {query}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn clear_indexes_drops_ids_cull_and_audio_indexes_and_keeps_exact_int_y() {
+        let mut layout = layout(
+            &(0..100)
+                .map(|i| format!("b{i}"))
+                .collect::<Vec<_>>()
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        );
+        for exact in [false, true] {
+            layout.lookup.set_exact_int_y(exact);
+            assert_eq!(layout.position("b99"), Some(99));
+            assert!(layout.cull_index().is_some());
+            assert!(layout.audio_block_indices().is_empty());
+            assert!(layout.lookup.ids.get().is_some() && layout.lookup.cull.get().is_some());
+            assert!(layout.lookup.audio_block_indices.get().is_some());
+            layout.lookup.clear_indexes();
+            assert!(layout.lookup.ids.get().is_none(), "ids");
+            assert!(layout.lookup.cull.get().is_none(), "cull");
+            assert!(layout.lookup.audio_block_indices.get().is_none(), "audio");
+            assert_eq!(layout.lookup.exact_int_y(), exact);
         }
     }
 }

@@ -283,6 +283,25 @@ impl BlockFlow {
                 text_preedit,
             );
         }
+        if let FlowStructuralSplice::InsertBatch {
+            parent_id,
+            slot,
+            anchor_id,
+            inserted_ids,
+        } = splice
+        {
+            return self.relayout_insert_batch_splice(
+                previous,
+                input,
+                window,
+                parent_id,
+                slot,
+                anchor_id,
+                inserted_ids,
+                calendar_can_add,
+                text_preedit,
+            );
+        }
         if text_preedit.is_some()
             || input.equation_draft.is_some()
             || input.direction != previous.direction
@@ -306,7 +325,9 @@ impl BlockFlow {
                 target_id,
                 ..
             } => (parent_id, slot, target_id),
-            FlowStructuralSplice::DeleteRange { .. } | FlowStructuralSplice::Reparent { .. } => {
+            FlowStructuralSplice::DeleteRange { .. }
+            | FlowStructuralSplice::Reparent { .. }
+            | FlowStructuralSplice::InsertBatch { .. } => {
                 return Err((previous, 0));
             }
         };
@@ -336,7 +357,9 @@ impl BlockFlow {
                 Some(b1_node)
             }
             FlowStructuralSplice::Merge { .. } => None,
-            FlowStructuralSplice::DeleteRange { .. } | FlowStructuralSplice::Reparent { .. } => {
+            FlowStructuralSplice::DeleteRange { .. }
+            | FlowStructuralSplice::Reparent { .. }
+            | FlowStructuralSplice::InsertBatch { .. } => {
                 return Err((previous, 0));
             }
         };
@@ -379,7 +402,9 @@ impl BlockFlow {
         let (after_slot, after_flow_idx) = match splice {
             FlowStructuralSplice::Split { .. } => (slot + 2, flow_idx + 1),
             FlowStructuralSplice::Merge { .. } => (slot + 1, flow_idx + 2),
-            FlowStructuralSplice::DeleteRange { .. } | FlowStructuralSplice::Reparent { .. } => {
+            FlowStructuralSplice::DeleteRange { .. }
+            | FlowStructuralSplice::Reparent { .. }
+            | FlowStructuralSplice::InsertBatch { .. } => {
                 return Err((previous, 0));
             }
         };

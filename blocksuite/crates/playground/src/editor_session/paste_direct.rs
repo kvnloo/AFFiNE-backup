@@ -4,6 +4,7 @@ use blocksuite_playground_doc::session::LeafPaste;
 use y_octo::{TextDeltaOp, TextInsert};
 
 use super::edit_ops::PasteEntry;
+use crate::layout_splice::FlowSpliceOp;
 
 /// Block properties that plain pasted text can carry.
 const PLAIN_PROPS: [&str; 4] = ["text", "type", "checked", "collapsed"];
@@ -50,6 +51,26 @@ pub(super) fn leaf_paste<'a>(
         head: first.delta(),
         leaves: out,
     })
+}
+
+/// The layout splice that lays out `paste` without a page pass: the leaves follow the anchor
+/// block right before them.
+pub(super) fn insert_batch_splice_candidate(
+    paste: &LeafPaste<'_>,
+) -> Option<(String, usize, FlowSpliceOp)> {
+    let anchor_slot = usize::try_from(paste.slot).ok()?.checked_sub(1)?;
+    Some((
+        paste.parent_id.to_owned(),
+        anchor_slot,
+        FlowSpliceOp::InsertBatch {
+            anchor_id: paste.block_id.to_owned(),
+            inserted_ids: paste
+                .leaves
+                .iter()
+                .map(|(id, ..)| (*id).to_owned())
+                .collect(),
+        },
+    ))
 }
 
 /// A paragraph or list block without children, marks, embeds or other properties.

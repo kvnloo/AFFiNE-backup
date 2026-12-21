@@ -621,6 +621,7 @@ impl PlaygroundView {
                 .collect::<std::collections::HashSet<_>>()
         });
         drop(snapshot);
+        let (splice_base, mut splice) = (self.splice_base(), None);
         let narrow = text_sel.is_some() && single_block && !title && !keep_suffix && use_existing;
         let narrow = narrow && !discard_empty && extra_deletes.is_empty() && !(rich && empty);
         let page = self.page_mut()?;
@@ -634,7 +635,11 @@ impl PlaygroundView {
         let ends = (from, end.offset());
         let direct =
             match super::paste_direct::leaf_paste(narrow, &id, ends, dest.as_ref(), &entries) {
-                Some(paste) => page.paste_leaves_direct(&paste, now)?,
+                Some(paste) => page.paste_leaves_direct(&paste, now)?.inspect(|commit| {
+                    splice = commit
+                        .as_ref()
+                        .and_then(|_| super::paste_direct::insert_batch_splice_candidate(&paste));
+                }),
                 None => None,
             };
         let commit = if let Some(commit) = direct {
@@ -764,6 +769,7 @@ impl PlaygroundView {
                 Some(DocumentSelection::caret(DocPoint::new(last_id, last_pos)));
             self.editor.last_typing = None;
             self.did_edit(commit, None, w, cx);
+            self.arm_paste_splice_hint(splice_base, splice);
         }
         Ok(())
     }

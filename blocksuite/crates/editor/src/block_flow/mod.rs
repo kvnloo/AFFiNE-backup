@@ -110,6 +110,14 @@ pub enum FlowStructuralSplice<'a> {
         inner_slot: usize,
         indented: bool,
     },
+    /// `inserted_ids` were inserted at `slot + 1 ..` after `anchor_id` at `slot` under
+    /// `parent_id`.
+    InsertBatch {
+        parent_id: &'a str,
+        slot: usize,
+        anchor_id: &'a str,
+        inserted_ids: &'a [String],
+    },
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_pdf_provider::{

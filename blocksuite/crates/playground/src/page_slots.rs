@@ -96,7 +96,13 @@ impl PageSlotHeights {
             }
         }
         layout.height += self.above_title + self.below_title + self.below_blocks;
-        layout.lookup = Default::default();
+        // Whole-pixel slots keep the `y` values exact; the splices check the result again.
+        let whole = [self.above_title, self.below_title, self.below_blocks]
+            .iter()
+            .all(|v| v.is_finite() && (0.0..=8_388_608.0).contains(v) && v.fract() == 0.0);
+        let exact = layout.lookup.exact_int_y() && whole;
+        layout.lookup.clear_indexes();
+        layout.lookup.set_exact_int_y(exact);
     }
 }
 

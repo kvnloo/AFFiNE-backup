@@ -14,6 +14,7 @@ use crate::{
 #[cfg(test)]
 thread_local! {
     static REPARENT_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static INSERT_BATCH_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +35,10 @@ pub(crate) enum FlowSpliceOp {
         inner_id: String,
         block_id: String,
         indented: bool,
+    },
+    InsertBatch {
+        anchor_id: String,
+        inserted_ids: Vec<String>,
     },
 }
 
@@ -84,6 +89,15 @@ impl FlowSpliceHint {
                 block_id,
                 inner_slot: self.slot,
                 indented: *indented,
+            },
+            FlowSpliceOp::InsertBatch {
+                anchor_id,
+                inserted_ids,
+            } => FlowStructuralSplice::InsertBatch {
+                parent_id: &self.parent_id,
+                slot: self.slot,
+                anchor_id,
+                inserted_ids,
             },
         }
     }
@@ -233,7 +247,41 @@ impl LayoutKey {
     }
 }
 
+/// The view revisions that [`PlaygroundView::arm_paste_splice_hint`] checks after a paste.
+#[derive(Clone, Copy)]
+pub(crate) struct SpliceBase {
+    epoch: u64,
+    doc_rev: u64,
+    env_rev: u64,
+    had_dirty_text: bool,
+}
+
 impl PlaygroundView {
+    /// Read the revisions before an edit. Read them after any layout pass that the edit needs,
+    /// because that pass clears the dirty text.
+    pub(crate) fn splice_base(&self) -> SpliceBase {
+        SpliceBase {
+            epoch: self.doc_epoch,
+            doc_rev: self.doc_rev,
+            env_rev: self.env_rev,
+            had_dirty_text: self.dirty_text.as_ref().is_some_and(|s| !s.is_empty()),
+        }
+    }
+
+    /// Arm `candidate` after a committed Page-mode paste when the environment did not change.
+    pub(crate) fn arm_paste_splice_hint(
+        &mut self,
+        base: SpliceBase,
+        candidate: Option<(String, usize, FlowSpliceOp)>,
+    ) {
+        if candidate.is_some()
+            && self.mode == crate::PlaygroundMode::Page
+            && self.env_rev == base.env_rev
+        {
+            self.arm_flow_splice_hint(base.epoch, base.doc_rev, base.had_dirty_text, candidate);
+        }
+    }
+
     /// Arm a one-shot structural splice hint after a committed edit.
     pub(crate) fn arm_flow_splice_hint(
         &mut self,
@@ -298,8 +346,14 @@ pub(crate) fn try_reuse_or_splice_layout(
             ) {
                 Ok(layout) => {
                     #[cfg(test)]
-                    if matches!(hint.op, FlowSpliceOp::Reparent { .. }) {
-                        REPARENT_LAYOUT_SPLICE_HITS.with(|hits| hits.set(hits.get() + 1));
+                    match hint.op {
+                        FlowSpliceOp::Reparent { .. } => {
+                            REPARENT_LAYOUT_SPLICE_HITS.with(|hits| hits.set(hits.get() + 1));
+                        }
+                        FlowSpliceOp::InsertBatch { .. } => {
+                            INSERT_BATCH_LAYOUT_SPLICE_HITS.with(|hits| hits.set(hits.get() + 1));
+                        }
+                        _ => {}
                     }
                     Some(layout)
                 }
@@ -339,7 +393,9 @@ mod tests {
     use crate::{
         DocState, HOME_PAGE_ID, PageSlot, PlaygroundView,
         editor_session::{DocPoint, DocumentSelection},
-        layout_splice::{FlowSpliceOp, REPARENT_LAYOUT_SPLICE_HITS},
+        layout_splice::{
+            FlowSpliceOp, INSERT_BATCH_LAYOUT_SPLICE_HITS, REPARENT_LAYOUT_SPLICE_HITS,
+        },
     };
 
     fn seeded_page(count: usize) -> DocState {
@@ -1337,6 +1393,189 @@ mod tests {
                     "expected horizontal embed card height to shrink once same-page preview cleared (before={embed_before_h}, after={})",
                     got_embed.body.height
                 );
+            })
+            .unwrap();
+        });
+    }
+
+    /// A page of `count` paragraphs and an optional same-page linked card at its end, opened
+    /// from a stored update so that a plain paste can write directly.
+    fn loaded_paste_page(count: usize, embed: bool) -> DocState {
+        let mut built = DocState::new("insert-splice", 7).unwrap();
+        built
+            .workspace
+            .create_page(HOME_PAGE_ID, "Insert Splice", 0)
+            .unwrap();
+        let page = built.workspace.page_mut(HOME_PAGE_ID).unwrap();
+        page.untracked_edit(|p| {
+            let title = "Insert Splice".into();
+            p.add_block("root", BlockSpec::Page { title }, None, None, 0)?;
+            p.add_block(
+                "note",
+                BlockSpec::Note { xywh: None },
+                Some("root"),
+                None,
+                0,
+            )?;
+            for i in 0..count {
+                let spec = BlockSpec::Paragraph {
+                    paragraph_type: ParagraphType::Text,
+                    text: format!("paragraph {i} body text"),
+                };
+                p.add_block(format!("p{i}"), spec, Some("note"), None, 0)?;
+            }
+            if embed {
+                let spec = BlockSpec::EmbedLinkedDoc {
+                    page_id: HOME_PAGE_ID.into(),
+                    style: "horizontal".into(),
+                    caption: String::new(),
+                };
+                p.add_block("embed0", spec, Some("note"), None, 0)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let bytes = page.encode_update_v1().unwrap();
+        let mut doc = DocState::new("insert-splice", 22).unwrap();
+        doc.workspace
+            .create_page(HOME_PAGE_ID, "Insert Splice", 0)
+            .unwrap();
+        let page = doc.workspace.page_mut(HOME_PAGE_ID).unwrap();
+        page.apply_remote_update_v1(&bytes).unwrap();
+        doc
+    }
+
+    #[test]
+    fn paste_text_insert_batch_splice_matches_full_layout_history_slots_and_embed_fallback() {
+        use crate::clipboard::Slice;
+
+        let _audio = crate::overlays::tests_audio_block::AUDIO_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        app.update(|cx| {
+            let win = cx
+                .open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+                .unwrap();
+            win.update(cx, |view, w, cx| {
+                let header = PageSlot::new(40.0, 1, |_, _| div().h(px(40.0)).into_any_element());
+                let footer = PageSlot::new(32.0, 2, |_, _| div().h(px(32.0)).into_any_element());
+                view.set_page_slots(Some(header), None);
+                view.set_page_footer_slot(Some(footer));
+                let width = view
+                    .current_page_geometry(f32::from(w.viewport_size().width))
+                    .column_width;
+                // (anchor, new blocks, type into the anchor in the same frame first)
+                for (anchor, k, typed) in [
+                    (0usize, 1usize, false),
+                    (0, 49, true),
+                    (600, 1, true),
+                    (600, 49, false),
+                    (1199, 1, false),
+                    (1199, 49, true),
+                ] {
+                    let label = format!("p{anchor}_k{k}_typed{typed}");
+                    view.set_document(loaded_paste_page(1_200, false), cx);
+                    let anchor_id = format!("p{anchor}");
+                    let before = view.ensure_layout(width, w).unwrap();
+                    let (ptr, cap) = (before.blocks.as_ptr(), before.blocks.capacity());
+                    let head_y = before.blocks[0].y;
+                    drop(before);
+                    let mut caret = DocPoint::new(&anchor_id, 4);
+                    view.editor.selection = Some(DocumentSelection::caret(caret.clone()));
+                    let before_typing = view.shared_page_snapshot().unwrap();
+                    if typed {
+                        view.replace_selection(DocumentSelection::caret(caret.clone()), "xy", w, cx)
+                            .unwrap();
+                        assert!(view.dirty_text.as_ref().is_some_and(|d| !d.is_empty()));
+                        caret = DocPoint::new(&anchor_id, 6);
+                    }
+                    let text: String = (0..=k)
+                        .map(|n| format!("pasted line {n} of the batch"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let selection = DocumentSelection::caret(caret);
+                    let before_paste = view.shared_page_snapshot().unwrap();
+                    let hits = INSERT_BATCH_LAYOUT_SPLICE_HITS.with(|h| h.get());
+                    view.paste_slice(Slice::from_plain(&text), false, w, cx)
+                        .unwrap();
+                    assert!(
+                        matches!(
+                            view.pending_flow_splice.as_ref().map(|h| &h.op),
+                            Some(FlowSpliceOp::InsertBatch { inserted_ids, .. }) if inserted_ids.len() == k
+                        ),
+                        "{label}: expected InsertBatch splice hint"
+                    );
+                    let after_paste = view.shared_page_snapshot().unwrap();
+                    let note = after_paste.block("note").unwrap();
+                    let last_id = note.children[anchor + k].id.clone();
+                    let next_id = format!("p{}", anchor + 1);
+                    let got = view.ensure_layout(width, w).unwrap();
+                    assert!(view.pending_flow_splice.is_none());
+                    assert_eq!(
+                        INSERT_BATCH_LAYOUT_SPLICE_HITS.with(|h| h.get()),
+                        hits + 1,
+                        "{label}: layout splice hit"
+                    );
+                    assert_eq!(got.stats.laid_out, k + 1, "{label}: laid out");
+                    if cap >= got.blocks.len() {
+                        assert_eq!(got.blocks.as_ptr(), ptr, "{label}: Vec<FlowBlock> kept");
+                    }
+                    assert_eq!(got.blocks[0].y, head_y, "{label}: header slot drift");
+                    let want = fresh_full_layout(view, width, w);
+                    let mut check = vec![anchor_id.as_str(), last_id.as_str()];
+                    if anchor + 1 < 1_200 {
+                        check.push(&next_id);
+                    }
+                    assert_flow_parity(&got, &want, &check, &label);
+                    for (g, w) in got.blocks.iter().zip(&want.blocks) {
+                        assert_eq!(g.args, w.args, "{label}: args {}", g.block_id);
+                    }
+                    let last_len = format!("pasted line {k} of the batch").encode_utf16().count();
+                    let caret_after = DocumentSelection::caret(DocPoint::new(&last_id, last_len as u64));
+                    assert_eq!(view.document_selection(), Some(&caret_after), "{label}: caret");
+                    drop(got);
+
+                    view.history(false, w, cx).unwrap();
+                    // Typing and the paste can share one undo step.
+                    let undone_doc = view.shared_page_snapshot().unwrap();
+                    assert!(
+                        undone_doc == before_paste || (typed && undone_doc == before_typing),
+                        "{label}: undo document"
+                    );
+                    if !typed {
+                        assert_eq!(view.shared_page_snapshot().unwrap(), before_paste, "{label}: undo");
+                        assert_eq!(view.document_selection(), Some(&selection), "{label}: undo caret");
+                    }
+                    let undone = view.ensure_layout(width, w).unwrap();
+                    assert_flow_parity(&undone, &fresh_full_layout(view, width, w), &[&anchor_id], &label);
+                    drop(undone);
+                    view.history(true, w, cx).unwrap();
+                    assert_eq!(view.shared_page_snapshot().unwrap(), after_paste, "{label}: redo");
+                    let redone = view.ensure_layout(width, w).unwrap();
+                    assert_flow_parity(&redone, &fresh_full_layout(view, width, w), &check, &label);
+                }
+
+                // A linked card of the same page lays the page out in full instead.
+                view.set_document(loaded_paste_page(8, true), cx);
+                drop(view.ensure_layout(width, w).unwrap());
+                view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p2", 3)));
+                let hits = INSERT_BATCH_LAYOUT_SPLICE_HITS.with(|h| h.get());
+                view.paste_slice(Slice::from_plain("one\ntwo\nthree"), false, w, cx)
+                    .unwrap();
+                assert!(matches!(
+                    view.pending_flow_splice.as_ref().map(|h| &h.op),
+                    Some(FlowSpliceOp::InsertBatch { .. })
+                ));
+                let got = view.ensure_layout(width, w).unwrap();
+                assert_eq!(INSERT_BATCH_LAYOUT_SPLICE_HITS.with(|h| h.get()), hits);
+                assert!(got.stats.laid_out > 3, "embed fallback laid out {}", got.stats.laid_out);
+                assert_flow_parity(&got, &fresh_full_layout(view, width, w), &["p2", "embed0"], "embed");
             })
             .unwrap();
         });
