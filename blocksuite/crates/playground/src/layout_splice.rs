@@ -11,6 +11,11 @@ use crate::{
     layout_cache::LayoutKey,
 };
 
+#[cfg(test)]
+thread_local! {
+    static REPARENT_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FlowSpliceOp {
     Split {
@@ -24,6 +29,11 @@ pub(crate) enum FlowSpliceOp {
     DeleteRange {
         edited_id: String,
         removed_ids: Vec<String>,
+    },
+    Reparent {
+        inner_id: String,
+        block_id: String,
+        indented: bool,
     },
 }
 
@@ -64,25 +74,38 @@ impl FlowSpliceHint {
                 edited_id,
                 removed_ids,
             },
+            FlowSpliceOp::Reparent {
+                inner_id,
+                block_id,
+                indented,
+            } => FlowStructuralSplice::Reparent {
+                note_id: &self.parent_id,
+                inner_id,
+                block_id,
+                inner_slot: self.slot,
+                indented: *indented,
+            },
         }
     }
 }
 
 /// Report whether `node` is an unfolded leaf block eligible for a structural splice hint.
 pub(crate) fn is_unfolded_leaf_node(node: &BlockNode, local_collapsed: &BTreeSet<String>) -> bool {
-    if !node.children.is_empty() || local_collapsed.contains(&node.id) {
-        return false;
-    }
-    !matches!(
-        node.content,
-        BlockContent::Paragraph {
-            collapsed: true,
-            ..
-        } | BlockContent::List {
-            collapsed: true,
-            ..
-        }
-    )
+    node.children.is_empty() && is_unfolded_node(node, local_collapsed)
+}
+
+fn is_unfolded_node(node: &BlockNode, local_collapsed: &BTreeSet<String>) -> bool {
+    !local_collapsed.contains(&node.id)
+        && !matches!(
+            node.content,
+            BlockContent::Paragraph {
+                collapsed: true,
+                ..
+            } | BlockContent::List {
+                collapsed: true,
+                ..
+            }
+        )
 }
 
 /// Locate a direct child `block_id` of a top-level Page-visible `affine:note`.
@@ -159,6 +182,45 @@ pub(crate) fn delete_range_splice_candidate(
     None
 }
 
+/// Hold only the IDs needed to find the same blocks after the edit.
+pub(crate) fn reparent_splice_candidate(
+    root: &BlockNode,
+    parent: &BlockNode,
+    grandparent: Option<&BlockNode>,
+    slot: usize,
+    outdent: bool,
+    local_collapsed: &BTreeSet<String>,
+) -> Option<(String, usize, FlowSpliceOp)> {
+    let (note, inner, inner_slot) = if outdent {
+        if slot + 1 != parent.children.len() {
+            return None;
+        }
+        let note = grandparent?;
+        let inner_slot = note.children.iter().position(|node| node.id == parent.id)?;
+        (note, parent, inner_slot)
+    } else {
+        let inner_slot = slot.checked_sub(1)?;
+        (parent, parent.children.get(inner_slot)?, inner_slot)
+    };
+    let block = parent.children.get(slot)?;
+    if !note.is_page_visible_note()
+        || !root.children.iter().any(|node| node.id == note.id)
+        || !is_unfolded_node(inner, local_collapsed)
+        || !is_unfolded_leaf_node(block, local_collapsed)
+    {
+        return None;
+    }
+    Some((
+        note.id.clone(),
+        inner_slot,
+        FlowSpliceOp::Reparent {
+            inner_id: inner.id.clone(),
+            block_id: block.id.clone(),
+            indented: !outdent,
+        },
+    ))
+}
+
 impl LayoutKey {
     pub(crate) fn same_except_doc_rev(&self, other: &Self) -> bool {
         self.draft_hash == other.draft_hash
@@ -172,7 +234,7 @@ impl LayoutKey {
 }
 
 impl PlaygroundView {
-    /// Arm a one-shot structural splice hint right after a committed Split or Merge.
+    /// Arm a one-shot structural splice hint after a committed edit.
     pub(crate) fn arm_flow_splice_hint(
         &mut self,
         old_epoch: u64,
@@ -234,7 +296,13 @@ pub(crate) fn try_reuse_or_splice_layout(
                 key.environment.phone_calendar_can_add,
                 text_preedit,
             ) {
-                Ok(layout) => Some(layout),
+                Ok(layout) => {
+                    #[cfg(test)]
+                    if matches!(hint.op, FlowSpliceOp::Reparent { .. }) {
+                        REPARENT_LAYOUT_SPLICE_HITS.with(|hits| hits.set(hits.get() + 1));
+                    }
+                    Some(layout)
+                }
                 Err((_, laid_out)) => {
                     *refused += laid_out;
                     None
@@ -263,12 +331,15 @@ pub(crate) fn try_reuse_or_splice_layout(
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use blocksuite_playground_doc::schema::{BlockSpec, ListType, ParagraphType};
     use ui::{AppContext as _, Application, HeadlessPlatform, WindowOptions, div, prelude::*, px};
 
     use crate::{
         DocState, HOME_PAGE_ID, PageSlot, PlaygroundView,
         editor_session::{DocPoint, DocumentSelection},
+        layout_splice::{FlowSpliceOp, REPARENT_LAYOUT_SPLICE_HITS},
     };
 
     fn seeded_page(count: usize) -> DocState {
@@ -712,6 +783,228 @@ mod tests {
                 "{label}: hit {id}"
             );
         }
+    }
+
+    fn page_for_reparent(count: usize) -> DocState {
+        let mut state = DocState::new("reparent-layout", 103).unwrap();
+        state
+            .workspace
+            .create_page(HOME_PAGE_ID, "Reparent layout", 1)
+            .unwrap();
+        let page = state.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+        page.inner_mut()
+            .begin_tx(y_octo::SessionTxOrigin::Untracked)
+            .unwrap();
+        page.add_block(
+            "root",
+            BlockSpec::Page {
+                title: "Reparent layout".into(),
+            },
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+        page.add_block(
+            "note",
+            BlockSpec::Note { xywh: None },
+            Some("root"),
+            None,
+            1,
+        )
+        .unwrap();
+        for i in 0..count {
+            page.add_block(
+                format!("p{i}"),
+                BlockSpec::Paragraph {
+                    paragraph_type: ParagraphType::Text,
+                    text: "An editable paragraph.".into(),
+                },
+                Some("note"),
+                None,
+                1,
+            )
+            .unwrap();
+        }
+        page.inner_mut().commit_tx().unwrap();
+        state
+    }
+
+    fn press_tab(
+        view: &mut PlaygroundView,
+        shift: bool,
+        w: &mut ui::Window,
+        cx: &mut ui::Context<PlaygroundView>,
+    ) {
+        view.editor_key_down(
+            &ui::KeyDownEvent {
+                keystroke: ui::Keystroke {
+                    key: "tab".into(),
+                    key_char: None,
+                    modifiers: ui::Modifiers {
+                        shift,
+                        ..Default::default()
+                    },
+                },
+                is_held: false,
+                prefer_character_input: false,
+            },
+            w,
+            cx,
+        );
+    }
+
+    #[test]
+    fn tab_and_shift_tab_preserve_page_slots_and_match_full_layout() {
+        let _audio = crate::overlays::tests_audio_block::AUDIO_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        app.update(|cx| {
+            let win = cx
+                .open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+                .unwrap();
+            win.update(cx, |view, w, cx| {
+                view.set_calendar_clock(Some(Rc::new(|| (1_773_057_600_000, 0))));
+                let header = PageSlot::new(40.0, 1, |_, _| div().h(px(40.0)).into_any_element());
+                let footer = PageSlot::new(32.0, 2, |_, _| div().h(px(32.0)).into_any_element());
+                view.set_page_slots(Some(header), None);
+                view.set_page_footer_slot(Some(footer));
+                let width = view
+                    .current_page_geometry(f32::from(w.viewport_size().width))
+                    .column_width;
+                for (count, i, direction) in [
+                    (9998, 1, ui::LayoutDirection::Ltr),
+                    (9998, 5000, ui::LayoutDirection::Ltr),
+                    (9998, 9997, ui::LayoutDirection::Ltr),
+                    (8, 4, ui::LayoutDirection::Rtl),
+                ] {
+                    view.set_document(page_for_reparent(count), cx);
+                    w.with_layout_direction(direction, |w| {
+                        let target = format!("p{i}");
+                        let inner = format!("p{}", i - 1);
+                        let initial = view.ensure_layout(width, w).unwrap();
+                        let block_slot = initial.position(&target).unwrap();
+                        let block_ptr = initial.blocks.as_ptr();
+                        drop(initial);
+                        view.editor.selection =
+                            Some(DocumentSelection::caret(DocPoint::new(&target, 3)));
+                        let start_hits = REPARENT_LAYOUT_SPLICE_HITS.with(|hits| hits.get());
+                        for (step, shift) in [false, true, false].into_iter().enumerate() {
+                            press_tab(view, shift, w, cx);
+                            assert!(matches!(
+                                view.pending_flow_splice.as_ref().map(|hint| &hint.op),
+                                Some(FlowSpliceOp::Reparent { indented, .. }) if *indented != shift
+                            ));
+                            let snapshot = view.snapshot.as_ref().unwrap();
+                            let parent = if shift { "note" } else { inner.as_str() };
+                            assert!(
+                                snapshot
+                                    .block(parent)
+                                    .unwrap()
+                                    .children
+                                    .iter()
+                                    .any(|node| node.id == target)
+                            );
+                            let got = view.ensure_layout(width, w).unwrap();
+                            let want = fresh_full_layout(view, width, w);
+                            assert_flow_parity(&got, &want, &[&inner, &target], &target);
+                            assert_eq!(got.position(&target), Some(block_slot));
+                            assert_eq!(got.blocks.as_ptr(), block_ptr);
+                            assert_eq!(got.blocks[block_slot].args, want.blocks[block_slot].args);
+                            assert_eq!(
+                                view.editor.selection.as_ref().unwrap().focus,
+                                DocPoint::new(&target, 3)
+                            );
+                            assert_eq!(
+                                REPARENT_LAYOUT_SPLICE_HITS.with(|hits| hits.get()),
+                                start_hits + step + 1
+                            );
+                        }
+                    });
+                }
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn tab_layout_splice_falls_back_on_shared_layout_stale_revision_and_uncollapse() {
+        let _audio = crate::overlays::tests_audio_block::AUDIO_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        app.update(|cx| {
+            let win = cx
+                .open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+                .unwrap();
+            win.update(cx, |view, w, cx| {
+                view.set_calendar_clock(Some(Rc::new(|| (1_773_057_600_000, 0))));
+                let width = view
+                    .current_page_geometry(f32::from(w.viewport_size().width))
+                    .column_width;
+                for guard in ["shared", "two-edits", "uncollapse", "document-fold"] {
+                    let mut doc = page_for_reparent(8);
+                    if guard == "document-fold" {
+                        doc.workspace
+                            .page_mut(HOME_PAGE_ID)
+                            .unwrap()
+                            .set_block_prop(
+                                "p3",
+                                "prop:collapsed",
+                                y_octo::SessionValue::Any(y_octo::Any::True),
+                                2,
+                            )
+                            .unwrap();
+                    }
+                    view.set_document(doc, cx);
+                    if guard == "uncollapse" {
+                        view.flow.local_collapsed.insert("p3".into());
+                    }
+                    let initial = view.ensure_layout(width, w).unwrap();
+                    let shared = (guard == "shared").then(|| initial.clone());
+                    let old_rect = initial.block("p4").unwrap().rect();
+                    drop(initial);
+                    let hits = REPARENT_LAYOUT_SPLICE_HITS.with(|hits| hits.get());
+                    view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p4", 3)));
+                    press_tab(view, false, w, cx);
+                    if guard == "two-edits" {
+                        view.editor.selection =
+                            Some(DocumentSelection::caret(DocPoint::new("p6", 3)));
+                        press_tab(view, false, w, cx);
+                        let hint = view.pending_flow_splice.as_ref().unwrap();
+                        assert_ne!(view.layout.as_ref().unwrap().0.doc_rev, hint.old_doc_rev);
+                    } else if matches!(guard, "uncollapse" | "document-fold") {
+                        assert!(view.pending_flow_splice.is_none());
+                        assert!(!view.flow.local_collapsed.contains("p3"));
+                    }
+                    let got = view.ensure_layout(width, w).unwrap();
+                    let want = fresh_full_layout(view, width, w);
+                    assert_flow_parity(&got, &want, &["p3", "p4", "p6"], guard);
+                    assert_eq!(
+                        REPARENT_LAYOUT_SPLICE_HITS.with(|hits| hits.get()),
+                        hits,
+                        "{guard}"
+                    );
+                    if let Some(shared) = shared {
+                        assert_eq!(shared.block("p4").unwrap().rect(), old_rect);
+                        assert!(!Rc::ptr_eq(&got, &shared));
+                    }
+                    assert_ne!(got.block("p4").unwrap().rect(), old_rect);
+                }
+            })
+            .unwrap();
+        });
     }
 
     #[test]

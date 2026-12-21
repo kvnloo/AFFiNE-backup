@@ -102,6 +102,14 @@ pub enum FlowStructuralSplice<'a> {
         edited_id: &'a str,
         removed_ids: &'a [String],
     },
+    /// Move `block_id` between the end of `inner_id` and the slot after it in the note.
+    Reparent {
+        note_id: &'a str,
+        inner_id: &'a str,
+        block_id: &'a str,
+        inner_slot: usize,
+        indented: bool,
+    },
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_pdf_provider::{

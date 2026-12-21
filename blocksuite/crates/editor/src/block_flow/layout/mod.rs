@@ -1,4 +1,5 @@
 mod fingerprint;
+mod reparent_splice;
 mod reuse;
 mod splice;
 mod surface_ref_cache;

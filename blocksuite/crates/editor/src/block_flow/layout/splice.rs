@@ -222,7 +222,7 @@ impl BlockFlow {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::{BTreeMap, HashMap};
 
     use blocksuite_playground_doc::{
@@ -239,7 +239,7 @@ mod tests {
     use crate::rich_text::{CaretPosition, WrapAffinity};
     use crate::theme::{PlaygroundTheme, register_bundled_fonts};
 
-    fn page_of(count: usize) -> PageSnapshot {
+    pub(in crate::block_flow::layout) fn page_of(count: usize) -> PageSnapshot {
         let children = (0..count)
             .map(|i| {
                 node(
@@ -277,7 +277,7 @@ mod tests {
         }
     }
 
-    fn expect_err(
+    pub(in crate::block_flow::layout) fn expect_err(
         res: Result<Rc<FlowLayout>, (Rc<FlowLayout>, usize)>,
         label: &str,
     ) -> (Rc<FlowLayout>, usize) {
@@ -287,7 +287,7 @@ mod tests {
         }
     }
 
-    fn input<'a>(
+    pub(in crate::block_flow::layout) fn input<'a>(
         page: &'a PageSnapshot,
         titles: &'a BTreeMap<String, String>,
         images: &'a HashMap<String, ImageSlot>,
@@ -341,7 +341,12 @@ mod tests {
         }
     }
 
-    fn assert_layouts_exact(got: &FlowLayout, want: &FlowLayout, check_ids: &[&str], label: &str) {
+    pub(in crate::block_flow::layout) fn assert_layouts_exact(
+        got: &FlowLayout,
+        want: &FlowLayout,
+        check_ids: &[&str],
+        label: &str,
+    ) {
         assert_eq!(got.height, want.height, "{label}: total height mismatch");
         assert_eq!(got.width, want.width, "{label}: width mismatch");
         assert_eq!(

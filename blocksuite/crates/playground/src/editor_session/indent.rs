@@ -179,6 +179,11 @@ impl PlaygroundView {
             .as_ref()
             .and_then(|s| self.page().and_then(|p| s.snapshot(p).ok()));
 
+        let old_epoch = self.doc_epoch;
+        let old_doc_rev = self.doc_rev;
+        let old_env_rev = self.env_rev;
+        let had_dirty_text = self.dirty_text.as_ref().is_some_and(|set| !set.is_empty());
+        let mut candidate_splice = None;
         let commit = if let [id] = block_ids
             && let Some(root) = snapshot.root.as_ref()
             && root.id != *id
@@ -186,6 +191,19 @@ impl PlaygroundView {
             && page.has_clean_single_parent_topology()?
             && let Some((parent, grandparent, pos)) = find_parent(root, None, id)
         {
+            if self.mode == crate::PlaygroundMode::Page
+                && !had_dirty_text
+                && self.editor.preedit.is_none()
+            {
+                candidate_splice = crate::layout_splice::reparent_splice_candidate(
+                    root,
+                    parent,
+                    grandparent,
+                    pos,
+                    outdent,
+                    &self.flow.local_collapsed,
+                );
+            }
             if outdent {
                 if !nests(parent) || grandparent.is_none() {
                     return Ok(false);
@@ -229,7 +247,11 @@ impl PlaygroundView {
             self.editor.selection = Some(sel);
         }
         self.editor.last_typing = None;
+        let committed = commit.is_some();
         self.did_edit(commit, None, w, cx);
+        if committed && self.env_rev == old_env_rev {
+            self.arm_flow_splice_hint(old_epoch, old_doc_rev, had_dirty_text, candidate_splice);
+        }
         Ok(true)
     }
 

@@ -9,8 +9,15 @@ pub(super) fn is_splice_eligible_node(
     local_collapsed: &BTreeSet<String>,
     local_expanded: &BTreeSet<String>,
 ) -> bool {
-    if !node.children.is_empty()
-        || node.is_edgeless_only()
+    node.children.is_empty() && is_splice_eligible_body_node(node, local_collapsed, local_expanded)
+}
+
+pub(super) fn is_splice_eligible_body_node(
+    node: &BlockNode,
+    local_collapsed: &BTreeSet<String>,
+    local_expanded: &BTreeSet<String>,
+) -> bool {
+    if node.is_edgeless_only()
         || node.heading_level().is_some()
         || local_collapsed.contains(&node.id)
         || local_expanded.contains(&node.id)
@@ -255,6 +262,27 @@ impl BlockFlow {
                 text_preedit,
             );
         }
+        if let FlowStructuralSplice::Reparent {
+            note_id,
+            inner_id,
+            block_id,
+            inner_slot,
+            indented,
+        } = splice
+        {
+            return self.relayout_reparent_splice(
+                previous,
+                input,
+                window,
+                note_id,
+                inner_id,
+                block_id,
+                inner_slot,
+                indented,
+                calendar_can_add,
+                text_preedit,
+            );
+        }
         if text_preedit.is_some()
             || input.equation_draft.is_some()
             || input.direction != previous.direction
@@ -278,7 +306,9 @@ impl BlockFlow {
                 target_id,
                 ..
             } => (parent_id, slot, target_id),
-            FlowStructuralSplice::DeleteRange { .. } => unreachable!("handled above"),
+            FlowStructuralSplice::DeleteRange { .. } | FlowStructuralSplice::Reparent { .. } => {
+                return Err((previous, 0));
+            }
         };
         let Some(note) = root.children.iter().find(|child| {
             child.id == parent_id
@@ -306,7 +336,9 @@ impl BlockFlow {
                 Some(b1_node)
             }
             FlowStructuralSplice::Merge { .. } => None,
-            FlowStructuralSplice::DeleteRange { .. } => unreachable!("handled above"),
+            FlowStructuralSplice::DeleteRange { .. } | FlowStructuralSplice::Reparent { .. } => {
+                return Err((previous, 0));
+            }
         };
         let Some(flow_idx) = previous.position(b0_id) else {
             return Err((previous, 0));
@@ -347,7 +379,9 @@ impl BlockFlow {
         let (after_slot, after_flow_idx) = match splice {
             FlowStructuralSplice::Split { .. } => (slot + 2, flow_idx + 1),
             FlowStructuralSplice::Merge { .. } => (slot + 1, flow_idx + 2),
-            FlowStructuralSplice::DeleteRange { .. } => unreachable!("handled above"),
+            FlowStructuralSplice::DeleteRange { .. } | FlowStructuralSplice::Reparent { .. } => {
+                return Err((previous, 0));
+            }
         };
         let next_visible = note
             .children
