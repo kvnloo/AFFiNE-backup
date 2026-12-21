@@ -372,6 +372,7 @@ struct IosHostS3SmokeTest {
       testAudioSessionBridgeLifecyclePausesAndDeactivates()
       smokeLog("START [5/12]: MetalHostViewController end to end")
       testMetalHostViewControllerEndToEndTextSelectionDragCopyAndMenu()
+      testSelectionSyncKeepsDismissedKeyboardHidden()
       try testControllerRetriesShellMountAfterClosingBootstrapStore()
       try testFirstLocalWorkspaceRequiresTrustedEmptyStateAndResumesReservation()
       smokeLog("START [6/12]: native GPU editor mount and IME")
@@ -1117,6 +1118,61 @@ struct IosHostS3SmokeTest {
     }
 
     smokeLog("PASS [5/8]: MetalHostViewController E2E UITextInteraction, document drag, multi-MIME clipboard, readonly mask, BiDi, soft-wrap, and keyboard scroll passed")
+  }
+
+  @MainActor
+  static func testSelectionSyncKeepsDismissedKeyboardHidden() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let controller = MetalHostViewController(root: .pageEditor)
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    window.layoutIfNeeded()
+    controller.view.layoutIfNeeded()
+    defer { window.isHidden = true }
+    guard let host = controller.hostPointer else {
+      requireS3(false, "Selection sync test needs an editor host")
+      return
+    }
+    let canvas = controller.textHostView
+    _ = affine_ios_host_render_frame(host, 1.0)
+    requireS3(canvas.becomeFirstResponder(), "The canvas must accept editing focus")
+    requireS3(affine_ios_host_select_word_at_point(host, 120, 210), "Select a word in the showcase")
+
+    let keyboardHeight: Float = 336
+    var insets = AffineWindowInsets()
+    insets.ime_bottom = keyboardHeight
+    affine_ios_host_set_insets(host, insets)
+    _ = affine_ios_host_render_frame(host, 2.0)
+
+    // Tap Dismiss at the right end of the 52-point keyboard toolbar.
+    let x = Float(canvas.bounds.maxX) - 26
+    let y = Float(canvas.bounds.maxY) - keyboardHeight - 26
+    affine_ios_host_touch_event(host, 1, 0, x, y, 2010)
+    affine_ios_host_touch_event(host, 1, 2, x, y, 2026)
+    insets.ime_bottom = 0
+    affine_ios_host_set_insets(host, insets)
+    _ = affine_ios_host_render_frame(host, 3.0)
+
+    let selection = affine_ios_host_document_selection_snapshot(host)
+    requireS3(
+      selection.has_selection && !selection.is_collapsed && (selection.start_visible || selection.end_visible),
+      "Dismissing the keyboard must leave a visible range"
+    )
+    requireS3(!affine_ios_host_wants_software_keyboard(host), "Dismiss must hide the keyboard")
+    requireS3(canvas.resignFirstResponder(), "The canvas must give up first responder")
+
+    controller.syncDocumentSelectionFromEditor()
+    requireS3(
+      canvas.isFirstResponder && canvas.inputView != nil && !affine_ios_host_wants_software_keyboard(host),
+      "Selection sync must regain first responder and keep the keyboard hidden"
+    )
+
+    requireS3(canvas.resignFirstResponder() && canvas.becomeFirstResponder(), "The canvas must accept editing focus again")
+    requireS3(
+      canvas.inputView == nil && affine_ios_host_wants_software_keyboard(host),
+      "Editing focus must restore the system keyboard"
+    )
+    _ = canvas.resignFirstResponder()
   }
 
   /// 6. S6 native GPU PlaygroundView mount: zero HostTextPreviewView, live CAMetalLayer,

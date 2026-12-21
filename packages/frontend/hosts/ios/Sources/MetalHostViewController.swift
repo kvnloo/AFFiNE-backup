@@ -771,7 +771,11 @@ final class MetalHostView: UIView, UITextInput {
   }
 
   override func becomeFirstResponder() -> Bool {
-    if let handle = hostHandle, !affine_ios_host_is_surface_readonly(handle) {
+    becomeFirstResponder(restoringSoftwareKeyboard: true)
+  }
+
+  fileprivate func becomeFirstResponder(restoringSoftwareKeyboard: Bool) -> Bool {
+    if restoringSoftwareKeyboard, let handle = hostHandle, !affine_ios_host_is_surface_readonly(handle) {
       affine_ios_host_restore_software_keyboard(handle)
     }
     let ok = super.becomeFirstResponder()
@@ -2612,7 +2616,7 @@ final class MetalHostViewController:
       && !snap.is_collapsed
       && (snap.start_visible || snap.end_visible)
     if hasVisibleRange && !hostView.isFirstResponder && hostView.window != nil {
-      _ = hostView.becomeFirstResponder()
+      _ = hostView.becomeFirstResponder(restoringSoftwareKeyboard: false)
     }
     let nextSig = SelectionSyncSignature(
       hasSelection: snap.has_selection,
@@ -2709,7 +2713,7 @@ final class MetalHostViewController:
         lastPresentedMenuSeq = snap.menu_request_seq
       }
       if !hostView.isFirstResponder {
-        _ = hostView.becomeFirstResponder()
+        _ = hostView.becomeFirstResponder(restoringSoftwareKeyboard: false)
       }
       let clampedX = min(max(rect.midX, 1.0), max(hostView.bounds.width - 1.0, 1.0))
       let clampedY = min(max(rect.minY, 1.0), max(hostView.bounds.height - 1.0, 1.0))
