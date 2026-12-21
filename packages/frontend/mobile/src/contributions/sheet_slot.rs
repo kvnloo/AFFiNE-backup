@@ -300,8 +300,8 @@ impl SheetHandle {
     /// [`ContributedPresentation::BottomDock`]).
     ///
     /// When switching to a non-capturing dock, clears sub-overlay state. The editor that had
-    /// focus gets it back with its selection. If the overlay wrapper had focus, the keyboard
-    /// stays down until the user resumes editing.
+    /// focus gets it back with its selection. The keyboard stays down until the user resumes
+    /// editing unless a rendered child of the overlay still has focus.
     /// Callers must apply any document edits before switching into `captures_input: false`, so
     /// the recorded `local_commits` baseline does not treat the caller's own edit as a user edit.
     pub fn set_presentation(&self, presentation: ContributedPresentation, cx: &mut App) -> bool {
@@ -530,10 +530,12 @@ impl MobileShellView {
             overlay_captures_input = false;
         }
         if !overlay_captures_input && let Some(origin) = self.contrib_focus_origin.take() {
-            // The wrapper has no text input. Keep the keyboard down when focus returns from
-            // the wrapper so the passive dock does not yield to a keyboard it brought up.
+            // A field can keep its focus handle after it stops rendering.
+            let rendered_sheet_child_focused =
+                self.contrib_sheet_focus.contains_focused(window, cx)
+                    && !self.contrib_sheet_focus.is_focused(window);
             let keep_keyboard_down = self.state.active_sheet == MobileSheet::Contributed
-                && self.contrib_sheet_focus.is_focused(window);
+                && !rendered_sheet_child_focused;
             match editor_entity.filter(|editor| {
                 origin == Some((editor.entity_id(), editor.read(cx).page_generation()))
             }) {
@@ -1878,6 +1880,107 @@ mod tests {
             assert!(resumed.elements.contains_key(OPEN_FOCUS_OVERLAY));
             assert!(editor_focus_state(&host).0);
         }
+    }
+
+    #[test]
+    fn passive_dock_keeps_keyboard_down_after_focused_sheet_input_stops_rendering() {
+        struct InputView(ui::FocusHandle);
+
+        impl Render for InputView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().track_focus(&self.0).h(px(48.0))
+            }
+        }
+
+        struct SheetView {
+            input: ui::Entity<InputView>,
+            show_input: bool,
+        }
+
+        impl Render for SheetView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .h(px(52.0))
+                    .when(self.show_input, |body| body.child(self.input.clone()))
+            }
+        }
+
+        let (host, sheets, _, _) = open_page_with_focus_overlays();
+        let sheet_id = "contrib.focus.removed_input";
+        host.update(|shell, window, cx| {
+            let editor = shell.page_editor_entity().expect("page editor").clone();
+            editor.update(cx, |view, cx| view.focus_first_text_block(window, cx));
+            WindowContributions { shell }.register_bottom_sheet(ContributedSheet {
+                id: sheet_id,
+                title: "Composer",
+                title_in: None,
+                takes_text: true,
+                presentation: ContributedPresentation::FullScreen,
+                visible: None,
+                build: Rc::new(|_, _, cx| {
+                    let input = cx.new(|cx| InputView(cx.focus_handle()));
+                    cx.new(|_| SheetView {
+                        input,
+                        show_input: true,
+                    })
+                    .into()
+                }),
+            });
+        });
+        host.pump();
+        assert!(editor_focus_state(&host).0);
+        assert!(host.app.update(|cx| sheets.open_bottom_sheet(sheet_id, cx)));
+        host.pump();
+
+        let (sheet, input_focus) = host.update(|shell, window, cx| {
+            let sheet = shell
+                .contributions
+                .active_sheet
+                .as_ref()
+                .expect("active sheet")
+                .view
+                .clone()
+                .downcast::<SheetView>()
+                .expect("sheet view");
+            let input_focus = sheet.read(cx).input.read(cx).0.clone();
+            window.focus(&input_focus, cx);
+            assert!(shell.contrib_sheet_focus.contains_focused(window, cx));
+            (sheet, input_focus)
+        });
+        host.app.update(|cx| {
+            sheet.update(cx, |view, cx| {
+                view.show_input = false;
+                cx.notify();
+            });
+        });
+        host.pump();
+        host.update(|shell, window, cx| {
+            assert_eq!(window.focused(cx), Some(input_focus));
+            assert!(!shell.contrib_sheet_focus.contains_focused(window, cx));
+        });
+
+        let dock = ContributedPresentation::BottomDock {
+            captures_input: false,
+        };
+        assert!(host.app.update(|cx| sheets.set_presentation(dock, cx)));
+        host.pump();
+        assert!(editor_focus_state(&host).0);
+        let wants_keyboard = host.update(|shell, _, cx| {
+            shell
+                .page_editor_entity()
+                .expect("page editor")
+                .read(cx)
+                .wants_software_keyboard()
+        });
+        assert!(
+            !wants_keyboard,
+            "the passive dock must keep the keyboard down"
+        );
+        assert!(
+            host.frame_snapshot()
+                .elements
+                .contains_key("mobile.sheet.dock")
+        );
     }
 
     #[test]
