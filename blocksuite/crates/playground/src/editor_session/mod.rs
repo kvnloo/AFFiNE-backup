@@ -18,6 +18,7 @@ mod marks;
 mod navigation;
 mod page_edit;
 mod page_ops;
+mod paste_direct;
 mod paste_markdown;
 mod preedit_display;
 #[cfg(test)]

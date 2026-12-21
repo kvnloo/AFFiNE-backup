@@ -26,6 +26,7 @@ pub use clone::VerifiedPageSnapshot;
 pub(crate) use database::parse_legacy_delta_any;
 pub use database::{DatabaseFillValue, DatabaseRowGroupUpdate};
 pub use export::any_to_normalized_json;
+pub use structure::LeafPaste;
 pub use workspace::WorkspaceSession;
 
 use std::{
@@ -282,6 +283,11 @@ pub struct PageDocSession {
     last_text_deletion: Option<(String, u64)>,
     validation_shadow: RefCell<Option<Box<ValidationShadow>>>,
     unclaimed_commits: Vec<SessionCommit<SelectionSnapshot>>,
+    /// Set for good by [`Self::inner_mut`]: a raw write can skip the checks of a direct write.
+    had_raw_inner_mut: bool,
+    /// Set for good when a remote update fails: it can leave state that the checks of a
+    /// direct write do not see.
+    had_failed_remote_apply: bool,
 }
 
 impl PageDocSession {
@@ -373,6 +379,8 @@ impl PageDocSession {
             validation_shadow: RefCell::new(None),
             open_history_group: None,
             unclaimed_commits: Vec::new(),
+            had_raw_inner_mut: false,
+            had_failed_remote_apply: false,
         })
     }
 
@@ -494,6 +502,7 @@ impl PageDocSession {
     }
 
     pub fn inner_mut(&mut self) -> &mut DocSession<SelectionSnapshot> {
+        self.had_raw_inner_mut = true;
         *self.validation_shadow.get_mut() = None;
         self.last_text_deletion = None;
         self.clear_tx_child_graph();
@@ -598,6 +607,12 @@ impl PageDocSession {
     /// [`Self::drain_unclaimed_commits`] and local revision, snapshot cache,
     /// and ordering state are updated before returning `Err`.
     pub fn apply_remote_update_v1(&mut self, bytes: &[u8]) -> DocResult<RemoteApplyResult> {
+        let result = self.apply_remote_update_v1_once(bytes);
+        self.had_failed_remote_apply |= result.is_err();
+        result
+    }
+
+    fn apply_remote_update_v1_once(&mut self, bytes: &[u8]) -> DocResult<RemoteApplyResult> {
         self.unclaimed_commits.clear();
         let _ = self.session.drain_unclaimed_commits();
         let mut shadow = self.validation_shadow.get_mut().take();

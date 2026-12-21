@@ -338,21 +338,16 @@ impl PlaygroundView {
                 extra_deletes.push((parent.id.clone(), n.id.clone()));
             }
         }
-        self.paste_with_target(
-            slice,
-            rich,
-            PasteTarget::BlockSelection {
-                first_parent_id: first_parent.id.clone(),
-                first_slot,
-                first_id,
-                first_editable,
-                first_len,
-                extra_deletes,
-            },
-            media,
-            w,
-            cx,
-        )
+        let target = PasteTarget::BlockSelection {
+            first_parent_id: first_parent.id.clone(),
+            first_slot,
+            first_id,
+            first_editable,
+            first_len,
+            extra_deletes,
+        };
+        drop(snapshot);
+        self.paste_with_target(slice, rich, target, media, w, cx)
     }
 
     pub(super) fn paste_body_clipboard_image(
@@ -625,6 +620,9 @@ impl PlaygroundView {
                 .map(|(_, target, _, _, _)| target.clone())
                 .collect::<std::collections::HashSet<_>>()
         });
+        drop(snapshot);
+        let narrow = text_sel.is_some() && single_block && !title && !keep_suffix && use_existing;
+        let narrow = narrow && !discard_empty && extra_deletes.is_empty() && !(rich && empty);
         let page = self.page_mut()?;
         let before = match text_sel {
             Some(ref sel) => Some(sel.snapshot(page)?),
@@ -633,101 +631,111 @@ impl PlaygroundView {
         if is_block_paste {
             page.stop_capturing()?;
         }
-        let commit = page.structural_edit(now, |page| {
-            for (parent_id, child_id) in extra_deletes.iter().rev() {
-                page.delete_block_subtree(parent_id, child_id, now)?;
-            }
-            let suffix = if !single_block {
-                if keep_suffix {
-                    page.delete_cross_block_range(
-                        (&id, from),
-                        (&end.block_id, end.offset()),
-                        &blocks.intermediate,
-                        &blocks.survivors,
-                        now,
-                    )?;
-                    Vec::new()
-                } else {
-                    // Extract the raw tail of `end.block_id` before deleting the cross-block range
-                    // so body soft newlines and embeds survive when moved into the new trailing block.
-                    let end_delta = page.editable_text_delta(&end.block_id)?;
-                    let (_, raw_suffix) = split_delta(&end_delta, end.offset())?;
-                    let end_full_len = delta_plain_and_utf16_len(&end_delta).1;
-                    page.delete_cross_block_range(
-                        (&id, from),
-                        (&end.block_id, end_full_len),
-                        &blocks.intermediate,
-                        &blocks.survivors,
-                        now,
-                    )?;
-                    raw_suffix
-                }
-            } else {
-                if first_editable && end.offset() > from {
-                    page.remove_text(&id, key, from, end.offset() - from, now)?;
-                }
-                if keep_suffix {
-                    Vec::new()
-                } else {
-                    let original_delta = page.editable_text_delta(&id)?;
-                    let (_, suffix) = split_delta(&original_delta, from)?;
-                    let suffix_len = delta_plain_and_utf16_len(&suffix).1;
-                    if suffix_len > 0 {
-                        page.remove_text(&id, key, from, suffix_len, now)?;
-                    }
-                    suffix
-                }
+        let ends = (from, end.offset());
+        let direct =
+            match super::paste_direct::leaf_paste(narrow, &id, ends, dest.as_ref(), &entries) {
+                Some(paste) => page.paste_leaves_direct(&paste, now)?,
+                None => None,
             };
-            let mut entries = entries.into_iter().peekable();
-            if let Some((block, target, _, _, props)) =
-                entries.next_if(|(_, _, _, existing, _)| *existing)
-            {
-                if rich && empty && !title {
-                    for (k, v) in props.iter().filter(|(k, _)| k != "prop:text") {
-                        page.set_block_prop(&target, k, v.clone(), now)?;
+        let commit = if let Some(commit) = direct {
+            commit
+        } else {
+            page.structural_edit(now, |page| {
+                for (parent_id, child_id) in extra_deletes.iter().rev() {
+                    page.delete_block_subtree(parent_id, child_id, now)?;
+                }
+                let suffix = if !single_block {
+                    if keep_suffix {
+                        page.delete_cross_block_range(
+                            (&id, from),
+                            (&end.block_id, end.offset()),
+                            &blocks.intermediate,
+                            &blocks.survivors,
+                            now,
+                        )?;
+                        Vec::new()
+                    } else {
+                        // Extract the raw tail of `end.block_id` before deleting the cross-block range
+                        // so body soft newlines and embeds survive when moved into the new trailing block.
+                        let end_delta = page.editable_text_delta(&end.block_id)?;
+                        let (_, raw_suffix) = split_delta(&end_delta, end.offset())?;
+                        let end_full_len = delta_plain_and_utf16_len(&end_delta).1;
+                        page.delete_cross_block_range(
+                            (&id, from),
+                            (&end.block_id, end_full_len),
+                            &blocks.intermediate,
+                            &blocks.survivors,
+                            now,
+                        )?;
+                        raw_suffix
                     }
-                }
-                let mut delta = vec![TextDeltaOp::Retain {
-                    retain: from,
-                    format: None,
-                }];
-                if let Some(delta_ops) = &sanitized_first_delta {
-                    delta.extend(delta_ops.iter().cloned());
                 } else {
-                    delta.extend(block.delta());
-                }
-                page.apply_text_delta(&target, key, &delta, now)?;
-            }
-            super::edit_ops::insert_paste_blocks(page, dest.as_ref(), entries, now)?;
-            if discard_empty {
-                if !first_editable && let Some((ref first_parent_id, _)) = block_dest {
-                    page.delete_block_subtree(first_parent_id, &id, now)?;
-                } else {
-                    page.remove_lifting_children(&id, now)?;
-                }
-            }
-            if !suffix.is_empty() {
-                let suffix = if last_id == id && title {
-                    sanitize_single_line_delta(suffix)
-                } else {
-                    suffix
+                    if first_editable && end.offset() > from {
+                        page.remove_text(&id, key, from, end.offset() - from, now)?;
+                    }
+                    if keep_suffix {
+                        Vec::new()
+                    } else {
+                        let original_delta = page.editable_text_delta(&id)?;
+                        let (_, suffix) = split_delta(&original_delta, from)?;
+                        let suffix_len = delta_plain_and_utf16_len(&suffix).1;
+                        if suffix_len > 0 {
+                            page.remove_text(&id, key, from, suffix_len, now)?;
+                        }
+                        suffix
+                    }
                 };
-                if !suffix.is_empty() {
+                let mut entries = entries.into_iter().peekable();
+                if let Some((block, target, _, _, props)) =
+                    entries.next_if(|(_, _, _, existing, _)| *existing)
+                {
+                    if rich && empty && !title {
+                        for (k, v) in props.iter().filter(|(k, _)| k != "prop:text") {
+                            page.set_block_prop(&target, k, v.clone(), now)?;
+                        }
+                    }
                     let mut delta = vec![TextDeltaOp::Retain {
-                        retain: last_pos,
+                        retain: from,
                         format: None,
                     }];
-                    delta.extend(suffix);
-                    page.apply_text_delta(
-                        &last_id,
-                        if last_id == id { key } else { "prop:text" },
-                        &delta,
-                        now,
-                    )?;
+                    if let Some(delta_ops) = &sanitized_first_delta {
+                        delta.extend(delta_ops.iter().cloned());
+                    } else {
+                        delta.extend(block.delta());
+                    }
+                    page.apply_text_delta(&target, key, &delta, now)?;
                 }
-            }
-            Ok(())
-        })?;
+                super::edit_ops::insert_paste_blocks(page, dest.as_ref(), entries, now)?;
+                if discard_empty {
+                    if !first_editable && let Some((ref first_parent_id, _)) = block_dest {
+                        page.delete_block_subtree(first_parent_id, &id, now)?;
+                    } else {
+                        page.remove_lifting_children(&id, now)?;
+                    }
+                }
+                if !suffix.is_empty() {
+                    let suffix = if last_id == id && title {
+                        sanitize_single_line_delta(suffix)
+                    } else {
+                        suffix
+                    };
+                    if !suffix.is_empty() {
+                        let mut delta = vec![TextDeltaOp::Retain {
+                            retain: last_pos,
+                            format: None,
+                        }];
+                        delta.extend(suffix);
+                        page.apply_text_delta(
+                            &last_id,
+                            if last_id == id { key } else { "prop:text" },
+                            &delta,
+                            now,
+                        )?;
+                    }
+                }
+                Ok(())
+            })?
+        };
         if commit.is_some()
             && let Some(before) = before
         {

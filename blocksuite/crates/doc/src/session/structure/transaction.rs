@@ -335,7 +335,7 @@ impl PageDocSession {
         Ok(())
     }
 
-    fn raw_block_entries(
+    pub(super) fn raw_block_entries(
         block_id: &str,
         flavour: &str,
         version: i32,

@@ -3,9 +3,11 @@ mod delete_range;
 mod direct;
 #[cfg(test)]
 mod direct_tests;
+mod paste_direct;
 mod reparent;
 mod transaction;
 
+pub use paste_direct::LeafPaste;
 use y_octo::{Any, SessionReadValue, SessionValue, TextDeltaOp};
 
 use crate::{DocError, DocResult, schema::BlockSpec};
