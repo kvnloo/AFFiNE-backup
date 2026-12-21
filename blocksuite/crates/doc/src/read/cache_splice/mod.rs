@@ -6,6 +6,7 @@
 //! read, shared `Arc<PageSnapshot>`, or invariant mismatch fails closed to full reassembly.
 
 mod batch;
+mod insert_batch;
 mod reparent;
 
 use std::{
@@ -63,6 +64,12 @@ pub(crate) enum DirectTopologyHint {
         moved_id: String,
         old_slot: usize,
         new_slot: usize,
+    },
+    InsertBatch {
+        parent_id: String,
+        anchor_id: String,
+        inserted_ids: Vec<String>,
+        anchor_changed: bool,
     },
 }
 
@@ -311,6 +318,7 @@ impl SnapshotReadCache {
                 self.mark_dirty(&old_parent_id);
                 self.mark_dirty(&new_parent_id);
             }
+            hint @ DirectTopologyHint::InsertBatch { .. } => self.invalidate_insert_batch(&hint),
         }
     }
 
@@ -381,6 +389,7 @@ impl SnapshotReadCache {
         let DirectTopologyHint::History(patch) = hint else {
             return match hint {
                 DirectTopologyHint::Reparent { .. } => self.queue_reparent(commits, hint),
+                DirectTopologyHint::InsertBatch { .. } => self.queue_insert_batch(commits, hint),
                 _ => self.queue_delete_range(commits, hint),
             };
         };

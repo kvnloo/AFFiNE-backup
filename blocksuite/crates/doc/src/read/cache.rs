@@ -61,6 +61,8 @@ pub(crate) struct SnapshotReadCache {
     pub(super) delete_range_splice_hits: usize,
     #[cfg(test)]
     pub(super) reparent_splice_hits: usize,
+    #[cfg(test)]
+    pub(super) insert_batch_splice_hits: usize,
 }
 
 impl SnapshotReadCache {
@@ -275,6 +277,7 @@ impl PageDocSession {
             .and_then(|()| self.refresh_surface_elements(cache))
             .and_then(|()| cache.finish_pending_delete_range(self))
             .and_then(|()| cache.finish_pending_reparent(self))
+            .and_then(|()| cache.finish_pending_insert_batch(self))
         {
             cache.clear();
             return Err(err);
@@ -613,6 +616,7 @@ fn refresh_and_assemble_searchable(
 ) -> DocResult<Option<PageSnapshot>> {
     cache.discard_pending_delete_range();
     cache.discard_pending_reparent();
+    cache.discard_pending_insert_batch();
     if let Err(err) = page.refresh_block_leaves(cache) {
         cache.clear();
         return Err(err);

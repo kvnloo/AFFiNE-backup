@@ -4,7 +4,7 @@ use y_octo::{
     Any, SessionReadValue, SessionValue, StateVector, TextDeltaOp, TextInsert, TypePath, TypeTarget,
 };
 
-use crate::DocResult;
+use crate::{DocResult, read::DirectTopologyHint};
 
 use super::{PageCommit, PageDocSession, TxChildGraph, block_target, split_delta};
 
@@ -206,7 +206,13 @@ impl PageDocSession {
             ..
         } = plan;
         let ids: Vec<String> = blocks.iter().map(|(id, _)| id.clone()).collect();
-        let commit = self.run_direct_undo_step(now_ms, None, |session, blocks_target| {
+        let hint = DirectTopologyHint::InsertBatch {
+            parent_id: paste.parent_id.to_owned(),
+            anchor_id: paste.block_id.to_owned(),
+            inserted_ids: ids.clone(),
+            anchor_changed: removes.0 > 0 || removes.1 > 0 || !paste.head.is_empty(),
+        };
+        let commit = self.run_direct_undo_step(now_ms, Some(hint), |session, blocks_target| {
             let from = paste.from;
             if removes.0 > 0 {
                 session.text_remove(&text, from, removes.0)?;

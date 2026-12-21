@@ -1,6 +1,12 @@
 //! Apply a contiguous deletion to a warm snapshot after validating the commit and old tree.
 
-use std::{collections::BTreeSet, ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    sync::Arc,
+};
+
+use serde_json::Value as JsonValue;
 
 use y_octo::{PathSegment, SessionCommit, SessionOriginKind, SessionReadValue};
 
@@ -57,17 +63,16 @@ fn matches_delete_commit(
 }
 
 fn is_body_leaf(node: &BlockNode) -> bool {
-    node.children.is_empty()
-        && node
-            .props
-            .get("prop:collapsed")
-            .and_then(serde_json::Value::as_bool)
-            != Some(true)
-        && match &node.content {
+    node.children.is_empty() && is_body_content(&node.content, &node.props)
+}
+
+pub(super) fn is_body_content(content: &BlockContent, props: &BTreeMap<String, JsonValue>) -> bool {
+    props.get("prop:collapsed").and_then(JsonValue::as_bool) != Some(true)
+        && match content {
             BlockContent::Paragraph {
                 kind, collapsed, ..
             } => !collapsed && kind.heading_level().is_none(),
-            BlockContent::List { collapsed, .. } => !collapsed && !is_numbered_list(&node.content),
+            BlockContent::List { collapsed, .. } => !collapsed && !is_numbered_list(content),
             BlockContent::Code { .. } => true,
             _ => false,
         }

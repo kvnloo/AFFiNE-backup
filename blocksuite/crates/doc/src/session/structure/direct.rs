@@ -170,7 +170,9 @@ impl PageDocSession {
         {
             if matches!(
                 &patch,
-                DirectTopologyHint::DeleteRange { .. } | DirectTopologyHint::Reparent { .. }
+                DirectTopologyHint::DeleteRange { .. }
+                    | DirectTopologyHint::Reparent { .. }
+                    | DirectTopologyHint::InsertBatch { .. }
             ) {
                 self.history_splice_origins.borrow_mut().clear();
             }
