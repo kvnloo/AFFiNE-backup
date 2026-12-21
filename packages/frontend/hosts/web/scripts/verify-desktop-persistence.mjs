@@ -186,7 +186,7 @@ function staticFile(pkgDir, urlPath) {
       return file.startsWith(dir + '/') ? file : undefined;
     }
   }
-  return undefined;
+  return;
 }
 
 const renderTime = {
@@ -331,8 +331,11 @@ async function connect(debugPort, target = null, errors = [], cspIssues = []) {
   const pending = new Map();
   /** @type {(() => void) | null} */
   let onLoad = null;
+  /** @type {Set<(msg: { method: string, params: any }) => void>} */
+  const eventListeners = new Set();
   ws.addEventListener('message', ev => {
     const msg = JSON.parse(String(ev.data));
+    if (msg.method) for (const listener of eventListeners) listener(msg);
     if (msg.method === 'Page.loadEventFired') {
       onLoad?.();
     } else if (msg.id && pending.has(msg.id)) {
@@ -424,11 +427,17 @@ async function connect(debugPort, target = null, errors = [], cspIssues = []) {
     await send(method, params);
     await loaded;
   };
+  /** Calls `listener` with each CDP event until the returned function is called. */
+  const onEvent = listener => {
+    eventListeners.add(listener);
+    return () => eventListeners.delete(listener);
+  };
   return {
     target,
     ws,
     send,
     load,
+    onEvent,
     evaluate,
     shot,
     click,
@@ -1098,7 +1107,7 @@ async function listen(server, signal, release) {
       release();
       server.close(error => {
         if (error) fail(error);
-        else ok(undefined);
+        else ok();
       });
       server.closeAllConnections();
     });
@@ -1368,7 +1377,7 @@ async function runParallel(args) {
           });
           child.once('close', () => {
             if (failure) fail(failure);
-            else ok(undefined);
+            else ok();
           });
         });
       })
@@ -1409,16 +1418,164 @@ async function main() {
   }
 }
 
+/** The server probes that the shell sends beside the account requests, in any order. */
+const CLOUD_PROBES = new Set(['serverConfig']);
+const SIGNED_IN = /(?:^|; )affine_session=desktop(?:;|$)/;
+
+/**
+ * The answer of the cloud fixture to one operation: the HTTP status and the JSON body.
+ * An operation that the fixture does not know gets HTTP 400.
+ *
+ * @param {{ offline: boolean, expired: boolean, workspaces: string[], account: object }} state
+ * @param {string} operation
+ * @param {{ cookie?: string, origin: string }} request
+ */
+export function cloudFixtureAnswer(state, operation, { cookie, origin }) {
+  if (state.offline) {
+    return { status: 503, body: { name: 'SERVICE_UNAVAILABLE' } };
+  }
+  if (state.expired) {
+    return { status: 401, body: { name: 'AUTHENTICATION_REQUIRED' } };
+  }
+  switch (operation) {
+    case 'session':
+      // As the server does, a request without the session cookie names no user.
+      return {
+        status: 200,
+        body: { user: SIGNED_IN.test(cookie ?? '') ? state.account : null },
+      };
+    case 'accountProfile':
+      return { status: 200, body: { data: { currentUser: state.account } } };
+    case 'listWorkspaces':
+      return {
+        status: 200,
+        body: {
+          data: {
+            workspaces: state.workspaces.map(id => ({
+              id,
+              role: 'Owner',
+              permissions: { Workspace_CreateDoc: true },
+            })),
+          },
+        },
+      };
+    case 'listNotifications':
+      return {
+        status: 200,
+        body: {
+          data: {
+            currentUser: {
+              notifications: {
+                edges: [],
+                pageInfo: {
+                  startCursor: null,
+                  endCursor: null,
+                  hasNextPage: false,
+                },
+                totalCount: 0,
+              },
+            },
+          },
+        },
+      };
+    case 'serverConfig':
+      // No `OAuth` feature, so the probe sends no `oauthProviders` query after it.
+      return {
+        status: 200,
+        body: {
+          data: {
+            serverConfig: {
+              version: '0.27.5',
+              baseUrl: origin,
+              name: 'Mock AFFiNE',
+              features: [],
+              type: 'Affine',
+              initialized: true,
+              credentialsRequirement: {
+                password: { minLength: 8, maxLength: 32 },
+              },
+            },
+          },
+        },
+      };
+    default:
+      return { status: 400, body: {} };
+  }
+}
+
+/**
+ * Checks the cloud requests of one step. The requests of `ordered` come in this order, each
+ * request of `after` comes after them in any order, and `extra` names the other operations
+ * that the step can send. Each server probe (`CLOUD_PROBES`) can come at any place. With
+ * `exact`, `ordered` and `after` each occur once and no other account request occurs.
+ * Every request has the HTTP status `status`. A server probe, and with `credentials` every
+ * request, sends the session cookie, and each GraphQL request among them the CSRF token.
+ *
+ * @param {Array<{ operation: string, status: number, cookie?: string, csrf?: string }>} requests
+ * @param {{ ordered: string[], after?: string[], extra?: string[], status: number, exact?: boolean, credentials?: boolean }} expected
+ */
+export function assertCloudRequests(
+  requests,
+  {
+    ordered,
+    after = [],
+    extra = [],
+    status,
+    exact = false,
+    credentials = false,
+  }
+) {
+  const trace = requests.map(r => `${r.operation} ${r.status}`).join(', ');
+  const allowed = new Set([...ordered, ...after, ...extra]);
+  const account = requests
+    .filter(r => !CLOUD_PROBES.has(r.operation))
+    .map(r => r.operation);
+  for (const operation of account) {
+    assert.ok(
+      allowed.has(operation),
+      `unknown cloud request ${operation}: ${trace}`
+    );
+  }
+  if (exact) {
+    assert.deepEqual(account.slice(0, ordered.length), ordered, trace);
+    assert.deepEqual(
+      account.slice(ordered.length).sort(),
+      [...after].sort(),
+      trace
+    );
+  }
+  const at = ordered.map(operation => account.indexOf(operation));
+  assert.ok(
+    at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])),
+    `${ordered.join(' -> ')} in order: ${trace}`
+  );
+  for (const operation of after) {
+    assert.ok(
+      account.indexOf(operation) > at[at.length - 1],
+      `${operation} after ${ordered.at(-1)}: ${trace}`
+    );
+  }
+  for (const request of requests) {
+    assert.equal(request.status, status, `${request.operation}: ${trace}`);
+    if (credentials || CLOUD_PROBES.has(request.operation)) {
+      assert.match(request.cookie ?? '', SIGNED_IN, request.operation);
+      if (request.operation !== 'session') {
+        assert.equal(request.csrf, 'desktop-csrf', request.operation);
+      }
+    }
+  }
+}
+
 function desktopCloudFixture() {
   const requests = [];
-  const account = {
-    id: 'fixture-user',
-    email: 'lin@example.com',
-    name: 'Lin',
-    avatarUrl: null,
-  };
   const fixture = {
     requests,
+    account: {
+      id: 'fixture-user',
+      email: 'lin@example.com',
+      name: 'Lin',
+      avatarUrl: null,
+    },
     expired: false,
     offline: true,
     /** @type {string[]} The cloud workspaces that the catalog lists. */
@@ -1449,67 +1606,30 @@ function desktopCloudFixture() {
         return false;
       }
       const reply = operation => {
+        const { cookie } = req.headers;
+        const { status, body } = cloudFixtureAnswer(fixture, operation, {
+          cookie,
+          origin: `http://${req.headers.host}`,
+        });
         requests.push({
           operation,
-          status: fixture.offline ? 503 : fixture.expired ? 401 : 200,
-          cookie: req.headers.cookie,
+          status,
+          cookie,
           csrf: req.headers['x-affine-csrf-token'],
         });
         res.setHeader('Content-Type', 'application/json');
         // As the server does, a live HttpOnly session sets `affine_user_id` again.
         if (
           operation === 'session' &&
-          !fixture.offline &&
-          !fixture.expired &&
-          /(?:^|; )affine_session=desktop(?:;|$)/.test(req.headers.cookie ?? '')
+          status === 200 &&
+          SIGNED_IN.test(cookie ?? '')
         ) {
           res.setHeader(
             'Set-Cookie',
             'affine_user_id=fixture-user; Path=/; SameSite=Lax'
           );
         }
-        if (fixture.offline) {
-          res.statusCode = 503;
-          res.end(JSON.stringify({ name: 'SERVICE_UNAVAILABLE' }));
-        } else if (fixture.expired) {
-          res.statusCode = 401;
-          res.end(JSON.stringify({ name: 'AUTHENTICATION_REQUIRED' }));
-        } else if (operation === 'session') {
-          // As the server does, a request without the session cookie names no user.
-          const signedIn = /(?:^|; )affine_session=desktop(?:;|$)/.test(
-            req.headers.cookie ?? ''
-          );
-          res.end(JSON.stringify({ user: signedIn ? account : null }));
-        } else if (operation === 'accountProfile') {
-          res.end(JSON.stringify({ data: { currentUser: account } }));
-        } else if (operation === 'listWorkspaces') {
-          const workspaces = fixture.workspaces.map(id => ({
-            id,
-            role: 'Owner',
-            permissions: { Workspace_CreateDoc: true },
-          }));
-          res.end(JSON.stringify({ data: { workspaces } }));
-        } else if (operation === 'listNotifications') {
-          res.end(
-            JSON.stringify({
-              data: {
-                currentUser: {
-                  notifications: {
-                    edges: [],
-                    pageInfo: {
-                      startCursor: null,
-                      endCursor: null,
-                      hasNextPage: false,
-                    },
-                    totalCount: 0,
-                  },
-                },
-              },
-            })
-          );
-        } else {
-          res.writeHead(400).end('{}');
-        }
+        res.writeHead(status).end(JSON.stringify(body));
       };
       if (pathname === '/api/auth/session') {
         reply('session');
@@ -1548,33 +1668,34 @@ async function checkDesktopCloud(page, url, fixture) {
   // The earlier pages had no account and asked the session endpoint of the origin.
   fixture.requests.length = 0;
   await page.load('Page.navigate', { url });
-  await waitFor(
-    'the offline cloud startup attempt',
-    () => fixture.requests.length
+  await waitFor('the offline cloud startup attempt', () =>
+    fixture.requests.some(request => request.operation === 'session')
   );
-  assert.equal(fixture.requests[0].operation, 'session');
+  // The server answers each request with the state at its arrival, so the requests up to here
+  // got the offline answer.
+  const beforeOnline = fixture.requests.length;
   fixture.offline = false;
+  assertCloudRequests(fixture.requests.slice(0, beforeOnline), {
+    ordered: ['session'],
+    status: 503,
+    exact: true,
+  });
   await page.evaluate("window.dispatchEvent(new Event('online'))");
   // An active account reads the workspace catalog and the notification inbox in either order.
   await waitFor('Web Desktop cloud catalog and inbox', () =>
     ['listWorkspaces', 'listNotifications'].every(operation =>
-      fixture.requests.some(request => request.operation === operation)
+      fixture.requests
+        .slice(beforeOnline)
+        .some(request => request.operation === operation)
     )
   );
-  const startup = fixture.requests.slice(1);
-  const operations = startup.map(request => request.operation);
-  assert.deepEqual(operations.slice(0, 2), ['session', 'accountProfile']);
-  assert.deepEqual(operations.slice(2).sort(), [
-    'listNotifications',
-    'listWorkspaces',
-  ]);
-  for (const request of startup) {
-    assert.equal(request.status, 200, request.operation);
-    assert.match(request.cookie, /(?:^|; )affine_session=desktop(?:;|$)/);
-    if (request.operation !== 'session') {
-      assert.equal(request.csrf, 'desktop-csrf', request.operation);
-    }
-  }
+  assertCloudRequests(fixture.requests.slice(beforeOnline), {
+    ordered: ['session', 'accountProfile'],
+    after: ['listWorkspaces', 'listNotifications'],
+    status: 200,
+    exact: true,
+    credentials: true,
+  });
   // The session endpoint decides an expiry, and no catalog request follows its 401.
   const beforeExpiry = fixture.requests.length;
   fixture.expired = true;
@@ -1585,13 +1706,11 @@ async function checkDesktopCloud(page, url, fixture) {
       .find(request => request.operation === 'session')
   );
   assert.equal(expired.status, 401);
-  for (const request of fixture.requests.slice(beforeExpiry)) {
-    assert.ok(
-      !['accountProfile', 'listWorkspaces'].includes(request.operation),
-      request.operation
-    );
-    assert.equal(request.status, 401, request.operation);
-  }
+  assertCloudRequests(fixture.requests.slice(beforeExpiry), {
+    ordered: ['session'],
+    extra: ['listNotifications'],
+    status: 401,
+  });
   // The same cookie session answers again: the check heals the account and reads its catalog.
   fixture.expired = false;
   const beforeHeal = fixture.requests.length;
@@ -1603,16 +1722,12 @@ async function checkDesktopCloud(page, url, fixture) {
         .some(request => request.operation === operation)
     )
   );
-  const healed = fixture.requests.slice(beforeHeal);
-  const healOrder = healed.map(request => request.operation);
-  assert.ok(
-    healOrder.indexOf('session') >= 0 &&
-      healOrder.indexOf('session') < healOrder.indexOf('accountProfile'),
-    healOrder.join(', ')
-  );
-  for (const request of healed) {
-    assert.equal(request.status, 200, request.operation);
-  }
+  assertCloudRequests(fixture.requests.slice(beforeHeal), {
+    ordered: ['session', 'accountProfile'],
+    after: ['listWorkspaces'],
+    extra: ['listNotifications'],
+    status: 200,
+  });
 
   const outcomes = await page.evaluate(`(async () => {
     const { createDesktopCloud } = await import('/desktop/cloud.js');
@@ -1691,16 +1806,18 @@ async function checkDesktopCloud(page, url, fixture) {
     )
   );
   const restarted = fixture.requests.slice(beforeRestart);
-  const restartOrder = restarted.map(request => request.operation);
-  assert.equal(restartOrder[0], 'session', restartOrder.join(', '));
-  assert.ok(
-    restartOrder.indexOf('session') < restartOrder.indexOf('accountProfile'),
-    restartOrder.join(', ')
+  assertCloudRequests(restarted, {
+    ordered: ['session', 'accountProfile'],
+    after: ['listWorkspaces'],
+    extra: ['listNotifications'],
+    status: 200,
+    credentials: true,
+  });
+  assert.equal(
+    restarted.find(request => !CLOUD_PROBES.has(request.operation))?.operation,
+    'session',
+    'the start asks the session endpoint first'
   );
-  for (const request of restarted) {
-    assert.equal(request.status, 200, request.operation);
-    assert.match(request.cookie, /(?:^|; )affine_session=desktop(?:;|$)/);
-  }
   assert.match(
     await page.evaluate('document.cookie'),
     /(?:^|; )affine_user_id=fixture-user(?:;|$)/
@@ -1958,6 +2075,144 @@ async function checkDesktopCloudRestore(page, url, fixture, initialRoot, save) {
 }
 
 /**
+ * Replaces the `/socket.io/` WebSocket of `win` with a server that holds the content of the
+ * document `root` until `win.cloudRestoreSocket.releaseRoot()`. Until then a load of the root
+ * gets an empty answer at once, so no ACK waits on the test. The release sends all frames of
+ * the root as one broadcast to each open socket. After it, a load of the root gets its frames.
+ * Other documents get their frames at once. `frames` maps a document ID to base64 V1 updates.
+ * The page runs this function as source text, so it uses only its parameters and globals.
+ *
+ * @param {any} win
+ * @param {string} root
+ * @param {Record<string, string[]>} frames
+ */
+export function installCloudRestoreSocket(win, root, frames) {
+  const realSocket = win.WebSocket;
+  /** @type {any[]} */
+  const sockets = [];
+  let rootReleased = false;
+  const state = (win.cloudRestoreSocket = {
+    loads: [],
+    /** @type {Array<Record<string, unknown>>} */
+    log: [],
+    releaseRoot() {
+      rootReleased = true;
+      const open = sockets.filter(
+        socket => socket.readyState === realSocket.OPEN
+      );
+      state.log.push({
+        event: 'release',
+        generations: open.map(socket => socket.generation),
+        at: performance.now(),
+      });
+      for (const socket of open) {
+        socket.receive(
+          '42' +
+            JSON.stringify([
+              'space:broadcast-doc-updates',
+              {
+                spaceType: 'workspace',
+                spaceId: root,
+                docId: root,
+                updates: frames[root],
+                timestamp: 2,
+              },
+            ])
+        );
+      }
+    },
+  });
+  class CloudSocket extends EventTarget {
+    readyState = realSocket.CONNECTING;
+    constructor() {
+      super();
+      this.generation = sockets.push(this);
+      state.log.push({
+        event: 'socket',
+        generation: this.generation,
+        at: performance.now(),
+      });
+      queueMicrotask(() => {
+        if (this.readyState !== realSocket.CONNECTING) return;
+        this.readyState = realSocket.OPEN;
+        this.dispatchEvent(new Event('open'));
+        this.receive(
+          '0{"sid":"fixture","upgrades":[],"pingInterval":25000,"pingTimeout":20000}'
+        );
+      });
+    }
+    close() {
+      this.readyState = realSocket.CLOSED;
+      state.log.push({
+        event: 'close',
+        generation: this.generation,
+        at: performance.now(),
+      });
+      this.dispatchEvent(new Event('close'));
+    }
+    receive(data) {
+      this.dispatchEvent(new MessageEvent('message', { data }));
+    }
+    send(packet) {
+      if (this.readyState !== realSocket.OPEN) return;
+      if (packet.startsWith('40')) {
+        this.receive('40{"sid":"fixture"}');
+        return;
+      }
+      const match = /^42(\d+)(\[.*)$/.exec(packet);
+      if (!match) return;
+      const [event, request] = JSON.parse(match[2]);
+      const answer = data =>
+        this.receive('43' + match[1] + JSON.stringify([{ data }]));
+      if (event === 'space:join-batch') {
+        answer({ clientId: 'fixture', success: true, protocolVersion: 1 });
+      } else if (event === 'space:load-doc') {
+        const { docId } = request;
+        const held = docId === root && !rootReleased;
+        state.loads.push(docId);
+        state.log.push({
+          event: 'load-doc',
+          generation: this.generation,
+          ack: Number(match[1]),
+          docId,
+          held,
+          at: performance.now(),
+        });
+        // An empty V1 update and an empty state vector: the replica keeps what it has.
+        const [missing = 'AAA=', ...updates] = held
+          ? []
+          : (frames[docId] ?? []);
+        answer({ missing, state: 'AA==', timestamp: 1 });
+        if (updates.length) {
+          this.receive(
+            '42' +
+              JSON.stringify([
+                'space:broadcast-doc-updates',
+                { ...request, updates, timestamp: 2 },
+              ])
+          );
+        }
+      } else if (event === 'space:push-doc-update') {
+        answer({ accepted: true, timestamp: 3, created: true });
+      } else {
+        answer({});
+      }
+    }
+  }
+  /** @param {string} url */
+  function RestoreWebSocket(url) {
+    return new URL(url).pathname === '/socket.io/'
+      ? new CloudSocket()
+      : new realSocket(url);
+  }
+  RestoreWebSocket.prototype = CloudSocket.prototype;
+  for (const name of ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']) {
+    RestoreWebSocket[name] = realSocket[name];
+  }
+  win.WebSocket = RestoreWebSocket;
+}
+
+/**
  * Hold the root on the document socket while Chromium runs the real workspace host.
  */
 async function checkLateCloudDocument(
@@ -1981,70 +2236,7 @@ async function checkLateCloudDocument(
   const { identifier } = await page.send(
     'Page.addScriptToEvaluateOnNewDocument',
     {
-      source: `(() => {
-      const realSocket = window.WebSocket;
-      const root = ${JSON.stringify(CLOUD_WORKSPACE)};
-      const frames = ${JSON.stringify(frames)};
-        const heldRootLoads = [];
-        let rootReleased = false;
-        const state = window.cloudRestoreSocket = {
-          loads: [],
-          releaseRoot() {
-            rootReleased = true;
-            for (const load of heldRootLoads.splice(0)) load();
-          },
-        };
-      window.WebSocket = class extends EventTarget {
-        static OPEN = realSocket.OPEN;
-        readyState = realSocket.CONNECTING;
-        constructor(url) {
-          super();
-          if (new URL(url).pathname !== '/socket.io/') return new realSocket(url);
-          queueMicrotask(() => {
-            this.readyState = realSocket.OPEN;
-            this.dispatchEvent(new Event('open'));
-            this.receive('0{"sid":"fixture","upgrades":[],"pingInterval":25000,"pingTimeout":20000}');
-          });
-        }
-        close() {
-          this.readyState = realSocket.CLOSED;
-          this.dispatchEvent(new Event('close'));
-        }
-        receive(data) {
-          this.dispatchEvent(new MessageEvent('message', { data }));
-        }
-        send(packet) {
-          if (packet.startsWith('40')) {
-            this.receive('40{"sid":"fixture"}');
-            return;
-          }
-          const match = /^42(\\d+)(\\[.*)$/.exec(packet);
-          if (!match) return;
-          const [event, request] = JSON.parse(match[2]);
-          const answer = data => this.receive('43' + match[1] + JSON.stringify([{ data }]));
-          if (event === 'space:join-batch') {
-            answer({ clientId: 'fixture', success: true, protocolVersion: 1 });
-          } else if (event === 'space:load-doc') {
-            const { docId } = request;
-            state.loads.push(docId);
-            const [missing = 'AAA=', ...updates] = frames[docId] ?? [];
-            const load = () => {
-              answer({ missing, state: 'AA==', timestamp: 1 });
-              if (updates.length) this.receive('42' + JSON.stringify([
-                'space:broadcast-doc-updates',
-                { ...request, updates, timestamp: 2 },
-              ]));
-            };
-            if (docId === root && !rootReleased) heldRootLoads.push(load);
-            else load();
-          } else if (event === 'space:push-doc-update') {
-            answer({ accepted: true, timestamp: 3, created: true });
-          } else {
-            answer({});
-          }
-        }
-      };
-    })()`,
+      source: `(${installCloudRestoreSocket})(window, ${JSON.stringify(CLOUD_WORKSPACE)}, ${JSON.stringify(frames)});`,
     }
   );
   const link = `?theme=light&workspace=${shellId}&doc=${docId}`;
@@ -2058,75 +2250,125 @@ async function checkLateCloudDocument(
       request.onblocked = () => reject(new Error('The cloud replica is still open'));
     })`);
   };
+  /** Throws `error` with the socket log, the route, the replica root, and the last frame. */
+  const failWithDiagnostics = async (error, leaves) => {
+    let diagnostics;
+    try {
+      const name = `cloud-late-${leaves ? 'left' : 'opened'}-failure.png`;
+      save(name, await page.shot());
+      const rows = await readStoreRows(page, dbName, CLOUD_WORKSPACE);
+      diagnostics = {
+        leaves,
+        frame: name,
+        ...(await page.evaluate(`({
+          search: location.search,
+          now: performance.now(),
+          socket: window.cloudRestoreSocket ?? null,
+        })`)),
+        replicaRoot: {
+          frames: rows.length,
+          hasDoc: rows.some(bytes => Buffer.from(bytes).includes(docId)),
+        },
+        errors: page.errors,
+      };
+    } catch (reason) {
+      diagnostics = {
+        leaves,
+        unavailable: String(reason),
+        errors: page.errors,
+      };
+    }
+    throw new Error(
+      `${String(error)}\nLate cloud document diagnostics\n${JSON.stringify(diagnostics)}`,
+      { cause: error }
+    );
+  };
   try {
     for (const leaves of [false, true]) {
-      await resetReplica();
-      if (leaves) {
-        // The initial root supports local edits while the later page is still absent.
-        await page.evaluate(`(async () => {
-          const { createIdbWorkspaceStorage } = await import('/src/idb-storage.js');
-          const docId = ${JSON.stringify(CLOUD_WORKSPACE)};
-          const storage = createIdbWorkspaceStorage({
-            flavour: 'affine-cloud',
-            type: 'workspace',
-            id: docId,
-            account: { origin: location.origin, userId: 'fixture-user' },
-            desktopReplica: true,
-          });
-          await storage.open();
-          try {
-            await storage.writeDocOpsNow(${JSON.stringify(initialRoot)}.map(bytes => ({
-              docId, bin: Uint8Array.from(bytes),
-            })));
-          } finally {
-            storage.close();
-          }
-        })()`);
+      try {
+        await checkLateRoot(leaves);
+      } catch (error) {
+        await failWithDiagnostics(error, leaves);
       }
-      await page.load('Page.navigate', { url: new URL(link, url).href });
-      for (const step of ['link', 'reload']) {
-        if (step === 'reload') await page.load('Page.reload');
-        await waitFor('the mounted replica asking for its root', () =>
-          page.evaluate(
-            `window.cloudRestoreSocket.loads.includes(${JSON.stringify(CLOUD_WORKSPACE)})`
-          )
-        );
-        await settledFrame(page);
-        assert.equal(await page.evaluate('location.search'), link, step);
-      }
-      let chosen;
-      if (leaves) {
-        await page.click(CLICKS['desktop.sidebar.new_page']);
-        chosen = await routeDoc(page, shellId, docId);
-      }
-      await page.evaluate('window.cloudRestoreSocket.releaseRoot()');
-      await waitFor('the delivered root in the replica', async () => {
-        const rows = await readStoreRows(page, dbName, CLOUD_WORKSPACE);
-        return rows.some(bytes => Buffer.from(bytes).includes(docId));
-      });
-      if (!leaves) {
-        await waitFor('the restored document subscription', () =>
-          page.evaluate(
-            `window.cloudRestoreSocket.loads.includes(${JSON.stringify(docId)})`
-          )
-        );
-        await waitFor(
-          'the restored document content',
-          async () =>
-            (await documentText(page, CLOUD_WORKSPACE, docId, dbName)).title ===
-            TITLE
-        );
-      }
-      const frame = await settledFrame(page);
-      assert.equal(
-        await page.evaluate('location.search'),
-        leaves ? `?theme=light&workspace=${shellId}&doc=${chosen}` : link
-      );
-      save(`cloud-late-${leaves ? 'left' : 'opened'}.png`, frame.png);
     }
     await resetReplica();
   } finally {
     await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  }
+
+  /** @param {boolean} leaves */
+  async function checkLateRoot(leaves) {
+    await resetReplica();
+    if (leaves) {
+      // The initial root supports local edits while the later page is still absent.
+      await page.evaluate(`(async () => {
+        const { createIdbWorkspaceStorage } = await import('/src/idb-storage.js');
+        const docId = ${JSON.stringify(CLOUD_WORKSPACE)};
+        const storage = createIdbWorkspaceStorage({
+          flavour: 'affine-cloud',
+          type: 'workspace',
+          id: docId,
+          account: { origin: location.origin, userId: 'fixture-user' },
+          desktopReplica: true,
+        });
+        await storage.open();
+        try {
+          await storage.writeDocOpsNow(${JSON.stringify(initialRoot)}.map(bytes => ({
+            docId, bin: Uint8Array.from(bytes),
+          })));
+        } finally {
+          storage.close();
+        }
+      })()`);
+    }
+    await page.load('Page.navigate', { url: new URL(link, url).href });
+    for (const step of ['link', 'reload']) {
+      if (step === 'reload') await page.load('Page.reload');
+      await waitFor('the mounted replica asking for its root', () =>
+        page.evaluate(
+          `window.cloudRestoreSocket.loads.includes(${JSON.stringify(CLOUD_WORKSPACE)})`
+        )
+      );
+      await settledFrame(page);
+      assert.equal(await page.evaluate('location.search'), link, step);
+    }
+    let chosen;
+    if (leaves) {
+      await page.click(CLICKS['desktop.sidebar.new_page']);
+      chosen = await routeDoc(page, shellId, docId);
+    }
+    await page.evaluate('window.cloudRestoreSocket.releaseRoot()');
+    await waitFor('the delivered root in the replica', async () => {
+      const rows = await readStoreRows(page, dbName, CLOUD_WORKSPACE);
+      return rows.some(bytes => Buffer.from(bytes).includes(docId));
+    });
+    if (!leaves) {
+      // The socket that took the root asks for the document of the link.
+      await waitFor('the restored document subscription', async () => {
+        const log = await page.evaluate('window.cloudRestoreSocket.log');
+        const { generations } = log.findLast(
+          entry => entry.event === 'release'
+        );
+        return log.some(
+          entry =>
+            entry.event === 'load-doc' &&
+            entry.docId === docId &&
+            generations.includes(entry.generation)
+        );
+      });
+      await waitFor(
+        'the restored document content',
+        async () =>
+          (await documentText(page, CLOUD_WORKSPACE, docId, dbName)).title ===
+          TITLE
+      );
+    }
+    const frame = await settledFrame(page);
+    assert.equal(
+      await page.evaluate('location.search'),
+      leaves ? `?theme=light&workspace=${shellId}&doc=${chosen}` : link
+    );
+    save(`cloud-late-${leaves ? 'left' : 'opened'}.png`, frame.png);
   }
 }
 
@@ -2508,6 +2750,42 @@ async function checkPublicReader(page, desktopUrl, fixture, save) {
   );
 }
 
+/**
+ * Follows the CDP events of a navigation of the main frame `frameId` to `url`. The first
+ * commit of that URL with a loader other than `previous` names the navigation, and only the
+ * `load` lifecycle event of that loader sets `loaded`.
+ *
+ * @param {{ frameId: string, previous: string, url: string }} navigation
+ */
+export function watchMainFrameLoad({ frameId, previous, url }) {
+  const watch = {
+    /** @type {string | null} The loader of the navigation, once it committed. */
+    loaderId: null,
+    loaded: false,
+    /** @param {{ method: string, params: any }} msg */
+    observe({ method, params }) {
+      if (
+        method === 'Page.frameNavigated' &&
+        watch.loaderId === null &&
+        params.frame.id === frameId &&
+        params.frame.url === url &&
+        params.frame.loaderId !== previous
+      ) {
+        watch.loaderId = params.frame.loaderId;
+      } else if (
+        method === 'Page.lifecycleEvent' &&
+        params.name === 'load' &&
+        params.frameId === frameId &&
+        watch.loaderId !== null &&
+        params.loaderId === watch.loaderId
+      ) {
+        watch.loaded = true;
+      }
+    },
+  };
+  return watch;
+}
+
 /** Check both Back buttons and the same-origin history path. */
 async function checkPublicBack(debugPort, browser, desktopUrl, fixture, save) {
   const home = new URL('/desktop/', desktopUrl);
@@ -2518,6 +2796,9 @@ async function checkPublicBack(debugPort, browser, desktopUrl, fixture, save) {
     { name: 'history', revoked: false, fromDesktop: true },
   ]) {
     let page = await connect(debugPort);
+    /** @type {ReturnType<typeof watchMainFrameLoad> | undefined} */
+    let watch;
+    let stage = 'open';
     try {
       fixture.revoked = revoked;
       fixture.requests.length = 0;
@@ -2539,13 +2820,40 @@ async function checkPublicBack(debugPort, browser, desktopUrl, fixture, save) {
         await settledFrame(page);
         const history = await page.send('Page.getNavigationHistory');
         expectedEntry = history.entries[history.currentIndex].id;
-        await page.load('Runtime.evaluate', {
-          expression: `location.assign(${JSON.stringify(share)})`,
+        // A navigation of the page itself, so the browser sends no referrer. Its load is the
+        // `load` lifecycle event of the loader that commits `share` in the main frame.
+        stage = 'share navigation';
+        const { frameTree } = await page.send('Page.getFrameTree');
+        await page.send('Page.setLifecycleEventsEnabled', { enabled: true });
+        const loadWatch = watchMainFrameLoad({
+          frameId: frameTree.frame.id,
+          previous: frameTree.frame.loaderId,
+          url: share,
         });
+        watch = loadWatch;
+        const stopWatch = page.onEvent(loadWatch.observe);
+        try {
+          await page.send('Runtime.evaluate', {
+            expression: `location.assign(${JSON.stringify(share)})`,
+          });
+          await waitFor('the load of the share page', () => loadWatch.loaded);
+        } finally {
+          stopWatch();
+        }
+        stage = 'share boot';
+        await waitFor(
+          'the share page to remove its boot overlay',
+          async () => !(await bootOverlayPending(page))
+        );
+        stage = 'share requests';
+        await waitFor('the anonymous document and blob requests', () =>
+          fixture.requests.some(request => request.pathname.includes('/blobs/'))
+        );
         assert.equal(await page.evaluate('document.referrer'), '');
       } else {
         await page.load('Page.navigate', { url: share });
       }
+      stage = 'Back button';
       const back = await waitFor(
         `${name} public Back button to render`,
         async () => {
@@ -2570,6 +2878,7 @@ async function checkPublicBack(debugPort, browser, desktopUrl, fixture, save) {
         }
       );
       assert.equal(await page.evaluate('window.privateIdbAccesses'), 0);
+      stage = 'Back click';
       await page.click(back);
       await waitFor(`${name} Back to open the desktop`, async () => {
         try {
@@ -2600,7 +2909,15 @@ async function checkPublicBack(debugPort, browser, desktopUrl, fixture, save) {
         await page.send('Page.bringToFront');
         const history = await page.send('Page.getNavigationHistory');
         assert.equal(history.entries[history.currentIndex].id, expectedEntry);
+        stage = 'restored desktop';
+        await waitFor(
+          'the restored desktop route without its boot overlay',
+          async () =>
+            (await page.evaluate('location.pathname')) === home.pathname &&
+            !(await bootOverlayPending(page))
+        );
       }
+      stage = 'desktop frame';
       const frame = await settledFrame(page);
       if (!fromDesktop) {
         assert.ok(await page.evaluate('window.privateIdbAccesses > 0'));
@@ -2616,6 +2933,14 @@ async function checkPublicBack(debugPort, browser, desktopUrl, fixture, save) {
       assert.deepEqual(page.cspIssues, []);
       save(`public-back-${name}.png`, frame.png);
       console.log(`Desktop public Back passed for ${name}`);
+    } catch (error) {
+      await failWithPublicBackDiagnostics(page, error, {
+        name,
+        stage,
+        loaderId: watch?.loaderId ?? null,
+        requests: fixture.requests,
+        save,
+      });
     } finally {
       await closePage(browser, page);
     }
@@ -2623,6 +2948,41 @@ async function checkPublicBack(debugPort, browser, desktopUrl, fixture, save) {
   fixture.revoked = false;
   console.log(
     'Desktop public Back passed: direct, revoked, and same-origin history'
+  );
+}
+
+/**
+ * Throws `error` with the URL, the boot overlay, the fixture requests, the last frame, and
+ * the page errors of a failed public Back check.
+ *
+ * @param {Awaited<ReturnType<typeof connect>>} page
+ * @param {unknown} error
+ * @param {{ name: string, stage: string, loaderId: string | null, requests: object[], save: (name: string, png: Buffer) => void }} context
+ */
+async function failWithPublicBackDiagnostics(
+  page,
+  error,
+  { name, stage, loaderId, requests, save }
+) {
+  /** @type {Record<string, unknown>} */
+  const diagnostics = { name, stage, loaderId, requests, errors: page.errors };
+  try {
+    const frame = `public-back-${name}-failure.png`;
+    save(frame, await page.shot());
+    Object.assign(diagnostics, {
+      frame,
+      url: await page.evaluate('location.href'),
+      boot: await page.evaluate(
+        "document.getElementById('boot')?.dataset?.state ?? (document.getElementById('boot') ? 'loading' : null)"
+      ),
+      mainFrame: (await page.send('Page.getFrameTree')).frameTree.frame,
+    });
+  } catch (reason) {
+    diagnostics.unavailable = String(reason);
+  }
+  throw new Error(
+    `${String(error)}\nPublic Back diagnostics\n${JSON.stringify(diagnostics)}`,
+    { cause: error }
   );
 }
 
@@ -2727,28 +3087,61 @@ const searchFiles = () =>
   [...requested].filter(path => /\/search-(client|worker)\./.test(path));
 
 /**
+ * The reads of the showcase store that the tabs report. Each read names its tab
+ * (`window.__AFFINE_TEST_TAB__`) and whether the store was empty. With `barrier`, the answer
+ * to an empty read of tab `a` or `b` waits until both tabs read an empty store; a second read
+ * of one tab does not release it. Every other read gets its answer at once.
+ *
+ * @param {boolean} barrier
+ */
+export function createStoreReads(barrier) {
+  /** @type {Array<{ tab: string, empty: boolean }>} */
+  const log = [];
+  /** @type {Array<() => void>} */
+  const held = [];
+  return {
+    log,
+    /**
+     * @param {string} tab
+     * @param {boolean} empty
+     * @param {() => void} answer
+     */
+    arrive(tab, empty, answer) {
+      log.push({ tab, empty });
+      if (!barrier || !empty || (tab !== 'a' && tab !== 'b')) {
+        answer();
+        return;
+      }
+      held.push(answer);
+      const arrived = new Set(log.filter(read => read.empty).map(r => r.tab));
+      if (arrived.has('a') && arrived.has('b')) {
+        for (const release of held.splice(0)) release();
+      }
+    },
+    releaseAll() {
+      for (const release of held.splice(0)) release();
+    },
+  };
+}
+
+/**
  * Request handler that serves the desktop page, its modules, the fonts, and the package
- * `pkgDir`. With `reads`, `desktop/start.js` reports to `/read-store?empty=` whether the
- * showcase store it read was empty, and waits for the answer. With `reads.barrier`, the
- * answer to an empty read waits until two tabs read an empty store.
+ * `pkgDir`. With `reads`, `desktop/start.js` reports to `/read-store?tab=&empty=` whether
+ * the showcase store it read was empty, and waits for the answer (`createStoreReads`).
  *
  * @param {string} pkgDir
  * @param {ReturnType<typeof loadStaticAssets>} assets
- * @param {{ empty: number, barrier: boolean, held: import('node:http').ServerResponse[] }} [reads]
+ * @param {ReturnType<typeof createStoreReads>} [reads]
  */
 function serveDesktop(pkgDir, assets, reads) {
   return (req, res) => {
     const reqUrl = new URL(req.url ?? '/', 'http://localhost');
     if (reads && reqUrl.pathname === '/read-store') {
-      if (reqUrl.searchParams.get('empty') !== 'true') {
-        res.end();
-        return;
-      }
-      reads.empty += 1;
-      reads.held.push(res);
-      if (!reads.barrier || reads.empty >= 2) {
-        for (const held of reads.held.splice(0)) held.end();
-      }
+      reads.arrive(
+        reqUrl.searchParams.get('tab') ?? '',
+        reqUrl.searchParams.get('empty') === 'true',
+        () => res.end()
+      );
       return;
     }
     const urlPath = reqUrl.pathname;
@@ -2788,7 +3181,7 @@ function serveDesktop(pkgDir, assets, reads) {
           read,
           opened =>
             opened +
-            " await fetch('/read-store?empty=' + Boolean(store && !store.docIds('ws-affine-desktop').length));"
+            " await fetch('/read-store?tab=' + (window.__AFFINE_TEST_TAB__ ?? '') + '&empty=' + Boolean(store && !store.docIds('ws-affine-desktop').length));"
         )
       );
       return;
@@ -3064,17 +3457,19 @@ async function checkTwoFirstOpens(
   locks,
   save
 ) {
-  const reads = { empty: 0, barrier: !locks, held: [] };
+  const reads = createStoreReads(!locks);
   const server = createServer(serveDesktop(pkgDir, assets, reads));
-  const connection = await listen(server, signal, () => {
-    for (const held of reads.held.splice(0)) held.end();
-  });
+  const connection = await listen(server, signal, () => reads.releaseAll());
   const tabs = [];
   try {
     const url = `${connection.origin}/desktop/?theme=light`;
-    for (let i = 0; i < 3; i += 1) {
+    // The tab name goes to the read report and not to the URL, which the third tab copies.
+    for (const name of ['a', 'b', 'third']) {
       const tab = await connect(debugPort);
       tabs.push(tab);
+      await tab.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `window.__AFFINE_TEST_TAB__ = ${JSON.stringify(name)};`,
+      });
       if (!locks) {
         await tab.send('Page.addScriptToEvaluateOnNewDocument', {
           source:
@@ -3089,6 +3484,21 @@ async function checkTwoFirstOpens(
     await b.send('Page.bringToFront');
     const first = await settledFrame(b);
     const route = await b.evaluate('location.href');
+    // A stable frame does not tell that the seed writes committed. The third tab opens only
+    // after the store holds the workspace root, which lists the page of the route, and that page.
+    const routeDocId = new URL(route).searchParams.get('doc');
+    assert.ok(routeDocId, `the route names its page: ${route}`);
+    const localDb = 'local:workspace:' + MAIN_WORKSPACE;
+    await waitFor('the seeded root and page in IndexedDB', async () => {
+      const [root, page] = await Promise.all([
+        readStoreRows(b, localDb, MAIN_WORKSPACE),
+        readStoreRows(b, localDb, routeDocId),
+      ]);
+      return (
+        page.length > 0 &&
+        root.some(bytes => Buffer.from(bytes).includes(routeDocId))
+      );
+    });
     await third.send('Page.bringToFront');
     await third.load('Page.navigate', { url: route });
     const cold = await settledFrame(third);
@@ -3102,11 +3512,28 @@ async function checkTwoFirstOpens(
       WIDTH,
       HEIGHT,
     ]);
+    const readsOf = tab =>
+      reads.log.filter(read => read.tab === tab).map(read => read.empty);
     console.log(
-      `Two first opens (${name}): ${reads.empty} empty reads, sidebar difference ${sidebar}, page difference ${content}`
+      `Two first opens (${name}): reads ${JSON.stringify(reads.log)}, sidebar difference ${sidebar}, page difference ${content}`
+    );
+    // Without the lock both tabs read the empty store. With it, one tab reads the empty
+    // store and the other tab reads the seed of the first.
+    assert.deepEqual(
+      [...readsOf('a'), ...readsOf('b')].sort(),
+      locks ? [false, true] : [true, true],
+      `${name}: the reads of the first two tabs`
+    );
+    for (const tab of ['a', 'b']) {
+      assert.equal(readsOf(tab).length, 1, `${name}: tab ${tab} reads once`);
+    }
+    assert.deepEqual(
+      readsOf('third'),
+      [false],
+      `${name}: the third tab reads the seed`
     );
     assert.equal(
-      reads.empty,
+      reads.log.filter(read => read.empty).length,
       locks ? 1 : 2,
       `${name}: tabs that read an empty store`
     );
