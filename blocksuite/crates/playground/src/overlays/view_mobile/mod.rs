@@ -459,14 +459,20 @@ impl PlaygroundView {
 
     /// Notify the view when the host software keyboard is explicitly shown or hidden.
     pub fn set_software_keyboard_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if !visible {
-            self.keyboard_toolbar_dismissed = true;
-            self.ime_insets.keyboard_hidden_by_toolbar = false;
-            self.ime_insets.last_keyboard = 0.0;
-            self.overlays.set_keyboard_toolbar_visible(false);
-        } else {
+        if visible {
             self.clear_keyboard_dismissed_state();
+            cx.notify();
+        } else {
+            self.ime_insets.last_keyboard = 0.0;
+            self.dismiss_software_keyboard(cx);
         }
+    }
+
+    /// Dismiss the software keyboard and keep its last measured height while it moves down.
+    pub fn dismiss_software_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.keyboard_toolbar_dismissed = true;
+        self.ime_insets.keyboard_hidden_by_toolbar = false;
+        self.overlays.set_keyboard_toolbar_visible(false);
         cx.notify();
     }
 
