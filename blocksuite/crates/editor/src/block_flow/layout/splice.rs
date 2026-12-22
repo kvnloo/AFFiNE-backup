@@ -1,8 +1,8 @@
 //! Incremental [`FlowLayout`] splice for contiguous same-parent range deletions.
 
 use super::{
-    BTreeSet, BlockContent, BlockFlow, BodyArgs, FlowEnvironment, FlowInput, FlowLayout,
-    FlowLookup, FlowStats, FormFactor, Rc, TextPreedit, Window, node_has_gutter_chevron,
+    BTreeSet, BlockContent, BlockFlow, BodyArgs, FlowEnvironment, FlowInput, FlowLayout, FlowStats,
+    FormFactor, Rc, TextPreedit, Window, node_has_gutter_chevron,
     reuse::{is_splice_eligible_kind, is_splice_eligible_node, top_level_node_align},
 };
 
@@ -74,7 +74,8 @@ impl BlockFlow {
         }
 
         let old_b0 = &previous.blocks[flow_idx];
-        let old_b0_valid = !old_b0.is_title_block
+        let old_b0_valid = !previous.lookup.is_folded(edited_id)
+            && !old_b0.is_title_block
             && old_b0.x == 0.0
             && old_b0.args.list_depth == 0
             && old_b0.args.width == input.width
@@ -92,6 +93,7 @@ impl BlockFlow {
             .zip(&previous.blocks[flow_idx + 1..after_flow_idx])
         {
             let valid = old_removed.block_id == *removed_id
+                && !previous.lookup.is_folded(removed_id)
                 && !old_removed.is_title_block
                 && old_removed.x == 0.0
                 && old_removed.args.list_depth == 0
@@ -210,7 +212,7 @@ impl BlockFlow {
                 node_has_gutter_chevron(prev_blk.body.kind, prev_node, Some(b0_node));
         }
 
-        layout.lookup = FlowLookup::default();
+        layout.lookup.clear_indexes_and_exact_y();
         layout.stats = FlowStats {
             laid_out: stats.laid_out,
             reused: layout.blocks.len().saturating_sub(stats.laid_out),

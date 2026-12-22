@@ -3,8 +3,8 @@ use ui::Direction;
 
 use super::{
     BTreeSet, BlockAlign, BlockContent, BlockFlow, BlockNode, BodyArgs, CHILD_INDENT, FlowBlock,
-    FlowEnvironment, FlowInput, FlowLayout, FlowLookup, FlowStats, FormFactor, Rc, TextPreedit,
-    Window, node_has_gutter_chevron,
+    FlowEnvironment, FlowInput, FlowLayout, FlowStats, FormFactor, Rc, TextPreedit, Window,
+    node_has_gutter_chevron,
     reuse::{
         is_splice_eligible_body_node, is_splice_eligible_kind, is_splice_eligible_node,
         top_level_node_align,
@@ -67,8 +67,10 @@ impl BlockFlow {
             };
             (block, inner.children.as_slice(), after)
         };
-        let eligible_leaf =
-            |node| is_splice_eligible_node(node, &self.local_collapsed, &self.local_expanded);
+        let eligible_leaf = |node: &BlockNode| {
+            !previous.lookup.is_folded(&node.id)
+                && is_splice_eligible_node(node, &self.local_collapsed, &self.local_expanded)
+        };
         if block.id != block_id || !eligible_leaf(block) || !children.iter().all(eligible_leaf) {
             return Err((previous, 0));
         }
@@ -127,7 +129,8 @@ impl BlockFlow {
         let old_inner = &previous.blocks[inner_idx];
         let prev_idx = block_idx - 1;
         let old_prev = &previous.blocks[prev_idx];
-        if !cached(old_inner, inner)
+        if previous.lookup.is_folded(inner_id)
+            || !cached(old_inner, inner)
             || old_inner.x != 0.0
             || old_inner.args != inner_args
             || !is_splice_eligible_kind(old_inner.body.kind)
@@ -269,7 +272,7 @@ impl BlockFlow {
             }
             layout.height += dy;
         }
-        layout.lookup = FlowLookup::default();
+        layout.lookup.clear_indexes_and_exact_y();
         layout.stats = FlowStats {
             laid_out: stats.laid_out,
             reused: layout.blocks.len().saturating_sub(stats.laid_out),

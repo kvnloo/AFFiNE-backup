@@ -48,6 +48,7 @@ impl BlockFlow {
         };
         if node.is_edgeless_only()
             || !node.children.is_empty()
+            || previous.lookup.is_folded(block_id)
             || self.local_collapsed.contains(block_id)
             || self.local_expanded.contains(block_id)
             || self.under_collapsed_heading(&note.children[..slot])

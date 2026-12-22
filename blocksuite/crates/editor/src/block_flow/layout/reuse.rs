@@ -1,8 +1,13 @@
 use super::{
     BTreeSet, BlockAlign, BlockBody, BlockContent, BlockFlow, BlockNode, BodyArgs, FlowBlock,
-    FlowEnvironment, FlowInput, FlowKind, FlowLayout, FlowLookup, FlowPass, FlowStats,
-    FlowStructuralSplice, FormFactor, Rc, TextPreedit, Window, node_has_gutter_chevron,
+    FlowEnvironment, FlowInput, FlowKind, FlowLayout, FlowPass, FlowStats, FlowStructuralSplice,
+    FormFactor, Rc, TextPreedit, Window, is_exact_f32_int, is_folded, node_has_gutter_chevron,
 };
+
+#[cfg(test)]
+thread_local! {
+    static RELAYOUT_IN_PLACE_RESIZE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 pub(super) fn is_splice_eligible_node(
     node: &BlockNode,
@@ -157,16 +162,23 @@ impl BlockFlow {
 
     /// Lay the one block that `dirty` names out again inside `layout`. `layout` is the result of
     /// the previous page pass ([`Self::layout_with_title_slot`]) over the same environment and
-    /// block tree, as for a pass with `dirty`. The new body replaces the old one only when the
-    /// kind, the size, the margins and the scroll area stay the same, so all other blocks keep
-    /// their place.
+    /// block tree, as for a pass with `dirty`. The new body replaces the old one when the kind,
+    /// the width and the margins stay the same. A height change moves the blocks that follow.
+    /// The layout height changes by the same amount.
     ///
     /// Returns an error and keeps `layout` when `dirty` names more than one block, when the block
     /// is not a body block of `layout`, when the cached body of the block is not the body that
     /// `layout` shows (a callout sized around its children, or a pass of another flow since),
-    /// or when the new body changes the placement. Then the caller runs the page pass, which
-    /// reuses the body laid out here. The error is the number of bodies laid out here, which
-    /// the caller adds to the `laid_out` count of that pass.
+    /// or when the new body changes the kind, the width or the margins. Then the caller runs the
+    /// page pass, which reuses the new body. The caller adds the error value to the pass count
+    /// of new bodies.
+    ///
+    /// A fold change can show or hide other blocks. The method refuses such a change before
+    /// it lays out the body.
+    ///
+    /// The method refuses a new height if the block can be inside a callout.
+    /// It also refuses a height change if fractional coordinates can cause a rounding error.
+    /// On these errors it restores the body cache and mention set.
     pub fn relayout_in_place(
         &mut self,
         layout: &mut FlowLayout,
@@ -197,9 +209,28 @@ impl BlockFlow {
         let Some(node) = input.snapshot.block(id).filter(|_| shown) else {
             return Err(0);
         };
+        // A new fold state shows or hides other blocks, or changes the chevron of the block.
+        if layout.lookup.is_folded(id)
+            != is_folded(node, &self.local_collapsed, &self.local_expanded)
+        {
+            return Err(0);
+        }
         let args = old.args;
+        // A callout sizes itself around its children. Allow a resize only outside a callout.
+        // If the page is wider than 1 px, a callout child has less than the full page width.
+        let outside_callouts = !layout.lookup.has_callout()
+            || (input.width > 1.0
+                && old.x == 0.0
+                && args.list_depth == 0
+                && args.width == input.width);
+        let exact_layout = layout.lookup.exact_int_y()
+            && is_exact_f32_int(layout.blocks[0].y)
+            && is_exact_f32_int(old.y)
+            && is_exact_f32_int(layout.height);
+        let old_body = old.body.clone();
+        let layout_height = layout.height;
         let phone_calendar_can_add = calendar_can_add && input.form_factor == FormFactor::Phone;
-        let (body, stats) = self.with_pass(
+        let (placed, stats) = self.with_pass(
             input,
             window,
             Some(dirty),
@@ -207,20 +238,64 @@ impl BlockFlow {
             text_preedit,
             |pass, env_fp| {
                 let env = FlowEnvironment::new(env_fp, phone_calendar_can_add);
-                (pass.body_for(node, args, env), pass.stats)
+                let old_cache = pass.previous.get(id).cloned();
+                let had_mention = pass.mention_blocks.contains(id);
+                let body = pass.body_for(node, args, env);
+                let old = &old_body;
+                if body.kind != old.kind
+                    || body.width != old.width
+                    || body.margin_top != old.margin_top
+                    || body.margin_bottom != old.margin_bottom
+                {
+                    return (None, pass.stats);
+                }
+                if body.height == old.height && body.code_scroll == old.code_scroll {
+                    return (Some((body, 0.0)), pass.stats);
+                }
+                let dy = body.height - old.height;
+                let placeable = body.height.is_finite()
+                    && dy.is_finite()
+                    && (layout_height + dy).is_finite()
+                    && (dy == 0.0
+                        || (outside_callouts
+                            && exact_layout
+                            && is_exact_f32_int(body.height)
+                            && is_exact_f32_int(layout_height + dy)));
+                if placeable {
+                    return (Some((body, dy)), pass.stats);
+                }
+                match old_cache {
+                    Some(entry) => pass.previous.insert(id.clone(), entry),
+                    None => pass.previous.remove(id),
+                };
+                if had_mention {
+                    pass.mention_blocks.insert(id.clone());
+                } else {
+                    pass.mention_blocks.remove(id);
+                }
+                (None, pass.stats)
             },
         );
-        let old = &layout.blocks[idx].body;
-        let same_placement = body.kind == old.kind
-            && body.width == old.width
-            && body.height == old.height
-            && body.margin_top == old.margin_top
-            && body.margin_bottom == old.margin_bottom
-            && body.code_scroll == old.code_scroll;
-        if !same_placement {
+        let Some((body, dy)) = placed else {
             return Err(stats.laid_out);
-        }
+        };
+        let moved = dy != 0.0 || body.code_scroll != old_body.code_scroll;
+        let audio_changed = body.audio_controls().is_some() != old_body.audio_controls().is_some();
         layout.blocks[idx].body = body;
+        if moved {
+            if dy != 0.0 {
+                for block in &mut layout.blocks[idx + 1..] {
+                    block.y += dy;
+                }
+                layout.height += dy;
+            }
+            layout.lookup.invalidate_cull();
+            #[cfg(test)]
+            RELAYOUT_IN_PLACE_RESIZE_HITS.with(|hits| hits.set(hits.get() + 1));
+        }
+        if audio_changed {
+            layout.lookup.invalidate_audio();
+        }
         layout.stats = FlowStats {
             laid_out: stats.laid_out,
             reused: layout.blocks.len() - stats.laid_out,
@@ -388,7 +463,8 @@ impl BlockFlow {
         let Some(old_b0) = previous.blocks.get(flow_idx) else {
             return Err((previous, 0));
         };
-        let old_b0_valid = !old_b0.is_title_block
+        let old_b0_valid = !previous.lookup.is_folded(b0_id)
+            && !old_b0.is_title_block
             && old_b0.x == 0.0
             && old_b0.args.list_depth == 0
             && old_b0.args.width == input.width
@@ -405,6 +481,7 @@ impl BlockFlow {
                 return Err((previous, 0));
             };
             let old_b1_valid = old_b1.block_id == removed_id
+                && !previous.lookup.is_folded(removed_id)
                 && !old_b1.is_title_block
                 && old_b1.x == 0.0
                 && old_b1.args.list_depth == 0
@@ -585,7 +662,7 @@ impl BlockFlow {
                 node_has_gutter_chevron(prev_blk.body.kind, prev_node, Some(b0_node));
         }
 
-        layout.lookup = FlowLookup::default();
+        layout.lookup.clear_indexes_and_exact_y();
         layout.stats = FlowStats {
             laid_out: stats.laid_out,
             reused: layout.blocks.len().saturating_sub(stats.laid_out),
@@ -953,6 +1030,12 @@ mod tests {
                 "wrap adds a line",
                 &["p20"],
                 |p| set_text(p, "p20", &"word ".repeat(40)),
+                true,
+            ),
+            case(
+                "callout child wraps",
+                &["callout-text"],
+                |p| set_text(p, "callout-text", &"word ".repeat(40)),
                 false,
             ),
             case(
@@ -1011,6 +1094,7 @@ mod tests {
                         assert!(layout.position(case.dirty[0]).is_some() || !case.in_place);
                         let cull = layout.cull_index().map(|index| index as *const _);
                         assert!(cull.is_some(), "{name}");
+                        let old_height = layout.height;
                         let result = flow.relayout_in_place(
                             &mut layout,
                             &input(&edited, &titles, &images, case.direction),
@@ -1020,6 +1104,10 @@ mod tests {
                             preedit.as_ref(),
                         );
                         let done = result.is_ok();
+                        // A late refusal puts the old body back in the cache.
+                        let restored = flow.bodies.get(case.dirty[0]).is_some_and(|(_, body)| {
+                            before.iter().any(|old| Rc::ptr_eq(old, body))
+                        });
                         assert_eq!(done, case.in_place, "{name}");
                         let reference = lay(&mut BlockFlow::new(), &edited, None, preedit.as_ref());
                         let target = case.dirty[0].trim_start_matches('\0');
@@ -1029,11 +1117,13 @@ mod tests {
                             "p20"
                         };
                         if done {
-                            assert_eq!(
-                                layout.cull_index().map(|index| index as *const _),
-                                cull,
-                                "{name}: the replacement keeps the cull index"
-                            );
+                            if layout.height == old_height {
+                                assert_eq!(
+                                    layout.cull_index().map(|index| index as *const _),
+                                    cull,
+                                    "{name}: the replacement keeps the cull index"
+                                );
+                            }
                             assert_eq!(layout.stats.laid_out, 1, "{name}");
                             assert_eq!(layout.stats.reused, layout.blocks.len() - 1, "{name}");
                             assert_same_layout(name, layout, reference, target);
@@ -1048,9 +1138,10 @@ mod tests {
                             "{name}: a refused replacement keeps the layout"
                         );
                         let pass = lay(&mut flow, &edited, Some(&dirty), preedit.as_ref());
-                        // A body laid out by a refused replacement is not laid out again.
+                        // The page pass reuses a body from a refused replacement,
+                        // unless a late refusal put the old body back.
                         if result == Err(1) {
-                            assert_eq!(pass.stats.laid_out, 0, "{name}");
+                            assert_eq!(pass.stats.laid_out, usize::from(restored), "{name}");
                         }
                         assert_same_layout(name, pass, reference, target);
                     }
@@ -1614,5 +1705,870 @@ mod tests {
                 "note_id={note_id}"
             );
         }
+    }
+
+    fn node_mut<'a>(page: &'a mut PageSnapshot, id: &str) -> &'a mut BlockNode {
+        fn find<'a>(node: &'a mut BlockNode, id: &str) -> Option<&'a mut BlockNode> {
+            if node.id == id {
+                return Some(node);
+            }
+            node.children.iter_mut().find_map(|child| find(child, id))
+        }
+        find(page.root.as_mut().unwrap(), id).unwrap_or_else(|| panic!("{id} is not in the page"))
+    }
+
+    fn code(text: &str) -> BlockContent {
+        BlockContent::Code {
+            language: "text".into(),
+            wrap: false,
+            text: text.into(),
+            caption: String::new(),
+        }
+    }
+
+    fn words(count: usize) -> BlockContent {
+        paragraph(&"word ".repeat(count))
+    }
+
+    /// A paragraph that mentions a member, so that its block goes into the mention set.
+    fn mention(prefix: &str) -> BlockContent {
+        let mut attrs = y_octo::TextAttributes::new();
+        attrs.insert(
+            "mention".into(),
+            y_octo::Any::Object(Box::new(
+                [
+                    ("member".into(), y_octo::Any::String("u-1".into())),
+                    ("type".into(), y_octo::Any::String("User".into())),
+                ]
+                .into_iter()
+                .collect(),
+            )),
+        );
+        BlockContent::Paragraph {
+            kind: blocksuite_playground_doc::schema::ParagraphType::Text,
+            text: blocksuite_playground_doc::read::RichText {
+                plain: format!("{prefix} "),
+                delta: vec![
+                    y_octo::TextDeltaOp::Insert {
+                        insert: y_octo::TextInsert::Text(prefix.into()),
+                        format: None,
+                    },
+                    y_octo::TextDeltaOp::Insert {
+                        insert: y_octo::TextInsert::Text(" ".into()),
+                        format: Some(attrs),
+                    },
+                ],
+            },
+            text_align: None,
+            collapsed: false,
+        }
+    }
+
+    /// Move the title and blocks down to add slots above and below the title.
+    /// Add a footer slot below the blocks.
+    fn make_room(layout: &mut FlowLayout, (above, below, footer): (f32, f32, f32)) {
+        if (above, below, footer) == (0.0, 0.0, 0.0) {
+            return;
+        }
+        for block in &mut layout.blocks {
+            block.y += above;
+            if !block.is_title_block {
+                block.y += below;
+            }
+        }
+        layout.height += above + below + footer;
+        let exact = layout.lookup.exact_int_y();
+        layout.lookup.clear_indexes();
+        layout.lookup.set_exact_int_y(exact);
+    }
+
+    fn sized(mut flow_input: FlowInput<'_>, width: f32) -> FlowInput<'_> {
+        flow_input.width = width;
+        flow_input
+    }
+
+    fn typed(
+        mut flow_input: FlowInput<'_>,
+        typography: Option<crate::block_flow::EditorTypography>,
+    ) -> FlowInput<'_> {
+        flow_input.typography = typography;
+        flow_input
+    }
+
+    fn initial_code_scroll_ids(layout: &FlowLayout) -> Vec<String> {
+        let mut ids = Vec::new();
+        crate::block_flow::viewport::for_each_initial_code_scroll_block(layout, |block, _| {
+            ids.push(block.block_id.clone());
+        });
+        ids
+    }
+
+    fn with_window(run: impl FnOnce(&Window)) {
+        let app =
+            Application::with_platform(HeadlessPlatform::new(1280, 800, 1.0)).run_embedded(|cx| {
+                register_bundled_fonts(cx).unwrap();
+            });
+        let win = app
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| ui::EmptyView))
+            })
+            .unwrap();
+        app.update(|cx| win.update(cx, |_, window, _| run(window)).unwrap());
+    }
+
+    /// A change in wrapping or the code scroll area keeps the block in place.
+    /// A height change moves the blocks that follow. The geometry and indexes match a cold pass.
+    /// The ID index stays the same.
+    #[test]
+    fn relayout_in_place_resizes_a_block_and_matches_a_cold_pass() {
+        struct Scenario {
+            name: &'static str,
+            page: PageSnapshot,
+            direction: ui::Direction,
+            width: f32,
+            title_height: Option<f32>,
+            slots: (f32, f32, f32),
+            steps: Vec<(&'static str, BlockContent)>,
+        }
+        let grow_shrink =
+            |id: &'static str| vec![(id, words(30)), (id, words(60)), (id, paragraph("ab"))];
+        let large = crate::block_flow::layout::splice::tests::page_of(10_000);
+        let mut code_page = crate::block_flow::layout::splice::tests::page_of(64);
+        code_page.root.as_mut().unwrap().children[0].children[10] =
+            node("code", "affine:code", code("x"), vec![]);
+        let mut nested = crate::block_flow::layout::splice::tests::page_of(64);
+        nested.root.as_mut().unwrap().children[0].children[20] = node(
+            "parent",
+            "affine:list",
+            list("parent"),
+            vec![
+                node("child-a", "affine:list", list("a"), vec![]),
+                node(
+                    "child-b",
+                    "affine:paragraph",
+                    paragraph("b"),
+                    vec![node("grandchild", "affine:list", list("c"), vec![])],
+                ),
+            ],
+        );
+        let base = |name, page: &PageSnapshot, steps| Scenario {
+            name,
+            page: page.clone(),
+            direction: ui::Direction::Ltr,
+            width: 450.0,
+            title_height: None,
+            slots: (0.0, 0.0, 0.0),
+            steps,
+        };
+        let scenarios = [
+            base("10k head", &large, grow_shrink("p0")),
+            base("10k mid", &large, grow_shrink("p5000")),
+            base("10k tail", &large, grow_shrink("p9999")),
+            base(
+                "code scroll and lines",
+                &code_page,
+                vec![
+                    ("code", code(&"code ".repeat(80))),
+                    ("code", code("a\nb\nc\nd")),
+                    ("code", code("a")),
+                ],
+            ),
+            Scenario {
+                direction: ui::Direction::Rtl,
+                width: 320.0,
+                ..base(
+                    "rtl narrow nested list",
+                    &nested,
+                    vec![
+                        ("parent", list(&"word ".repeat(30))),
+                        ("child-a", list(&"word ".repeat(30))),
+                        ("child-b", words(30)),
+                        ("grandchild", list(&"word ".repeat(30))),
+                        ("parent", list("ab")),
+                    ],
+                )
+            },
+            Scenario {
+                title_height: Some(40.0),
+                slots: (12.0, 8.0, 30.0),
+                ..base(
+                    "title, header and footer slots",
+                    &nested,
+                    vec![
+                        ("p0", words(30)),
+                        ("p63", words(60)),
+                        ("p0", paragraph("ab")),
+                    ],
+                )
+            },
+            base(
+                "top-level blocks of a page with a callout",
+                &page(),
+                vec![
+                    ("p20", words(30)),
+                    (
+                        "lone-callout",
+                        BlockContent::Callout {
+                            icon: "Info".into(),
+                            text: rich(&"word ".repeat(30)),
+                            background_color: None,
+                        },
+                    ),
+                    ("p499", words(60)),
+                ],
+            ),
+        ];
+        let (titles, images) = (BTreeMap::new(), HashMap::new());
+        with_window(|window| {
+            for sc in &scenarios {
+                let name = sc.name;
+                macro_rules! page_input {
+                    ($page:expr) => {
+                        sized(input($page, &titles, &images, sc.direction), sc.width)
+                    };
+                }
+                let lay = |flow: &mut BlockFlow, page: &PageSnapshot| {
+                    let mut layout = flow.layout_with_title_slot(
+                        &page_input!(page),
+                        window,
+                        None,
+                        sc.title_height,
+                        true,
+                        None,
+                    );
+                    make_room(&mut layout, sc.slots);
+                    layout
+                };
+                let mut current = sc.page.clone();
+                let mut flow = BlockFlow::new();
+                let mut layout = lay(&mut flow, &current);
+                assert!(layout.lookup.exact_int_y(), "{name}: exact page pass");
+                assert!(layout.position(sc.steps[0].0).is_some(), "{name}");
+                let ids = layout.lookup.ids_address();
+                assert!(ids.is_some(), "{name}: ID index built");
+                assert!(layout.cull_index().is_some(), "{name}");
+                for (step, (id, content)) in sc.steps.iter().enumerate() {
+                    let label = format!("{name} step {step} {id}");
+                    node_mut(&mut current, id).content = content.clone();
+                    let old = layout.block(id).unwrap().body.clone();
+                    let dirty = BTreeSet::from([(*id).to_string()]);
+                    let hits = RELAYOUT_IN_PLACE_RESIZE_HITS.with(|h| h.get());
+                    flow.relayout_in_place(
+                        &mut layout,
+                        &page_input!(&current),
+                        window,
+                        &dirty,
+                        true,
+                        None,
+                    )
+                    .unwrap_or_else(|laid| panic!("{label}: refused after {laid} bodies"));
+                    let new = &layout.block(id).unwrap().body;
+                    assert!(
+                        new.height != old.height || new.code_scroll != old.code_scroll,
+                        "{label}: the step resizes the block"
+                    );
+                    assert_eq!(
+                        RELAYOUT_IN_PLACE_RESIZE_HITS.with(|h| h.get()),
+                        hits + 1,
+                        "{label}: resize hit"
+                    );
+                    assert_eq!(layout.stats.laid_out, 1, "{label}");
+                    assert_eq!(layout.lookup.ids_address(), ids, "{label}: ID index kept");
+                    assert!(layout.lookup.exact_int_y(), "{label}: exact after the move");
+                    let cold = lay(&mut BlockFlow::new(), &current);
+                    let last = cold.blocks.last().unwrap().block_id.clone();
+                    let first = cold.blocks[1].block_id.clone();
+                    let check = [*id, first.as_str(), last.as_str()];
+                    crate::block_flow::layout::splice::tests::assert_layouts_exact(
+                        &layout, &cold, &check, &label,
+                    );
+                    for block in &cold.blocks {
+                        assert_eq!(
+                            layout.position(&block.block_id),
+                            cold.position(&block.block_id),
+                            "{label}: position({})",
+                            block.block_id
+                        );
+                    }
+                    assert_eq!(
+                        layout.cull_index().map(|c| c.prefix_bottom.clone()),
+                        cold.cull_index().map(|c| c.prefix_bottom.clone()),
+                        "{label}: cull index"
+                    );
+                    let rect = cold.block(id).unwrap().rect();
+                    for (y_min, y_max) in [
+                        (rect.y - 30.0, rect.bottom() + 30.0),
+                        (cold.height - 400.0, cold.height),
+                    ] {
+                        let slice_ids = |l: &FlowLayout| {
+                            l.cull_index()
+                                .map(|c| c.slice_for_y(&l.blocks, y_min, y_max))
+                                .unwrap_or(&l.blocks)
+                                .iter()
+                                .map(|b| b.block_id.clone())
+                                .collect::<Vec<_>>()
+                        };
+                        assert_eq!(slice_ids(&layout), slice_ids(&cold), "{label}: cull slice");
+                    }
+                    assert_eq!(
+                        initial_code_scroll_ids(&layout),
+                        initial_code_scroll_ids(&cold),
+                        "{label}: code scroll list"
+                    );
+                    assert_eq!(
+                        layout.audio_block_indices(),
+                        cold.audio_block_indices(),
+                        "{label}: audio index"
+                    );
+                }
+            }
+        });
+    }
+
+    /// The method refuses a resize with fractional `y` values or a possible callout ancestor.
+    /// A refusal keeps the layout and restores the body cache and mention set.
+    /// The next page pass and a cold pass have the same geometry, including the callout box.
+    #[test]
+    fn relayout_in_place_refuses_unsafe_resizes_and_restores_caches() {
+        use crate::block_flow::rich_blocks::CALLOUT_MIN_HEIGHT;
+        struct Refusal {
+            name: &'static str,
+            page: PageSnapshot,
+            odd_font: bool,
+            id: &'static str,
+            content: BlockContent,
+            /// The callout height of a cold pass after the edit, against `CALLOUT_MIN_HEIGHT`.
+            callout: Option<std::cmp::Ordering>,
+        }
+        let mut callout_page = page();
+        node_mut(&mut callout_page, "callout").children.insert(
+            1,
+            node("callout-mid", "affine:paragraph", paragraph("a"), vec![]),
+        );
+        let mut wrapped_callout = callout_page.clone();
+        node_mut(&mut wrapped_callout, "callout-text").content = words(40);
+        let mut single_callout = callout_page.clone();
+        let callout = node_mut(&mut single_callout, "callout");
+        callout.children.truncate(1);
+        callout.children[0].content = words(40);
+        let refusal = |name, page: &PageSnapshot, id, content, callout| Refusal {
+            name,
+            page: page.clone(),
+            odd_font: false,
+            id,
+            content,
+            callout,
+        };
+        use std::cmp::Ordering::{Equal, Greater};
+        let cases = [
+            Refusal {
+                odd_font: true,
+                ..refusal(
+                    "16.6 px 10k",
+                    &crate::block_flow::layout::splice::tests::page_of(10_000),
+                    "p5000",
+                    mention(&"word ".repeat(30)),
+                    None,
+                )
+            },
+            refusal(
+                "callout first child grows",
+                &callout_page,
+                "callout-text",
+                mention(&"word ".repeat(40)),
+                Some(Greater),
+            ),
+            refusal(
+                "callout middle child grows",
+                &callout_page,
+                "callout-mid",
+                words(40),
+                Some(Greater),
+            ),
+            refusal(
+                "callout child shrinks",
+                &wrapped_callout,
+                "callout-text",
+                paragraph("a"),
+                Some(Greater),
+            ),
+            refusal(
+                "single callout child shrinks to one line",
+                &single_callout,
+                "callout-text",
+                paragraph("a"),
+                Some(Equal),
+            ),
+            refusal(
+                "nested list of a page with a callout",
+                &callout_page,
+                "list-child",
+                list(&"word ".repeat(40)),
+                None,
+            ),
+        ];
+        let (titles, images) = (BTreeMap::new(), HashMap::new());
+        let odd = crate::block_flow::EditorTypography::new(Default::default(), 16.6);
+        with_window(|window| {
+            for case in &cases {
+                let name = case.name;
+                macro_rules! page_input {
+                    ($page:expr) => {
+                        typed(
+                            input($page, &titles, &images, ui::Direction::Ltr),
+                            case.odd_font.then(|| odd.clone()),
+                        )
+                    };
+                }
+                let mut flow = BlockFlow::new();
+                let mut layout = flow.layout(&page_input!(&case.page), window);
+                assert_eq!(layout.lookup.exact_int_y(), !case.odd_font, "{name}");
+                let before: Vec<_> = layout.blocks.iter().map(|b| b.body.clone()).collect();
+                let (old_height, old_cache) = (layout.height, flow.bodies[case.id].1.clone());
+                let mentions = flow.mention_blocks.clone();
+                let mut edited = case.page.clone();
+                node_mut(&mut edited, case.id).content = case.content.clone();
+                let dirty = BTreeSet::from([case.id.to_string()]);
+                let hits = RELAYOUT_IN_PLACE_RESIZE_HITS.with(|h| h.get());
+                let result = flow.relayout_in_place(
+                    &mut layout,
+                    &page_input!(&edited),
+                    window,
+                    &dirty,
+                    true,
+                    None,
+                );
+                assert_eq!(result, Err(1), "{name}");
+                assert_eq!(
+                    RELAYOUT_IN_PLACE_RESIZE_HITS.with(|h| h.get()),
+                    hits,
+                    "{name}"
+                );
+                assert_eq!(layout.height, old_height, "{name}: layout kept");
+                assert!(
+                    layout
+                        .blocks
+                        .iter()
+                        .zip(&before)
+                        .all(|(b, old)| Rc::ptr_eq(&b.body, old)),
+                    "{name}: bodies kept"
+                );
+                assert!(
+                    Rc::ptr_eq(&flow.bodies[case.id].1, &old_cache),
+                    "{name}: body cache put back"
+                );
+                assert_eq!(
+                    flow.mention_blocks, mentions,
+                    "{name}: mention set put back"
+                );
+                drop(layout);
+                let pass = flow.layout_changed(&page_input!(&edited), window, Some(&dirty));
+                assert_eq!(
+                    pass.stats.laid_out, 1,
+                    "{name}: the page pass lays the block out"
+                );
+                let cold = BlockFlow::new().layout(&page_input!(&edited), window);
+                let last = cold.blocks.last().unwrap().block_id.clone();
+                crate::block_flow::layout::splice::tests::assert_layouts_exact(
+                    &pass,
+                    &cold,
+                    &[case.id, last.as_str()],
+                    name,
+                );
+                let bottom = cold.blocks.last().unwrap().rect().bottom();
+                for y in [bottom - 1.0, bottom + 1.0] {
+                    assert_eq!(
+                        pass.hit_document(8.0, y),
+                        cold.hit_document(8.0, y),
+                        "{name}"
+                    );
+                }
+                if let Some(order) = case.callout {
+                    let (got, want) = (
+                        &pass.block("callout").unwrap().body,
+                        &cold.block("callout").unwrap().body,
+                    );
+                    assert_eq!(got.height, want.height, "{name}: callout height");
+                    assert_eq!(
+                        want.height.partial_cmp(&CALLOUT_MIN_HEIGHT),
+                        Some(order),
+                        "{name}: callout height {} against the least height",
+                        want.height
+                    );
+                    let quad_h = |body: &BlockBody| match body.prims.first() {
+                        Some(crate::block_flow::Prim::Quad { rect, .. }) => rect.h,
+                        _ => panic!("{name}: the first primitive is not a quad"),
+                    };
+                    assert_eq!(quad_h(got), quad_h(want), "{name}: callout box");
+                    assert_eq!(quad_h(want), want.height, "{name}: box fills the callout");
+                }
+            }
+        });
+    }
+
+    fn heading(text: &str, collapsed: bool) -> BlockContent {
+        BlockContent::Paragraph {
+            kind: blocksuite_playground_doc::schema::ParagraphType::H2,
+            text: rich(text),
+            text_align: None,
+            collapsed,
+        }
+    }
+
+    fn folded_list(text: &str, collapsed: bool) -> BlockContent {
+        let mut content = list(text);
+        if let BlockContent::List { collapsed: c, .. } = &mut content {
+            *c = collapsed;
+        }
+        content
+    }
+
+    /// The page pass records the fold state and the callouts in the layout. A block whose fold
+    /// state changed makes the method return an error before any work.
+    ///
+    /// The method also refuses a resize inside a callout on a 1 px RTL page.
+    /// It also refuses a resize inside a callout after a first page pass with dirty blocks.
+    /// Each refusal keeps the layout. The next page pass equals a cold pass.
+    #[test]
+    fn relayout_in_place_refuses_new_fold_states_and_blocks_inside_callouts() {
+        let (titles, images) = (BTreeMap::new(), HashMap::new());
+        let page_of = crate::block_flow::layout::splice::tests::page_of;
+        let mut fold_page = page_of(64);
+        {
+            let blocks = &mut fold_page.root.as_mut().unwrap().children[0].children;
+            blocks[10] = node(
+                "h-a",
+                "affine:paragraph",
+                heading("heading a", false),
+                vec![],
+            );
+            blocks[12] = node(
+                "h-b",
+                "affine:paragraph",
+                heading("heading b", false),
+                vec![],
+            );
+            blocks[30] = node(
+                "leaf-list",
+                "affine:list",
+                folded_list("leaf", false),
+                vec![],
+            );
+        }
+        let mut folded_page = fold_page.clone();
+        node_mut(&mut folded_page, "h-a").content = heading("heading a", true);
+        node_mut(&mut folded_page, "leaf-list").content = folded_list("leaf", true);
+        let mut one_px = page_of(8);
+        one_px.root.as_mut().unwrap().children[0].children[3] = node(
+            "callout",
+            "affine:callout",
+            BlockContent::Callout {
+                icon: "Info".into(),
+                text: rich(""),
+                background_color: None,
+            },
+            vec![node(
+                "callout-text",
+                "affine:paragraph",
+                paragraph("a\nb"),
+                vec![],
+            )],
+        );
+        let mut wrapped_callout = page();
+        node_mut(&mut wrapped_callout, "callout-text").content = words(40);
+        struct Case {
+            name: &'static str,
+            page: PageSnapshot,
+            id: &'static str,
+            content: BlockContent,
+            direction: ui::Direction,
+            width: f32,
+            /// The first pass has this block dirty, with an empty body cache.
+            dirty_first_pass: bool,
+            /// The refusal comes before any work, and the edit shows or hides blocks.
+            fold: Option<bool>,
+        }
+        let case = |name, page: &PageSnapshot, id, content| Case {
+            name,
+            page: page.clone(),
+            id,
+            content,
+            direction: ui::Direction::Ltr,
+            width: 450.0,
+            dirty_first_pass: false,
+            fold: None,
+        };
+        let cases = [
+            Case {
+                fold: Some(true),
+                ..case(
+                    "heading folds at the same height",
+                    &fold_page,
+                    "h-a",
+                    heading("heading a", true),
+                )
+            },
+            Case {
+                fold: Some(true),
+                ..case(
+                    "heading folds and grows",
+                    &fold_page,
+                    "h-a",
+                    heading(&"heading ".repeat(30), true),
+                )
+            },
+            Case {
+                fold: Some(true),
+                ..case(
+                    "heading unfolds",
+                    &folded_page,
+                    "h-a",
+                    heading("heading a", false),
+                )
+            },
+            Case {
+                fold: Some(false),
+                ..case(
+                    "leaf list folds",
+                    &fold_page,
+                    "leaf-list",
+                    folded_list("leaf", true),
+                )
+            },
+            Case {
+                fold: Some(false),
+                ..case(
+                    "leaf list unfolds",
+                    &folded_page,
+                    "leaf-list",
+                    folded_list("leaf", false),
+                )
+            },
+            Case {
+                direction: ui::Direction::Rtl,
+                width: 1.0,
+                ..case(
+                    "1 px RTL callout child shrinks",
+                    &one_px,
+                    "callout-text",
+                    paragraph("a"),
+                )
+            },
+            Case {
+                dirty_first_pass: true,
+                ..case(
+                    "callout child shrinks after a dirty first pass",
+                    &wrapped_callout,
+                    "callout-text",
+                    paragraph("a"),
+                )
+            },
+        ];
+        with_window(|window| {
+            for c in &cases {
+                let name = c.name;
+                macro_rules! page_input {
+                    ($page:expr) => {
+                        sized(input($page, &titles, &images, c.direction), c.width)
+                    };
+                }
+                let dirty = BTreeSet::from([c.id.to_string()]);
+                let mut flow = BlockFlow::new();
+                let mut layout = if c.dirty_first_pass {
+                    flow.layout_changed(&page_input!(&c.page), window, Some(&dirty))
+                } else {
+                    flow.layout(&page_input!(&c.page), window)
+                };
+                let old_block = layout.block(c.id).unwrap();
+                let base_folded = c.page.block(c.id).is_some_and(|n| {
+                    matches!(
+                        n.content,
+                        BlockContent::Paragraph {
+                            collapsed: true,
+                            ..
+                        } | BlockContent::List {
+                            collapsed: true,
+                            ..
+                        }
+                    )
+                });
+                assert_eq!(
+                    layout.lookup.is_folded(c.id),
+                    base_folded,
+                    "{name}: fold record"
+                );
+                if c.fold.is_none() {
+                    assert!(layout.lookup.has_callout(), "{name}: callout record");
+                    assert!(layout.lookup.exact_int_y(), "{name}: exact page pass");
+                }
+                if c.width == 1.0 {
+                    assert_eq!(
+                        (old_block.x, old_block.args.list_depth, old_block.args.width),
+                        (0.0, 0, 1.0),
+                        "{name}: the child starts at the page edge with the full width"
+                    );
+                }
+                let old_cache = flow.bodies[c.id].1.clone();
+                let before: Vec<_> = layout.blocks.iter().map(|b| b.body.clone()).collect();
+                let old_height = layout.height;
+                let mut edited = c.page.clone();
+                node_mut(&mut edited, c.id).content = c.content.clone();
+                let result = flow.relayout_in_place(
+                    &mut layout,
+                    &page_input!(&edited),
+                    window,
+                    &dirty,
+                    true,
+                    None,
+                );
+                match c.fold {
+                    Some(_) => assert_eq!(result, Err(0), "{name}: refused before any work"),
+                    None => assert!(result.is_err(), "{name}: refused"),
+                }
+                assert!(
+                    Rc::ptr_eq(&flow.bodies[c.id].1, &old_cache),
+                    "{name}: cache kept"
+                );
+                assert_eq!(layout.height, old_height, "{name}: layout kept");
+                assert!(
+                    layout
+                        .blocks
+                        .iter()
+                        .zip(&before)
+                        .all(|(b, old)| Rc::ptr_eq(&b.body, old)),
+                    "{name}: bodies kept"
+                );
+                let base_len = layout.blocks.len();
+                drop(layout);
+                let pass = flow.layout_changed(&page_input!(&edited), window, Some(&dirty));
+                let cold = BlockFlow::new().layout(&page_input!(&edited), window);
+                let last = cold.blocks.last().unwrap().block_id.clone();
+                crate::block_flow::layout::splice::tests::assert_layouts_exact(
+                    &pass,
+                    &cold,
+                    &[c.id, last.as_str()],
+                    name,
+                );
+                assert_eq!(
+                    pass.lookup.is_folded(c.id),
+                    cold.lookup.is_folded(c.id),
+                    "{name}"
+                );
+                if c.fold == Some(true) {
+                    assert_ne!(
+                        cold.blocks.len(),
+                        base_len,
+                        "{name}: the fold shows or hides blocks"
+                    );
+                }
+                if c.fold.is_none() {
+                    let quad_h = |body: &BlockBody| match body.prims.first() {
+                        Some(crate::block_flow::Prim::Quad { rect, .. }) => rect.h,
+                        _ => panic!("{name}: the first primitive is not a quad"),
+                    };
+                    let (got, want) = (
+                        &pass.block("callout").unwrap().body,
+                        &cold.block("callout").unwrap().body,
+                    );
+                    assert_eq!(got.height, want.height, "{name}: callout height");
+                    assert_eq!(quad_h(got), quad_h(want), "{name}: callout box");
+                }
+            }
+        });
+    }
+
+    /// A new height or code scroll area drops the cull index and keeps the ID index and the
+    /// audio index. A body that gets or loses an audio player drops only the audio index.
+    #[test]
+    fn relayout_in_place_drops_only_the_indexes_that_a_new_body_changes() {
+        let (titles, images) = (BTreeMap::new(), HashMap::new());
+        let mut base = crate::block_flow::layout::splice::tests::page_of(64);
+        base.root.as_mut().unwrap().children[0].children[10] =
+            node("code", "affine:code", code("x"), vec![]);
+        with_window(|window| {
+            let mut flow = BlockFlow::new();
+            let mut current = base.clone();
+            let mut layout = flow.layout(
+                &input(&current, &titles, &images, ui::Direction::Ltr),
+                window,
+            );
+            // A paragraph that shows an audio player, so that the next edit removes it.
+            let idx = layout.position("p30").unwrap();
+            let mut audio = (*layout.blocks[idx].body).clone();
+            let rect = crate::block_flow::FlowRect::new(0.0, 0.0, 1.0, 1.0);
+            audio.attachment_controls =
+                Some(Box::new(crate::block_flow::AttachmentControls::Audio(
+                    crate::block_flow::AttachmentAudioControls {
+                        card_rect: rect,
+                        play_btn: rect,
+                        rate_btn: rect,
+                        waveform_rect: rect,
+                        reload_btn: rect,
+                        description_rect: rect,
+                        left_time_rect: rect,
+                        right_time_rect: rect,
+                        direction: ui::Direction::Ltr,
+                    },
+                )));
+            let audio = Rc::new(audio);
+            layout.blocks[idx].body = audio.clone();
+            flow.bodies.get_mut("p30").unwrap().1 = audio;
+            for (step, id, content, cull_kept, audio_kept) in [
+                ("height", "p20", words(30), false, true),
+                (
+                    "code scroll",
+                    "code",
+                    code(&"code ".repeat(80)),
+                    false,
+                    true,
+                ),
+                (
+                    "audio player goes",
+                    "p30",
+                    paragraph("paragraph 30 body texy"),
+                    true,
+                    false,
+                ),
+            ] {
+                assert!(layout.position(id).is_some(), "{step}");
+                assert!(layout.cull_index().is_some(), "{step}");
+                assert!(
+                    !layout.audio_block_indices().is_empty() || audio_kept,
+                    "{step}"
+                );
+                assert_eq!(
+                    layout.lookup.cull_and_audio_cached(),
+                    (true, true),
+                    "{step}"
+                );
+                let ids = layout.lookup.ids_address();
+                node_mut(&mut current, id).content = content;
+                flow.relayout_in_place(
+                    &mut layout,
+                    &input(&current, &titles, &images, ui::Direction::Ltr),
+                    window,
+                    &BTreeSet::from([id.to_string()]),
+                    true,
+                    None,
+                )
+                .unwrap_or_else(|laid| panic!("{step}: refused after {laid} bodies"));
+                assert_eq!(layout.lookup.ids_address(), ids, "{step}: ID index kept");
+                assert_eq!(
+                    layout.lookup.cull_and_audio_cached(),
+                    (cull_kept, audio_kept),
+                    "{step}: cached indexes"
+                );
+            }
+            let cold = BlockFlow::new().layout(
+                &input(&current, &titles, &images, ui::Direction::Ltr),
+                window,
+            );
+            assert!(layout.audio_block_indices().is_empty());
+            assert_eq!(layout.audio_block_indices(), cold.audio_block_indices());
+            assert_eq!(
+                layout.cull_index().map(|c| c.prefix_bottom.clone()),
+                cold.cull_index().map(|c| c.prefix_bottom.clone())
+            );
+        });
     }
 }

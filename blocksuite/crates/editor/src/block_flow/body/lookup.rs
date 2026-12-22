@@ -1,16 +1,18 @@
 //! Indexes over the blocks of one [`FlowLayout`], built on first use and dropped with it.
 
-use std::cell::OnceCell;
+use std::{cell::OnceCell, collections::BTreeSet};
 
 use super::{FlowBlock, FlowLayout};
 
 /// Layouts with fewer blocks scan from the first block: an index costs more than it saves.
 pub(in crate::block_flow) const LOOKUP_MIN_BLOCKS: usize = 64;
 
-/// The block indexes of one layout. The first query builds each index. An index stays valid
-/// while the block order, the block IDs, the block boxes and the code scroll areas stay the
-/// same. A change to box geometry with the same IDs, order and audio blocks clears the cull
-/// index only.
+/// The first query builds each block index. The ID index stays valid while the order and IDs
+/// stay the same. The cull index needs the same block boxes and code scroll areas.
+/// The audio index needs the same audio players.
+///
+/// Use `clear_indexes` after changes to the block order or IDs.
+/// `BlockFlow::relayout_in_place` keeps the order and drops only the affected indexes.
 #[derive(Default)]
 pub struct FlowLookup {
     /// `(id_hash(block_id), index)` for each block, sorted.
@@ -22,6 +24,10 @@ pub struct FlowLookup {
     /// without rounding, so that a later shift by a whole number gives the same `y` as a
     /// new pass. `false` by default.
     exact_int_y: bool,
+    /// Whether the page pass placed a callout, which sizes itself around its children.
+    has_callout: bool,
+    /// IDs of the placed blocks that the pass found folded. An empty set allocates nothing.
+    folded_ids: BTreeSet<String>,
 }
 
 impl FlowLookup {
@@ -33,16 +39,69 @@ impl FlowLookup {
         self.exact_int_y = exact;
     }
 
+    pub fn has_callout(&self) -> bool {
+        self.has_callout
+    }
+
+    pub fn set_has_callout(&mut self, has_callout: bool) {
+        self.has_callout = has_callout;
+    }
+
+    /// Whether the page pass found the placed block `id` folded.
+    pub fn is_folded(&self, id: &str) -> bool {
+        self.folded_ids.contains(id)
+    }
+
+    pub fn set_folded_ids(&mut self, ids: BTreeSet<String>) {
+        self.folded_ids = ids;
+    }
+
+    /// Drop the indexes after a change of `blocks`. Keep [`Self::exact_int_y`],
+    /// [`Self::has_callout`] and the folded blocks.
+    pub fn clear_indexes(&mut self) {
+        self.ids.take();
+        self.cull.take();
+        self.audio_block_indices.take();
+    }
+
+    pub fn clear_indexes_and_exact_y(&mut self) {
+        self.clear_indexes();
+        self.exact_int_y = false;
+    }
+
+    pub fn clone_page_facts(&self, exact_int_y: bool) -> Self {
+        Self {
+            exact_int_y,
+            has_callout: self.has_callout,
+            folded_ids: self.folded_ids.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Drop the cull index after a change of block boxes or code scroll areas. Keep the ID
+    /// index, the audio index and the page facts.
     pub(crate) fn invalidate_cull(&mut self) {
         self.cull.take();
     }
 
-    /// Drop the indexes after a change of `blocks`, and keep [`Self::exact_int_y`].
-    pub fn clear_indexes(&mut self) {
-        *self = Self {
-            exact_int_y: self.exact_int_y,
-            ..Self::default()
-        };
+    /// Drop the audio index after a block gets or loses its audio player.
+    pub(crate) fn invalidate_audio(&mut self) {
+        self.audio_block_indices.take();
+    }
+
+    /// The address of the ID index, or `None` before the first query builds it.
+    #[cfg(test)]
+    pub(in crate::block_flow) fn ids_address(&self) -> Option<*const (u64, u32)> {
+        self.ids.get().map(|ids| ids.as_ptr())
+    }
+
+    /// Whether both the cull and audio indexes exist.
+    #[cfg(test)]
+    pub(in crate::block_flow) fn cull_and_audio_cached(&self) -> (bool, bool) {
+        (
+            self.cull.get().is_some(),
+            self.audio_block_indices.get().is_some(),
+        )
     }
 }
 

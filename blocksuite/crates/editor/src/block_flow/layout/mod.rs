@@ -84,6 +84,9 @@ pub(super) struct FlowPass<'a> {
     pub(super) previous: HashMap<String, (u64, Rc<BlockBody>)>,
     pub(super) mention_blocks: BTreeSet<String>,
     pub(super) has_embedded_doc: bool,
+    pub(super) has_callout: bool,
+    /// IDs of the placed blocks that this pass found folded.
+    pub(super) folded_ids: BTreeSet<String>,
     pub(super) next: HashMap<String, (u64, Rc<BlockBody>)>,
     pub(super) database_state: &'a crate::database::DatabaseFlowState,
     pub(super) database_hits: HashMap<String, Vec<crate::database::DatabaseHitTarget>>,
@@ -227,6 +230,8 @@ impl BlockFlow {
             database_active_cells: std::mem::take(&mut self.database_active_cells),
             mention_blocks: std::mem::take(&mut self.mention_blocks),
             has_embedded_doc: false,
+            has_callout: false,
+            folded_ids: BTreeSet::new(),
             database_overflow_tabs: std::mem::take(&mut self.database_overflow_tabs),
             database_view_tabs_max_scroll: std::mem::take(&mut self.database_view_tabs_max_scroll),
             code_preview_blocks: &self.code_preview_blocks,
@@ -442,6 +447,8 @@ impl<'a> FlowPass<'a> {
             });
         let mut lookup = FlowLookup::default();
         lookup.set_exact_int_y(exact_int_y);
+        lookup.set_has_callout(self.has_callout);
+        lookup.set_folded_ids(std::mem::take(&mut self.folded_ids));
         FlowLayout {
             blocks: std::mem::take(&mut self.blocks),
             width: self.input.width,
@@ -528,6 +535,9 @@ impl<'a> FlowPass<'a> {
             if matches!(kind, FlowKind::EmbedLinkedDoc | FlowKind::EmbedSyncedDoc) {
                 self.has_embedded_doc = true;
             }
+            if is_callout {
+                self.has_callout = true;
+            }
             self.blocks.push(FlowBlock {
                 block_id: node.id.clone(),
                 is_title_block: false,
@@ -541,6 +551,9 @@ impl<'a> FlowPass<'a> {
             self.pending_margin = Some(margin_bottom);
 
             let folded = self.folded(node);
+            if folded {
+                self.folded_ids.insert(node.id.clone());
+            }
             let (shows_children, child_depth) = match &node.content {
                 BlockContent::List { .. } => (!folded, list_depth + 1),
                 BlockContent::Database(_) | BlockContent::Unknown(_) => (false, 0),
@@ -713,6 +726,368 @@ pub(super) mod tests {
     use crate::theme::{PlaygroundTheme, register_bundled_fonts};
 
     use super::*;
+
+    fn with_page_facts_window(run: impl FnOnce(&Window)) {
+        let app = Application::with_platform(HeadlessPlatform::new(800, 600, 1.0))
+            .run_embedded(|cx| register_bundled_fonts(cx).unwrap());
+        app.update(|cx| {
+            let handle = cx
+                .open_window(WindowOptions::default(), |_, cx| cx.new(|_| ui::EmptyView))
+                .unwrap();
+            handle.update(cx, |_, window, _| run(window)).unwrap();
+        });
+    }
+
+    fn note_children(page: &mut PageSnapshot) -> &mut Vec<BlockNode> {
+        &mut page.root.as_mut().unwrap().children[0].children
+    }
+
+    fn folded_heading() -> BlockContent {
+        BlockContent::Paragraph {
+            kind: ParagraphType::H2,
+            text: rich("Heading"),
+            text_align: None,
+            collapsed: true,
+        }
+    }
+
+    fn folded_list() -> BlockContent {
+        BlockContent::List {
+            kind: blocksuite_playground_doc::schema::ListType::Bulleted,
+            text: rich("List"),
+            checked: false,
+            order: None,
+            numbered_index: None,
+            text_align: None,
+            collapsed: true,
+        }
+    }
+
+    #[test]
+    fn relayout_in_place_keeps_fold_and_callout_guards_after_splices_and_image_updates() {
+        use crate::block_flow::layout::splice::tests::{assert_layouts_exact, input, page_of};
+
+        let removed_ids = ["p1".to_owned(), "p2".to_owned()];
+        let splices = [
+            (
+                "split",
+                Some(FlowStructuralSplice::Split {
+                    parent_id: "note",
+                    slot: 0,
+                    edited_id: "p0",
+                    new_id: "split",
+                }),
+            ),
+            (
+                "merge",
+                Some(FlowStructuralSplice::Merge {
+                    parent_id: "note",
+                    slot: 0,
+                    target_id: "p0",
+                    removed_id: "p1",
+                }),
+            ),
+            (
+                "delete range",
+                Some(FlowStructuralSplice::DeleteRange {
+                    parent_id: "note",
+                    slot: 0,
+                    edited_id: "p0",
+                    removed_ids: &removed_ids,
+                }),
+            ),
+            (
+                "reparent",
+                Some(FlowStructuralSplice::Reparent {
+                    note_id: "note",
+                    inner_id: "p0",
+                    block_id: "p1",
+                    inner_slot: 0,
+                    indented: true,
+                }),
+            ),
+            ("no dirty images", None),
+            ("hidden image", None),
+            ("same image height", None),
+            ("new image height", None),
+        ];
+        with_page_facts_window(|window| {
+            for (operation, splice) in splices {
+                for (followup, expected) in [
+                    ("callout grows", Err(1)),
+                    ("callout shrinks", Err(1)),
+                    ("heading unfolds", Err(0)),
+                    ("list unfolds", Err(0)),
+                ] {
+                    let label = format!("{operation}, {followup}");
+                    let image = |id| {
+                        node(
+                            id,
+                            "affine:image",
+                            BlockContent::Image {
+                                source_id: "blob".into(),
+                                width: Some(200.0),
+                                height: None,
+                                caption: String::new(),
+                                text_align: None,
+                            },
+                            vec![],
+                        )
+                    };
+                    let mut page = page_of(72);
+                    let children = note_children(&mut page);
+                    children[3] = image("image");
+                    let wrapped = || paragraph(&"wrap ".repeat(100));
+                    let callout_text = if followup == "callout shrinks" {
+                        wrapped()
+                    } else {
+                        paragraph("short")
+                    };
+                    children[5] = node(
+                        "callout",
+                        "affine:callout",
+                        BlockContent::Callout {
+                            icon: "Info".into(),
+                            text: rich(""),
+                            background_color: None,
+                        },
+                        vec![node(
+                            "callout-text",
+                            "affine:paragraph",
+                            callout_text,
+                            vec![],
+                        )],
+                    );
+                    children[10].content = folded_heading();
+                    children[11] = image("hidden-image");
+                    children[12].content = BlockContent::Paragraph {
+                        kind: ParagraphType::H2,
+                        text: rich("Next heading"),
+                        text_align: None,
+                        collapsed: false,
+                    };
+                    children[18] = node(
+                        "list",
+                        "affine:list",
+                        folded_list(),
+                        vec![node(
+                            "list-child",
+                            "affine:paragraph",
+                            paragraph("child"),
+                            vec![],
+                        )],
+                    );
+                    let titles = BTreeMap::new();
+                    let images =
+                        HashMap::from([("blob".to_owned(), ImageSlot::Loading(Some((200, 120))))]);
+                    let updated_images =
+                        HashMap::from([("blob".to_owned(), ImageSlot::Loading(Some((200, 200))))]);
+                    let mut flow = BlockFlow::new();
+                    let mut layout =
+                        flow.layout(&input(&page, &titles, &images, ui::Direction::Ltr), window);
+                    assert!(layout.lookup.exact_int_y(), "{label}");
+                    let children = note_children(&mut page);
+                    match operation {
+                        "split" => {
+                            children[0].content = paragraph("paragraph");
+                            children.insert(
+                                1,
+                                node("split", "affine:paragraph", paragraph("body"), vec![]),
+                            );
+                        }
+                        "merge" => {
+                            children[0].content = paragraph("merged paragraph");
+                            children.remove(1);
+                        }
+                        "delete range" => {
+                            children[0].content = paragraph("remaining text");
+                            children.drain(1..3);
+                        }
+                        "reparent" => {
+                            let moved = children.remove(1);
+                            children[0].children.push(moved);
+                        }
+                        _ => {}
+                    }
+                    let images = if operation == "new image height" {
+                        &updated_images
+                    } else {
+                        &images
+                    };
+                    if let Some(splice) = splice {
+                        let result = flow.relayout_structural_splice(
+                            Rc::new(layout),
+                            &input(&page, &titles, images, ui::Direction::Ltr),
+                            window,
+                            splice,
+                            true,
+                            None,
+                        );
+                        layout = match result {
+                            Ok(layout) => Rc::try_unwrap(layout).ok().expect("one layout owner"),
+                            Err(_) => panic!("{label}: splice refused"),
+                        };
+                    } else {
+                        let dirty = match operation {
+                            "no dirty images" => BTreeSet::new(),
+                            "hidden image" => BTreeSet::from(["hidden-image".into()]),
+                            _ => BTreeSet::from(["image".into()]),
+                        };
+                        let previous_height = layout.height;
+                        layout = flow
+                            .relayout_image_blocks(
+                                &layout,
+                                &input(&page, &titles, images, ui::Direction::Ltr),
+                                &dirty,
+                                window,
+                            )
+                            .expect("image update");
+                        assert_eq!(
+                            layout.height != previous_height,
+                            operation == "new image height",
+                            "{label}"
+                        );
+                    }
+                    assert_eq!(
+                        layout.lookup.exact_int_y(),
+                        matches!(
+                            operation,
+                            "no dirty images" | "hidden image" | "same image height"
+                        ),
+                        "{label}",
+                    );
+                    assert!(layout.lookup.has_callout(), "{label}");
+                    assert!(layout.lookup.is_folded("p10"), "{label}");
+                    assert!(layout.lookup.is_folded("list"), "{label}");
+
+                    let children = note_children(&mut page);
+                    let (changed, id) = match followup {
+                        "callout grows" | "callout shrinks" => {
+                            let callout = children
+                                .iter_mut()
+                                .find(|node| node.id == "callout")
+                                .unwrap();
+                            callout.children[0].content = if followup == "callout grows" {
+                                wrapped()
+                            } else {
+                                paragraph("short")
+                            };
+                            (&mut callout.children[0], "callout-text")
+                        }
+                        "heading unfolds" => (
+                            children.iter_mut().find(|node| node.id == "p10").unwrap(),
+                            "p10",
+                        ),
+                        _ => (
+                            children.iter_mut().find(|node| node.id == "list").unwrap(),
+                            "list",
+                        ),
+                    };
+                    if let BlockContent::Paragraph { collapsed, .. }
+                    | BlockContent::List { collapsed, .. } = &mut changed.content
+                    {
+                        *collapsed = false;
+                    }
+                    let dirty = BTreeSet::from([id.to_owned()]);
+                    let input = input(&page, &titles, images, ui::Direction::Ltr);
+                    assert_eq!(
+                        flow.relayout_in_place(&mut layout, &input, window, &dirty, true, None),
+                        expected,
+                        "{label}"
+                    );
+                    let recovered = flow.layout_changed(&input, window, Some(&dirty));
+                    let cold = BlockFlow::new().layout(&input, window);
+                    assert_layouts_exact(&recovered, &cold, &[id, "callout-text"], &label);
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn kind_and_insert_splices_refuse_a_folded_previous_target() {
+        use crate::block_flow::layout::splice::tests::{expect_err, input, page_of};
+
+        let inserted_ids = ["inserted".to_owned()];
+        with_page_facts_window(|window| {
+            for (label, content, splice) in [
+                (
+                    "kind",
+                    folded_heading(),
+                    FlowStructuralSplice::ParagraphKind {
+                        parent_id: "note",
+                        slot: 0,
+                        block_id: "p0",
+                    },
+                ),
+                (
+                    "insert",
+                    folded_list(),
+                    FlowStructuralSplice::InsertBatch {
+                        parent_id: "note",
+                        slot: 0,
+                        anchor_id: "p0",
+                        inserted_ids: &inserted_ids,
+                    },
+                ),
+            ] {
+                for old_folded in [false, true] {
+                    let (titles, images) = (BTreeMap::new(), HashMap::new());
+                    let mut page = page_of(4);
+                    let children = note_children(&mut page);
+                    children[0].content = content.clone();
+                    if label == "kind" {
+                        children[1].content = folded_heading();
+                    } else {
+                        children[0].flavour = "affine:list".into();
+                    }
+                    if let BlockContent::Paragraph { collapsed, .. }
+                    | BlockContent::List { collapsed, .. } = &mut children[0].content
+                    {
+                        *collapsed = old_folded;
+                    }
+                    let mut flow = BlockFlow::new();
+                    let previous =
+                        flow.layout(&input(&page, &titles, &images, ui::Direction::Ltr), window);
+                    assert_eq!(previous.lookup.is_folded("p0"), old_folded, "{label}");
+                    assert!(previous.lookup.exact_int_y(), "{label}");
+
+                    let children = note_children(&mut page);
+                    if label == "kind" {
+                        children[0].content = paragraph("Heading");
+                    } else {
+                        let BlockContent::List { collapsed, .. } = &mut children[0].content else {
+                            panic!("expected a list");
+                        };
+                        *collapsed = false;
+                        children.insert(
+                            1,
+                            node(
+                                "inserted",
+                                "affine:paragraph",
+                                paragraph("inserted"),
+                                vec![],
+                            ),
+                        );
+                    }
+                    let result = flow.relayout_structural_splice(
+                        Rc::new(previous),
+                        &input(&page, &titles, &images, ui::Direction::Ltr),
+                        window,
+                        splice,
+                        true,
+                        None,
+                    );
+                    if old_folded {
+                        let (returned, laid_out) = expect_err(result, label);
+                        assert_eq!(laid_out, 0, "{label}");
+                        assert!(returned.lookup.is_folded("p0"), "{label}");
+                    } else {
+                        assert!(result.is_ok(), "{label}: open control must splice");
+                    }
+                }
+            }
+        });
+    }
 
     pub(super) fn rich(text: &str) -> RichText {
         RichText {

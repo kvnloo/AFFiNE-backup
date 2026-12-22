@@ -135,7 +135,8 @@ impl BlockFlow {
                     .is_some_and(|(_, body)| Rc::ptr_eq(body, &blk.body))
         };
         let old_anchor = &previous.blocks[flow_idx];
-        if !shown(old_anchor, anchor_id)
+        if previous.lookup.is_folded(anchor_id)
+            || !shown(old_anchor, anchor_id)
             || !is_splice_eligible_kind(old_anchor.body.kind)
             || !previous.lookup.exact_int_y()
             || !is_exact_f32_int(previous.blocks[0].y)

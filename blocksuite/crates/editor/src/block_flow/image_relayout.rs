@@ -51,7 +51,7 @@ impl BlockFlow {
                     laid_out: 0,
                     reused: prev.blocks.len(),
                 },
-                lookup: Default::default(),
+                lookup: prev.lookup.clone_page_facts(prev.lookup.exact_int_y()),
             });
         }
 
@@ -123,7 +123,7 @@ impl BlockFlow {
                     laid_out: 0,
                     reused,
                 },
-                lookup: Default::default(),
+                lookup: prev.lookup.clone_page_facts(prev.lookup.exact_int_y()),
             });
         }
 
@@ -138,7 +138,7 @@ impl BlockFlow {
                 height: prev.height,
                 direction: prev.direction,
                 stats: FlowStats { laid_out, reused },
-                lookup: Default::default(),
+                lookup: prev.lookup.clone_page_facts(prev.lookup.exact_int_y()),
             });
         }
 
@@ -162,7 +162,7 @@ impl BlockFlow {
             height: prev.height + acc_dy,
             direction: prev.direction,
             stats: FlowStats { laid_out, reused },
-            lookup: Default::default(),
+            lookup: prev.lookup.clone_page_facts(false),
         })
     }
 }
