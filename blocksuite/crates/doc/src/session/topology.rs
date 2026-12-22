@@ -11,6 +11,9 @@ use super::{ChildGraph, PageDocSession, block_target, children_target, descendan
 #[cfg(test)]
 use super::{blocks::CHILD_SCANS, child_values};
 
+/// The most dirty blocks that a graph from the snapshot cache reads from the document.
+const MAX_PARTIAL_DIRTY_BLOCKS: usize = 64;
+
 /// The unique child lists of all blocks. A top-level compound edit keeps one for the
 /// structural commands in it, so that the commands read the block tree once.
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -434,8 +437,10 @@ impl PageDocSession {
     pub(super) fn build_child_graph(&self, indexed: bool) -> DocResult<TxChildGraph> {
         if indexed
             && self.session.tx_depth() == 0
+            && !self.had_failed_remote_apply
+            && !self.had_raw_inner_mut
             && let Ok(cache) = self.snapshot_cache.try_borrow()
-            && let Some(graph) = Self::child_graph_from_snapshot(&cache)
+            && let Some(graph) = self.child_graph_from_snapshot(&cache)?
         {
             return Ok(graph);
         }
@@ -484,33 +489,60 @@ impl PageDocSession {
         Ok(g)
     }
 
-    fn child_graph_from_snapshot(cache: &SnapshotReadCache) -> Option<TxChildGraph> {
-        let leaves = cache.topology_leaves()?;
-        let mut parent_of = HashMap::with_capacity(leaves.len());
-        let mut entries = Vec::with_capacity(leaves.len());
-        for (id, leaf) in leaves {
-            if leaf.irregular_children {
-                return None;
-            }
-            if !leaf.children.is_empty() {
+    /// The graph from the cached blocks and a scan of each dirty block. `None` when the full
+    /// scan must decide: a value is not a block or a block id, or a child id repeats.
+    fn child_graph_from_snapshot(
+        &self,
+        cache: &SnapshotReadCache,
+    ) -> DocResult<Option<TxChildGraph>> {
+        let Some((leaves, dirty_blocks)) = cache.partial_topology_leaves(MAX_PARTIAL_DIRTY_BLOCKS)
+        else {
+            return Ok(None);
+        };
+        let capacity = leaves.len() + dirty_blocks.len();
+        let mut parent_of = HashMap::with_capacity(capacity);
+        let mut entries = Vec::with_capacity(capacity);
+        let mut add_unique = |id: &String, children: Vec<String>| {
+            if !children.is_empty() {
                 let parent: Arc<str> = Arc::from(id.as_str());
-                for child in &leaf.children {
+                for child in &children {
                     let Entry::Vacant(entry) = parent_of.entry(child.clone()) else {
-                        return None;
+                        return false;
                     };
                     entry.insert(Some(Arc::clone(&parent)));
                 }
             }
-            entries.push((id.clone(), leaf.children.clone()));
+            entries.push((id.clone(), children));
+            true
+        };
+        for (id, leaf) in leaves {
+            if leaf.irregular_children || !add_unique(id, leaf.children.clone()) {
+                return Ok(None);
+            }
         }
-        Some(TxChildGraph {
+        for id in dirty_blocks {
+            if leaves.contains_key(id) {
+                return Ok(None);
+            }
+            let block = match self.session.get_map_value(&self.blocks_target, id)? {
+                None => continue,
+                Some(SessionReadValue::Map(block)) => block,
+                Some(_) => return Ok(None),
+            };
+            let (children, had_dups, irregular) =
+                self.scan_children_at(id, TypeTarget::Identity(block))?;
+            if had_dups || irregular || !add_unique(id, children) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(TxChildGraph {
             graph: ChildGraph::from_iter(entries),
             dup_parents: BTreeSet::new(),
             parent_of,
             indexed: true,
             has_multi_parent: false,
             irregular: false,
-        })
+        }))
     }
 
     /// Run `f` on the child graph. Inside a top-level compound edit, `keep` builds the graph
@@ -798,13 +830,18 @@ mod tests {
         page
     }
 
-    fn assert_snapshot_topology(page: &PageDocSession, cached: bool) -> DocResult<TxChildGraph> {
+    fn block_count(page: &PageDocSession) -> DocResult<usize> {
+        Ok(page.child_graph()?.len())
+    }
+
+    /// Build the graph with `expected_scans` child scans and compare it with a full scan.
+    fn assert_snapshot_topology(
+        page: &PageDocSession,
+        expected_scans: usize,
+    ) -> DocResult<TxChildGraph> {
         CHILD_SCANS.set(0);
         let graph = page.build_child_graph(true)?;
-        assert_eq!(
-            CHILD_SCANS.replace(0),
-            if cached { 0 } else { graph.graph.len() }
-        );
+        assert_eq!(CHILD_SCANS.replace(0), expected_scans);
         let cold = {
             let _cache = page.snapshot_cache.borrow_mut();
             page.build_child_graph(true)?
@@ -814,16 +851,27 @@ mod tests {
         Ok(graph)
     }
 
+    fn paragraph_page() -> DocResult<PageDocSession> {
+        let mut page = seed(0);
+        for id in ["a", "b", "c"] {
+            page.add_block(id, paragraph(ParagraphType::Text), Some("note"), None, 1)?;
+        }
+        page.read_page_snapshot_arc()?;
+        Ok(page)
+    }
+
     #[test]
     fn snapshot_topology_matches_live_after_text_remote_and_history_edits() -> DocResult {
         let mut page = seed(3);
         page.read_page_snapshot_arc()?;
-        let initial = assert_snapshot_topology(&page, true)?;
+        let initial = assert_snapshot_topology(&page, 0)?;
 
         page.insert_text("b0", "prop:text", 0, "typed", 9)?;
-        assert_snapshot_topology(&page, false)?;
+        assert_eq!(assert_snapshot_topology(&page, 1)?, initial);
+        // The build leaves the block dirty for the next snapshot read.
+        assert_snapshot_topology(&page, 1)?;
         page.read_page_snapshot_arc()?;
-        assert_eq!(assert_snapshot_topology(&page, true)?, initial);
+        assert_eq!(assert_snapshot_topology(&page, 0)?, initial);
 
         let mut peer = PageDocSession::new(page.guid(), 19)?;
         peer.apply_remote_update_v1(&page.encode_update_v1()?)?;
@@ -836,46 +884,96 @@ mod tests {
             1,
         )?;
         page.apply_remote_update_v1(&peer.encode_diff_v1(&state)?)?;
-        assert_ne!(assert_snapshot_topology(&page, false)?, initial);
+        assert_ne!(assert_snapshot_topology(&page, 2)?, initial);
         page.read_page_snapshot_arc()?;
         assert_eq!(
-            assert_snapshot_topology(&page, true)?.parent_slot("remote")?,
+            assert_snapshot_topology(&page, 0)?.parent_slot("remote")?,
             ("b0", 0)
         );
 
-        for redo in [false, true] {
-            assert!(if redo { page.redo()? } else { page.undo()? }.is_some());
-            assert_snapshot_topology(&page, false)?;
-            page.read_page_snapshot_arc()?;
-            assert_snapshot_topology(&page, true)?;
+        // Undo and redo of the text change one block. Those of the new block change its parent
+        // too, and undo leaves no block to scan for it.
+        for (add, undo_scans, redo_scans) in [(false, 1, 1), (true, 1, 2)] {
+            if add {
+                page.stop_capturing()?;
+                let spec = paragraph(ParagraphType::Text);
+                page.add_block("local", spec, Some("b0"), None, 9)?;
+                page.read_page_snapshot_arc()?;
+            }
+            for (redo, scans) in [(false, undo_scans), (true, redo_scans)] {
+                assert!(if redo { page.redo()? } else { page.undo()? }.is_some());
+                let graph = assert_snapshot_topology(&page, scans)?;
+                assert_eq!(graph.is_referenced("local"), add && redo);
+                page.read_page_snapshot_arc()?;
+                assert_eq!(assert_snapshot_topology(&page, 0)?, graph);
+            }
         }
         Ok(())
     }
 
     #[test]
-    fn snapshot_topology_reads_live_in_transaction_and_before_splice() -> DocResult {
-        let mut page = seed(0);
-        for id in ["a", "b", "c"] {
-            page.add_block(id, paragraph(ParagraphType::Text), Some("note"), None, 1)?;
+    fn snapshot_topology_scans_at_most_the_dirty_block_limit() -> DocResult {
+        let mut page = seed(70);
+        let all = block_count(&page)?;
+        for (dirty, expected_scans) in [(0, 0), (1, 1), (64, 64), (65, all)] {
+            page.read_page_snapshot_arc()?;
+            for i in 0..dirty {
+                page.insert_text(&format!("b{i}"), "prop:text", 0, "x", 9)?;
+            }
+            assert_snapshot_topology(&page, expected_scans)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_topology_matches_live_after_remote_delete_add_and_move() -> DocResult {
+        let mut page = paragraph_page()?;
+        let mut peer = PageDocSession::new(page.guid(), 19)?;
+        peer.apply_remote_update_v1(&page.encode_update_v1()?)?;
+        let mut sync = |edit: &dyn Fn(&mut PageDocSession) -> DocResult, scans| {
+            let state = page.encode_state_vector_v1()?;
+            edit(&mut peer)?;
+            page.apply_remote_update_v1(&peer.encode_diff_v1(&state)?)?;
+            let graph = assert_snapshot_topology(&page, scans)?;
+            DocResult::Ok((graph, page.snapshot_cache_mut().is_initialized()))
+        };
+
+        // The deleted block stays dirty but has no children to scan.
+        let (graph, warm) = sync(&|p| p.delete_block_subtree("note", "b", 9).map(|_| ()), 1)?;
+        assert!(warm && graph.children("b").is_none() && !graph.is_referenced("b"));
+        let add = |p: &mut PageDocSession| {
+            p.add_block("b", paragraph(ParagraphType::Text), Some("a"), None, 9)
+                .map(|_| ())
+        };
+        assert_eq!(sync(&add, 3)?.0.parent_slot("b")?, ("a", 0));
+        let (graph, _) = sync(&|p| p.reparent_block("c", "note", "b", 0, 9).map(|_| ()), 3)?;
+        assert_eq!(graph.parent_slot("c")?, ("b", 0));
         page.read_page_snapshot_arc()?;
-        let initial = assert_snapshot_topology(&page, true)?;
+        assert_eq!(assert_snapshot_topology(&page, 0)?, graph);
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_topology_reads_live_in_transaction_and_before_splice() -> DocResult {
+        let mut page = paragraph_page()?;
+        let all = block_count(&page)?;
+        let initial = assert_snapshot_topology(&page, 0)?;
 
         page.session.begin_tx(SessionTxOrigin::Untracked)?;
         page.session
             .array_push(&children_target("c"), child_values(&["uncommitted".into()]))?;
-        let inside = assert_snapshot_topology(&page, false)?;
+        let inside = assert_snapshot_topology(&page, all)?;
         assert_eq!(inside.parent_slot("uncommitted")?, ("c", 0));
         page.session.array_remove(&children_target("c"), 0, 1)?;
         let commit = page.session.commit_tx()?;
         page.record_commit(commit);
         let snapshot_ptr_after_tx = Arc::as_ptr(&page.read_page_snapshot_arc()?);
-        assert_eq!(assert_snapshot_topology(&page, true)?, initial);
+        assert_eq!(assert_snapshot_topology(&page, 0)?, initial);
 
         assert!(page.reparent_block("b", "note", "a", 0, 9)?.is_some());
         assert!(page.snapshot_cache_mut().has_pending_topology_patch());
         assert_eq!(
-            assert_snapshot_topology(&page, false)?.parent_slot("b")?,
+            assert_snapshot_topology(&page, all)?.parent_slot("b")?,
             ("a", 0)
         );
         assert_eq!(
@@ -883,19 +981,59 @@ mod tests {
             snapshot_ptr_after_tx
         );
         assert_eq!(
-            assert_snapshot_topology(&page, true)?.parent_slot("b")?,
+            assert_snapshot_topology(&page, 0)?.parent_slot("b")?,
             ("a", 0)
         );
         Ok(())
     }
 
     #[test]
+    fn snapshot_topology_scans_both_parents_after_text_interrupts_a_splice() -> DocResult {
+        let mut page = paragraph_page()?;
+        assert!(page.reparent_block("b", "note", "a", 0, 9)?.is_some());
+        assert!(page.snapshot_cache_mut().has_pending_topology_patch());
+        page.insert_text("c", "prop:text", 0, "x", 9)?;
+        assert!(!page.snapshot_cache_mut().has_pending_topology_patch());
+        let graph = assert_snapshot_topology(&page, 3)?;
+        assert_eq!(graph.parent_slot("b")?, ("a", 0));
+        page.read_page_snapshot_arc()?;
+        assert_eq!(assert_snapshot_topology(&page, 0)?, graph);
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_topology_reads_live_after_raw_access_or_failed_remote_update() -> DocResult {
+        for raw in [false, true] {
+            let mut page = paragraph_page()?;
+            let all = block_count(&page)?;
+            assert_snapshot_topology(&page, 0)?;
+            if raw {
+                page.inner_mut();
+            } else {
+                assert!(page.apply_remote_update_v1(&[0xff]).is_err());
+            }
+            page.read_page_snapshot_arc()?;
+            assert_snapshot_topology(&page, all)?;
+            page.insert_text("a", "prop:text", 0, "x", 9)?;
+            assert_snapshot_topology(&page, all)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn snapshot_topology_rejects_non_map_blocks_until_repaired_or_removed() -> DocResult {
+        let assert_rejected = |page: &PageDocSession| {
+            CHILD_SCANS.set(0);
+            assert!(
+                matches!(page.build_child_graph(true), Err(DocError::BlockNotFound(id)) if id == "bad")
+            );
+            assert!(CHILD_SCANS.replace(0) > 0);
+        };
         for (warm, replace) in [(false, false), (true, false), (true, true)] {
             let mut page = seed(3);
             if warm {
                 page.read_page_snapshot_arc()?;
-                assert_snapshot_topology(&page, true)?;
+                assert_snapshot_topology(&page, 0)?;
             }
             let commit = page.session.map_set(
                 &page.blocks_target,
@@ -906,13 +1044,10 @@ mod tests {
             if warm {
                 assert!(page.snapshot_cache_mut().is_initialized());
             }
+            assert_rejected(&page);
             page.read_page_snapshot_arc()?;
             assert!(page.snapshot_cache_mut().non_map_blocks.contains("bad"));
-            CHILD_SCANS.set(0);
-            assert!(
-                matches!(page.build_child_graph(true), Err(DocError::BlockNotFound(id)) if id == "bad")
-            );
-            assert!(CHILD_SCANS.replace(0) > 0);
+            assert_rejected(&page);
 
             let commit = if replace {
                 page.session.map_set(
@@ -924,9 +1059,10 @@ mod tests {
                 page.session.map_remove(&page.blocks_target, "bad")?
             };
             page.record_commit(commit);
+            assert_snapshot_topology(&page, block_count(&page)?)?;
             page.read_page_snapshot_arc()?;
             assert!(page.snapshot_cache_mut().non_map_blocks.is_empty());
-            assert_snapshot_topology(&page, true)?;
+            assert_snapshot_topology(&page, 0)?;
         }
         Ok(())
     }
@@ -934,18 +1070,22 @@ mod tests {
     #[test]
     fn snapshot_topology_falls_back_for_invalid_children_and_keeps_dangling_ids() -> DocResult {
         let number = SessionValue::Any(Any::Float64(7.0.into()));
-        for (parent, value, cached) in [
+        for (parent, value, valid) in [
             ("note", vec![number], false),
             ("note", child_values(&["b0".into()]), false),
             ("root", child_values(&["b0".into()]), false),
             ("note", child_values(&["missing".into()]), true),
         ] {
             let mut page = seed(3);
-            page.inner_mut()
-                .array_push(&children_target(parent), value)?;
             page.read_page_snapshot_arc()?;
-            let graph = assert_snapshot_topology(&page, cached)?;
-            if cached {
+            let fallback = if valid { 0 } else { block_count(&page)? };
+            let commit = page.session.array_push(&children_target(parent), value)?;
+            page.record_commit(commit);
+            // The scan of the dirty parent finds the invalid child before the full scan.
+            assert_snapshot_topology(&page, 1 + fallback)?;
+            page.read_page_snapshot_arc()?;
+            let graph = assert_snapshot_topology(&page, fallback)?;
+            if valid {
                 assert_eq!(graph.parent_slot("missing")?, ("note", 3));
                 assert_eq!(graph.children("missing"), None);
             }

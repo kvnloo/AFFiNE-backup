@@ -51,15 +51,22 @@ pub(crate) struct CachedLeafBlock {
 }
 
 impl SnapshotReadCache {
-    pub(crate) fn topology_leaves(&self) -> Option<&BTreeMap<String, CachedLeafBlock>> {
+    /// The cached blocks and the ids of at most `max_dirty` blocks to read from the document,
+    /// or `None` when the two sets do not cover the block tree.
+    pub(crate) fn partial_topology_leaves(
+        &self,
+        max_dirty: usize,
+    ) -> Option<(&BTreeMap<String, CachedLeafBlock>, &BTreeSet<String>)> {
+        let evicted_are_dirty =
+            || (self.evicted_topology.keys()).all(|id| self.dirty_blocks.contains(id));
         (self.is_initialized()
-            && self.dirty_blocks.is_empty()
-            && self.evicted_topology.is_empty()
             && self.pending_topology_patch.is_none()
             && self.incoming_topology_hint.is_none()
+            && self.non_map_blocks.is_empty()
             && self.dirty_surface_elements.is_empty()
-            && self.non_map_blocks.is_empty())
-        .then_some(&self.leaves)
+            && self.dirty_blocks.len() <= max_dirty
+            && evicted_are_dirty())
+        .then_some((&self.leaves, &self.dirty_blocks))
     }
 }
 
