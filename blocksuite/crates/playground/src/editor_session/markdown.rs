@@ -561,9 +561,11 @@ impl PlaygroundView {
                 let undo_sel = self.write_typed_trigger(id, offset, &written, &marks, now)?;
                 let end = offset + written.encode_utf16().count() as u64;
                 let page = self.page_mut()?;
-                let commit = page.structural_edit(now, |page| {
-                    page.remove_text(id, "prop:text", 0, end, now)?;
-                    if divider || code {
+                let commit = if !divider && !code {
+                    page.remove_prefix_and_convert_markdown_block(id, end, &replacement, spec, now)?
+                } else {
+                    page.structural_edit(now, |page| {
+                        page.remove_text(id, "prop:text", 0, end, now)?;
                         page.add_block(
                             &replacement,
                             spec,
@@ -590,11 +592,9 @@ impl PlaygroundView {
                             }
                             page.remove_lifting_children(id, now)?;
                         }
-                    } else {
-                        page.convert_markdown_block(id, &replacement, spec, now)?;
-                    }
-                    Ok(())
-                })?;
+                        Ok(())
+                    })?
+                };
                 if commit.is_some() {
                     page.set_undo_selection_snapshot(undo_sel)?;
                 }

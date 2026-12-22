@@ -1,4 +1,4 @@
-use y_octo::{Any, SessionReadValue, SessionValue};
+use y_octo::{Any, SessionReadValue, SessionValue, StateVector, TypeTarget};
 
 use crate::{
     DocError, DocResult,
@@ -38,6 +38,120 @@ impl PageDocSession {
             _ => 1,
         };
         self.convert_with_initial_order(id, replacement_id, spec, initial, now_ms)
+    }
+
+    /// Remove a typed Markdown prefix and convert the block in one undo step.
+    pub fn remove_prefix_and_convert_markdown_block(
+        &mut self,
+        id: &str,
+        prefix_end: u64,
+        replacement_id: &str,
+        spec: BlockSpec,
+        now_ms: u64,
+    ) -> DocResult<PageCommit> {
+        match self.try_remove_prefix_and_convert_paragraph_direct(
+            id,
+            prefix_end,
+            &spec,
+            now_ms,
+            u32::MAX.into(),
+        )? {
+            DirectConvert::Committed(commit) => Ok(commit),
+            DirectConvert::Fallback => self.structural_edit(now_ms, |page| {
+                page.remove_text(id, "prop:text", 0, prefix_end, now_ms)?;
+                page.convert_markdown_block(id, replacement_id, spec, now_ms)?;
+                Ok(())
+            }),
+        }
+    }
+
+    fn try_remove_prefix_and_convert_paragraph_direct(
+        &mut self,
+        id: &str,
+        prefix_end: u64,
+        spec: &BlockSpec,
+        now_ms: u64,
+        item_limit: u64,
+    ) -> DocResult<DirectConvert> {
+        let BlockSpec::Paragraph { paragraph_type, .. } = spec else {
+            return Ok(DirectConvert::Fallback);
+        };
+        if self.session.client_required()
+            || self.session.tx_depth() != 0
+            || self.had_raw_inner_mut
+            || self.had_failed_remote_apply
+            || self.block_flavour(id)? != "affine:paragraph"
+        {
+            return Ok(DirectConvert::Fallback);
+        }
+
+        let block = block_target(id);
+        let target_type = paragraph_type.as_str();
+        let current_type = self.session.get_map_value(&block, "prop:type")?;
+        let same_type = match &current_type {
+            None => false,
+            Some(SessionReadValue::Any(Any::String(current))) => current == target_type,
+            _ => return Ok(DirectConvert::Fallback),
+        };
+        if !self.verify_mounted_in_clean_topology(id)? {
+            return Ok(DirectConvert::Fallback);
+        }
+        let Some(SessionReadValue::Text(text_id)) =
+            self.session.get_map_value(&block, "prop:text")?
+        else {
+            return Ok(DirectConvert::Fallback);
+        };
+        let text_target = TypeTarget::Identity(text_id);
+        let text_len = self.session.read_text_len(&text_target)?;
+        if prefix_end > text_len {
+            return Ok(DirectConvert::Fallback);
+        }
+        if prefix_end == 0 && same_type {
+            self.stop_capturing()?;
+            self.advance_time(now_ms)?;
+            return Ok(DirectConvert::Committed(None));
+        }
+        if prefix_end > 0 {
+            let text = self.session.read_text_string(&text_target)?;
+            if text.encode_utf16().count() as u64 != text_len {
+                return Ok(DirectConvert::Fallback);
+            }
+            if prefix_end < text_len
+                && !text
+                    .chars()
+                    .scan(0, |offset, ch| {
+                        *offset += ch.len_utf16() as u64;
+                        Some(*offset)
+                    })
+                    .take_while(|offset| *offset <= prefix_end)
+                    .any(|offset| offset == prefix_end)
+            {
+                return Ok(DirectConvert::Fallback);
+            }
+        }
+        let state = StateVector::decode_v1(self.encode_state_vector_v1()?)?;
+        // The removal can split two items. The type change can add one item.
+        let enough_items = state
+            .iter()
+            .try_fold(3_u64, |sum, (_, clock)| sum.checked_add(*clock))
+            .is_some_and(|sum| sum <= item_limit);
+        if !enough_items || state.get(&self.client_id()).checked_add(1).is_none() {
+            return Ok(DirectConvert::Fallback);
+        }
+        let commit = self.run_direct_undo_step(now_ms, None, |session, _| {
+            if prefix_end > 0 {
+                session.text_remove(&text_target, 0, prefix_end)?;
+            }
+            if !same_type {
+                session.map_set(
+                    &block,
+                    "prop:type".to_owned(),
+                    SessionValue::Any(Any::String(target_type.to_owned())),
+                )?;
+            }
+            Ok(())
+        })?;
+        Ok(DirectConvert::Committed(commit))
     }
 
     fn verify_mounted_in_clean_topology(&self, id: &str) -> DocResult<bool> {
@@ -256,9 +370,12 @@ impl PageDocSession {
 
 #[cfg(test)]
 mod tests {
-    use y_octo::{Any, SessionValue};
+    use y_octo::{Any, SessionValue, StateVector, TextAttributes, TextDeltaOp, TextInsert};
 
-    use super::{HistoryGroupId, PageDocSession, ResolvedSelection, children_target};
+    use super::{
+        DirectConvert, HistoryGroupId, PageCommit, PageDocSession, ResolvedSelection,
+        children_target,
+    };
     use crate::{
         DocError, DocResult,
         read::BlockContent,
@@ -316,6 +433,279 @@ mod tests {
         let mut cold = PageDocSession::new("convert-page", 99)?;
         cold.apply_remote_update_v1(&bytes)?;
         assert_eq!(live, cold.read_page_snapshot()?);
+        Ok(())
+    }
+
+    fn structural_markdown_conversion(
+        page: &mut PageDocSession,
+        end: u64,
+        kind: ParagraphType,
+        now: u64,
+    ) -> DocResult<PageCommit> {
+        page.structural_edit(now, |page| {
+            page.remove_text("p1", "prop:text", 0, end, now)?;
+            page.convert_markdown_block("p1", "replacement", para(kind, ""), now)?;
+            Ok(())
+        })
+    }
+
+    fn assert_same_commit(mut a: PageCommit, mut b: PageCommit) {
+        for commit in [&mut a, &mut b].into_iter().flatten() {
+            commit
+                .changed
+                .sort_by_cached_key(|change| format!("{:?}", change.identity));
+        }
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn direct_markdown_conversion_matches_updates_history_and_remote_replay() -> DocResult {
+        let bold = TextAttributes::from([("bold".into(), Any::True)]);
+        let mention = TextAttributes::from([("mention".into(), Any::String("member".into()))]);
+        for (before, offset, input, kind, now, marks) in [
+            ("", 0, "# ", ParagraphType::H1, 0, None),
+            ("#", 1, "# ", ParagraphType::H2, 0, None),
+            (">", 1, " ", ParagraphType::Quote, 12, None),
+            ("#hello", 1, " ", ParagraphType::H1, 12, None),
+            ("#🦀hello", 1, " ", ParagraphType::H1, 12, None),
+            ("#hello", 1, " ", ParagraphType::H1, 12, Some(&bold)),
+            (">@", 1, " ", ParagraphType::Quote, 12, Some(&mention)),
+        ] {
+            let mut seed = seeded_page()?;
+            seed.remove_text("p1", "prop:text", 0, 11, 0)?;
+            seed.insert_text("p1", "prop:text", 0, before, 0)?;
+            if let Some(attrs) = marks {
+                seed.format_text(
+                    "p1",
+                    "prop:text",
+                    0,
+                    before.encode_utf16().count() as u64,
+                    attrs.clone(),
+                    0,
+                )?;
+            }
+            let base = seed.encode_update_v1()?;
+            for warm in [false, true] {
+                let mut direct = PageDocSession::new(seed.guid(), 3)?;
+                let mut reference = PageDocSession::new(seed.guid(), 3)?;
+                let mut peer = PageDocSession::new(seed.guid(), 4)?;
+                peer.apply_remote_update_v1(&base)?;
+                for page in [&mut direct, &mut reference] {
+                    page.apply_remote_update_v1(&base)?;
+                    page.read_page_snapshot()?;
+                    if warm {
+                        page.structural_edit(0, |_| Ok(()))?;
+                    }
+                }
+
+                let mut ops = Vec::new();
+                if offset > 0 {
+                    ops.push(TextDeltaOp::Retain {
+                        retain: offset,
+                        format: None,
+                    });
+                }
+                ops.push(TextDeltaOp::Insert {
+                    insert: TextInsert::Text(input.into()),
+                    format: marks.cloned(),
+                });
+                let end = offset + input.encode_utf16().count() as u64;
+                let mut input_commits = Vec::new();
+                let mut selections = Vec::new();
+                for page in [&mut direct, &mut reference] {
+                    let selection = page.capture_selection_snapshot("p1", offset, "p1", offset)?;
+                    let commit = page
+                        .apply_text_delta("p1", "prop:text", &ops, now)?
+                        .unwrap();
+                    assert!(page.set_undo_selection_snapshot(selection)?);
+                    selections.push(page.capture_selection_snapshot("p1", end, "p1", end)?);
+                    page.stop_capturing()?;
+                    input_commits.push(commit);
+                }
+                assert_same_commit(
+                    Some(input_commits[0].clone()),
+                    Some(input_commits[1].clone()),
+                );
+                let ours = direct
+                    .remove_prefix_and_convert_markdown_block(
+                        "p1",
+                        end,
+                        "replacement",
+                        para(kind, ""),
+                        now,
+                    )?
+                    .unwrap();
+                let theirs =
+                    structural_markdown_conversion(&mut reference, end, kind, now)?.unwrap();
+                assert_same_commit(Some(ours.clone()), Some(theirs));
+                assert_eq!(direct.has_validation_shadow(), warm, "{before:?}");
+                assert!(direct.has_clean_topology());
+                assert_eq!(direct.encode_update_v1()?, reference.encode_update_v1()?);
+                assert!(direct.set_undo_selection_snapshot(selections.remove(0))?);
+                assert!(reference.set_undo_selection_snapshot(selections.remove(0))?);
+                peer.apply_remote_update_v1(&input_commits[0].update)?;
+                peer.apply_remote_update_v1(&ours.update)?;
+                assert_eq!(peer.read_page_snapshot()?, direct.read_page_snapshot()?);
+                if warm {
+                    for page in [&mut direct, &mut reference] {
+                        assert!(page.structural_edit(now, |_| Ok(()))?.is_none());
+                        assert!(page.has_validation_shadow());
+                    }
+                }
+
+                for (redo, expected) in [
+                    (false, Some(end)),
+                    (false, Some(offset)),
+                    (true, None),
+                    (true, None),
+                ] {
+                    let step = |page: &mut PageDocSession| {
+                        if redo { page.redo() } else { page.undo() }
+                    };
+                    let a = step(&mut direct)?.unwrap();
+                    let b = step(&mut reference)?.unwrap();
+                    assert_same_commit(Some(a.clone()), Some(b.clone()));
+                    let resolve = |page: &PageDocSession,
+                                   meta: &Option<crate::session::SelectionSnapshot>|
+                     -> DocResult<Option<ResolvedSelection>> {
+                        meta.as_ref()
+                            .map(|sel| page.resolve_selection_snapshot(sel))
+                            .transpose()
+                            .map(Option::flatten)
+                    };
+                    let selection = resolve(&direct, &a.selection_meta)?;
+                    assert_eq!(selection, resolve(&reference, &b.selection_meta)?);
+                    if let Some(offset) = expected {
+                        let point = ("p1".to_owned(), offset);
+                        assert_eq!(
+                            selection,
+                            Some(ResolvedSelection {
+                                anchor: point.clone(),
+                                focus: point
+                            })
+                        );
+                    }
+                    assert_eq!(direct.encode_update_v1()?, reference.encode_update_v1()?);
+                }
+                let edit = |page: &mut PageDocSession| {
+                    page.structural_edit(now + 1, |page| {
+                        page.add_block(
+                            "next",
+                            para(ParagraphType::Text, "next"),
+                            Some("note"),
+                            None,
+                            now + 1,
+                        )?;
+                        Ok(())
+                    })
+                };
+                assert_same_commit(edit(&mut direct)?, edit(&mut reference)?);
+                assert_eq!(direct.encode_update_v1()?, reference.encode_update_v1()?);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn markdown_conversion_checks_capacity_text_boundaries_and_raw_writes_before_edit() -> DocResult
+    {
+        let mut seed = seeded_page()?;
+        seed.insert_text("p1", "prop:text", 0, "🦀", 0)?;
+        let base = seed.encode_update_v1()?;
+        let kind = para(ParagraphType::H1, "");
+        for reason in ["half-surrogate", "past-end", "capacity", "raw", "embed"] {
+            let prepare = || -> DocResult<PageDocSession> {
+                let mut page = PageDocSession::new(seed.guid(), 3)?;
+                page.apply_remote_update_v1(&base)?;
+                if reason == "embed" {
+                    page.apply_text_delta(
+                        "p1",
+                        "prop:text",
+                        &[
+                            TextDeltaOp::Retain {
+                                retain: 2,
+                                format: None,
+                            },
+                            TextDeltaOp::Insert {
+                                insert: TextInsert::Embed(vec![Any::Integer(1)]),
+                                format: None,
+                            },
+                        ],
+                        1,
+                    )?;
+                }
+                Ok(page)
+            };
+            let mut page = prepare()?;
+            if reason == "raw" {
+                let _ = page.inner_mut();
+            }
+            let state = StateVector::decode_v1(page.encode_state_vector_v1()?)?;
+            let sum: u64 = state.iter().map(|(_, clock)| *clock).sum();
+            let limit = sum + if reason == "capacity" { 2 } else { 3 };
+            let end = match reason {
+                "half-surrogate" => 1,
+                "past-end" => 99,
+                _ => 2,
+            };
+            let before = page.encode_update_v1()?;
+            let commits = page.local_commits();
+            let can_undo = page.can_undo();
+            assert!(
+                matches!(
+                    page.try_remove_prefix_and_convert_paragraph_direct(
+                        "p1", end, &kind, 2, limit
+                    )?,
+                    DirectConvert::Fallback
+                ),
+                "{reason}"
+            );
+            assert_eq!(page.encode_update_v1()?, before);
+            assert_eq!(page.local_commits(), commits);
+            assert_eq!(page.can_undo(), can_undo);
+            assert!(!page.has_validation_shadow());
+
+            if matches!(reason, "raw" | "embed") {
+                let mut reference = prepare()?;
+                let ours = page
+                    .remove_prefix_and_convert_markdown_block(
+                        "p1",
+                        end,
+                        "replacement",
+                        kind.clone(),
+                        2,
+                    )?
+                    .unwrap();
+                let theirs =
+                    structural_markdown_conversion(&mut reference, end, ParagraphType::H1, 2)?
+                        .unwrap();
+                assert_eq!(ours.update, theirs.update);
+                assert_eq!(page.encode_update_v1()?, reference.encode_update_v1()?);
+                assert!(page.has_validation_shadow());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn markdown_conversion_skips_a_matching_type_and_preserves_the_local_clock() -> DocResult {
+        let mut page = seeded_page()?;
+        let spec = para(ParagraphType::Text, "");
+        let before = page.encode_update_v1()?;
+        let state = page.encode_state_vector_v1()?;
+        assert!(
+            page.remove_prefix_and_convert_markdown_block("p1", 0, "replacement", spec.clone(), 0)?
+                .is_none()
+        );
+        assert_eq!(page.encode_update_v1()?, before);
+        assert!(!page.can_undo());
+        assert!(
+            page.remove_prefix_and_convert_markdown_block("p1", 1, "replacement", spec, 0)?
+                .is_some()
+        );
+        assert_eq!(page.encode_state_vector_v1()?, state);
+        assert_eq!(page.read_editable_text("p1")?.0.plain, "ello world");
+        assert!(!page.has_validation_shadow());
         Ok(())
     }
 

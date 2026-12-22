@@ -296,13 +296,21 @@ impl PlaygroundView {
             self.indent_or_outdent_blocks(&block_ids, shift, Some(sel), w, cx)?;
             return Ok(());
         }
-        if key == "enter" && !shift && self.apply_markdown(&sel, "\n", w, cx)? {
-            return Ok(());
+        if key == "enter" && !shift {
+            snapshot.take();
+            if self.apply_markdown(&sel, "\n", w, cx)? {
+                return Ok(());
+            }
+            snapshot = self.snapshot.clone();
         }
         if key == "enter" && (shift || code) {
             snapshot.take();
             return self.replace_selection(sel, "\n", w, cx);
         }
+        let Some(node) = snapshot.as_deref().and_then(|s| s.block(&id)) else {
+            return Ok(());
+        };
+        let text = text_content(node).unwrap_or("");
         if matches!(key, "backspace" | "delete")
             && (!sel.empty() || (backwards && offset > 0) || (!backwards && offset < n))
         {
@@ -913,6 +921,85 @@ mod tests {
                 .unwrap();
             });
         }
+    }
+
+    #[test]
+    fn markdown_space_and_enter_keep_the_snapshot_and_restore_two_history_steps() {
+        use ui::EntityInputHandler as _;
+
+        let platform = ui::HeadlessPlatform::new(1280, 800, 1.0);
+        let app = ui::Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                for enter in [false, true] {
+                    for (prefix, kind) in [
+                        ("#", ParagraphType::H1),
+                        ("##", ParagraphType::H2),
+                        (">", ParagraphType::Quote),
+                    ] {
+                        let mut seed = seed_view_state(16);
+                        let page = seed.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+                        page.remove_text("p10", "prop:text", 0, 14, 0).unwrap();
+                        page.insert_text("p10", "prop:text", 0, prefix, 0).unwrap();
+                        let mut state = DocState::new("cmd-splice", 8).unwrap();
+                        state
+                            .workspace
+                            .create_page(HOME_PAGE_ID, "Title", 0)
+                            .unwrap();
+                        state
+                            .workspace
+                            .ensure_page(HOME_PAGE_ID)
+                            .unwrap()
+                            .apply_remote_update_v1(&page.encode_update_v1().unwrap())
+                            .unwrap();
+                        view.set_document(state, cx);
+                        let ptr = Arc::as_ptr(view.snapshot.as_ref().unwrap());
+                        let start = prefix.len() as u64;
+                        let select =
+                            |offset| DocumentSelection::caret(DocPoint::new("p10", offset));
+                        view.editor.selection = Some(select(start));
+                        if enter {
+                            view.edit_key("enter", false, w, cx).unwrap();
+                        } else {
+                            view.replace_text_in_range(None, " ", w, cx);
+                        }
+                        assert!(!view.page().unwrap().has_validation_shadow());
+                        assert_eq!(Arc::as_ptr(view.snapshot.as_ref().unwrap()), ptr);
+                        let check = |view: &PlaygroundView, kind, text: &str, offset| {
+                            let node = view.page_snapshot().unwrap().block("p10").unwrap();
+                            assert!(matches!(
+                                &node.content,
+                                BlockContent::Paragraph { kind: actual, text: rich, .. }
+                                    if *actual == kind && rich.plain == text
+                            ));
+                            assert_eq!(view.document_selection(), Some(&select(offset)));
+                        };
+                        let written = format!("{prefix} ");
+                        check(view, kind, "", 0);
+                        view.history(false, w, cx).unwrap();
+                        check(view, ParagraphType::Text, written.as_str(), start + 1);
+                        view.history(false, w, cx).unwrap();
+                        // The original prefix is outside the two tracked edits.
+                        assert_eq!(view.block_text("p10"), Some(prefix));
+                        assert!(!view.page().unwrap().can_undo());
+                        view.history(true, w, cx).unwrap();
+                        check(view, ParagraphType::Text, written.as_str(), start + 1);
+                        view.history(true, w, cx).unwrap();
+                        check(view, kind, "", 0);
+                    }
+                }
+            })
+            .unwrap();
+        });
     }
 
     #[test]
