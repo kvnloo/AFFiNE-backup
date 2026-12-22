@@ -561,7 +561,9 @@ impl PlaygroundView {
                 let undo_sel = self.write_typed_trigger(id, offset, &written, &marks, now)?;
                 let end = offset + written.encode_utf16().count() as u64;
                 let page = self.page_mut()?;
-                let commit = if !divider && !code {
+                let commit = if divider {
+                    page.insert_markdown_divider(id, &parent.id, slot, end, &replacement, now)?
+                } else if !code {
                     page.remove_prefix_and_convert_markdown_block(id, end, &replacement, spec, now)?
                 } else {
                     page.structural_edit(now, |page| {
@@ -718,6 +720,163 @@ impl PlaygroundView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_divider_space_and_enter_match_structural_edits_and_history() {
+        use crate::{
+            DocState, HOME_PAGE_ID, PlaygroundOptions,
+            tests::{open, send_key, set_caret, type_text},
+        };
+
+        let session = open(1280, 800, PlaygroundOptions::default());
+        for (prefix, slot, suffix, marked, numbered) in [
+            ("---", 0, "", false, false),
+            ("***", 1, "tail", true, false),
+            ("___", 2, "🦀tail", true, false),
+            ("----", 1, "tail", false, true),
+        ] {
+            let paragraph = |text: &str| BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::Text,
+                text: text.into(),
+            };
+            let mut seed =
+                blocksuite_playground_doc::session::PageDocSession::new(HOME_PAGE_ID, 7).unwrap();
+            seed.add_block(
+                "root",
+                BlockSpec::Page {
+                    title: "Title".into(),
+                },
+                None,
+                None,
+                0,
+            )
+            .unwrap();
+            seed.add_block(
+                "note",
+                BlockSpec::Note { xywh: None },
+                Some("root"),
+                None,
+                0,
+            )
+            .unwrap();
+            seed.add_block("a", paragraph("a"), Some("note"), None, 0)
+                .unwrap();
+            seed.add_block("b", paragraph("b"), Some("note"), None, 0)
+                .unwrap();
+            let text = format!("{prefix}{suffix}");
+            seed.add_block("p0", paragraph(&text), Some("note"), Some(slot as u64), 0)
+                .unwrap();
+            seed.add_block("child", paragraph("child"), Some("p0"), None, 0)
+                .unwrap();
+            if numbered {
+                seed.convert_block_flavour(
+                    "a",
+                    "number",
+                    list(ListType::Numbered, false, Some(1)),
+                    0,
+                )
+                .unwrap();
+            }
+            if marked {
+                seed.format_text(
+                    "p0",
+                    "prop:text",
+                    0,
+                    text.encode_utf16().count() as u64,
+                    TextAttributes::from([("bold".into(), Any::True)]),
+                    0,
+                )
+                .unwrap();
+            }
+            let base = seed.encode_update_v1().unwrap();
+
+            for warm in [false, true] {
+                for enter in [false, true] {
+                    let mut results = Vec::new();
+                    for force_structural in [false, true] {
+                        let mut doc = DocState::new("markdown-divider", 8).unwrap();
+                        doc.workspace.create_page(HOME_PAGE_ID, "Title", 0).unwrap();
+                        let page = doc.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+                        page.apply_remote_update_v1(&base).unwrap();
+                        if force_structural {
+                            // Keep the same V1 state and require structural validation.
+                            let _ = page.inner_mut();
+                        }
+                        if warm {
+                            page.structural_edit(0, |_| Ok(())).unwrap();
+                        }
+                        session.view(|view, cx| view.set_document(doc, cx));
+                        let start = prefix.len() as u64;
+                        set_caret(&session, "p0", start);
+                        if enter {
+                            send_key(&session, "enter", ui::Modifiers::default());
+                        } else {
+                            type_text(&session, " ");
+                        }
+                        let capture = |view: &PlaygroundView| {
+                            let page = view.page().unwrap();
+                            (
+                                page.encode_update_v1().unwrap(),
+                                view.document_selection().cloned(),
+                            )
+                        };
+                        let after = session.view(|view, _| {
+                            let page = view.page().unwrap();
+                            assert_eq!(page.local_commits(), 2);
+                            assert_eq!(page.has_validation_shadow(), warm || force_structural);
+                            assert_eq!(view.editor.next_id, 2);
+                            let snap = view.page_snapshot().unwrap();
+                            let siblings = &snap.block("note").unwrap().children;
+                            assert!(matches!(siblings[slot].content, BlockContent::Divider));
+                            assert_eq!(siblings[slot + 1].id, "p0");
+                            assert_eq!(siblings[slot + 1].children[0].id, "child");
+                            assert_eq!(view.block_text("p0"), Some(suffix));
+                            assert_eq!(
+                                view.document_selection().unwrap().focus,
+                                DocPoint::new("p0", 0)
+                            );
+                            capture(view)
+                        });
+                        let mut steps = vec![after];
+                        for (redo, expected) in [
+                            (false, None),
+                            (false, Some(text.as_str())),
+                            (true, None),
+                            (true, Some(suffix)),
+                        ] {
+                            session.app.update(|cx| {
+                                session
+                                    .window
+                                    .update(cx, |view, w, cx| {
+                                        view.history(redo, w, cx).unwrap();
+                                        if let Some(expected) = expected {
+                                            assert_eq!(view.block_text("p0"), Some(expected));
+                                        } else {
+                                            let restored = format!("{prefix} {suffix}");
+                                            assert_eq!(
+                                                view.block_text("p0"),
+                                                Some(restored.as_str())
+                                            );
+                                            assert_eq!(
+                                                view.document_selection().unwrap().focus,
+                                                DocPoint::new("p0", start + 1)
+                                            );
+                                        }
+                                        steps.push(capture(view));
+                                    })
+                                    .unwrap();
+                            });
+                        }
+                        results.push(steps);
+                    }
+                    assert!(
+                        results[0] == results[1],
+                        "{prefix}, warm={warm}, enter={enter}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn bare_url_links_http_hosts_and_keeps_delimiters_out_of_the_mark() {
