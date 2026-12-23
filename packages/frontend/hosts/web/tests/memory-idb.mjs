@@ -175,7 +175,10 @@ export function createMemoryIdbFactory() {
 
   function cloneRecordMap(map) {
     return new Map(
-      [...map.entries()].map(([k, v]) => [k, { key: v.key, value: v.value }])
+      [...map.entries()].map(([k, v]) => [
+        k,
+        { key: structuredClone(v.key), value: structuredClone(v.value) },
+      ])
     );
   }
 
@@ -363,6 +366,8 @@ export function createMemoryIdbFactory() {
                   let continued = false;
                   req.result = {
                     ...row,
+                    key: structuredClone(row.key),
+                    primaryKey: structuredClone(row.primaryKey),
                     continue: next => {
                       continued = true;
                       if (next !== undefined) {
@@ -416,54 +421,79 @@ export function createMemoryIdbFactory() {
             };
             return {
               get: key =>
-                track(() => storeMeta.records.get(serializeKey(key))?.value),
+                track(() => {
+                  const record = storeMeta.records.get(serializeKey(key));
+                  return record ? structuredClone(record.value) : undefined;
+                }),
               getAll: query =>
                 track(() => {
                   const all = [...storeMeta.records.values()];
-                  if (query == null) return all.map(record => record.value);
+                  if (query == null) {
+                    return all.map(record => structuredClone(record.value));
+                  }
                   const matches = isKeyRange(query)
                     ? record => matchesRange(record.key, query)
                     : record => cmpVal(record.key, query) === 0;
                   return all
                     .filter(matches)
                     .sort((a, b) => cmpVal(a.key, b.key))
-                    .map(record => record.value);
+                    .map(record => structuredClone(record.value));
                 }),
               getAllKeys: () =>
-                track(() => [...storeMeta.records.values()].map(r => r.key)),
-              add: (value, explicitKey) =>
-                track(() => {
+                track(() =>
+                  [...storeMeta.records.values()].map(r =>
+                    structuredClone(r.key)
+                  )
+                ),
+              add: (value, explicitKey) => {
+                const storedValue = structuredClone(value);
+                const clonedKey =
+                  explicitKey !== undefined
+                    ? structuredClone(explicitKey)
+                    : undefined;
+                return track(() => {
                   if (mode !== 'readwrite') {
                     throw new Error('ReadOnlyError');
                   }
                   const key =
-                    explicitKey !== undefined
-                      ? explicitKey
+                    clonedKey !== undefined
+                      ? clonedKey
                       : storeMeta.keyPath
-                        ? extractKey(value, storeMeta.keyPath)
+                        ? structuredClone(
+                            extractKey(storedValue, storeMeta.keyPath)
+                          )
                         : storeMeta.nextId++;
                   const sk = serializeKey(key);
                   if (storeMeta.records.has(sk)) {
                     throw new Error(`ConstraintError: duplicate key ${sk}`);
                   }
-                  storeMeta.records.set(sk, { key, value });
-                  return key;
-                }),
-              put: (value, explicitKey) =>
-                track(() => {
+                  storeMeta.records.set(sk, { key, value: storedValue });
+                  return structuredClone(key);
+                });
+              },
+              put: (value, explicitKey) => {
+                const storedValue = structuredClone(value);
+                const clonedKey =
+                  explicitKey !== undefined
+                    ? structuredClone(explicitKey)
+                    : undefined;
+                return track(() => {
                   if (mode !== 'readwrite') {
                     throw new Error('ReadOnlyError');
                   }
                   const key =
-                    explicitKey !== undefined
-                      ? explicitKey
+                    clonedKey !== undefined
+                      ? clonedKey
                       : storeMeta.keyPath
-                        ? extractKey(value, storeMeta.keyPath)
+                        ? structuredClone(
+                            extractKey(storedValue, storeMeta.keyPath)
+                          )
                         : storeMeta.nextId++;
                   const sk = serializeKey(key);
-                  storeMeta.records.set(sk, { key, value });
-                  return key;
-                }),
+                  storeMeta.records.set(sk, { key, value: storedValue });
+                  return structuredClone(key);
+                });
+              },
               delete: key =>
                 track(() => {
                   if (mode !== 'readwrite') {
@@ -514,7 +544,7 @@ export function createMemoryIdbFactory() {
                       for (const { value } of storeMeta.records.values()) {
                         const actual = extractKey(value, idx.keyPath);
                         if (serializeKey(actual) === target) {
-                          out.push(value);
+                          out.push(structuredClone(value));
                         }
                       }
                       return out;

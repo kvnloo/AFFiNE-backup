@@ -9,12 +9,18 @@ mod catalog;
 mod catalog_driver;
 #[cfg(all(test, feature = "cloud-sync"))]
 mod catalog_regression_tests;
+#[cfg(feature = "cloud-sync")]
+mod catalog_terminal;
+#[cfg(all(test, feature = "cloud-sync"))]
+mod catalog_web_barrier_tests;
 #[cfg(all(test, feature = "cloud-sync"))]
 mod catalog_web_tests;
 #[cfg(feature = "cloud-sync")]
 mod coalesce;
 mod drive;
 pub(crate) mod driver;
+#[cfg(feature = "cloud-sync")]
+mod driver_load;
 mod flush_queue;
 #[cfg(all(test, feature = "cloud-sync"))]
 mod foreground_load_tests;

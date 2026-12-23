@@ -3788,3 +3788,82 @@ void test('a legacy pending delete hides stored frames and reports a tombstone t
     [[], [], [['old', 1]], true],
   ]);
 });
+
+void test('memory IDB clones Uint8Array and object values on write and read', async () => {
+  const idb = createMemoryIdbFactory();
+  const db = await new Promise((resolve, reject) => {
+    const req = idb.open('clone-test', 1);
+    req.onupgradeneeded = () => {
+      const store = req.result.createObjectStore('docs', { keyPath: 'id' });
+      store.createIndex('kind', 'kind');
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+
+  const putBytes = new Uint8Array([1, 2, 3]);
+  const putRecord = {
+    id: 'put-doc',
+    kind: 'note',
+    bytes: putBytes,
+    meta: { tag: 'original' },
+  };
+  const addBytes = new Uint8Array([4, 5, 6]);
+  const addRecord = {
+    id: 'add-doc',
+    kind: 'note',
+    bytes: addBytes,
+    meta: { tag: 'added' },
+  };
+
+  const wtx = db.transaction('docs', 'readwrite');
+  const writeDone = new Promise((resolve, reject) => {
+    wtx.oncomplete = resolve;
+    wtx.onabort = () => reject(wtx.error);
+  });
+  wtx.objectStore('docs').put(putRecord);
+  wtx.objectStore('docs').add(addRecord);
+  putBytes[0] = 99;
+  putRecord.meta.tag = 'mutated-caller';
+  addBytes[0] = 88;
+  addRecord.meta.tag = 'mutated-add';
+  wtx.commit();
+  await writeDone;
+
+  const readReq = req =>
+    new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+
+  const rtx1 = db.transaction('docs', 'readonly');
+  const rstore1 = rtx1.objectStore('docs');
+  const [got, all, byIndex] = await Promise.all([
+    readReq(rstore1.get('put-doc')),
+    readReq(rstore1.getAll()),
+    readReq(rstore1.index('kind').getAll('note')),
+  ]);
+  assert.deepEqual([...got.bytes], [1, 2, 3]);
+  assert.equal(got.meta.tag, 'original');
+  assert.deepEqual([...all.find(r => r.id === 'add-doc').bytes], [4, 5, 6]);
+  assert.equal(all.find(r => r.id === 'add-doc').meta.tag, 'added');
+  assert.deepEqual([...byIndex.find(r => r.id === 'put-doc').bytes], [1, 2, 3]);
+
+  // Mutating returned records must not pollute the store.
+  got.bytes[1] = 77;
+  got.meta.tag = 'mutated-get';
+  all.find(r => r.id === 'add-doc').bytes[1] = 66;
+  byIndex.find(r => r.id === 'put-doc').bytes[2] = 55;
+
+  const rtx2 = db.transaction('docs', 'readonly');
+  const rstore2 = rtx2.objectStore('docs');
+  const [gotAfter, addAfter] = await Promise.all([
+    readReq(rstore2.get('put-doc')),
+    readReq(rstore2.get('add-doc')),
+  ]);
+  assert.deepEqual([...gotAfter.bytes], [1, 2, 3]);
+  assert.equal(gotAfter.meta.tag, 'original');
+  assert.deepEqual([...addAfter.bytes], [4, 5, 6]);
+  assert.equal(addAfter.meta.tag, 'added');
+  db.close();
+});
