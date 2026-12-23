@@ -212,7 +212,8 @@ impl SnapshotReadCache {
             .get(first_id)?
             .child_slot_of(parent_path)?;
         let end = first.checked_add(removed_ids.len())?;
-        let start = first.checked_sub(1)?;
+        // Without an edited block, the block before the range takes no part in the deletion.
+        let start = first.checked_sub(usize::from(edited_id.is_some()))?;
         let preceding = parent.children.get(..start)?;
         let start_node = parent.children.get(start)?;
         if edited_id.is_some_and(|id| start_node.id != id)
@@ -230,7 +231,8 @@ impl SnapshotReadCache {
         }
         // The direct write proves unique membership in the CRDT graph. Check that the
         // cached children and paths describe the same consecutive leaves.
-        for (slot, id) in (start..end).zip(std::iter::once(&start_node.id).chain(removed_ids)) {
+        let edited = edited_id.map(|_| &start_node.id);
+        for (slot, id) in (start..end).zip(edited.into_iter().chain(removed_ids)) {
             let node = parent.children.get(slot)?;
             let leaf = self.leaves.get(id)?;
             if node.id != *id
@@ -614,6 +616,67 @@ mod tests {
         assert!(page.snapshot_cache_mut().assembled_full_rebuild);
         drop(verify_snapshot_and_paths(&page, "remote deletion")?);
         assert_hits(&page, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn block_deletion_without_an_edited_block_splices_at_each_slot_and_rebuilds_for_unsafe_neighbors()
+    -> DocResult {
+        // The neighbor is the block before the deleted range.
+        for (neighbor, first, spliced) in [
+            ("none", 0, true),
+            ("paragraph", 4, true),
+            ("divider", 5, true),
+            ("numbered", 5, false),
+            ("collapsed heading", 5, false),
+        ] {
+            for k in [1, 3] {
+                let mut page = seed_multi_note_page(12)?;
+                let spec = match neighbor {
+                    "divider" => Some(BlockSpec::Divider),
+                    "numbered" => Some(BlockSpec::List {
+                        list_type: ListType::Numbered,
+                        checked: false,
+                        text: "numbered".into(),
+                        order: Some(3),
+                    }),
+                    "collapsed heading" => Some(BlockSpec::Paragraph {
+                        paragraph_type: ParagraphType::H1,
+                        text: "Heading".into(),
+                    }),
+                    _ => None,
+                };
+                if let Some(spec) = spec {
+                    page.add_block("neighbor", spec, Some("note"), Some(first - 1), 2)?;
+                    if neighbor == "collapsed heading" {
+                        let on = SessionValue::Any(Any::True);
+                        page.set_block_prop("neighbor", "prop:collapsed", on, 2)?;
+                    }
+                }
+                let before = page.read_page_snapshot_arc()?;
+                assert!(before.block("p1").is_some() && before.block("p2").is_some());
+                let ids: Vec<String> = before.block("note").unwrap().children
+                    [first as usize..first as usize + k]
+                    .iter()
+                    .map(|node| node.id.clone())
+                    .collect();
+                drop(before);
+                let selected: Vec<_> = ids.iter().map(|id| ("note".into(), id.clone())).collect();
+                assert!(page.delete_selected_blocks(&selected, None, 10)?.is_some());
+                let label = format!("{neighbor} first={first} k={k}");
+                assert!(
+                    page.snapshot_cache_mut().has_pending_topology_patch(),
+                    "{label}"
+                );
+                let after = verify_snapshot_and_paths(&page, &label)?;
+                assert_hits(&page, usize::from(spliced));
+                assert!(ids.iter().all(|id| after.block(id).is_none()), "{label}");
+                let mut cold = PageDocSession::new(page.guid(), 33)?;
+                cold.apply_remote_update_v1(&page.encode_update_v1()?)?;
+                assert_eq!(*after, cold.read_page_snapshot()?, "{label}");
+                assert_eq!(page.export_doc_json()?, cold.export_doc_json()?, "{label}");
+            }
+        }
         Ok(())
     }
 }

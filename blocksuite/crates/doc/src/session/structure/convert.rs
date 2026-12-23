@@ -2,6 +2,7 @@ use y_octo::{Any, SessionReadValue, SessionValue, StateVector, TypeTarget};
 
 use crate::{
     DocError, DocResult,
+    read::DirectTopologyHint,
     schema::{BlockSpec, ListType, ParagraphType},
 };
 
@@ -317,6 +318,9 @@ impl PageDocSession {
         let slot = index as u64;
         let graph = self.clean_topology.borrow();
         let scanned;
+        // An old reference to a new block ID can give the block another parent. Without proof
+        // that no such reference exists, the next read must assemble the full tree.
+        let mut single_parents = true;
         let siblings = if let Some(graph) = graph.as_ref() {
             let in_graph = |id: &str| graph.is_referenced(id) || graph.children(id).is_some();
             if !graph.is_clean_single_parent()
@@ -341,6 +345,7 @@ impl PageDocSession {
             {
                 return Ok(DirectConvert::Fallback);
             }
+            single_parents = self.snapshot_cache.borrow().proves_single_parents(id);
             scanned = list;
             &scanned
         };
@@ -369,7 +374,18 @@ impl PageDocSession {
 
         let graph = self.clean_topology.take();
         let at = at as u64;
-        let commit = self.run_direct_undo_step(now_ms, None, |session, blocks| {
+        let hint = single_parents.then(|| DirectTopologyHint::InsertBatch {
+            parent_id: parent.to_owned(),
+            anchor_id: id.to_owned(),
+            inserted_ids: [Some(divider_id), trailing_id]
+                .into_iter()
+                .flatten()
+                .map(str::to_owned)
+                .collect(),
+            anchor_changed: removal.is_some(),
+            before: at == slot,
+        });
+        let commit = self.run_direct_undo_step(now_ms, hint, |session, blocks| {
             if let Some((text, start, len)) = &removal {
                 session.text_remove(text, *start, *len)?;
             }

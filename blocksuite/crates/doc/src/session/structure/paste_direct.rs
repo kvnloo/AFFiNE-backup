@@ -211,6 +211,7 @@ impl PageDocSession {
             anchor_id: paste.block_id.to_owned(),
             inserted_ids: ids.clone(),
             anchor_changed: removes.0 > 0 || removes.1 > 0 || !paste.head.is_empty(),
+            before: false,
         };
         let commit = self.run_direct_undo_step(now_ms, Some(hint), |session, blocks_target| {
             let from = paste.from;

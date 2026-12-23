@@ -70,6 +70,7 @@ pub(crate) enum DirectTopologyHint {
         anchor_id: String,
         inserted_ids: Vec<String>,
         anchor_changed: bool,
+        before: bool,
     },
 }
 
@@ -287,7 +288,7 @@ impl SnapshotReadCache {
     }
 
     pub(crate) fn arm_direct_topology_hint(&mut self, patch: DirectTopologyHint) {
-        if self.is_clean_warm_for_topology_splice() {
+        if self.is_warm_for_hint(&patch) {
             self.incoming_topology_hint = Some(patch);
         }
     }
