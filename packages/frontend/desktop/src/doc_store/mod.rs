@@ -755,7 +755,6 @@ mod skeleton;
 #[cfg(not(target_family = "wasm"))]
 mod stored_reads;
 mod template;
-#[cfg(not(target_family = "wasm"))]
 mod unload;
 mod views;
 mod writer;

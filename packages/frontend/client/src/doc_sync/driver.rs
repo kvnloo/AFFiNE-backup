@@ -109,12 +109,7 @@ impl WorkspaceSession {
                     let Some(id) = self.local_peer_id(address) else {
                         continue;
                     };
-                    if self.catalog_terminal(
-                        &id,
-                        Some((&diff.update_v1, *timestamp_ms)),
-                        None,
-                        now_ms,
-                    ) {
+                    if self.catalog_terminal(&id, Some((diff, *timestamp_ms)), None, now_ms) {
                         continue;
                     }
                     let applied = self.handle_doc_loaded(
@@ -184,6 +179,10 @@ impl WorkspaceSession {
                     let Some(id) = self.local_peer_id(address) else {
                         continue;
                     };
+                    if self.doc_sync.catalog.web_waiting_for_disk.contains(&id) {
+                        self.doc_sync.entry_mut(&id).subscription_gap = true;
+                        continue;
+                    }
                     if self.catalog_background_update(&id, now_ms) {
                         continue;
                     }
@@ -354,8 +353,9 @@ impl WorkspaceSession {
             return None;
         }
         let state_vector = match self.doc_sync.entry(doc_id).map(|e| e.load_repair) {
-            Some(LoadRepair::Spent) => return None,
+            Some(LoadRepair::Spent | LoadRepair::DiffSpent) => return None,
             Some(LoadRepair::Due) => None,
+            Some(LoadRepair::DiffOnly) => Some(self.local_state_vector_for_doc(doc_id)?),
             _ => self.local_state_vector_for_doc(doc_id),
         };
         let full = state_vector.is_none();
@@ -540,7 +540,11 @@ impl WorkspaceSession {
         let res = self.apply_doc_loaded(doc_id, missing, state, timestamp, now_ms);
         // An answer that stopped at the step budget goes on from the part that it applied. Any
         // other bad answer gets one full load.
-        let unfinished = matches!(res, Err(ClientError::UpdateUnfinished(_)));
+        let unfinished = matches!(res, Err(ClientError::UpdateUnfinished(_)))
+            && !self
+                .doc_sync
+                .entry(doc_id)
+                .is_some_and(|entry| entry.load_repair == LoadRepair::DiffSpent);
         if res.is_ok() || unfinished {
             self.doc_sync.allow_load_repair(doc_id);
         }

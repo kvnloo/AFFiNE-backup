@@ -3172,7 +3172,7 @@ void test('cloud replica searchBlocks flushes pending writes before searching an
   assert.ok(!events.some(([kind, db]) => kind === 'search' && db === replicaB));
 });
 
-void test('createDesktopCloud wires replica flush and committedWrites into searchBlocks and settles pending flushes on close', async t => {
+void test('createDesktopCloud flushes before search and drains every queued transaction on close', async t => {
   const memory = createMemoryIdbFactory();
   const origin = 'https://app.example';
   const db = await openWorkspaceIdb(
@@ -3289,6 +3289,7 @@ void test('createDesktopCloud wires replica flush and committedWrites into searc
     [{ docId: 'doc-2', bin: Uint8Array.of(3, 4), local: false }],
     []
   );
+  await turn();
   assert.equal(heldCommits.length, 1);
 
   const firstSearch = search.searchBlocks('cloud-a', 'alpha');
@@ -3316,9 +3317,21 @@ void test('createDesktopCloud wires replica flush and committedWrites into searc
   });
 
   replica.persist(
-    [{ docId: 'doc-3', bin: Uint8Array.of(5), local: false }],
+    [
+      {
+        docId: 'doc-3',
+        bin: Uint8Array.of(5),
+        catalogAt: 50,
+        catalogTicket: 1,
+      },
+    ],
     []
   );
+  replica.persist([
+    { docId: 'doc-4', bin: Uint8Array.of(6), writeSeq: 1, local: true },
+    { invalidateAll: true, invalidateCatalog: [], catalogTicket: 2 },
+  ]);
+  await turn();
   assert.equal(heldCommits.length, 1);
   let flushSettled = false;
   const pendingFlush = capturedHooks.flush().then(() => {
@@ -3328,9 +3341,26 @@ void test('createDesktopCloud wires replica flush and committedWrites into searc
   assert.equal(flushSettled, false);
 
   replica.close();
+  await turn();
+  assert.equal(flushSettled, false);
+  heldCommits.shift()();
+  await turn();
+  assert.equal(flushSettled, false);
+  assert.equal(heldCommits.length, 1);
+  heldCommits.shift()();
   await pendingFlush;
   assert.equal(flushSettled, true);
-  heldCommits.shift()();
+  const durable = memory.getMeta(expectedDb).stores;
+  assert.ok(
+    [...durable.get('updates').records.values()].some(
+      ({ value }) => value.docId === 'doc-4'
+    )
+  );
+  assert.ok(
+    ![...durable.get('peerClocks').records.values()].some(
+      ({ value }) => value.peer === 'web-desktop:catalog'
+    )
+  );
 });
 
 void test('createDesktopCloud caches workspace names per account and returns a valid replica handle', async () => {

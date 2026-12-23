@@ -337,6 +337,83 @@ export function createMemoryIdbFactory() {
               );
             };
 
+            const makeKeyCursor = (rows, range, direction = 'next') => {
+              const req = {
+                result: null,
+                error: null,
+                onsuccess: null,
+                onerror: null,
+              };
+              pendingOps += 1;
+              /** @type {unknown[]} */
+              let keys = [];
+              let idx = 0;
+              const settle = () => {
+                pendingOps -= 1;
+                maybeComplete();
+              };
+              const step = () => {
+                if (finished) {
+                  pendingOps -= 1;
+                  return;
+                }
+                if (idx < keys.length) {
+                  const row = keys[idx];
+                  idx += 1;
+                  let continued = false;
+                  req.result = {
+                    ...row,
+                    continue: next => {
+                      continued = true;
+                      if (next !== undefined) {
+                        while (
+                          idx < keys.length &&
+                          (direction.startsWith('prev')
+                            ? cmpVal(keys[idx].key, next) > 0
+                            : cmpVal(keys[idx].key, next) < 0)
+                        ) {
+                          idx += 1;
+                        }
+                      }
+                      queueMicrotask(step);
+                    },
+                  };
+                  req.onsuccess?.({ target: req });
+                  if (!continued) settle();
+                } else {
+                  req.result = null;
+                  req.onsuccess?.({ target: req });
+                  settle();
+                }
+              };
+              const start = () => {
+                keys = rows()
+                  .filter(
+                    ({ key }) =>
+                      range == null ||
+                      (isKeyRange(range)
+                        ? matchesRange(key, range)
+                        : cmpVal(key, range) === 0)
+                  )
+                  .sort(
+                    (a, b) =>
+                      cmpVal(a.key, b.key) || cmpVal(a.primaryKey, b.primaryKey)
+                  );
+                if (direction.endsWith('unique')) {
+                  keys = keys.filter(
+                    (row, i) => !i || cmpVal(row.key, keys[i - 1].key)
+                  );
+                }
+                if (direction.startsWith('prev')) keys.reverse();
+                queueMicrotask(step);
+              };
+              if (rwGate) {
+                rwGate.then(start);
+              } else {
+                start();
+              }
+              return req;
+            };
             return {
               get: key =>
                 track(() => storeMeta.records.get(serializeKey(key))?.value),
@@ -402,67 +479,34 @@ export function createMemoryIdbFactory() {
                     }
                   }
                 }),
-              openKeyCursor: (range, direction = 'next') => {
-                const req = {
-                  result: null,
-                  error: null,
-                  onsuccess: null,
-                  onerror: null,
-                };
-                pendingOps += 1;
-                /** @type {unknown[]} */
-                let keys = [];
-                let idx = 0;
-                const settle = () => {
-                  pendingOps -= 1;
-                  maybeComplete();
-                };
-                const step = () => {
-                  if (finished) {
-                    pendingOps -= 1;
-                    return;
-                  }
-                  if (idx < keys.length) {
-                    const k = keys[idx];
-                    idx += 1;
-                    let continued = false;
-                    req.result = {
-                      key: k,
-                      primaryKey: k,
-                      continue: () => {
-                        continued = true;
-                        queueMicrotask(step);
-                      },
-                    };
-                    req.onsuccess?.({ target: req });
-                    if (!continued) settle();
-                  } else {
-                    req.result = null;
-                    req.onsuccess?.({ target: req });
-                    settle();
-                  }
-                };
-                const start = () => {
-                  keys = [...storeMeta.records.values()]
-                    .map(r => r.key)
-                    .filter(key => matchesRange(key, range))
-                    .sort(cmpVal);
-                  if (direction === 'prev') keys.reverse();
-                  queueMicrotask(step);
-                };
-                if (rwGate) {
-                  rwGate.then(start);
-                } else {
-                  start();
-                }
-                return req;
-              },
+              openKeyCursor: (range, direction) =>
+                makeKeyCursor(
+                  () =>
+                    [...storeMeta.records.values()].map(({ key }) => ({
+                      key,
+                      primaryKey: key,
+                    })),
+                  range,
+                  direction
+                ),
               index(indexName) {
                 const idx = storeMeta.indexes.get(indexName);
                 if (!idx) {
                   throw new Error(`Missing index ${indexName} on ${storeName}`);
                 }
                 return {
+                  openKeyCursor: (range, direction) =>
+                    makeKeyCursor(
+                      () =>
+                        [...storeMeta.records.values()].map(
+                          ({ key, value }) => ({
+                            key: extractKey(value, idx.keyPath),
+                            primaryKey: key,
+                          })
+                        ),
+                      range,
+                      direction
+                    ),
                   getAll: queryKey =>
                     track(() => {
                       const target = serializeKey(queryKey);

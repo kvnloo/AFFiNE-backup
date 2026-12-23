@@ -71,7 +71,6 @@ pub struct SessionWriter {
     awareness: Option<AwarenessWorkspace>,
     awareness_name: String,
     /// The release mark of the session and the shown pages at the last check for cold pages.
-    #[cfg(not(target_family = "wasm"))]
     released: Option<(u64, std::collections::BTreeSet<String>)>,
     #[cfg(not(target_family = "wasm"))]
     stored_reads: Option<super::stored_reads::StoredDocReads>,
@@ -104,7 +103,6 @@ impl SessionWriter {
             synced,
             awareness,
             awareness_name: String::new(),
-            #[cfg(not(target_family = "wasm"))]
             released: None,
             #[cfg(not(target_family = "wasm"))]
             stored_reads,
@@ -139,7 +137,6 @@ impl SessionWriter {
     }
 
     /// Whether a page can have become cold since the last call, for the pages in `shown`.
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn take_release(
         &mut self,
         mark: u64,
@@ -353,7 +350,6 @@ impl DesktopDocStore {
     }
 
     /// The documents with edits that the connected session has not taken yet.
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn queued_edit_docs(&self) -> HashSet<String> {
         self.writer.as_ref().map_or_else(HashSet::new, |writer| {
             let pending = writer.pending.lock().unwrap_or_else(|e| e.into_inner());

@@ -30,6 +30,8 @@ import {
  *   forgetStore: (dbName: string) => Promise<void>,
  * }} [search] The block search, which reads the replica store of a workspace.
  */
+const closingWorkspaces = new WeakMap();
+
 export function createDesktopCloud(env, origin, locks, flush, search) {
   const vault = createWebCredentialVault({
     indexedDB: env.indexedDB,
@@ -243,29 +245,91 @@ export function createDesktopCloud(env, origin, locks, flush, search) {
         indexedDB: env.indexedDB,
         BroadcastChannelImpl: env.BroadcastChannel,
       };
+      const factory = env.indexedDB ?? globalThis.indexedDB;
+      const dbName = formatIdbName(options);
+      let closing = closingWorkspaces.get(factory);
+      if (!closing) closingWorkspaces.set(factory, (closing = new Map()));
+      await closing.get(dbName)?.();
       const writer = env.crypto.randomUUID();
       let version = 0;
-      const localVersions = new Map();
-      const localDeletes = new Map();
       let storageError;
+      let docsRevision = 0;
+      const storageEvents = [];
+      const present = new Set();
       const storage = createIdbWorkspaceStorage({
         ...options,
         desktopReplica: true,
-        onDocWriteFailure(error) {
+        onDocWriteFailure(error, ops) {
           storageError = error;
+          for (const op of ops) {
+            if (op.writeSeq !== undefined) {
+              storageEvents.push([op.docId, op.writeSeq, null, false]);
+            }
+          }
+          queueWake();
+        },
+        onDocOpsCommitted(ops, superseded) {
+          for (const op of superseded) {
+            if (op.writeSeq !== undefined) {
+              storageEvents.push([
+                op.docId,
+                op.writeSeq,
+                null,
+                false,
+                'superseded',
+                !!op.supersededByDelete,
+              ]);
+            }
+          }
+          if (
+            ops.some(
+              op =>
+                op.pendingWrite || 'delete' in op || 'acknowledgedWrites' in op
+            )
+          ) {
+            signalDocs();
+          }
+          for (const op of ops) {
+            if ('invalidateCatalog' in op) {
+              catalogEpoch = op.nextCatalogEpoch;
+              for (const [id, epoch] of op.nextDocCatalogEpochs) {
+                const [generation, , deleted] = fences.get(id) ?? [];
+                fences.set(id, [generation, epoch, deleted]);
+              }
+            }
+            if (op.delete) present.delete(op.docId);
+            else if (op.bin?.byteLength) present.add(op.docId);
+            if (op.nextDocEpoch !== undefined) {
+              fences.set(op.docId, [
+                op.nextDocEpoch,
+                fences.get(op.docId)?.[1] ?? 0,
+                false,
+              ]);
+            }
+            if (op.writeSeq !== undefined) {
+              storageEvents.push([
+                op.docId,
+                op.writeSeq,
+                op.pendingWrite ?? null,
+                true,
+              ]);
+            }
+            if (op.catalogTicket !== undefined) op.applied = true;
+          }
+          queueWake();
         },
       });
-      let frames;
-      let pending;
-      let deleted;
+      let initial;
       try {
         await storage.open();
-        ({ frames, pending, deleted } = await storage.readDesktopReplica());
+        initial = await storage.readDesktopReplica();
+        for (const id of initial.presentDocIds) present.add(id);
       } catch (error) {
         storage.close();
         throw error;
       }
-      const dbName = formatIdbName(options);
+      const fences = initial.fences;
+      let catalogEpoch = initial.catalogEpoch;
       let blobUploadRevision = 0;
       let blobCatalogRevision = 0;
       const wakeBlobUploads = () => {
@@ -276,8 +340,20 @@ export function createDesktopCloud(env, origin, locks, flush, search) {
         blobCatalogRevision = (blobCatalogRevision + 1) >>> 0;
         queueWake();
       };
-      const unsubscribeBlobChanges = storage.subscribeChanges(
-        ({ blobsUpdated, blobsPrefetched = [], blobsDeleted }) => {
+      const changes = new Set();
+      const signalDocs = () => {
+        docsRevision += 1;
+        queueWake();
+      };
+      const unsubscribeChanges = storage.subscribeChanges(
+        ({
+          blobsUpdated,
+          blobsPrefetched = [],
+          blobsDeleted,
+          docsUpdated,
+          docsDeleted,
+          markersUpdated = [],
+        }) => {
           if (blobsUpdated.length) wakeBlobUploads();
           if (
             blobsUpdated.length ||
@@ -286,6 +362,17 @@ export function createDesktopCloud(env, origin, locks, flush, search) {
           ) {
             bumpBlobCatalog();
           }
+          for (const doc of docsUpdated) {
+            present.add(doc);
+            changes.add(doc);
+          }
+          for (const doc of docsDeleted) {
+            present.delete(doc);
+            changes.add(doc);
+          }
+          for (const doc of markersUpdated) changes.add(doc);
+          if (docsUpdated.length || docsDeleted.length || markersUpdated.length)
+            signalDocs();
         }
       );
       const wakeOnNetworkChange = () => queueWake();
@@ -298,25 +385,33 @@ export function createDesktopCloud(env, origin, locks, flush, search) {
       const lease = createReplicatorLease({
         dbName,
         locks,
-        onLeadershipChange: wakeBlobUploads,
+        onLeadershipChange() {
+          signalDocs();
+          wakeBlobUploads();
+        },
       });
       let socket;
       let generation = 0;
       let events = [];
       let closed = false;
+      let discarded = false;
+      let readSequence = 0;
+      const docReads = new Map();
       let writing = false;
       let replay = false;
       let committedWrites = 0;
       const writes = [];
+      const catalogOps = new Map();
+      const catalogResults = [];
       /** @type {Array<() => void>} */
       const flushWaiters = [];
       const settleFlush = () => {
-        if (writing && !closed) return;
+        if (writing) return;
         const waiters = flushWaiters.splice(0);
         for (const resolve of waiters) resolve();
       };
       const advanceWrites = () => {
-        if (closed || writing || !writes.length) {
+        if (discarded || writing || !writes.length) {
           settleFlush();
           return;
         }
@@ -337,11 +432,25 @@ export function createDesktopCloud(env, origin, locks, flush, search) {
         writing = true;
         void commit.then(
           () => {
-            writes.shift();
+            if (discarded) return;
+            const batch = writes.shift();
+            for (const op of batch) {
+              if (op.catalogTicket === undefined) continue;
+              catalogOps.delete(op.catalogTicket);
+              catalogResults.push([
+                op.catalogTicket,
+                op.applied === true && !op.cancelled,
+              ]);
+              if (!op.applied && !op.cancelled) {
+                changes.add(op.docId);
+                signalDocs();
+              }
+            }
             committedWrites += 1;
             storageError = undefined;
             writing = false;
             replay = false;
+            queueWake();
             advanceWrites();
           },
           error => {
@@ -354,7 +463,7 @@ export function createDesktopCloud(env, origin, locks, flush, search) {
       };
       const flushWrites = () => {
         advanceWrites();
-        if (closed || !writing) return Promise.resolve();
+        if (!writing) return Promise.resolve();
         return new Promise(resolve => {
           flushWaiters.push(resolve);
         });
@@ -370,33 +479,48 @@ export function createDesktopCloud(env, origin, locks, flush, search) {
         socket = undefined;
         prior?.close();
       };
-      const close = () => {
-        closed = true;
-        settleFlush();
-        disconnect();
+      const releaseStore = () => {
         lease.release();
-        unsubscribeBlobChanges();
+        unsubscribeChanges();
         targetGlobal?.removeEventListener?.('online', wakeOnNetworkChange);
         targetGlobal?.removeEventListener?.('offline', wakeOnNetworkChange);
         netConn?.removeEventListener?.('change', wakeOnNetworkChange);
         storage.close();
+      };
+      const retire = () => {
+        closed = true;
+        docReads.clear();
+        disconnect();
         search?.closeReplica(shellId, dbName);
       };
-      const acknowledge = (batch, ids, initial, versions, deleteReceipt) => {
-        for (const docId of ids) {
-          const known = initial.get(docId) ?? [];
-          const localVersion = versions.get(docId);
-          batch.push({
-            docId,
-            acknowledgedWrites:
-              localVersion === undefined
-                ? known
-                : [...known, [writer, localVersion]],
-            ...(deleteReceipt ? { deleteReceipt: true } : {}),
+      let draining;
+      const drain = () => {
+        draining ??= flushWrites()
+          .then(() => {
+            if (discarded) return;
+            if (writes.length)
+              throw (
+                storageError ?? new Error('Workspace changes are still pending')
+              );
+            if (closing.get(dbName) === drain) closing.delete(dbName);
+            releaseStore();
+          })
+          .finally(() => {
+            draining = undefined;
           });
-          versions.delete(docId);
-          initial.delete(docId);
+        return draining;
+      };
+      const close = () => {
+        if (closed) return;
+        retire();
+        if (!writes.length) {
+          releaseStore();
+          return;
         }
+        closing.set(dbName, drain);
+        void drain().catch(error =>
+          console.error('Could not save the closing workspace', error)
+        );
       };
       return {
         connect(url) {
@@ -418,7 +542,12 @@ export function createDesktopCloud(env, origin, locks, flush, search) {
         disconnect,
         close,
         async discard() {
-          close();
+          if (!closed) retire();
+          discarded = true;
+          if (closing.get(dbName) === drain) closing.delete(dbName);
+          releaseStore();
+          writing = false;
+          settleFlush();
           // The search worker lets the store go before the deletion.
           await search?.forgetStore(dbName).catch(error => {
             console.warn('The workspace search index stayed', error);
@@ -446,44 +575,102 @@ export function createDesktopCloud(env, origin, locks, flush, search) {
         },
         canWrite: lease.canReplicateWrites,
         frames() {
-          const initial = [...frames];
-          frames.clear();
-          return initial;
+          const frames = [...initial.frames];
+          initial.frames.clear();
+          return frames;
         },
-        unpushedDocs() {
+        unpushedDocs: () => [...initial.pending.keys()],
+        pendingDeletes: () => [...initial.deleted.keys()],
+        pulledClocks: () => [...initial.pulled],
+        hasDoc: docId => present.has(docId),
+        docsRevision: () => docsRevision,
+        changedDocs() {
+          const ids = [...changes];
+          changes.clear();
+          return ids;
+        },
+        async loadDoc(docId) {
+          const request = ++readSequence;
+          docReads.set(docId, request);
+          const current = () => !closed && docReads.get(docId) === request;
+          try {
+            const [result] = await storage.readDesktopDocs([docId]);
+            return current()
+              ? [
+                  result.frames,
+                  result.writes,
+                  result.deletes,
+                  !!result.tombstone,
+                ]
+              : null;
+          } catch (error) {
+            if (current()) throw error;
+            return null;
+          } finally {
+            if (current()) docReads.delete(docId);
+          }
+        },
+        async loadDocs(docIds) {
+          const result = await storage.readDesktopDocs(docIds);
+          return result.map(doc => [
+            doc.frames,
+            doc.writes,
+            doc.deletes,
+            !!doc.tombstone,
+          ]);
+        },
+        async listPendingDocs() {
+          if (closed) throw new Error('Workspace store is closed');
+          const pending = await storage.listDesktopPending();
+          if (closed) throw new Error('Workspace store is closed');
           return [...pending.keys()];
         },
-        pendingDeletes() {
-          return [...deleted.keys()];
+        async scanDocMarkers() {
+          const pending = await storage.listDesktopPending(true);
+          if (closed) throw new Error('Workspace store is closed');
+          return [...pending].map(([id, marker]) => [
+            id,
+            [...marker.writes],
+            [...marker.deletes],
+            !!marker.tombstone,
+          ]);
         },
+        desktopRevision: () => storage.desktopRevision(),
         storageFailed: () => Boolean(storageError),
         hasPendingStorage: () => writes.length > 0,
         committedWrites: () => committedWrites,
         pendingWrites: () => writes.length,
-        persist(ops, acknowledged, acknowledgedDeletes = []) {
+        takeStorageEvents: () => storageEvents.splice(0),
+        takeCatalogResults: () => catalogResults.splice(0),
+        cancelCatalog(ticket) {
+          const op = catalogOps.get(ticket);
+          if (op) op.cancelled = true;
+        },
+        flushWrites,
+        persist(ops, acknowledged = [], acknowledgedDeletes = []) {
+          if (closed) throw new Error('Workspace store is closed');
           const batch = ops.map(op => {
-            // The upload state of a blob belongs to the server of the replica.
             if ('blobKey' in op || 'blobReceipt' in op) {
               return { ...op, blobPeer: origin };
             }
-            if (op.delete) {
-              localVersions.delete(op.docId);
-              pending.delete(op.docId);
-              version += 1;
-              localDeletes.set(op.docId, version);
-              return { ...op, pendingWrite: [writer, version] };
+            const [docEpoch = 0, docCatalogEpoch = 0] =
+              fences.get(op.docId) ?? [];
+            if (op.catalogTicket !== undefined) {
+              const tagged = { ...op, docEpoch, docCatalogEpoch, catalogEpoch };
+              catalogOps.set(op.catalogTicket, tagged);
+              return tagged;
             }
-            if (!op.local) return op;
-            version += 1;
-            localVersions.set(op.docId, version);
-            return {
-              docId: op.docId,
-              bin: op.bin,
-              pendingWrite: [writer, version],
-            };
+            if (op.delete || op.local) {
+              return { ...op, docEpoch, pendingWrite: [writer, ++version] };
+            }
+            return { ...op, docEpoch };
           });
-          acknowledge(batch, acknowledged, pending, localVersions, false);
-          acknowledge(batch, acknowledgedDeletes, deleted, localDeletes, true);
+          for (const [docId, acknowledgedWrites] of acknowledged) {
+            batch.push({ docId, acknowledgedWrites });
+          }
+          for (const [docId, acknowledgedWrites] of acknowledgedDeletes) {
+            batch.push({ docId, acknowledgedWrites, deleteReceipt: true });
+          }
           if (batch.length) writes.push(batch);
           advanceWrites();
         },

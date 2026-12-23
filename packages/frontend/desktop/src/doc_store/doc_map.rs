@@ -42,7 +42,6 @@ impl DocMap {
 
     /// Release the page body of `id` and keep its metadata. No content changed, so only the
     /// unload counter advances: a reader drops the snapshots that it holds of this page.
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn unload(&mut self, id: &str) {
         if let Some(entry) = self.inner.get_mut(id).filter(|entry| entry.is_loaded()) {
             entry.unload();

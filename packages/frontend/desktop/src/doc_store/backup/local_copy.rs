@@ -249,6 +249,7 @@ impl DesktopDocStore {
     /// SQLite file of the active workspace. A document that no view opened thus keeps its stored
     /// content, and a document that only the SQLite file holds is copied too. A document or blob
     /// that does not read or decode stops the snapshot with an error.
+    #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn snapshot_workspace_for_local_copy(
         &self,
         shell_workspace_id: &str,
@@ -256,7 +257,6 @@ impl DesktopDocStore {
         source_session: &affine_client::WorkspaceSession,
         shell_blobs: BTreeMap<String, Vec<u8>>,
     ) -> anyhow::Result<LocalCopySnapshot> {
-        #[cfg(not(target_family = "wasm"))]
         if self.sqlite_backing.is_none()
             && let Some(read) = StoredCopyRead::new(source_session)
         {
@@ -365,7 +365,13 @@ impl DesktopDocStore {
             roots.extend(stored_docs.remove(shell_workspace_id));
             let root = merge_copy_updates(shell_workspace_id, &roots)?;
             validate_crdt_snapshot_v1(&root).context("Cannot decode the workspace root")?;
-            db.apply_remote_root_update(&root)?;
+            *db = affine_store::workspace_db::WorkspaceDb::from_root_update_v1(
+                local_copy_id,
+                affine_store::LOCAL_USER_ID,
+                try_random_client_id()?,
+                &root,
+                &[],
+            )?;
             for &table in WORKSPACE_DB_TABLE_NAMES {
                 let id = table.local_doc_id();
                 let mem = primary.db_table(table).or_else(|| fallback.db_table(table));

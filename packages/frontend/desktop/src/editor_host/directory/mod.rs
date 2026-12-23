@@ -25,7 +25,6 @@ mod catalog_docs;
 mod linked_create;
 mod probes;
 mod projected;
-#[cfg(not(target_family = "wasm"))]
 mod shown;
 use catalog_docs::CatalogDocs;
 use probes::Probes;

@@ -107,6 +107,17 @@ impl OpenDocTracker {
 }
 
 impl WorkspaceSession {
+    /// Merge a refreshed IndexedDB body into an unopened page before reconciling its writes.
+    #[cfg(feature = "cloud-sync")]
+    pub fn merge_web_unopened_doc(&mut self, id: String, page: PageDocSession) -> ClientResult<()> {
+        if let Some(existing) = self.unopened_unpushed_docs.get_mut(&id) {
+            merge_page_state(existing, &encode_page(&page)?)?;
+        } else {
+            self.register_unopened_unpushed_doc(id, page);
+        }
+        Ok(())
+    }
+
     /// Set the soft target for open page sessions. Protected pages can exceed it.
     pub fn set_max_open_docs(&mut self, cap: usize) {
         self.open_marks.max_open = cap;
@@ -154,6 +165,16 @@ impl WorkspaceSession {
         let marks = self.open_marks.get_mut(doc_id);
         marks.queued = marks.queued.max(write_seq);
         marks.persisted = marks.persisted.min(write_seq.saturating_sub(1));
+    }
+
+    /// Release a write discarded by IndexedDB, without recording a durable baseline.
+    pub fn finish_superseded_doc_write(&mut self, id: &str, seq: u64) {
+        if let Some(marks) = self.open_marks.docs.get_mut(id)
+            && marks.queued == seq
+        {
+            marks.queued = marks.persisted;
+        }
+        self.disk_baseline_doc_ids.remove(id);
     }
 
     /// Number of accepted local changes of `doc_id` in this session, also after an eviction.

@@ -57,39 +57,13 @@ pub(crate) fn sign_in_intent() -> (
     }
 }
 
-use affine_client::WorkspaceSession;
-use blocksuite_playground_doc::read::BlockContent;
-
 use super::AccountScope;
 pub(crate) use super::web_replica::local_copy_id as web_local_copy_id;
 pub use super::web_replica::{
     WebSignOutCopy, web_acknowledged_deletes, web_acknowledged_docs, web_cloud_bucket,
-    web_cloud_workspace, web_sign_out_copy,
+    web_cloud_workspace, web_collect_copy_page, web_install_replica_doc, web_sign_out_copy,
+    web_sign_out_copy_with_cold_docs,
 };
-
-/// The document that authorizes each attachment in the workspace copy.
-pub fn web_copy_blob_sources(
-    session: &WorkspaceSession,
-) -> std::collections::BTreeMap<String, String> {
-    let mut sources = std::collections::BTreeMap::new();
-    for (id, _) in session.open_doc_revisions() {
-        if let Some(snapshot) = session.doc_snapshot(id) {
-            for node in snapshot.root.iter().chain(&snapshot.detached) {
-                for block in node.walk() {
-                    if let BlockContent::Image { source_id, .. }
-                    | BlockContent::Attachment { source_id, .. } = &block.content
-                        && !source_id.is_empty()
-                    {
-                        sources
-                            .entry(source_id.clone())
-                            .or_insert_with(|| id.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    sources
-}
 
 use crate::DesktopShellView;
 use ui::Context;

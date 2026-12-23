@@ -31,6 +31,10 @@ fn replica_sync_progress(
     match progress {
         Some(Synced | Syncing { .. }) if failed => Some(Failed),
         Some(Synced) if storage_pending && matches!(previous, Some(Syncing { .. })) => previous,
+        Some(Synced) if storage_pending => Some(Syncing {
+            settled: 0,
+            total: 1,
+        }),
         _ => progress,
     }
 }
@@ -98,6 +102,8 @@ mod copy_subscriptions;
 mod peer;
 #[cfg(target_arch = "wasm32")]
 mod ports;
+#[cfg(any(target_arch = "wasm32", test))]
+mod read_barrier;
 #[cfg(target_arch = "wasm32")]
 mod search;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -299,6 +305,9 @@ mod mount {
                     let services =
                         || CookiePorts::new(http.clone(), origin.clone(), notices.clone());
                     let opaque_events = OpaqueEventHub::new(is_reserved_event);
+                    // The host clock and copy use the same wake source for in-flight reads.
+                    let wake = SyncWake::default();
+                    let waker = affine_client::space_sync::tick_waker(wake.clone());
                     let web_host = || WebHost {
                         browser: browser.clone(),
                         origin: origin.to_string(),
@@ -309,6 +318,7 @@ mod mount {
                             browser: browser.clone(),
                             ports: services(),
                             replicas: replicas.clone(),
+                            waker: waker.clone(),
                         },
                         sign_out_copies: Vec::new(),
                         opaque_events: opaque_events.clone(),
@@ -317,7 +327,6 @@ mod mount {
                     let host = web_host();
                     // The clock ticks the replicas through a host of its own, and the frames
                     // that the connections receive wake it. It also syncs their blobs.
-                    let wake = SyncWake::default();
                     let blob_ports = (http.clone(), origin.clone(), notices.clone());
                     let pump = WebHost {
                         blob_sync: Some((
@@ -420,6 +429,7 @@ mod mount {
                             browser: browser.clone(),
                             ports: services(),
                             replicas,
+                            waker,
                         }));
                         shell.attach_cloud(cloud, cx);
                         shell.start_cloud_replica_clock(
@@ -527,19 +537,22 @@ mod tests {
     };
 
     #[test]
-    fn indexed_db_writes_only_change_progress_for_sync_completion_or_failure() {
+    fn indexed_db_writes_keep_sync_pending_until_commit_or_failure() {
         use affine_client::WorkspaceSyncProgress::{Connecting, Failed, Offline, Synced, Syncing};
 
         let syncing = Syncing {
             settled: 2,
             total: 3,
         };
-        // Previously shown status, peer status, store pending, failure, shown status, changes.
+        let writing = Syncing {
+            settled: 0,
+            total: 1,
+        };
         let mut previous = Some(Synced);
         let mut changes = 0;
         for (peer, pending, failed, expected, total_changes) in [
-            (Synced, true, false, Synced, 0),
-            (Synced, false, false, Synced, 0),
+            (Synced, true, false, writing, 1),
+            (Synced, false, false, Synced, 2),
             (
                 Syncing {
                     settled: 0,
@@ -551,17 +564,17 @@ mod tests {
                     settled: 0,
                     total: 3,
                 },
-                1,
+                3,
             ),
-            (syncing, true, false, syncing, 2),
-            (Synced, true, false, syncing, 2),
-            (Synced, false, false, Synced, 3),
-            (Synced, false, false, Synced, 3),
-            (Synced, true, true, Failed, 4),
-            (Synced, true, true, Failed, 4),
-            (Offline, true, true, Offline, 5),
-            (Connecting, true, false, Connecting, 6),
-            (Synced, false, false, Synced, 7),
+            (syncing, true, false, syncing, 4),
+            (Synced, true, false, syncing, 4),
+            (Synced, false, false, Synced, 5),
+            (Synced, false, false, Synced, 5),
+            (Synced, true, true, Failed, 6),
+            (Synced, true, true, Failed, 6),
+            (Offline, true, true, Offline, 7),
+            (Connecting, true, false, Connecting, 8),
+            (Synced, false, false, Synced, 9),
         ] {
             let next = replica_sync_progress(previous, Some(peer), pending, failed);
             assert_eq!(next, Some(expected));
@@ -569,6 +582,19 @@ mod tests {
             assert_eq!(changes, total_changes, "{peer:?}, pending: {pending}");
             previous = next;
         }
+    }
+
+    #[test]
+    fn first_sync_progress_waits_for_a_pending_idb_transaction() {
+        use affine_client::WorkspaceSyncProgress::{Synced, Syncing};
+
+        assert_eq!(
+            replica_sync_progress(None, Some(Synced), true, false),
+            Some(Syncing {
+                settled: 0,
+                total: 1
+            })
+        );
     }
 
     #[test]

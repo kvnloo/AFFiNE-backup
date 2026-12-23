@@ -9,6 +9,8 @@ mod catalog;
 mod catalog_driver;
 #[cfg(all(test, feature = "cloud-sync"))]
 mod catalog_regression_tests;
+#[cfg(all(test, feature = "cloud-sync"))]
+mod catalog_web_tests;
 #[cfg(feature = "cloud-sync")]
 mod coalesce;
 mod drive;
@@ -85,6 +87,10 @@ pub(super) enum LoadRepair {
     /// The full load went out. The document sends no other load until an answer applies, a view
     /// asks again, the server has a new state, or the connection ends.
     Spent,
+    /// The disk barrier can release one load with the local state vector.
+    DiffOnly,
+    /// The load with the local state vector went out.
+    DiffSpent,
 }
 
 /// Unified sync state for one document (workspace root, `db$*` table, or subdocument).
@@ -478,7 +484,7 @@ impl DocSyncCoordinator {
     #[cfg(feature = "cloud-sync")]
     pub(super) fn is_load_repair_spent(&self, doc_id: &str) -> bool {
         self.entry(doc_id)
-            .is_some_and(|e| e.load_repair == LoadRepair::Spent)
+            .is_some_and(|e| matches!(e.load_repair, LoadRepair::Spent | LoadRepair::DiffSpent))
     }
 
     /// Arrange the full load that may repair a bad answer. Return false when it is already used.
@@ -492,13 +498,25 @@ impl DocSyncCoordinator {
         free
     }
 
-    /// Mark an arranged repair as used: its full load went out, or the bad answer was a full one.
+    /// Spend the permission to send a full load or a diff.
     #[cfg(feature = "cloud-sync")]
     pub(super) fn spend_due_load_repair(&mut self, doc_id: &str) {
+        if let Some(entry) = self.entries.get_mut(doc_id) {
+            entry.load_repair = match entry.load_repair {
+                LoadRepair::Due => LoadRepair::Spent,
+                LoadRepair::DiffOnly => LoadRepair::DiffSpent,
+                repair => repair,
+            };
+        }
+    }
+
+    #[cfg(feature = "cloud-sync")]
+    pub(super) fn allow_barrier_diff_only(&mut self, doc_id: &str, full: bool) {
         if let Some(entry) = self.entries.get_mut(doc_id)
-            && entry.load_repair == LoadRepair::Due
+            && ((full && entry.load_repair == LoadRepair::Spent)
+                || (!full && entry.load_repair == LoadRepair::DiffSpent))
         {
-            entry.load_repair = LoadRepair::Spent;
+            entry.load_repair = LoadRepair::DiffOnly;
         }
     }
 

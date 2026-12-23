@@ -61,6 +61,7 @@ pub(super) struct CatalogSyncScheduler {
     throttled_until_ms: Option<i64>,
     failures: BTreeSet<String>,
     pub(super) permission_blocked: BTreeSet<String>,
+    pub(super) web_waiting_for_disk: BTreeSet<String>,
     attempts: BTreeMap<String, u8>,
     writes: BTreeMap<String, CatalogDocWrite>,
     invalidation: CatalogInvalidation,

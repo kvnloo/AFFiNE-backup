@@ -83,6 +83,7 @@ export const V1_CONST_TIMESTAMP = new Date(1893456000000);
  * @typedef {Object} StorageChanges
  * @property {string[]} docsUpdated
  * @property {string[]} docsDeleted
+ * @property {string[]} [markersUpdated]
  * @property {string[]} blobsUpdated
  * @property {string[]} [blobsPrefetched]
  * @property {string[]} blobsDeleted
@@ -462,8 +463,25 @@ function requestToPromise(request) {
 }
 
 const WEB_DESKTOP_PENDING_PEER = 'web-desktop-pending';
+const WEB_DESKTOP_CATALOG_PEER = 'web-desktop:catalog';
+const WEB_DESKTOP_STATE_KEY = ['web-desktop:state', 'workspace'];
 
-/** @typedef {{ docId: string, bin: Uint8Array, pendingWrite?: [string, number] } | { docId: string, delete: true, pendingWrite?: [string, number] } | { docId: string, acknowledgedWrites: [string, number][], deleteReceipt?: true } | { blobKey: string, data: Uint8Array, mime?: string, blobPeer?: string, blobSync?: 'pending' | 'uploaded' } | { blobKey: string, removed: true } | { blobReceipt: string, blobPeer: string, uploadedAt: number }} DocOp */
+function scanUpdateTimes(updates, note) {
+  const request = updates.openKeyCursor(null, 'prev');
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (!cursor) return;
+    const [id, time] = cursor.primaryKey;
+    const ms = toDate(time).getTime();
+    if (Number.isFinite(ms)) note(id, ms);
+    // Date keys sort above numeric keys regardless of their timestamp.
+    if (time instanceof Date) cursor.continue([id, Number.MAX_VALUE]);
+    else if (typeof time === 'number') cursor.continue([id]);
+    else cursor.continue([id, new Date(8.64e15)]);
+  };
+}
+
+/** @typedef {{ docId: string, bin: Uint8Array, pendingWrite?: [string, number] } | { docId: string, delete: true, pendingWrite?: [string, number] } | { docId: string, acknowledgedWrites: [string, number][], deleteReceipt?: true } | { docId: string, catalogAt: number, bin?: Uint8Array, cancelled?: boolean } | { invalidateCatalog: string[], invalidateAll: boolean } | { blobKey: string, data: Uint8Array, mime?: string, blobPeer?: string, blobSync?: 'pending' | 'uploaded' } | { blobKey: string, removed: true } | { blobReceipt: string, blobPeer: string, uploadedAt: number }} DocOp */
 
 /**
  * The part of a `DocOp` that changes the unacknowledged writers of its
@@ -475,7 +493,7 @@ const WEB_DESKTOP_PENDING_PEER = 'web-desktop-pending';
  * The unacknowledged writers and deleters of each document in a desktop
  * replica, as its `peerClocks` records of `WEB_DESKTOP_PENDING_PEER` hold
  * them. A document without one has no record.
- * @typedef {Map<string, { writes: Map<string, number>, deletes: Map<string, number> }>} PendingMarkers
+ * @typedef {Map<string, { writes: Map<string, number>, deletes: Map<string, number>, tombstone?: boolean, docEpoch?: number, catalogEpoch?: number }>} PendingMarkers
  */
 
 /**
@@ -486,7 +504,12 @@ function pendingMarkerOps(ops) {
   /** @type {Map<string, PendingMarkerOp[]>} */
   const byDoc = new Map();
   for (const op of ops) {
-    if (!('docId' in op) || ('bin' in op && !op.pendingWrite)) continue;
+    if (
+      !('docId' in op) ||
+      'catalogAt' in op ||
+      ('bin' in op && !op.pendingWrite)
+    )
+      continue;
     const changes = byDoc.get(op.docId) ?? [];
     if ('acknowledgedWrites' in op) {
       changes.push({
@@ -527,8 +550,7 @@ function applyPendingMarkerOps(markers, byDoc) {
         writes.set(...op.pendingWrite);
       }
     }
-    if (writes.size || deletes.size) markers.set(docId, { writes, deletes });
-    else markers.delete(docId);
+    markers.set(docId, { ...markers.get(docId), writes, deletes });
   }
 }
 
@@ -536,7 +558,7 @@ function applyPendingMarkerOps(markers, byDoc) {
  * @param {IDBDatabase} conn
  * @returns {Promise<PendingMarkers>}
  */
-async function readPendingMarkers(conn) {
+async function readPendingMarkers(conn, includeTombstones = false) {
   const tx = conn.transaction('peerClocks', 'readonly');
   const [records] = await Promise.all([
     requestToPromise(
@@ -548,10 +570,20 @@ async function readPendingMarkers(conn) {
     transactionDone(tx),
   ]);
   return new Map(
-    records.map(({ docId, writes, deletes }) => [
-      docId,
-      { writes: new Map(writes ?? []), deletes: new Map(deletes ?? []) },
-    ])
+    records
+      .filter(
+        ({ writes, deletes, tombstone }) =>
+          writes?.length || deletes?.length || (includeTombstones && tombstone)
+      )
+      .map(({ docId, writes, deletes, tombstone, docEpoch }) => [
+        docId,
+        {
+          writes: new Map(writes ?? []),
+          deletes: new Map(deletes ?? []),
+          tombstone,
+          docEpoch,
+        },
+      ])
   );
 }
 
@@ -661,6 +693,30 @@ function assembleDocFrames(clocks, snapshots, updates, note) {
     if (!positiveDocs.has(docId)) docs.delete(docId);
   }
   return docs;
+}
+
+/** Read one document with the same ordering and timestamp rule as a full scan. */
+async function readDesktopFrames(tx, docId, noteClock) {
+  const [clock, snapshot, updates, marker] = await Promise.all([
+    requestToPromise(tx.objectStore('clocks').get(docId)),
+    requestToPromise(tx.objectStore('snapshots').get(docId)),
+    requestToPromise(tx.objectStore('updates').index('docId').getAll(docId)),
+    requestToPromise(
+      tx.objectStore('peerClocks').get([WEB_DESKTOP_PENDING_PEER, docId])
+    ),
+  ]);
+  const writes = marker?.writes ?? [];
+  const deletes = marker?.deletes ?? [];
+  const tombstone = Boolean(marker?.tombstone) || deletes.length > 0;
+  const frames = tombstone
+    ? []
+    : (assembleDocFrames(
+        clock ? [clock] : [],
+        snapshot ? [snapshot] : [],
+        updates,
+        noteClock
+      ).get(docId) ?? []);
+  return { frames, writes, deletes, ...(tombstone ? { tombstone: true } : {}) };
 }
 
 /**
@@ -855,9 +911,9 @@ function bytesEqual(a, b) {
  *   readonlyMode?: boolean,
  *   setTimeout?: typeof globalThis.setTimeout,
  *   clearTimeout?: typeof globalThis.clearTimeout,
- *   onDocWriteFailure?: (error: Error) => void,
+ *   onDocWriteFailure?: (error: Error, ops: DocOp[]) => void,
  *   desktopReplica?: boolean,
- *   onDocOpsCommitted?: (ops: DocOp[]) => void,
+ *   onDocOpsCommitted?: (ops: DocOp[], superseded: DocOp[]) => void,
  * }} options
  */
 export function createIdbWorkspaceStorage(options) {
@@ -915,15 +971,6 @@ export function createIdbWorkspaceStorage(options) {
   let delayRetry = false;
   /** @type {Error | null} */
   let quotaError = null;
-  /**
-   * The pending markers of a desktop replica, read at each open. A write
-   * changes them and stores the result in its own transaction, so the
-   * transaction reads nothing. The other connections post the marker changes
-   * of their committed writes, and this object applies them.
-   * @type {PendingMarkers}
-   */
-  let pendingMarkers = new Map();
-
   /** @param {MessageEvent} event */
   function handleChannelMessage(event) {
     const data = event?.data;
@@ -944,18 +991,6 @@ export function createIdbWorkspaceStorage(options) {
           noteClock(docId, ms);
         }
       }
-    } else if (data.type === 'pendingMarkers' && Array.isArray(data.markers)) {
-      if (options.desktopReplica) {
-        applyPendingMarkerOps(
-          pendingMarkers,
-          data.markers.filter(
-            entry =>
-              Array.isArray(entry) &&
-              typeof entry[0] === 'string' &&
-              Array.isArray(entry[1])
-          )
-        );
-      }
     } else if (data.type === 'changes') {
       /** @param {unknown} list */
       const ids = list =>
@@ -967,6 +1002,9 @@ export function createIdbWorkspaceStorage(options) {
         blobsUpdated: ids(data.blobsUpdated),
         blobsDeleted: ids(data.blobsDeleted),
         watermarksUpdated: data.watermarksUpdated === true,
+        ...(options.desktopReplica
+          ? { markersUpdated: ids(data.markersUpdated) }
+          : {}),
       };
       const blobsPrefetched = ids(data.blobsPrefetched);
       if (blobsPrefetched.length) {
@@ -997,6 +1035,9 @@ export function createIdbWorkspaceStorage(options) {
       blobsUpdated: [...new Set(changes.blobsUpdated ?? [])],
       blobsDeleted: [...new Set(changes.blobsDeleted ?? [])],
       watermarksUpdated: changes.watermarksUpdated === true,
+      ...(options.desktopReplica
+        ? { markersUpdated: [...new Set(changes.markersUpdated ?? [])] }
+        : {}),
     };
     const blobsPrefetched = [...new Set(changes.blobsPrefetched ?? [])];
     if (blobsPrefetched.length) {
@@ -1008,7 +1049,8 @@ export function createIdbWorkspaceStorage(options) {
       !message.blobsUpdated.length &&
       !blobsPrefetched.length &&
       !message.blobsDeleted.length &&
-      !message.watermarksUpdated
+      !message.watermarksUpdated &&
+      !message.markersUpdated?.length
     ) {
       return;
     }
@@ -1037,24 +1079,9 @@ export function createIdbWorkspaceStorage(options) {
     if (!db) {
       if (!openPromise) {
         const gen = openGen;
-        /** @type {PendingMarkers | undefined} */
-        let stored;
-        const opened = openWorkspaceIdb(options, {
+        const attempt = openWorkspaceIdb(options, {
           indexedDB: options.indexedDB,
-        });
-        const attempt = (
-          options.desktopReplica
-            ? opened.then(async conn => {
-                try {
-                  stored = await readPendingMarkers(conn);
-                } catch (error) {
-                  conn.close();
-                  throw error;
-                }
-                return conn;
-              })
-            : opened
-        )
+        })
           .then(conn => {
             if (gen !== openGen || versionError) {
               conn.close();
@@ -1064,7 +1091,6 @@ export function createIdbWorkspaceStorage(options) {
               throw versionError || new Error('IndexedDB storage was closed');
             }
             db = conn;
-            pendingMarkers = stored ?? new Map();
             if (typeof db.addEventListener === 'function') {
               db.addEventListener('versionchange', handleVersionChange);
             }
@@ -1109,23 +1135,12 @@ export function createIdbWorkspaceStorage(options) {
         indexedDB: options.indexedDB,
         createIfMissing: false,
       });
-      /** @type {PendingMarkers | undefined} */
-      let stored;
-      if (options.desktopReplica) {
-        try {
-          stored = await readPendingMarkers(conn);
-        } catch (error) {
-          conn.close();
-          throw error;
-        }
-      }
       if (gen !== openGen || versionError) {
         conn.close();
         throw versionError || new Error('IndexedDB storage was closed');
       }
       if (!db) {
         db = conn;
-        pendingMarkers = stored ?? new Map();
         if (typeof db.addEventListener === 'function') {
           db.addEventListener('versionchange', handleVersionChange);
         }
@@ -1313,9 +1328,8 @@ export function createIdbWorkspaceStorage(options) {
    * it. A request issued from a request callback does not run once the page
    * unloads, and a transaction that waits for one holds back every later
    * transaction of the database, so the transaction reads nothing. A desktop
-   * replica also stores the pending markers of the changed documents from the
-   * markers that it read at `open()`, and posts the marker changes after the
-   * commit. The connection must be open (`open()` resolved).
+   * replica reads and writes pending markers in the same transaction.
+   * The connection must be open (`open()` resolved).
    *
    * Each update gets the time after the newest time that this object knows
    * for its document: the times it read (`getDocRaw`, `getDocTimestamps`, the
@@ -1397,14 +1411,32 @@ export function createIdbWorkspaceStorage(options) {
     const markers = options.desktopReplica ? pendingMarkerOps(ops) : new Map();
     /** @type {Promise<void>} */
     let committed;
+    /** @type {DocOp[]} */
+    const applied = [];
+    const superseded = [];
+    let callbackError;
     try {
-      const tx = beginDocWrite(ops, written, markers);
+      const tx = beginDocWrite(
+        ops,
+        written,
+        markers,
+        applied,
+        superseded,
+        error => {
+          callbackError ??= error;
+        }
+      );
       committed = new Promise((resolve, reject) => {
         // Report the ops in the `complete` event itself, before any read
         // transaction that started after this one can complete.
         tx.oncomplete = () => {
+          if (callbackError) {
+            reject(callbackError);
+            return;
+          }
           try {
-            options.onDocOpsCommitted?.(ops);
+            if (gen === openGen)
+              options.onDocOpsCommitted?.(applied, superseded);
           } catch (error) {
             console.error('A commit listener failed', error);
           }
@@ -1417,7 +1449,8 @@ export function createIdbWorkspaceStorage(options) {
         };
         tx.onabort = () =>
           reject(
-            requestError ||
+            callbackError ||
+              requestError ||
               tx.error ||
               new Error('IndexedDB transaction aborted')
           );
@@ -1437,19 +1470,18 @@ export function createIdbWorkspaceStorage(options) {
             // Broadcast errors must not cause committed writes to be retried.
           }
         }
-        if (markers.size) {
-          try {
-            channel?.postMessage({
-              type: 'pendingMarkers',
-              markers: [...markers],
-            });
-          } catch {
-            // A broadcast error must not start a retry of a committed write.
-          }
-        }
         postChanges({
-          docsUpdated: ops.flatMap(op => ('bin' in op ? [op.docId] : [])),
-          docsDeleted: ops.flatMap(op => ('delete' in op ? [op.docId] : [])),
+          docsUpdated: applied.flatMap(op => ('bin' in op ? [op.docId] : [])),
+          ...(options.desktopReplica
+            ? {
+                markersUpdated: applied.flatMap(op =>
+                  'acknowledgedWrites' in op ? [op.docId] : []
+                ),
+              }
+            : {}),
+          docsDeleted: applied.flatMap(op =>
+            'delete' in op ? [op.docId] : []
+          ),
           blobsUpdated: ops.flatMap(op =>
             'data' in op && 'blobKey' in op ? [op.blobKey] : []
           ),
@@ -1487,7 +1519,7 @@ export function createIdbWorkspaceStorage(options) {
           }
         }
         if (ops.some(op => 'blobKey' in op)) dropStaleBlobs();
-        options.onDocWriteFailure?.(error);
+        options.onDocWriteFailure?.(error, ops);
         settleDocWrites();
       }
     );
@@ -1570,6 +1602,7 @@ export function createIdbWorkspaceStorage(options) {
 
   /** @param {DocWrite} committed */
   function supersedeDocWrites(committed) {
+    if (options.desktopReplica) return;
     const index = docWrites.indexOf(committed);
     if (index <= 0) return;
     const deleted = new Set(
@@ -1593,24 +1626,175 @@ export function createIdbWorkspaceStorage(options) {
    * @param {DocOp[]} ops
    * @param {Map<string, number>} written The time of each written document.
    * @param {Map<string, PendingMarkerOp[]>} markers The marker changes of `ops`.
+   * @param {DocOp[]} applied The operations that this transaction applies.
+   * @param {(error: unknown) => void} onError
    * @returns {IDBTransaction}
    */
-  function beginDocWrite(ops, written, markers) {
+  function beginDocWrite(ops, written, markers, applied, superseded, onError) {
     if (!db) {
       throw new Error('IndexedDB storage is not open');
     }
     const stores = ['updates', 'snapshots', 'clocks'];
     if (ops.some(op => 'blobKey' in op)) stores.push('blobs', 'blobData');
     if (ops.some(op => 'blobPeer' in op)) stores.push('blobSync');
-    if (markers.size) stores.push('peerClocks');
+    if (options.desktopReplica) stores.push('peerClocks');
     const tx = db.transaction(stores, 'readwrite');
+    const abortWith = error => {
+      onError(error);
+      try {
+        tx.abort();
+      } catch {
+        // A request may have already aborted the transaction.
+      }
+    };
     const updatesStore = tx.objectStore('updates');
     const snapshotsStore = tx.objectStore('snapshots');
     const clocksStore = tx.objectStore('clocks');
     /** @type {Array<{ peer: string, key: string }>} */
     const pendingBlobs = [];
-    try {
+    /** @param {PendingMarkers} pendingMarkers */
+    const apply = (
+      pendingMarkers,
+      state = {},
+      receipts = new Map(),
+      bodies = new Set()
+    ) => {
+      const peers = options.desktopReplica
+        ? tx.objectStore('peerClocks')
+        : null;
+      let waiting = 0;
+      const finishedRead = () => {
+        waiting -= 1;
+        if (!waiting) tx.commit?.();
+      };
+      const mark = id => {
+        if (!pendingMarkers.has(id))
+          pendingMarkers.set(id, { writes: new Map(), deletes: new Map() });
+        return pendingMarkers.get(id);
+      };
+      const writeMarker = id => {
+        const { writes, deletes, docEpoch, catalogEpoch, tombstone } = mark(id);
+        if (
+          writes.size ||
+          deletes.size ||
+          docEpoch ||
+          catalogEpoch ||
+          tombstone
+        ) {
+          peers.put({
+            ...createPeerClock(WEB_DESKTOP_PENDING_PEER, id),
+            writes: [...writes],
+            deletes: [...deletes],
+            docEpoch,
+            catalogEpoch,
+            tombstone,
+          });
+        } else {
+          peers.delete([WEB_DESKTOP_PENDING_PEER, id]);
+        }
+      };
+      const touched = new Set();
+      const globalEpoch = () => state.catalogEpoch ?? 0;
       for (const op of ops) {
+        if ('invalidateCatalog' in op) {
+          if (op.invalidateAll) {
+            state.catalogEpoch = globalEpoch() + 1;
+            receipts.clear();
+            waiting += 1;
+            const request = peers
+              .index('peer')
+              .openKeyCursor(WEB_DESKTOP_CATALOG_PEER);
+            request.onsuccess = () => {
+              try {
+                const cursor = request.result;
+                if (!cursor) {
+                  finishedRead();
+                  return;
+                }
+                peers.delete(cursor.primaryKey);
+                cursor.continue();
+              } catch (error) {
+                abortWith(error);
+              }
+            };
+          }
+          for (const id of op.invalidateCatalog) {
+            const marker = mark(id);
+            marker.catalogEpoch = (marker.catalogEpoch ?? 0) + 1;
+            touched.add(id);
+            receipts.delete(id);
+            peers.delete([WEB_DESKTOP_CATALOG_PEER, id]);
+          }
+          op.nextCatalogEpoch = globalEpoch();
+          op.nextDocCatalogEpochs = op.invalidateCatalog.map(id => [
+            id,
+            mark(id).catalogEpoch,
+          ]);
+          applied.push(op);
+          continue;
+        }
+        if (peers && 'docId' in op) {
+          const pending = mark(op.docId);
+          const epoch = pending.docEpoch ?? 0;
+          if ('catalogAt' in op) {
+            if (
+              op.cancelled ||
+              pending.tombstone ||
+              pending.deletes.size ||
+              pending.writes.size ||
+              (op.docEpoch ?? 0) !== epoch ||
+              (op.catalogEpoch ?? 0) !== globalEpoch() ||
+              (op.docCatalogEpoch ?? 0) !== (pending.catalogEpoch ?? 0) ||
+              (!op.bin?.byteLength && !bodies.has(op.docId))
+            ) {
+              superseded.push(op);
+              continue;
+            }
+            const clock = Math.max(op.catalogAt, receipts.get(op.docId) ?? 0);
+            receipts.set(op.docId, clock);
+            peers.put({
+              ...createPeerClock(WEB_DESKTOP_CATALOG_PEER, op.docId),
+              pulledRemoteClock: new Date(clock),
+            });
+            applied.push(op);
+            if (!op.bin?.byteLength) continue;
+          } else {
+            if ('bin' in op) {
+              if (
+                (op.docEpoch ?? 0) !== epoch ||
+                (pending.tombstone && !op.recreate)
+              ) {
+                op.supersededByDelete = !!pending.tombstone;
+                superseded.push(op);
+                continue;
+              }
+              if (op.recreate && pending.tombstone) {
+                pending.tombstone = false;
+                pending.docEpoch = epoch + 1;
+                op.nextDocEpoch = pending.docEpoch;
+                pending.deletes.clear();
+                touched.add(op.docId);
+              }
+            } else if ('delete' in op) {
+              if ((op.docEpoch ?? 0) !== epoch && !pending.tombstone) {
+                superseded.push(op);
+                continue;
+              }
+              pending.tombstone = true;
+              touched.add(op.docId);
+              bodies.delete(op.docId);
+              receipts.delete(op.docId);
+            }
+            if (markers.has(op.docId)) {
+              applyPendingMarkerOps(pendingMarkers, pendingMarkerOps([op]));
+              touched.add(op.docId);
+            }
+            applied.push(op);
+          }
+          if (op.bin?.byteLength) bodies.add(op.docId);
+        } else {
+          applied.push(op);
+        }
         if ('acknowledgedWrites' in op) continue;
         if ('blobReceipt' in op) {
           tx.objectStore('blobSync').put({
@@ -1659,6 +1843,7 @@ export function createIdbWorkspaceStorage(options) {
           updatesStore.delete(docKeys(op.docId));
           snapshotsStore.delete(op.docId);
           clocksStore.delete(op.docId);
+          peers?.delete([WEB_DESKTOP_CATALOG_PEER, op.docId]);
           written.delete(op.docId);
           continue;
         }
@@ -1674,44 +1859,95 @@ export function createIdbWorkspaceStorage(options) {
         });
         clocksStore.put({ docId: op.docId, timestamp });
       }
-      if (markers.size) {
-        applyPendingMarkerOps(pendingMarkers, markers);
-        const markersStore = tx.objectStore('peerClocks');
-        for (const docId of markers.keys()) {
-          const pending = pendingMarkers.get(docId);
-          if (pending) {
-            markersStore.put({
-              ...createPeerClock(WEB_DESKTOP_PENDING_PEER, docId),
-              writes: [...pending.writes],
-              deletes: [...pending.deletes],
-            });
-          } else {
-            markersStore.delete([WEB_DESKTOP_PENDING_PEER, docId]);
-          }
-        }
+      for (const id of touched) writeMarker(id);
+      if (peers && applied.length) {
+        state.revision = (state.revision ?? 0) + 1;
+        peers.put({ ...createPeerClock(...WEB_DESKTOP_STATE_KEY), ...state });
       }
       if (pendingBlobs.length) {
         // Read after the receipt writes, including receipts in the same batch.
         const sync = tx.objectStore('blobSync');
-        let waiting = pendingBlobs.length;
+        waiting += pendingBlobs.length;
         for (const marker of pendingBlobs) {
           const current = sync.get([marker.peer, marker.key]);
           current.onsuccess = () => {
-            if (!current.result) sync.put({ ...marker, uploadedAt: null });
-            waiting -= 1;
-            if (!waiting) tx.commit?.();
+            try {
+              if (!current.result) sync.put({ ...marker, uploadedAt: null });
+              finishedRead();
+            } catch (error) {
+              abortWith(error);
+            }
           };
         }
-      } else {
-        tx.commit?.();
       }
-    } catch (error) {
+      if (!waiting) tx.commit?.();
+    };
+    const pending = new Map();
+    if (!options.desktopReplica) {
       try {
-        tx.abort();
-      } catch {
-        // A request may have already aborted the transaction.
+        apply(pending);
+      } catch (error) {
+        abortWith(error);
+        throw error;
       }
-      throw error;
+    } else {
+      const ids = new Set();
+      for (const op of ops) {
+        if ('docId' in op) ids.add(op.docId);
+        if ('invalidateCatalog' in op) {
+          for (const id of op.invalidateCatalog) ids.add(id);
+        }
+      }
+      const peers = tx.objectStore('peerClocks');
+      const receipts = new Map();
+      const bodies = new Set();
+      let state;
+      let waiting = 0;
+      const read = (request, use) => {
+        waiting += 1;
+        request.onsuccess = () => {
+          try {
+            use(request.result);
+            if (--waiting === 0) apply(pending, state, receipts, bodies);
+          } catch (error) {
+            abortWith(error);
+          }
+        };
+      };
+      read(peers.get(WEB_DESKTOP_STATE_KEY), result => {
+        state = result ?? {};
+      });
+      for (const id of ids) {
+        read(clocksStore.get(id), record => {
+          const ms = toDate(record?.timestamp).getTime();
+          if (Number.isFinite(ms)) noteClock(id, ms);
+        });
+        read(peers.get([WEB_DESKTOP_PENDING_PEER, id]), record => {
+          if (!record) return;
+          pending.set(id, {
+            ...record,
+            writes: new Map(record.writes ?? []),
+            deletes: new Map(record.deletes ?? []),
+            tombstone: record.tombstone || !!record.deletes?.length,
+          });
+        });
+      }
+      for (const op of ops) {
+        if (!('catalogAt' in op)) continue;
+        const id = op.docId;
+        read(peers.get([WEB_DESKTOP_CATALOG_PEER, id]), record => {
+          if (record)
+            receipts.set(id, toDate(record.pulledRemoteClock).getTime());
+        });
+        if (!op.bin?.byteLength) {
+          read(snapshotsStore.get(id), row => {
+            if (row?.bin?.byteLength) bodies.add(id);
+          });
+          read(updatesStore.index('docId').getAll(id), rows => {
+            if (rows.some(row => row.bin?.byteLength)) bodies.add(id);
+          });
+        }
+      }
     }
     return tx;
   }
@@ -2094,37 +2330,167 @@ export function createIdbWorkspaceStorage(options) {
     return assembleDocFrames(clocks, snapshots, updates, noteClock);
   }
 
-  /** Read replica content and its unacknowledged writers in one transaction. */
+  /**
+   * Collect the clocks and document IDs without cloning ordinary page frames.
+   * The root, managed tables and pending markers share this read snapshot.
+   */
   async function readDesktopReplica() {
+    if (closed) throw new Error('IndexedDB storage was closed');
     const conn = await openIfExists();
     const pending = new Map();
     const deleted = new Map();
-    if (!conn) return { frames: new Map(), pending, deleted };
+    const presentDocIds = new Set();
+    const frames = new Map();
+    const pulled = new Map();
+    if (!conn) return { frames, pending, deleted, presentDocIds, pulled };
+
     const tx = conn.transaction(
       ['clocks', 'snapshots', 'updates', 'peerClocks'],
       'readonly'
     );
-    const [clocks, snapshots, updates, markers] = await Promise.all([
-      requestToPromise(tx.objectStore('clocks').getAll()),
-      requestToPromise(tx.objectStore('snapshots').getAll()),
-      requestToPromise(tx.objectStore('updates').getAll()),
-      requestToPromise(
-        tx
-          .objectStore('peerClocks')
-          .index('peer')
-          .getAll(WEB_DESKTOP_PENDING_PEER)
-      ),
-      transactionDone(tx),
-    ]);
-    for (const { docId, writes, deletes } of markers) {
+    const snapshots = tx.objectStore('snapshots');
+    const updates = tx.objectStore('updates');
+    const peers = tx.objectStore('peerClocks');
+    const bootstrap = new Map();
+    const bodies = new Set();
+    const fences = new Map();
+    const userPrefix = `userdata$${options.account?.userId}$`;
+    const readBootstrap = id => {
+      if (bootstrap.has(id)) return;
+      const read = readDesktopFrames(tx, id, noteClock);
+      void read.catch(() => {});
+      bootstrap.set(id, read);
+    };
+    const add = id => {
+      if (typeof id !== 'string') return;
+      presentDocIds.add(id);
+      if (
+        id === options.id ||
+        id.startsWith('db$') ||
+        id.startsWith(userPrefix)
+      ) {
+        readBootstrap(id);
+      }
+    };
+
+    readBootstrap(options.id);
+    const clocks = tx.objectStore('clocks').getAll();
+    clocks.onsuccess = () => {
+      for (const { docId, timestamp } of clocks.result) {
+        noteClock(docId, toDate(timestamp).getTime());
+        add(docId);
+      }
+    };
+    const keys = snapshots.getAllKeys();
+    keys.onsuccess = () => {
+      for (const key of keys.result) {
+        add(key);
+        bodies.add(key);
+      }
+    };
+    const ids = updates.index('docId').openKeyCursor(null, 'nextunique');
+    ids.onsuccess = () => {
+      const cursor = ids.result;
+      if (!cursor) return;
+      add(cursor.key);
+      bodies.add(cursor.key);
+      cursor.continue();
+    };
+    const snapshotTimes = snapshots.index('updatedAt').openKeyCursor();
+    snapshotTimes.onsuccess = () => {
+      const cursor = snapshotTimes.result;
+      if (!cursor) return;
+      noteClock(String(cursor.primaryKey), toDate(cursor.key).getTime());
+      cursor.continue();
+    };
+    scanUpdateTimes(updates, noteClock);
+    const state = peers.get(WEB_DESKTOP_STATE_KEY);
+    const markerRequest = peers.index('peer').getAll(WEB_DESKTOP_PENDING_PEER);
+    const pulledRequest = peers.index('peer').getAll(WEB_DESKTOP_CATALOG_PEER);
+    await transactionDone(tx);
+    if (closed) throw new Error('IndexedDB storage was closed');
+
+    for (const {
+      docId,
+      writes,
+      deletes,
+      docEpoch,
+      catalogEpoch,
+      tombstone,
+    } of markerRequest.result) {
+      if (docEpoch || catalogEpoch || tombstone || deletes?.length) {
+        fences.set(docId, [
+          docEpoch ?? 0,
+          catalogEpoch ?? 0,
+          tombstone || !!deletes?.length,
+        ]);
+      }
+      if (tombstone || deletes?.length) {
+        bodies.delete(docId);
+        presentDocIds.delete(docId);
+      }
       if (writes?.length) pending.set(docId, writes);
-      if (deletes?.length) deleted.set(docId, deletes);
+      if (deletes?.length) {
+        deleted.set(docId, deletes);
+        presentDocIds.delete(docId);
+      }
+    }
+    for (const { docId, pulledRemoteClock } of pulledRequest.result) {
+      const timestamp = toDate(pulledRemoteClock).getTime();
+      if (timestamp > 0 && bodies.has(docId) && !pending.has(docId)) {
+        pulled.set(docId, timestamp);
+      }
+    }
+    for (const [id, read] of bootstrap) {
+      const result = await read;
+      if (result.frames.length && !deleted.has(id))
+        frames.set(id, result.frames);
     }
     return {
-      frames: assembleDocFrames(clocks, snapshots, updates, noteClock),
+      frames,
       pending,
       deleted,
+      presentDocIds,
+      pulled,
+      fences,
+      catalogEpoch: state.result?.catalogEpoch ?? 0,
     };
+  }
+
+  /** Read a batch of documents and the exact pending versions their frames cover. */
+  async function readDesktopDocs(docIds) {
+    if (closed) throw new Error('IndexedDB storage was closed');
+    const conn = await openIfExists();
+    if (!conn)
+      return docIds.map(() => ({ frames: [], writes: [], deletes: [] }));
+    const tx = conn.transaction(
+      ['clocks', 'snapshots', 'updates', 'peerClocks'],
+      'readonly'
+    );
+    const [docs] = await Promise.all([
+      Promise.all(docIds.map(docId => readDesktopFrames(tx, docId, noteClock))),
+      transactionDone(tx),
+    ]);
+    if (closed) throw new Error('IndexedDB storage was closed');
+    return docs;
+  }
+
+  /** Read pending markers when another tab writes or this tab takes the lease. */
+  async function desktopRevision() {
+    const conn = await openIfExists();
+    if (!conn || closed) throw new Error('IndexedDB storage was closed');
+    const tx = conn.transaction('peerClocks', 'readonly');
+    const [state] = await Promise.all([
+      requestToPromise(tx.objectStore('peerClocks').get(WEB_DESKTOP_STATE_KEY)),
+      transactionDone(tx),
+    ]);
+    return state?.revision ?? 0;
+  }
+
+  async function listDesktopPending(includeTombstones = false) {
+    if (closed) throw new Error('IndexedDB storage was closed');
+    const conn = await openIfExists();
+    return conn ? readPendingMarkers(conn, includeTombstones) : new Map();
   }
 
   /**
@@ -2180,18 +2546,7 @@ export function createIdbWorkspaceStorage(options) {
         noteClock(String(current.primaryKey), ms);
         current.continue();
       };
-      const updateTimes = updatesStore.openKeyCursor(null, 'prev');
-      updateTimes.onsuccess = () => {
-        const current = updateTimes.result;
-        if (!current) return;
-        const [docId, createdAt] = /** @type {[string, Date | number]} */ (
-          current.primaryKey
-        );
-        noteClock(docId, toDate(createdAt).getTime());
-        // `[docId]` sorts below every key of `docId`, so the cursor moves
-        // to the newest key of the document before it.
-        current.continue([docId]);
-      };
+      scanUpdateTimes(updatesStore, noteClock);
     }
 
     /** @param {string} docId */
@@ -3218,6 +3573,9 @@ export function createIdbWorkspaceStorage(options) {
     getDocRaw,
     getAllDocsRaw,
     readDesktopReplica,
+    desktopRevision,
+    readDesktopDocs,
+    listDesktopPending,
     getTier1DocsRaw,
     getDocsByIdsRaw,
     listDocIds,

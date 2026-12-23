@@ -202,6 +202,14 @@ impl DesktopShellView {
         if let Some(doc) = linked_doc.filter(|doc| !visible.contains(doc)) {
             visible.push(doc);
         }
+        #[cfg(target_arch = "wasm32")]
+        if binding.is_some() {
+            for id in self.editor_host.shown_doc_ids(&self.state.store) {
+                if !visible.contains(&id) {
+                    visible.push(id);
+                }
+            }
+        }
         // Only an active account sends, and never for a sealed workspace: also while an
         // account operation that ends the account still runs, and not for an account that this
         // shell does not know yet.
@@ -426,8 +434,6 @@ impl DesktopShellView {
                 changed = true;
             }
         }
-        // The Web session closes no page.
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let mut shown = self.editor_host.shown_doc_ids(store);
             shown.extend(visible.iter().cloned());
@@ -1052,6 +1058,73 @@ mod tests {
                 });
                 run(shell, &session);
             });
+        });
+    }
+
+    #[test]
+    fn web_projection_releases_an_evicted_page_and_reloads_its_new_instance() {
+        let mut db = WorkspaceDb::new(SPACE, USER_ID, client_id_from_seed(101));
+        db.initialize_meta().unwrap();
+        let ids: Vec<_> = (0..17).map(|i| format!("page-{i:02}")).collect();
+        for id in &ids {
+            db.create_page(PageIdSource::Explicit(id), id, NOW_MS)
+                .unwrap();
+        }
+        let mut session = WorkspaceSession::from_workspace_db(
+            db,
+            client_id_from_seed(101),
+            HostKind::Web,
+            ORIGIN,
+            ORIGIN,
+            NOW_MS,
+        )
+        .unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            session.register_loaded_doc(
+                id,
+                build_page_session(id, id, "Stored body", None, 102 + i as u64),
+            );
+        }
+        session.seed_disk_baseline_docs(ids.iter().cloned());
+        session.enable_durable_doc_eviction(true);
+
+        with_cloud_shell(session, |shell, session| {
+            shell
+                .state
+                .store
+                .bind_writer(crate::doc_store::SessionWriter::new(
+                    SPACE,
+                    session.clone(),
+                    Default::default(),
+                    NOW_MS,
+                ));
+            assert_eq!(shell.project_web_cloud(&ids), Projection::Changed);
+            let cold = &ids[0];
+            assert!(shell.state.store.docs[cold].is_hydrated());
+            let last = &ids[16];
+            {
+                let mut bound = session.lock().unwrap();
+                bound.set_pinned_open_docs([last.clone()]);
+                assert_eq!(
+                    bound.evict_idle_open_docs().doc_ids,
+                    std::slice::from_ref(cold)
+                );
+                assert_eq!(bound.loaded_doc_count(), 16);
+            }
+            assert_eq!(
+                shell.project_web_cloud(std::slice::from_ref(last)),
+                Projection::Changed
+            );
+            assert!(!shell.state.store.docs[cold].is_hydrated());
+            session.lock().unwrap().register_loaded_doc(
+                cold,
+                build_page_session(cold, cold, "Reloaded body", None, 240),
+            );
+            assert_eq!(
+                shell.project_web_cloud(std::slice::from_ref(cold)),
+                Projection::Changed
+            );
+            assert!(shell.state.store.docs[cold].is_hydrated());
         });
     }
 

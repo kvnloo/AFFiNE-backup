@@ -1,8 +1,16 @@
+mod lazy_load;
+mod persistence;
+mod preferences;
+
+pub(crate) use lazy_load::read_stored_docs;
+pub(crate) use preferences::{WebLastWorkspace, WebWorkspaceNameStore};
+
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::{Arc, Mutex},
+    task::Waker,
 };
 
 use affine_client::{
@@ -21,16 +29,12 @@ use affine_desktop::{
     StoredDocs,
     cloud::{
         AccountScope, CanonicalOrigin, DesktopCloudHost, DesktopCloudWorkspace,
-        DesktopLocalCopyHost, DesktopMigration, IdConverter, LastWorkspaceStore, SpaceKind,
-        WorkspaceNameStore, cloud_shell_workspace_id,
-        web::{
-            WebSignOutCopy, web_acknowledged_deletes, web_acknowledged_docs, web_cloud_workspace,
-            web_sign_out_copy,
-        },
+        DesktopLocalCopyHost, DesktopMigration, IdConverter, SpaceKind, cloud_shell_workspace_id,
+        web::{WebSignOutCopy, web_cloud_workspace, web_sign_out_copy_with_cold_docs},
     },
     doc_store::{PendingUpdates, flush_pending_updates, merge_pending_updates},
 };
-use js_sys::{Array, Object, Reflect, Uint8Array};
+use js_sys::{Array, Uint8Array};
 use wasm_bindgen::{JsCast as _, prelude::*};
 use wasm_bindgen_futures::JsFuture;
 
@@ -41,6 +45,8 @@ use crate::{
     ports::SessionNotices,
     socket::{BrowserCloud, Socket, WorkspaceIo, browser_error, into_workspace_io},
 };
+
+use self::{lazy_load::LazyDocs, persistence::DocWrites};
 
 type Key = (AccountScope, String);
 pub(crate) type Replicas = Rc<RefCell<BTreeMap<Key, Replica>>>;
@@ -55,8 +61,8 @@ pub(crate) struct Replica {
     pub active: bool,
     /// The custom event link of the peer: on while the replica syncs, closed with the replica.
     events: OpaqueLinkGuard,
-    unpushed: BTreeMap<String, u64>,
-    deleted: BTreeSet<String>,
+    lazy: LazyDocs,
+    doc_writes: DocWrites,
     pending_ops: Array,
     storage_failed: bool,
     sync_progress: Option<WorkspaceSyncProgress>,
@@ -75,44 +81,112 @@ impl Replica {
         ClientError::Store("Cannot read the workspace replica".into())
     }
 
-    pub(crate) fn tick(&mut self, docs: &[String], now: i64) -> ClientResult<()> {
-        self.tick_sending(docs, true, now)
+    pub(crate) fn tick(&mut self, docs: &[String], now: i64, waker: &Waker) -> ClientResult<()> {
+        self.tick_sending(docs, true, now, waker)
     }
 
     /// Merge the editor queue, exchange frames when `sends`, and write the result to the store.
-    fn tick_sending(&mut self, docs: &[String], sends: bool, now: i64) -> ClientResult<()> {
+    fn tick_sending(
+        &mut self,
+        docs: &[String],
+        sends: bool,
+        now: i64,
+        waker: &Waker,
+    ) -> ClientResult<()> {
         let shared = self.session.clone();
         let mut session = shared.lock().map_err(Self::lock_error)?;
         if let Err(error) = merge_pending_updates(&self.editor, &mut session, now) {
             self.sync_progress = Some(WorkspaceSyncProgress::Failed);
             return Err(error);
         }
-        let copy_docs = self.copy_docs.snapshot();
-        self.control.update(
-            docs.iter()
-                .chain(&copy_docs)
-                .filter_map(|doc| session.doc_address(doc))
-                .collect(),
-            self.io.can_write(),
-        );
-        let online = self.active && sends;
-        let sync = if online {
-            session.poll_web_reconciliation(self.unpushed.keys().map(String::as_str), now);
-            let result = self.socket.tick(&mut session, now);
-            for address in self.control.take_started_loads() {
-                session.record_peer_load_started(&address);
+        let mut foreground = self.copy_docs.snapshot();
+        foreground.extend(docs.iter().cloned());
+        let addresses: Vec<_> = foreground
+            .iter()
+            .filter_map(|id| session.doc_address(id))
+            .collect();
+        session.set_pinned_open_docs(foreground.iter().cloned());
+        for id in &foreground {
+            if session.is_doc_loaded(id) {
+                session.touch_open_doc(id);
             }
-            result
+        }
+        session.set_catalog_foreground(&addresses);
+        let online = self.active && sends;
+        let leader = online && self.io.can_write();
+        self.doc_writes
+            .queue_updates(&mut session, &self.pending_ops);
+        if self.active {
+            self.doc_writes.confirm(&self.io, &mut session, now);
+            for doc in self
+                .lazy
+                .poll(&self.io, &mut session, &foreground, leader, now, waker)
+            {
+                self.doc_writes.recover(&mut session, &mut self.lazy, doc);
+            }
+        } else {
+            self.lazy.pause();
+        }
+        let local_reads = foreground
+            .iter()
+            .map(String::as_str)
+            .chain(self.lazy.pending_ids())
+            .filter(|id| {
+                self.lazy
+                    .waiting_for_doc(&self.io, &session, id, foreground.contains(*id))
+            })
+            .map(str::to_owned)
+            .collect();
+        session.set_web_local_read_barrier(local_reads);
+        self.control.update(
+            addresses.iter().cloned().collect(),
+            leader
+                && self.lazy.scan_current(&self.io)
+                && !self.io.has_pending_storage()
+                && self.pending_ops.length() == 0,
+        );
+        let sync = if online {
+            for id in &foreground {
+                if !self.lazy.waiting_for_doc(&self.io, &session, id, true)
+                    && let Some(address) = session.doc_address(id)
+                {
+                    session.request_foreground_doc(&address, now);
+                }
+            }
+            if leader && self.lazy.scan_current(&self.io) {
+                session.poll_web_reconciliation(self.doc_writes.dirty_ids(), now);
+            }
+            self.socket.tick(&mut session, now)
         } else {
             Ok(())
         };
-        let persisted = self.persist(&mut session);
+        let persisted = self.persist(&mut session, now);
+        if !self.io.has_pending_storage() && !self.io.storage_failed() {
+            session.release_settled_unopened_docs();
+            session.evict_idle_open_docs();
+        }
         self.sync_progress = if online {
+            let unresolved = self
+                .pending_document_count()
+                .max(usize::from(!self.lazy.scan_current(&self.io)));
+            let progress = session.workspace_sync_progress(docs).map(|progress| {
+                if unresolved != 0 && progress == WorkspaceSyncProgress::Synced {
+                    WorkspaceSyncProgress::Syncing {
+                        settled: 0,
+                        total: unresolved,
+                    }
+                } else {
+                    progress
+                }
+            });
             crate::replica_sync_progress(
                 self.sync_progress,
-                session.workspace_sync_progress(docs),
+                progress,
                 matches!(persisted, Ok(true)),
-                sync.is_err() || persisted.is_err() || self.io.storage_failed(),
+                sync.is_err()
+                    || persisted.is_err()
+                    || self.io.storage_failed()
+                    || self.lazy.failed(),
             )
         } else {
             Some(WorkspaceSyncProgress::Offline)
@@ -134,11 +208,11 @@ impl Replica {
         let shared = self.session.clone();
         let mut session = shared.lock().map_err(Self::lock_error)?;
         flush_pending_updates(&self.editor, &mut session, now)?;
-        self.persist(&mut session).map(|_| ())
+        self.persist(&mut session, now).map(|_| ())
     }
 
     /// Queue the replica's writes and report whether the store still has work.
-    fn persist(&mut self, session: &mut WorkspaceSession) -> ClientResult<bool> {
+    fn persist(&mut self, session: &mut WorkspaceSession, now: i64) -> ClientResult<bool> {
         let generation = self.blob_persist.generation();
         self.blob_persist.reconcile(
             session,
@@ -147,36 +221,14 @@ impl Replica {
             self.io.has_pending_storage(),
             self.io.storage_failed(),
         );
-        for (update, receipt) in session.drain_web_replica_updates() {
-            if let Some(seq) = receipt {
-                let required = self.unpushed.entry(update.doc_id.clone()).or_default();
-                *required = (*required).max(seq);
-            }
-            self.pending_ops.push(&storage_op(
-                &update.doc_id,
-                "bin",
-                Uint8Array::from(update.update.as_slice()).into(),
-                receipt.is_some(),
-            ));
-        }
-        for id in session.drain_pending_deleted_docs() {
-            self.unpushed.remove(&id);
-            self.pending_ops
-                .push(&storage_op(&id, "delete", true.into(), false));
-            self.deleted.insert(id);
-        }
+        self.doc_writes.confirm(&self.io, session, now);
+        self.doc_writes.queue_updates(session, &self.pending_ops);
+        self.doc_writes
+            .queue_catalog(&self.io, session, &self.pending_ops);
         let ops_before = self.pending_ops.length();
         let blob_batch = crate::blobs::take_blob_write_ops(session, &self.pending_ops);
-        let settled = web_acknowledged_docs(session, &self.unpushed);
-        let acknowledged = settled
-            .iter()
-            .map(|id| JsValue::from_str(id))
-            .collect::<Array>();
-        let settled_deletes = web_acknowledged_deletes(session, &self.deleted);
-        let acknowledged_deletes = settled_deletes
-            .iter()
-            .map(|id| JsValue::from_str(id))
-            .collect::<Array>();
+        let (settled, acknowledged, settled_deletes, acknowledged_deletes) =
+            self.doc_writes.acknowledgements(session);
         let persist = self
             .io
             .persist(&self.pending_ops, &acknowledged, &acknowledged_deletes);
@@ -206,12 +258,8 @@ impl Replica {
             session.confirm_web_deletes_persisted();
         }
         self.pending_ops = Array::new();
-        for id in settled {
-            self.unpushed.remove(&id);
-        }
-        for id in settled_deletes {
-            self.deleted.remove(&id);
-        }
+        self.doc_writes
+            .queued_acknowledgements(&mut self.lazy, settled, settled_deletes);
         Ok(pending)
     }
 
@@ -271,11 +319,21 @@ impl Replica {
         let queued = session.sync_status().pending_count();
         Ok(queued
             .max(session.pending_push_doc_ids().len())
-            .max(self.unpushed.len().saturating_add(self.deleted.len()))
+            .max(self.pending_document_count())
             .max(usize::from(
-                self.io.has_pending_storage() || self.pending_ops.length() != 0,
+                self.io.has_pending_storage()
+                    || self.pending_ops.length() != 0
+                    || !self.lazy.scan_current(&self.io),
             ))
             .saturating_add(editor.len()))
+    }
+
+    fn pending_document_count(&self) -> usize {
+        self.lazy
+            .pending_ids()
+            .chain(self.doc_writes.pending_ids())
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 
     fn collect_write_snapshot(
@@ -286,14 +344,14 @@ impl Replica {
         out.pending_count = out.pending_count.saturating_add(self.pending()?);
         let session = self.session.lock().map_err(Self::lock_error)?;
         let editor = self.editor.lock().map_err(Self::lock_error)?;
-        for (doc_id, rev) in session.open_doc_revisions() {
+        for (doc_id, seq) in session.local_write_seqs() {
             out.doc_revisions
-                .push((format!("{workspace_id}:{doc_id}"), rev));
+                .push((format!("{workspace_id}:{doc_id}"), seq));
         }
         for key in session.unpersisted_blob_keys() {
             out.pending_blobs.push(format!("{workspace_id}:{key}"));
         }
-        for id in &self.deleted {
+        for id in self.doc_writes.delete_ids() {
             out.pending_blobs.push(format!("{workspace_id}:del:{id}"));
         }
         if !editor.is_empty() {
@@ -319,16 +377,6 @@ impl Replica {
     }
 }
 
-fn storage_op(id: &str, key: &str, value: JsValue, local: bool) -> JsValue {
-    let op = Object::new();
-    let _ = Reflect::set(&op, &"docId".into(), &id.into());
-    let _ = Reflect::set(&op, &key.into(), &value);
-    if local {
-        let _ = Reflect::set(&op, &"local".into(), &true.into());
-    }
-    op.into()
-}
-
 fn decode_frames(io: &WorkspaceIo) -> ClientResult<StoredDocs> {
     io.frames()
         .iter()
@@ -348,79 +396,6 @@ fn decode_frames(io: &WorkspaceIo) -> ClientResult<StoredDocs> {
             ))
         })
         .collect()
-}
-
-pub(crate) struct WebWorkspaceNameStore {
-    pub browser: BrowserCloud,
-    pub origin: String,
-}
-
-impl WorkspaceNameStore for WebWorkspaceNameStore {
-    fn load_scope(&self, scope: &AccountScope) -> BTreeMap<String, String> {
-        let mut names = BTreeMap::new();
-        if scope.origin.as_str() != self.origin {
-            return names;
-        }
-        let Ok(value) = self.browser.load_workspace_names(&scope.user_id) else {
-            return names;
-        };
-        let Ok(entries) = value.dyn_into::<Array>() else {
-            return names;
-        };
-        for entry in entries.iter() {
-            let Ok(pair) = entry.dyn_into::<Array>() else {
-                continue;
-            };
-            if pair.length() != 2 {
-                continue;
-            }
-            if let (Some(id), Some(name)) = (pair.get(0).as_string(), pair.get(1).as_string()) {
-                let trimmed = name.trim();
-                if !id.is_empty() && !trimmed.is_empty() {
-                    names.insert(id, trimmed.to_owned());
-                }
-            }
-        }
-        names
-    }
-
-    fn save_name(&mut self, scope: &AccountScope, workspace_id: &str, name: &str) {
-        if scope.origin.as_str() != self.origin {
-            return;
-        }
-        let _ = self
-            .browser
-            .save_workspace_name(&scope.user_id, workspace_id, name);
-    }
-
-    fn remove_name(&mut self, scope: &AccountScope, workspace_id: &str) {
-        if scope.origin.as_str() != self.origin {
-            return;
-        }
-        let _ = self
-            .browser
-            .remove_workspace_name(&scope.user_id, workspace_id);
-    }
-
-    fn clear_scope(&mut self, scope: &AccountScope) {
-        if scope.origin.as_str() != self.origin {
-            return;
-        }
-        let _ = self.browser.clear_workspace_names(&scope.user_id);
-    }
-}
-
-/// The record of the last cloud workspace in `localStorage`.
-pub(crate) struct WebLastWorkspace(pub BrowserCloud);
-
-impl LastWorkspaceStore for WebLastWorkspace {
-    fn load(&self) -> Option<String> {
-        self.0.load_last_workspace()
-    }
-
-    fn save(&self, value: Option<&str>) {
-        self.0.save_last_workspace(value.map(str::to_owned));
-    }
 }
 
 pub(crate) struct WebHost {
@@ -516,10 +491,14 @@ impl DesktopCloudHost for WebHost {
                         workspaces
                     };
                     for (id, session) in workspaces {
-                        let blobs = self.copy.prepare_local_copy(&scope, &id).await?;
+                        let prepared = self.copy.prepare_local_copy_bundle(&scope, &id).await?;
                         let copy = {
                             let session = session.lock().map_err(Replica::lock_error)?;
-                            web_sign_out_copy(&session, blobs)?
+                            web_sign_out_copy_with_cold_docs(
+                                &session,
+                                prepared.docs,
+                                prepared.blobs,
+                            )?
                         };
                         self.copy
                             .persist_local_copy(
@@ -596,24 +575,13 @@ impl DesktopCloudHost for WebHost {
             let io: WorkspaceIo = into_workspace_io(io_value)?;
             let now = js_sys::Date::now() as i64;
             let open = (|| -> ClientResult<DesktopCloudWorkspace> {
-                let unpushed: BTreeMap<_, _> = io
+                let pending = io
                     .unpushed_docs()
                     .iter()
-                    .filter_map(|id| id.as_string().map(|id| (id, 1)))
-                    .collect();
-                let deleted: BTreeSet<_> = io
-                    .pending_deletes()
-                    .iter()
+                    .chain(io.pending_deletes().iter())
                     .filter_map(|id| id.as_string())
                     .collect();
-                let replica = web_cloud_workspace(
-                    scope,
-                    id,
-                    decode_frames(&io)?,
-                    unpushed.keys().cloned(),
-                    deleted.iter().cloned(),
-                    now,
-                )?;
+                let replica = web_cloud_workspace(scope, id, decode_frames(&io)?, [], [], now)?;
                 let control = PeerControl::default();
                 let link = self.opaque_events.link(scope, id);
                 let events = link.guard();
@@ -634,6 +602,11 @@ impl DesktopCloudHost for WebHost {
                         scope,
                         id,
                     )))?;
+                    session.enable_durable_doc_eviction(true);
+                    session.enable_catalog_sync(io.pulled_clocks().iter().filter_map(|row| {
+                        let row = Array::from(&row);
+                        Some((row.get(0).as_string()?, row.get(1).as_f64()? as i64))
+                    }));
                     let _ = socket.connect_session(&mut session, now);
                 }
                 self.replicas.borrow_mut().insert(
@@ -647,8 +620,8 @@ impl DesktopCloudHost for WebHost {
                         copy_docs: CopySubscriptions::default(),
                         active: true,
                         events,
-                        unpushed,
-                        deleted,
+                        lazy: LazyDocs::new(pending),
+                        doc_writes: Default::default(),
                         pending_ops: Array::new(),
                         storage_failed: false,
                         sync_progress: None,
@@ -727,7 +700,7 @@ impl DesktopCloudHost for WebHost {
             let sync = if expired {
                 replica.flush(now)
             } else {
-                replica.tick_sending(docs, sending, now)
+                replica.tick_sending(docs, sending, now, &self.copy.waker)
             };
             if let Some((ports, wake)) = &self.blob_sync
                 && let Some(error) =

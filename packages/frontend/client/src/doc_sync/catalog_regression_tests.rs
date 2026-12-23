@@ -1,4 +1,4 @@
-use affine_store::{CommitReceipt, DocAddress, LocalSeq, PeerSyncEvent};
+use affine_store::{DocAddress, PeerSyncEvent};
 use blocksuite_playground_doc::session::PageDocSession;
 
 use crate::{WorkspaceSession, WorkspaceSyncProgress, WorkspaceSyncStatus, remote::RemoteError};
@@ -168,61 +168,6 @@ fn held_pages_do_not_use_cold_slots_and_are_requeued_when_released() {
     session.set_catalog_foreground(&[]);
     session.poll_catalog(6).unwrap();
     peer.with(|s| assert_eq!(s.loads.as_slice(), std::slice::from_ref(&address)));
-}
-
-#[test]
-#[cfg(not(target_family = "wasm"))]
-fn web_release_frees_stored_receipts_so_the_next_unpushed_page_gets_its_turn() {
-    const BATCH: usize = 16;
-    let (mut session, peer) = catalog_session(BATCH + 1, None);
-    catalog_system_ready(&mut session);
-    let ids: Vec<_> = (0..=BATCH).map(|i| format!("doc-{i:05}")).collect();
-    session.restore_web_replica_mutations(ids.clone(), []);
-    let state = typed_states(&["local"]).remove(0);
-    for id in &ids[..BATCH] {
-        let mut page = PageDocSession::new(id, 7).unwrap();
-        page.apply_remote_update_v1(&state).unwrap();
-        session.register_unopened_unpushed_doc(id.clone(), page);
-    }
-    assert!(session.unpushed_subdocs_to_hydrate(BATCH).is_empty());
-
-    session.poll_web_reconciliation(ids.iter().map(String::as_str), 5);
-    for id in &ids[..BATCH] {
-        catalog_loaded(&peer, session.doc_address(id).unwrap(), &state, 6);
-    }
-    session.process_sync_events(6).unwrap();
-    assert_eq!(peer.with(|s| s.pushes.len()), BATCH);
-    session.release_settled_unopened_docs();
-    assert_eq!(
-        session.unopened_unpushed_docs.len(),
-        BATCH,
-        "no receipt yet"
-    );
-
-    session.note_doc_write_queued(&ids[0], 1);
-    for id in &ids[..BATCH] {
-        let receipt = CommitReceipt {
-            address: session.doc_address(id).unwrap(),
-            seq: LocalSeq(1),
-        };
-        peer.with(|s| {
-            s.events.push(PeerSyncEvent::Committed {
-                receipt,
-                timestamp_ms: 7,
-            });
-        });
-    }
-    session.process_sync_events(7).unwrap();
-    // The host stores the changes that the answers brought.
-    session.drain_persist_updates();
-    session.release_settled_unopened_docs();
-    let held: Vec<_> = session.unopened_unpushed_docs.keys().collect();
-    assert_eq!(held, [&ids[0]], "its last write is not stored yet");
-    assert_eq!(session.unpushed_subdocs_to_hydrate(BATCH), ids[BATCH..]);
-
-    session.confirm_doc_write_persisted(&ids[0], 1);
-    session.release_settled_unopened_docs();
-    assert!(session.unopened_unpushed_docs.is_empty());
 }
 
 #[test]

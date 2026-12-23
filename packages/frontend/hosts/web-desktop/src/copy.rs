@@ -1,6 +1,10 @@
 //! Persist the shell's complete local copy in one IndexedDB transaction.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    task::Waker,
+};
 
 use affine_client::{
     ClientError, ClientResult, WorkspaceSession,
@@ -8,7 +12,8 @@ use affine_client::{
     remote::{AuthorizedBlobSource, RemoteError},
 };
 use affine_desktop::cloud::{
-    AccountScope, BlobSource, DesktopCopyBlobs, DesktopLocalCopyHost, web::web_copy_blob_sources,
+    AccountScope, BlobSource, DesktopCopyBlobs, DesktopLocalCopyHost, PreparedLocalCopy,
+    web::web_collect_copy_page,
 };
 use js_sys::{Array, Promise, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast as _, prelude::*};
@@ -26,7 +31,7 @@ extern "C" {
 use crate::{
     ports::CookiePorts,
     socket::{BrowserCloud, browser_error},
-    workspace::Replicas,
+    workspace::{Replicas, read_stored_docs},
 };
 
 pub(crate) struct CopyHost {
@@ -34,9 +39,10 @@ pub(crate) struct CopyHost {
     pub browser: BrowserCloud,
     pub ports: CookiePorts,
     pub replicas: Replicas,
+    pub waker: Waker,
 }
 
-fn missing_pages(session: &WorkspaceSession) -> ClientResult<Vec<String>> {
+fn copy_pages(session: &WorkspaceSession) -> ClientResult<BTreeSet<String>> {
     let directory = session.directory().lock_directory();
     let root = directory.db().root();
     if !root.is_meta_initialized() {
@@ -44,21 +50,37 @@ fn missing_pages(session: &WorkspaceSession) -> ClientResult<Vec<String>> {
             "The workspace root is still loading.".into(),
         ));
     }
-    let pages = root
+    let mut pages: BTreeSet<_> = root
         .list_pages()
-        .map_err(|e| ClientError::Store(e.to_string()))?;
-    let mut missing = Vec::new();
-    for page in pages {
-        if session.is_remote_doc_missing(&page.id) {
-            return Err(ClientError::Store(
-                "A workspace document is unavailable.".into(),
-            ));
-        }
-        if !session.is_doc_loaded(&page.id) {
-            missing.push(page.id);
-        }
+        .map_err(|error| ClientError::Store(error.to_string()))?
+        .into_iter()
+        .map(|page| page.id)
+        .collect();
+    pages.extend(session.open_doc_revisions().map(|(id, _)| id.to_owned()));
+    pages.retain(|id| !session.is_permanently_deleted(id));
+    Ok(pages)
+}
+
+async fn copy_revision(io: &crate::socket::WorkspaceIo) -> ClientResult<JsValue> {
+    JsFuture::from(io.desktop_revision().map_err(browser_error)?)
+        .await
+        .map_err(browser_error)
+}
+
+fn copy_changed() -> ClientError {
+    ClientError::Store("The workspace changed during the copy. Try again.".into())
+}
+
+async fn flush_copy_writes(io: &crate::socket::WorkspaceIo) -> ClientResult<()> {
+    JsFuture::from(io.flush_writes().map_err(browser_error)?)
+        .await
+        .map_err(browser_error)?;
+    if io.storage_failed() || io.has_pending_storage() {
+        return Err(ClientError::Store(
+            "The browser did not save the workspace changes.".into(),
+        ));
     }
-    Ok(missing)
+    Ok(())
 }
 
 impl DesktopLocalCopyHost for CopyHost {
@@ -67,44 +89,145 @@ impl DesktopLocalCopyHost for CopyHost {
         scope: &'a AccountScope,
         id: &'a str,
     ) -> SourceFuture<'a, DesktopCopyBlobs> {
+        Box::pin(async move { Ok(self.prepare_local_copy_bundle(scope, id).await?.blobs) })
+    }
+
+    fn prepare_local_copy_bundle<'a>(
+        &'a mut self,
+        scope: &'a AccountScope,
+        id: &'a str,
+    ) -> SourceFuture<'a, PreparedLocalCopy> {
         Box::pin(async move {
             let key = (scope.clone(), id.to_owned());
             let (session, io, subscriptions) = {
-                let replicas = self.replicas.borrow();
-                let replica = replicas.get(&key).ok_or(RemoteError::PermissionRevoked)?;
+                let mut replicas = self.replicas.borrow_mut();
+                let replica = replicas
+                    .get_mut(&key)
+                    .filter(|replica| replica.active)
+                    .ok_or(RemoteError::PermissionRevoked)?;
+                replica.flush(js_sys::Date::now() as i64)?;
                 (
                     replica.session.clone(),
                     replica.io.clone(),
                     replica.copy_docs.clone().guard(),
                 )
             };
-            let lock_error = |_| ClientError::Store("Cannot read the workspace replica".into());
-            let deadline = js_sys::Date::now() + 60_000.0;
-            loop {
+            let check_mount = || -> ClientResult<()> {
                 if self.browser.cookie_account().as_deref() != Some(&scope.user_id) {
                     return Err(RemoteError::SessionExpired.into());
                 }
-                let missing = missing_pages(&*session.lock().map_err(lock_error)?)?;
+                if self.replicas.borrow().get(&key).is_none_or(|replica| {
+                    !replica.active || !Arc::ptr_eq(&replica.session, &session)
+                }) {
+                    return Err(RemoteError::PermissionRevoked.into());
+                }
+                Ok(())
+            };
+            let lock_error = |_| ClientError::Store("Cannot read the workspace replica".into());
+            check_mount()?;
+            flush_copy_writes(&io).await?;
+            check_mount()?;
+            let pages = {
+                let session = session.lock().map_err(lock_error)?;
+                copy_pages(&session)?
+            };
+            let page_ids: Vec<_> = pages.iter().cloned().collect();
+            let deadline = js_sys::Date::now() + 60_000.0;
+            for chunk in page_ids.chunks(16) {
+                let stored = read_stored_docs(&io, chunk).await?;
+                check_mount()?;
+                let mut missing = Vec::new();
+                {
+                    let session = session.lock().map_err(lock_error)?;
+                    for (doc_id, stored) in chunk.iter().zip(stored) {
+                        if stored.tombstone || session.is_permanently_deleted(doc_id) {
+                            return Err(copy_changed());
+                        }
+                        if stored.frames.is_empty() && !session.is_doc_loaded(doc_id) {
+                            if stored.writes.length() > 0 {
+                                return Err(ClientError::Store(
+                                    "A workspace document has unsaved content.".into(),
+                                ));
+                            }
+                            missing.push(doc_id.clone());
+                        }
+                    }
+                }
                 if missing.is_empty() {
-                    break;
+                    continue;
                 }
-                if js_sys::Date::now() >= deadline {
-                    return Err(ClientError::Store(
-                        "The workspace copy did not finish loading.".into(),
-                    ));
+                subscriptions.request(missing.iter().cloned());
+                loop {
+                    let now = js_sys::Date::now();
+                    if now >= deadline {
+                        return Err(ClientError::Store(
+                            "The workspace copy did not finish loading.".into(),
+                        ));
+                    }
+                    self.replicas
+                        .borrow_mut()
+                        .get_mut(&key)
+                        .ok_or(RemoteError::PermissionRevoked)?
+                        .tick(&[], now as i64, &self.waker)?;
+                    flush_copy_writes(&io).await?;
+                    check_mount()?;
+                    let stored = read_stored_docs(&io, &missing).await?;
+                    check_mount()?;
+                    {
+                        let session = session.lock().map_err(lock_error)?;
+                        for (doc_id, stored) in missing.iter().zip(&stored) {
+                            if stored.tombstone || session.is_permanently_deleted(doc_id) {
+                                return Err(copy_changed());
+                            }
+                            if session.is_remote_doc_missing(doc_id) {
+                                return Err(ClientError::Store(
+                                    "A workspace document is unavailable.".into(),
+                                ));
+                            }
+                        }
+                    }
+                    if stored.iter().all(|doc| !doc.frames.is_empty()) {
+                        break;
+                    }
+                    JsFuture::from(self.browser.wait_for_sync())
+                        .await
+                        .map_err(browser_error)?;
+                    check_mount()?;
                 }
-                subscriptions.request(missing.into_iter().take(16));
-                self.replicas
-                    .borrow_mut()
-                    .get_mut(&key)
-                    .filter(|replica| replica.active)
-                    .ok_or(RemoteError::PermissionRevoked)?
-                    .tick(&[], js_sys::Date::now() as i64)?;
-                JsFuture::from(self.browser.wait_for_sync())
-                    .await
-                    .map_err(browser_error)?;
+                subscriptions.request([]);
             }
             drop(subscriptions);
+
+            let source_revision = copy_revision(&io).await?;
+            check_mount()?;
+            let root_revision = {
+                let session = session.lock().map_err(lock_error)?;
+                if copy_pages(&session)? != pages {
+                    return Err(copy_changed());
+                }
+                session.directory().lock_directory().db().root().revision()
+            };
+            let mut docs = BTreeMap::new();
+            let mut live_revisions = Vec::with_capacity(page_ids.len());
+            let mut loaded_sources = BTreeMap::new();
+            for chunk in page_ids.chunks(16) {
+                let stored = read_stored_docs(&io, chunk).await?;
+                check_mount()?;
+                let session = session.lock().map_err(lock_error)?;
+                for (doc_id, stored) in chunk.iter().zip(stored) {
+                    if stored.tombstone || session.is_permanently_deleted(doc_id) {
+                        return Err(copy_changed());
+                    }
+                    let live = session.doc_update_v1(doc_id);
+                    if stored.frames.is_empty() && live.is_none() {
+                        return Err(copy_changed());
+                    }
+                    live_revisions.push((doc_id, session.doc_instance_version(doc_id)));
+                    let bytes =
+                        web_collect_copy_page(doc_id, &stored.frames, live, &mut loaded_sources)?;
+                    docs.insert(doc_id.clone(), bytes);
+                }
+            }
             let blobs: Array = JsFuture::from(io.read_blobs().map_err(browser_error)?)
                 .await
                 .map_err(browser_error)?
@@ -123,33 +246,27 @@ impl DesktopLocalCopyHost for CopyHost {
                     .unwrap_or_else(|| "application/octet-stream".into());
                 copied.insert(blob, (mime, Uint8Array::new(&fields.get(2)).to_vec()));
             }
-            let (loaded_sources, pending) = {
+            check_mount()?;
+            {
                 let session = session.lock().map_err(lock_error)?;
-                let sources = web_copy_blob_sources(&session);
-                let pending = sources
-                    .keys()
-                    .filter_map(|key| {
-                        Some((
-                            key.clone(),
-                            (
-                                session.blob_record(key)?.mime_type.clone(),
-                                session.blob_bytes(key)?.to_vec(),
-                            ),
-                        ))
-                    })
-                    .collect::<Vec<_>>();
-                (sources, pending)
-            };
-            copied.extend(pending);
+                for key in loaded_sources.keys() {
+                    if let (Some(record), Some(bytes)) =
+                        (session.blob_record(key), session.blob_bytes(key))
+                    {
+                        copied.insert(key.clone(), (record.mime_type.clone(), bytes.to_vec()));
+                    }
+                }
+            }
             let mut sources = BTreeMap::new();
             let mut cursor = None;
             let mut seen = BTreeSet::new();
             loop {
-                let Some(page) = self
+                let page = self
                     .ports
                     .readable_blobs(scope, id, cursor.as_deref())
-                    .await?
-                else {
+                    .await?;
+                check_mount()?;
+                let Some(page) = page else {
                     break;
                 };
                 if page.version != 1 {
@@ -199,12 +316,34 @@ impl DesktopLocalCopyHost for CopyHost {
                     .get_blob(&AuthorizedBlobSource::Current(address), &key)
                     .await?
                     .ok_or_else(|| ClientError::Store("A workspace file is unavailable.".into()))?;
+                check_mount()?;
                 copied.insert(key, (mime, bytes));
             }
-            Ok(copied
-                .into_iter()
-                .map(|(key, (mime, bytes))| (key, mime, bytes))
-                .collect())
+            let stored_revision = copy_revision(&io).await?;
+            check_mount()?;
+            {
+                let session = session.lock().map_err(lock_error)?;
+                let current_root_revision =
+                    session.directory().lock_directory().db().root().revision();
+                if stored_revision != source_revision
+                    || io.has_pending_storage()
+                    || io.storage_failed()
+                    || current_root_revision != root_revision
+                    || copy_pages(&session)? != pages
+                    || live_revisions
+                        .iter()
+                        .any(|(id, version)| session.doc_instance_version(id) != *version)
+                {
+                    return Err(copy_changed());
+                }
+            }
+            Ok(PreparedLocalCopy {
+                docs,
+                blobs: copied
+                    .into_iter()
+                    .map(|(key, (mime, bytes))| (key, mime, bytes))
+                    .collect(),
+            })
         })
     }
 

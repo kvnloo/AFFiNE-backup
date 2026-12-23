@@ -8,7 +8,10 @@ use affine_store::workspace_db::{
     TableDocId, USERDATA_TABLE_NAMES, WORKSPACE_DB_TABLE_NAMES, WorkspaceDb,
 };
 use blocksuite_playground_doc::{
-    crdt_v1::merge_crdt_updates_v1, session::PageDocSession, try_random_client_id,
+    crdt_v1::{merge_crdt_updates_v1, validate_crdt_snapshot_v1},
+    read::BlockContent,
+    session::PageDocSession,
+    try_random_client_id,
 };
 
 use super::{AccountScope, DesktopCloudWorkspace};
@@ -74,6 +77,56 @@ pub fn web_cloud_workspace(
     })
 }
 
+/// Merge durable IndexedDB frames into the current replica.
+pub fn web_install_replica_doc(
+    session: &mut WorkspaceSession,
+    doc_id: &str,
+    frames: &[Vec<u8>],
+    foreground: bool,
+) -> ClientResult<()> {
+    let slices: Vec<_> = frames.iter().map(Vec::as_slice).collect();
+    let bytes = merge_crdt_updates_v1(&slices).map_err(store_error)?;
+    if bytes.is_empty() || bytes == [0, 0] {
+        return Err(store_error("The stored document has no content"));
+    }
+    if doc_id == session.space_id() {
+        session
+            .directory()
+            .lock_directory()
+            .db_mut()
+            .apply_remote_root_update(&bytes)
+            .map_err(store_error)?;
+    } else {
+        let mut directory = session.directory().lock_directory();
+        if let Some(table) = TableDocId::parse(doc_id, directory.db().user_id()) {
+            directory
+                .db_mut()
+                .load_table_doc(table, &bytes)
+                .map_err(store_error)?;
+            return Ok(());
+        }
+        drop(directory);
+        validate_crdt_snapshot_v1(&bytes).map_err(store_error)?;
+        let mut page = PageDocSession::new(doc_id, session.client_id()).map_err(store_error)?;
+        page.apply_remote_update_v1(&bytes).map_err(store_error)?;
+        if page
+            .read_page_snapshot()
+            .map_err(store_error)?
+            .root
+            .is_none()
+        {
+            return Err(store_error("The stored document has no page root"));
+        }
+        if foreground {
+            session.install_loaded_doc(doc_id, page)?;
+        } else {
+            session.merge_web_unopened_doc(doc_id.to_owned(), page)?;
+        }
+        session.seed_disk_baseline_docs([doc_id.to_owned()]);
+    }
+    Ok(())
+}
+
 fn clone_shell_db(session: &WorkspaceSession) -> ClientResult<WorkspaceDb> {
     let directory = session.directory().lock_directory();
     let db = directory.db();
@@ -128,6 +181,44 @@ pub(crate) fn web_cloud_metadata(session: &WorkspaceSession) -> Option<LoadedWor
     load_workspace_metadata(shell_db).ok()
 }
 
+/// Collect a page and the document that authorizes each of its attachments.
+pub fn web_collect_copy_page(
+    id: &str,
+    frames: &[Vec<u8>],
+    live: Option<Vec<u8>>,
+    sources: &mut std::collections::BTreeMap<String, String>,
+) -> affine_client::ClientResult<Vec<u8>> {
+    use blocksuite_playground_doc::crdt_v1::{merge_crdt_updates_v1, read_validated_snapshot_v1};
+    let slices: Vec<_> = frames
+        .iter()
+        .map(Vec::as_slice)
+        .chain(live.as_deref())
+        .collect();
+    let error = |error: blocksuite_playground_doc::DocError| {
+        affine_client::ClientError::Store(error.to_string())
+    };
+    let bytes = merge_crdt_updates_v1(&slices).map_err(error)?;
+    let snapshot = read_validated_snapshot_v1(id, &bytes).map_err(error)?;
+    if snapshot.root.is_none() {
+        return Err(affine_client::ClientError::Store(
+            "A workspace document has no page root".into(),
+        ));
+    }
+    for node in snapshot.root.iter().chain(&snapshot.detached) {
+        for block in node.walk() {
+            if let BlockContent::Image { source_id, .. }
+            | BlockContent::Attachment { source_id, .. } = &block.content
+                && !source_id.is_empty()
+            {
+                sources
+                    .entry(source_id.clone())
+                    .or_insert_with(|| id.to_owned());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
 pub struct WebSignOutCopy {
     pub id: String,
     pub name: String,
@@ -138,6 +229,14 @@ pub struct WebSignOutCopy {
 
 pub fn web_sign_out_copy(
     session: &WorkspaceSession,
+    blobs: super::DesktopCopyBlobs,
+) -> ClientResult<WebSignOutCopy> {
+    web_sign_out_copy_with_cold_docs(session, BTreeMap::new(), blobs)
+}
+
+pub fn web_sign_out_copy_with_cold_docs(
+    session: &WorkspaceSession,
+    cold_docs: BTreeMap<String, Vec<u8>>,
     blobs: super::DesktopCopyBlobs,
 ) -> ClientResult<WebSignOutCopy> {
     let id = local_copy_id(session.space_id())?;
@@ -166,7 +265,9 @@ pub fn web_sign_out_copy(
         .map(|(key, _, bytes)| (key.clone(), bytes.clone()))
         .collect();
     let mut snapshot = store
-        .snapshot_workspace_for_local_copy(workspace, &id, session, payloads)
+        .snapshot_workspace_for_local_copy_with_cold_docs(
+            workspace, &id, session, cold_docs, payloads,
+        )
         .map_err(store_error)?;
     let mimes: std::collections::BTreeMap<_, _> = blobs
         .into_iter()
@@ -425,6 +526,81 @@ mod tests {
                 .merge_local_doc_update(id, &frame.update, now)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn web_copy_keeps_more_than_sixteen_cold_pages_and_their_attachments() {
+        use affine_store::workspace_db::PageIdSource;
+        use blocksuite_playground_doc::schema::BlockSpec;
+
+        let scope = AccountScope {
+            origin: CanonicalOrigin::parse(ORIGIN).unwrap(),
+            user_id: "user".into(),
+        };
+        let mut db = WorkspaceDb::new(SPACE, &scope.user_id, 11);
+        db.initialize_meta().unwrap();
+        let mut docs = BTreeMap::new();
+        let mut sources = BTreeMap::new();
+        for index in 0..24 {
+            let id = format!("page-{index}");
+            db.create_page(PageIdSource::Explicit(&id), &id, 12)
+                .unwrap();
+            let mut page = PageDocSession::new(&id, 11).unwrap();
+            page.add_block(
+                "root",
+                BlockSpec::Page { title: id.clone() },
+                None,
+                None,
+                12,
+            )
+            .unwrap();
+            if index == 23 {
+                page.add_block(
+                    "file",
+                    BlockSpec::Attachment {
+                        name: "note.txt".into(),
+                        size: 3,
+                        mime_type: "text/plain".into(),
+                        source_id: "cold-only".into(),
+                        caption: String::new(),
+                        embed: false,
+                    },
+                    Some("root"),
+                    None,
+                    12,
+                )
+                .unwrap();
+                db.trash_page(&id, 13).unwrap();
+            }
+            let frame = page.encode_update_v1().unwrap();
+            let body = web_collect_copy_page(&id, &[frame], None, &mut sources).unwrap();
+            docs.insert(id, body);
+        }
+        assert_eq!(
+            sources,
+            BTreeMap::from([("cold-only".into(), "page-23".into())])
+        );
+        let frames =
+            StoredDocs::from([(SPACE.into(), vec![db.root().encode_update_v1().unwrap()])]);
+        let workspace = web_cloud_workspace(&scope, SPACE, frames, [], [], 14).unwrap();
+        let session = workspace.session.lock().unwrap();
+        let blobs = vec![("cold-only".into(), "text/plain".into(), b"abc".to_vec())];
+        let copy = web_sign_out_copy_with_cold_docs(&session, docs.clone(), blobs.clone()).unwrap();
+        assert_eq!(session.loaded_doc_count(), 0);
+        assert_eq!(copy.blobs, blobs);
+        assert_eq!(
+            copy.docs
+                .iter()
+                .filter(|(id, _)| docs.contains_key(id))
+                .count(),
+            24
+        );
+        assert!(copy.bucket.docs["page-23"].meta.trashed);
+        let (_, root) = copy.docs.iter().find(|(key, _)| key == &copy.id).unwrap();
+        let stored = WorkspaceDb::from_root_update_v1(&copy.id, "local", 71, root, &[]).unwrap();
+        let meta = stored.root().get_page("page-23").unwrap().unwrap();
+        assert!(meta.trashed);
+        assert_eq!(meta.trash_date_ms, Some(13));
     }
 
     #[test]

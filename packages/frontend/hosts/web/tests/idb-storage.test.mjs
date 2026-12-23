@@ -3417,7 +3417,7 @@ function openDesktopReplica(idb, BroadcastChannelImpl, id) {
   });
 }
 
-void test('a desktop replica write with pending markers reads nothing and commits in the call', async t => {
+void test('a desktop replica write reads the pending marker in its write transaction', async t => {
   const storage = openDesktopReplica(
     createMemoryIdbFactory(),
     createBroadcastBus(),
@@ -3428,7 +3428,6 @@ void test('a desktop replica write with pending markers reads nothing and commit
   const transaction = db.transaction.bind(db);
   const reads = [];
   let commits = 0;
-  let committedInCall = false;
   t.mock.method(db, 'transaction', (stores, mode) => {
     const tx = transaction(stores, mode);
     if (mode !== 'readwrite') return tx;
@@ -3456,11 +3455,10 @@ void test('a desktop replica write with pending markers reads nothing and commit
   const written = storage.writeDocOpsNow([
     { docId: 'page', bin: Uint8Array.of(1), pendingWrite: ['tab', 1] },
   ]);
-  committedInCall = commits === 1;
   await written;
 
-  assert.deepEqual(reads, []);
-  assert.equal(committedInCall, true);
+  assert.deepEqual(reads, ['peerClocks.get', 'clocks.get', 'peerClocks.get']);
+  assert.equal(commits, 1);
   const { pending } = await storage.readDesktopReplica();
   assert.deepEqual([...pending], [['page', [['tab', 1]]]]);
 });
@@ -3543,9 +3541,16 @@ void test('pending markers of a desktop replica merge across a reopen, a deletio
       undefined,
     ],
     [
-      'a write after the deletion starts from no marker in each connection',
+      'a stale write after the deletion cannot recreate the document',
       'second',
       [write('page', 'b', 2)],
+      undefined,
+      undefined,
+    ],
+    [
+      'an explicit recreation starts a new document generation',
+      'second',
+      [{ ...write('page', 'b', 2), recreate: true, docEpoch: 0 }],
       [['b', 2]],
       undefined,
     ],
@@ -3568,13 +3573,16 @@ void test('pending markers of a desktop replica merge across a reopen, a deletio
     request.onsuccess = () => resolve(request.result);
   });
   assert.deepEqual(
-    records.map(({ peer, docId, writes, deletes }) => [
-      peer,
-      docId,
-      writes,
-      deletes,
-    ]),
-    [['web-desktop-pending', 'page', [['b', 2]], []]]
+    records
+      .filter(({ peer }) => peer === 'web-desktop-pending')
+      .map(({ peer, docId, writes, deletes, docEpoch }) => [
+        peer,
+        docId,
+        writes,
+        deletes,
+        docEpoch,
+      ]),
+    [['web-desktop-pending', 'page', [['b', 2]], [], 1]]
   );
   tabs.second.close();
   tabs.reopened.close();
@@ -3616,4 +3624,167 @@ void test('listBlobSizes reads only the blobs metadata store and skips soft-dele
     db.transaction = origTx;
     storage.close();
   }
+});
+
+void test('desktop boot reads system values and keys for 1,000 cached pages', async t => {
+  const storage = createIdbWorkspaceStorage({
+    flavour: 'affine-cloud',
+    type: 'workspace',
+    id: 'workspace',
+    account: { origin: 'https://example.com', userId: 'alex' },
+    indexedDB: createMemoryIdbFactory(),
+    BroadcastChannelImpl: createBroadcastBus(),
+    desktopReplica: true,
+    now: () => 1,
+  });
+  t.after(() => storage.close());
+  const db = await storage.open();
+  const tx = db.transaction(['snapshots', 'updates', 'clocks'], 'readwrite');
+  const times = { updatedAt: new Date(50), createdAt: new Date(60) };
+  const bin = new Uint8Array(16 * 1024).fill(25);
+  const snapshots = tx.objectStore('snapshots');
+  const updates = tx.objectStore('updates');
+  const clocks = tx.objectStore('clocks');
+  for (let i = 0; i < 1000; i++) {
+    const docId = `page-${i}`;
+    if (i % 2) snapshots.put({ docId, bin, ...times });
+    else updates.put({ docId, bin, ...times });
+  }
+  for (const docId of [
+    'workspace',
+    'db$docProperties',
+    'userdata$alex$favorite',
+    'userdata$bela$favorite',
+    'clockless-snapshot',
+  ]) {
+    snapshots.put({ docId, bin, ...times });
+  }
+  snapshots.put({ docId: 'no-valid-time', bin, updatedAt: new Date(0) });
+  clocks.put({ docId: 'page-0', timestamp: new Date(2) });
+  clocks.put({ docId: 'clock-only', timestamp: new Date(61) });
+  const committed = new Promise(resolve => {
+    tx.oncomplete = resolve;
+  });
+  tx.commit();
+  await committed;
+  await storage.writeDocOpsNow([
+    { docId: 'deleted', delete: true, pendingWrite: ['tab', 1] },
+    { docId: 'dirty', bin: Uint8Array.of(1), pendingWrite: ['tab', 2] },
+  ]);
+
+  const transaction = db.transaction.bind(db);
+  const reads = [];
+  const mock = t.mock.method(db, 'transaction', (stores, mode) => {
+    const tx = transaction(stores, mode);
+    if (mode !== 'readonly') return tx;
+    const objectStore = tx.objectStore.bind(tx);
+    tx.objectStore = name => {
+      const store = objectStore(name);
+      if (name !== 'snapshots' && name !== 'updates') return store;
+      for (const read of ['get', 'getAll']) {
+        const original = store[read].bind(store);
+        store[read] = key => {
+          reads.push([name, read, key]);
+          return original(key);
+        };
+      }
+      const index = store.index.bind(store);
+      store.index = key => {
+        const selected = index(key);
+        const getAll = selected.getAll.bind(selected);
+        selected.getAll = query => {
+          reads.push([name, key, query]);
+          return getAll(query);
+        };
+        return selected;
+      };
+      return store;
+    };
+    return tx;
+  });
+  const boot = await storage.readDesktopReplica();
+  mock.mock.restore();
+
+  const systemIds = ['db$docProperties', 'userdata$alex$favorite', 'workspace'];
+  assert.deepEqual([...boot.frames.keys()].sort(), systemIds);
+  assert.deepEqual(
+    [...new Set(reads.map(([, , key]) => key))].sort(),
+    systemIds
+  );
+  for (const docId of [
+    'page-0',
+    'page-999',
+    'clock-only',
+    'clockless-snapshot',
+  ]) {
+    assert.ok(boot.presentDocIds.has(docId), docId);
+  }
+  assert.ok(!boot.presentDocIds.has('deleted'));
+  assert.deepEqual(boot.pending.get('dirty'), [['tab', 2]]);
+  assert.deepEqual(boot.deleted.get('deleted'), [['tab', 1]]);
+  const [snapshot, update, invalid, tombstone] = await storage.readDesktopDocs([
+    'page-999',
+    'page-0',
+    'no-valid-time',
+    'deleted',
+  ]);
+  assert.deepEqual(snapshot.frames, [bin]);
+  assert.deepEqual(update.frames, [bin]);
+  assert.deepEqual(invalid.frames, []);
+  assert.deepEqual(tombstone, {
+    frames: [],
+    writes: [],
+    deletes: [['tab', 1]],
+    tombstone: true,
+  });
+  await storage.writeDocOpsNow([{ docId: 'page-0', bin: Uint8Array.of(7) }]);
+  assert.equal((await storage.getDocRaw('page-0')).timestamp.getTime(), 61);
+});
+
+void test('a legacy pending delete hides stored frames and reports a tombstone to the copy reader', async t => {
+  const indexedDB = createMemoryIdbFactory();
+  const origin = 'https://app.affine.pro';
+  const userId = 'alex';
+  const id = 'legacy-copy';
+  const docId = 'page-x';
+  const storage = createIdbWorkspaceStorage({
+    flavour: 'affine-cloud',
+    type: 'workspace',
+    id,
+    account: { origin, userId },
+    indexedDB,
+    desktopReplica: true,
+  });
+  const db = await storage.open();
+  t.after(() => storage.close());
+  await storage.writeDocOpsNow([{ docId, bin: Uint8Array.of(7) }]);
+
+  const { createDesktopCloud } = await import('../desktop/cloud.js');
+  const cloud = createDesktopCloud(
+    { indexedDB, crypto: globalThis.crypto, setTimeout },
+    origin,
+    null,
+    async () => {}
+  );
+  const replica = await cloud.openWorkspace(origin, userId, id);
+  t.after(() => replica.close());
+  assert.equal((await replica.loadDocs([docId]))[0][0].length, 1);
+
+  const tx = db.transaction('peerClocks', 'readwrite');
+  const committed = new Promise((resolve, reject) => {
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+  });
+  // This marker predates the tombstone flag.
+  tx.objectStore('peerClocks').put({
+    peer: 'web-desktop-pending',
+    docId,
+    deletes: [['old', 1]],
+  });
+  tx.commit();
+  await committed;
+
+  assert.deepEqual(await replica.loadDocs([docId]), [
+    [[], [], [['old', 1]], true],
+  ]);
 });

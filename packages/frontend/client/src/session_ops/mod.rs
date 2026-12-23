@@ -465,6 +465,7 @@ impl WorkspaceSession {
                 .collect();
             self.doc_sync.restore_server_held_docs(unsaved);
         }
+        let before = self.unopened_unpushed_docs.len();
         let doc_sync = &self.doc_sync;
         #[cfg(feature = "cloud-sync")]
         let mut released = Vec::new();
@@ -476,7 +477,9 @@ impl WorkspaceSession {
             }
             !settled
         });
-        self.open_marks.note_release();
+        if self.unopened_unpushed_docs.len() < before {
+            self.open_marks.note_release();
+        }
         #[cfg(feature = "cloud-sync")]
         self.requeue_catalog_docs_after_release(released);
     }
@@ -484,8 +487,11 @@ impl WorkspaceSession {
     /// Take a page that is in memory only for its push.
     #[cfg(any(feature = "cloud-sync", not(target_family = "wasm")))]
     pub fn take_unopened_unpushed_doc(&mut self, doc_id: &str) -> Option<PageDocSession> {
-        self.open_marks.note_release();
-        self.unopened_unpushed_docs.remove(doc_id)
+        let page = self.unopened_unpushed_docs.remove(doc_id);
+        if page.is_some() {
+            self.open_marks.note_release();
+        }
+        page
     }
 
     pub fn is_permanently_deleted(&self, doc_id: &str) -> bool {

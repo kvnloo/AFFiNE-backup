@@ -2,9 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use affine_store::{DocAddress, PeerFailureReason, PeerOperation, PeerSyncState};
+use affine_store::{DocAddress, DocDiff, PeerFailureReason, PeerOperation, PeerSyncState};
 use blocksuite_playground_doc::crdt_v1::{
-    DEFAULT_REMOTE_INTEGRATION_MAX_STEPS, validate_and_extract_image_blob_keys_v1_with_budget,
+    DEFAULT_REMOTE_INTEGRATION_MAX_STEPS, merge_crdt_updates_v1,
+    validate_and_extract_image_blob_keys_v1_with_budget, validate_crdt_own_diff_v1,
+    validate_crdt_snapshot_v1_with_budget,
 };
 
 use super::{
@@ -112,7 +114,10 @@ impl WorkspaceSession {
         let Some(id) = self.local_peer_id(address) else {
             return;
         };
-        if self.doc_sync.is_permanently_deleted(&id) || self.doc_sync.is_load_repair_spent(&id) {
+        if self.doc_sync.is_permanently_deleted(&id)
+            || self.doc_sync.is_load_repair_spent(&id)
+            || self.doc_sync.catalog.web_waiting_for_disk.contains(&id)
+        {
             return;
         }
         let gap = self.doc_sync.has_subscription_gap(&id);
@@ -155,6 +160,81 @@ impl WorkspaceSession {
         }
     }
 
+    pub fn web_has_unopened_doc(&self, id: &str) -> bool {
+        self.unopened_unpushed_docs.contains_key(id)
+    }
+
+    /// Keep loads from replacing a document until the Web host verifies its disk baseline.
+    pub fn set_web_local_read_barrier(&mut self, waiting: BTreeSet<String>) {
+        let catalog = &mut self.doc_sync.catalog;
+        let previous = std::mem::replace(&mut catalog.web_waiting_for_disk, waiting);
+        for id in catalog.web_waiting_for_disk.difference(&previous) {
+            if let Some(entry) = self.doc_sync.entries.get_mut(id) {
+                entry.subscription_gap = true;
+            }
+        }
+        for id in previous {
+            if self.doc_sync.catalog.web_waiting_for_disk.contains(&id) {
+                continue;
+            }
+            let managed = id == self.space_id || parse_table_doc_id(&id, &self.user_id).is_some();
+            if !managed && !self.unopened_unpushed_docs.contains_key(&id) {
+                self.doc_sync.catalog.enqueue(&id, READY_AT);
+                continue;
+            }
+            if self.doc_sync.is_permanently_deleted(&id)
+                || self.doc_sync.catalog.permission_blocked.contains(&id)
+                || !(self.doc_sync.has_subscription_gap(&id)
+                    || managed && !self.doc_sync.is_synced(&id))
+            {
+                continue;
+            }
+            if self.doc_sync.is_load_in_flight(&id) {
+                self.doc_sync.mark_stale_reload_needed(&id);
+            } else if !self.doc_sync.is_load_repair_spent(&id) {
+                self.doc_sync
+                    .catalog
+                    .foreground
+                    .insert((u8::from(!managed), id));
+            }
+        }
+    }
+
+    /// Invalidate writes whose exact IndexedDB markers no longer exist.
+    pub fn discard_web_replica_writes(&mut self, id: &str, tombstone: bool) {
+        if let Some(address) = self.doc_address(id)
+            && let Some(peer) = &mut self.sync
+        {
+            peer.discard(&address);
+        }
+        self.unopened_unpushed_docs.remove(id);
+        if tombstone {
+            self.open_docs.remove(id);
+            self.open_marks.forget_doc(id);
+            self.edit_windows.remove(id);
+            self.unhydrated_pending_deltas.remove(id);
+            self.remove_doc_image_blob_refs(id);
+            self.disk_baseline_doc_ids.remove(id);
+            self.directory.evict_doc_snapshot(id);
+            self.pending_persist_updates
+                .retain(|(update, _)| update.doc_id != id);
+            self.doc_sync.mark_permanently_deleted(id);
+            self.doc_sync.mark_delete_acked(id);
+            return;
+        }
+        let Some(entry) = self.doc_sync.entries.get_mut(id) else {
+            return;
+        };
+        entry.abandon_in_flight_pushes();
+        entry.confirm_abandoned_pushes();
+        entry.needs_push = false;
+        entry.needs_reconcile_push = false;
+        entry.reconcile_barrier_seq = None;
+        entry.server_has_state = false;
+        self.doc_sync.drop_coalesced(id);
+        self.doc_sync.sync_pending_push_candidate(id);
+    }
+
     pub(crate) fn catalog_progress(&self) -> Option<(bool, usize, usize, bool)> {
         let catalog = &self.doc_sync.catalog;
         if catalog.enabled {
@@ -184,6 +264,7 @@ impl WorkspaceSession {
         }
         if self.doc_sync.is_permanently_deleted(id)
             || self.doc_sync.catalog.permission_blocked.contains(id)
+            || self.doc_sync.catalog.web_waiting_for_disk.contains(id)
         {
             return true;
         }
@@ -227,6 +308,7 @@ impl WorkspaceSession {
             let (priority, id) = next;
             if self.doc_sync.is_permanently_deleted(&id)
                 || self.doc_sync.catalog.permission_blocked.contains(&id)
+                || self.doc_sync.catalog.web_waiting_for_disk.contains(&id)
             {
                 continue;
             }
@@ -264,7 +346,9 @@ impl WorkspaceSession {
         }
         // Each candidate leaves the queue. Dispatch stops when the load or write slots fill.
         while let Some(id) = self.doc_sync.catalog.next_cold(now_ms) {
-            if self.doc_sync.is_permanently_deleted(&id) {
+            if self.doc_sync.is_permanently_deleted(&id)
+                || self.doc_sync.catalog.web_waiting_for_disk.contains(&id)
+            {
                 continue;
             }
             if self.doc_sync.is_load_blocked(&id, now_ms) {
@@ -493,12 +577,38 @@ impl WorkspaceSession {
     pub(super) fn catalog_terminal(
         &mut self,
         id: &str,
-        response: Option<(&[u8], i64)>,
+        response: Option<(&DocDiff, i64)>,
         failure: Option<&PeerFailureReason>,
         now_ms: i64,
     ) -> bool {
         let owner = self.doc_sync.catalog.loads.remove(id);
         if self.doc_sync.is_permanently_deleted(id) {
+            return true;
+        }
+        if self.doc_sync.catalog.web_waiting_for_disk.contains(id) {
+            if let Some((diff, _)) = response
+                && failure.is_none()
+                && !self.doc_sync.catalog.permission_blocked.contains(id)
+                && let Some(LoadOwner::Foreground { full }) = owner
+                && self.doc_sync.is_load_in_flight(id)
+                && (!is_non_empty_update(&diff.update_v1)
+                    || if full {
+                        validate_crdt_snapshot_v1_with_budget(
+                            &diff.update_v1,
+                            DEFAULT_REMOTE_INTEGRATION_MAX_STEPS,
+                        )
+                        .is_ok()
+                    } else {
+                        merge_crdt_updates_v1(&[&diff.update_v1]).is_ok()
+                    })
+                && (!is_non_empty_update(&diff.state_vector_v1)
+                    || validate_crdt_own_diff_v1(&diff.state_vector_v1, &[0, 0]).is_ok())
+            {
+                self.doc_sync.allow_barrier_diff_only(id, full);
+            }
+            self.doc_sync.cancel_catalog_load(id);
+            self.doc_sync.entry_mut(id).subscription_gap = true;
+            self.release_catalog_subscription(id, now_ms);
             return true;
         }
         if self.doc_sync.catalog.permission_blocked.contains(id) {
@@ -544,7 +654,8 @@ impl WorkspaceSession {
             // SQLite hydrates the local edits for the normal reconcile path.
             return true;
         }
-        if let Some((update, timestamp_ms)) = response {
+        if let Some((diff, timestamp_ms)) = response {
+            let update = diff.update_v1.as_slice();
             if is_non_empty_update(update) && update.len() <= MAX_COLD_UPDATE_BYTES {
                 match validate_and_extract_image_blob_keys_v1_with_budget(
                     update,

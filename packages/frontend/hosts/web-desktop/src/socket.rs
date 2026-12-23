@@ -126,6 +126,30 @@ extern "C" {
     pub(crate) fn unpushed_docs(this: &WorkspaceIo) -> Array;
     #[wasm_bindgen(method, js_name = pendingDeletes)]
     pub(crate) fn pending_deletes(this: &WorkspaceIo) -> Array;
+    #[wasm_bindgen(method, js_name = pulledClocks)]
+    pub(crate) fn pulled_clocks(this: &WorkspaceIo) -> Array;
+    #[wasm_bindgen(method, js_name = hasDoc)]
+    pub(crate) fn has_doc(this: &WorkspaceIo, id: &str) -> bool;
+    #[wasm_bindgen(method, js_name = docsRevision)]
+    pub(crate) fn docs_revision(this: &WorkspaceIo) -> u32;
+    #[wasm_bindgen(method, js_name = changedDocs)]
+    pub(crate) fn changed_docs(this: &WorkspaceIo) -> Array;
+    #[wasm_bindgen(method, catch, js_name = loadDoc)]
+    pub(crate) fn load_doc(this: &WorkspaceIo, id: &str) -> Result<js_sys::Promise, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = loadDocs)]
+    pub(crate) fn load_docs(this: &WorkspaceIo, ids: &Array) -> Result<js_sys::Promise, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = scanDocMarkers)]
+    pub(crate) fn scan_doc_markers(this: &WorkspaceIo) -> Result<js_sys::Promise, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = desktopRevision)]
+    pub(crate) fn desktop_revision(this: &WorkspaceIo) -> Result<js_sys::Promise, JsValue>;
+    #[wasm_bindgen(method, js_name = takeStorageEvents)]
+    pub(crate) fn take_storage_events(this: &WorkspaceIo) -> Array;
+    #[wasm_bindgen(method, js_name = takeCatalogResults)]
+    pub(crate) fn take_catalog_results(this: &WorkspaceIo) -> Array;
+    #[wasm_bindgen(method, js_name = cancelCatalog)]
+    pub(crate) fn cancel_catalog(this: &WorkspaceIo, ticket: u32);
+    #[wasm_bindgen(method, catch, js_name = flushWrites)]
+    pub(crate) fn flush_writes(this: &WorkspaceIo) -> Result<js_sys::Promise, JsValue>;
     #[wasm_bindgen(method, js_name = storageFailed)]
     pub(crate) fn storage_failed(this: &WorkspaceIo) -> bool;
     #[wasm_bindgen(method, js_name = hasPendingStorage)]
@@ -190,6 +214,18 @@ pub(crate) fn into_workspace_io(value: JsValue) -> ClientResult<WorkspaceIo> {
         "frames",
         "unpushedDocs",
         "pendingDeletes",
+        "pulledClocks",
+        "hasDoc",
+        "docsRevision",
+        "changedDocs",
+        "loadDoc",
+        "loadDocs",
+        "scanDocMarkers",
+        "desktopRevision",
+        "takeStorageEvents",
+        "takeCatalogResults",
+        "cancelCatalog",
+        "flushWrites",
         "storageFailed",
         "hasPendingStorage",
         "committedWrites",

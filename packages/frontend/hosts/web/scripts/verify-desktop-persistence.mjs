@@ -2424,6 +2424,10 @@ async function checkDesktopReplicaWrites(page) {
       return request;
     };
     window.desktopReplicaTest = {
+      async readPage() {
+        const [frames] = await replica.loadDoc('page');
+        return frames.map(frame => [...frame]);
+      },
       write(value) {
         replica.persist([{ docId: 'page', bin: Uint8Array.of(value), local: true }], []);
       },
@@ -2463,6 +2467,9 @@ async function checkDesktopReplicaWrites(page) {
         'desktopReplicaTest.failed() && desktopReplicaTest.pending()'
       )
     );
+    assert.deepEqual(await page.evaluate('desktopReplicaTest.readPage()'), [
+      [1],
+    ]);
     await page.evaluate('desktopReplicaTest.write(3)');
     await waitFor('quota replay and next write to commit', () =>
       page.evaluate(
@@ -2481,11 +2488,25 @@ async function checkDesktopReplicaWrites(page) {
     );
     const state = await page.evaluate(`(async () => {
       const replica = window.reopenedDesktopReplica = await desktopReplicaTest.reopen();
-      const frames = replica.frames().map(([id, bytes]) => [id, bytes.map(frame => [...frame])]);
-      return { frames, pending: replica.unpushedDocs(), deleted: replica.pendingDeletes(), failed: replica.storageFailed() };
+      const [frames, writes] = await replica.loadDoc('page');
+      const [removed, , deletes, tombstone] = await replica.loadDoc('remove');
+      window.firstReplicaWrites = writes;
+      window.firstReplicaDeletes = deletes;
+      return {
+        startup: replica.frames(),
+        frames: frames.map(frame => [...frame]),
+        removed: removed.length,
+        tombstone,
+        pending: replica.unpushedDocs(),
+        deleted: replica.pendingDeletes(),
+        failed: replica.storageFailed(),
+      };
     })()`);
     assert.deepEqual(state, {
-      frames: [['page', [[1], [2], [3]]]],
+      startup: [],
+      frames: [[1], [2], [3]],
+      removed: 0,
+      tombstone: true,
       pending: ['page'],
       deleted: ['remove'],
       failed: false,
@@ -2502,14 +2523,14 @@ async function checkDesktopReplicaWrites(page) {
       window.staleDeleteReplica = await open();
       nextDesktopReplica.persist([
         { docId: 'page', bin: Uint8Array.of(4), local: true },
-        { docId: 'remove', bin: Uint8Array.of(7), local: true },
+        { docId: 'remove', bin: Uint8Array.of(7), local: true, recreate: true },
       ], []);
     })()`);
     await waitFor('another writer to commit', () =>
       page.evaluate('!nextDesktopReplica.hasPendingStorage()')
     );
     await page.evaluate(
-      "reopenedDesktopReplica.persist([], ['page'], ['remove'])"
+      "reopenedDesktopReplica.persist([], [['page', firstReplicaWrites]], [['remove', firstReplicaDeletes]])"
     );
     await waitFor('first writer receipt to commit', () =>
       page.evaluate('!reopenedDesktopReplica.hasPendingStorage()')
@@ -2518,8 +2539,8 @@ async function checkDesktopReplicaWrites(page) {
       reopenedDesktopReplica.close();
       nextDesktopReplica.close();
       const replica = window.receiptDesktopReplica = await openTestDesktopReplica();
-      const recreated = replica.frames().find(([id]) => id === 'remove');
-      return [replica.unpushedDocs(), replica.pendingDeletes(), [...recreated[1][0]]];
+      const [recreated] = await replica.loadDoc('remove');
+      return [replica.unpushedDocs(), replica.pendingDeletes(), [...recreated[0]]];
     })()`);
     assert.deepEqual(pendingAfterAck, [['page', 'remove'], [], [7]]);
     await page.evaluate(`(async () => {
@@ -2535,16 +2556,22 @@ async function checkDesktopReplicaWrites(page) {
     await page.evaluate(`(async () => {
       receiptDesktopReplica.close();
       window.receiptDesktopReplica = await openTestDesktopReplica();
+      const [, writes] = await receiptDesktopReplica.loadDoc('page');
+      window.olderReplicaWrites = writes;
       latestDesktopReplica.persist([{ docId: 'page', bin: Uint8Array.of(6), local: true }], []);
     })()`);
     await waitFor('same writer to commit a newer version', () =>
       page.evaluate('!latestDesktopReplica.hasPendingStorage()')
     );
-    await page.evaluate("receiptDesktopReplica.persist([], ['page'])");
+    await page.evaluate(
+      "receiptDesktopReplica.persist([], [['page', olderReplicaWrites]])"
+    );
     await waitFor('older receipt to commit', () =>
       page.evaluate('!receiptDesktopReplica.hasPendingStorage()')
     );
-    await page.evaluate("staleDeleteReplica.persist([], [], ['remove'])");
+    await page.evaluate(
+      "staleDeleteReplica.persist([], [], [['remove', firstReplicaDeletes]])"
+    );
     await waitFor('old deletion receipt to commit', () =>
       page.evaluate('!staleDeleteReplica.hasPendingStorage()')
     );
@@ -2555,9 +2582,10 @@ async function checkDesktopReplicaWrites(page) {
       return [receiptDesktopReplica.unpushedDocs(), receiptDesktopReplica.pendingDeletes()];
     })()`);
     assert.deepEqual(pendingAfterOldReceipt, [['page'], ['remove']]);
-    await page.evaluate(
-      "receiptDesktopReplica.persist([], ['page'], ['remove'])"
-    );
+    await page.evaluate(`(async () => {
+      const [[, writes], [, , deletes]] = await receiptDesktopReplica.loadDocs(['page', 'remove']);
+      receiptDesktopReplica.persist([], [['page', writes]], [['remove', deletes]]);
+    })()`);
     await waitFor('latest receipt to commit', () =>
       page.evaluate('!receiptDesktopReplica.hasPendingStorage()')
     );
@@ -2565,16 +2593,26 @@ async function checkDesktopReplicaWrites(page) {
       receiptDesktopReplica.close();
       const replica = await openTestDesktopReplica();
       try {
+        const [frames] = await replica.loadDoc('page');
+        const [removed, , , tombstone] = await replica.loadDoc('remove');
         return [
           replica.unpushedDocs(),
           replica.pendingDeletes(),
-          replica.frames().flatMap(([, frames]) => frames.map(frame => [...frame])),
+          frames.map(frame => [...frame]),
+          removed.length,
+          tombstone,
         ];
       } finally {
         replica.close();
       }
     })()`);
-    assert.deepEqual(durable, [[], [], [[1], [2], [3], [4], [5], [6]]]);
+    assert.deepEqual(durable, [
+      [],
+      [],
+      [[1], [2], [3], [4], [5], [6]],
+      0,
+      true,
+    ]);
   } finally {
     await page.evaluate(`(() => {
       desktopReplicaTest.restore();

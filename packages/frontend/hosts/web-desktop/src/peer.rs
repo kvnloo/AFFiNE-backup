@@ -19,18 +19,12 @@ type Wanted = Arc<Mutex<BTreeSet<DocAddress>>>;
 pub(crate) struct PeerControl {
     wanted: Wanted,
     can_write: Arc<AtomicBool>,
-    started_loads: Arc<Mutex<Vec<DocAddress>>>,
 }
 
 impl PeerControl {
     pub(crate) fn update(&self, wanted: BTreeSet<DocAddress>, can_write: bool) {
         *self.wanted.lock().unwrap_or_else(|e| e.into_inner()) = wanted;
         self.can_write.store(can_write, Ordering::Relaxed);
-    }
-
-    pub(crate) fn take_started_loads(&self) -> Vec<DocAddress> {
-        let mut loads = self.started_loads.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *loads)
     }
 }
 
@@ -44,7 +38,6 @@ pub(crate) struct WebPeer {
     control: PeerControl,
     cold: Vec<DocAddress>,
     following: BTreeSet<DocAddress>,
-    loaded: BTreeSet<DocAddress>,
     deferred: VecDeque<Write>,
 }
 
@@ -60,7 +53,6 @@ impl WebPeer {
             control,
             cold: cold_start_addresses(scope, id),
             following: BTreeSet::new(),
-            loaded: BTreeSet::new(),
             deferred: VecDeque::new(),
         }
     }
@@ -89,16 +81,6 @@ impl WebPeer {
             self.inner.subscribe(&new, now)?;
         }
         self.following = follow;
-        for address in wanted.difference(&self.loaded).cloned().collect::<Vec<_>>() {
-            self.inner.load(address.clone(), now)?;
-            self.control
-                .started_loads
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(address.clone());
-            self.loaded.insert(address);
-        }
-        self.loaded.retain(|address| wanted.contains(address));
         if self.control.can_write.load(Ordering::Relaxed) {
             while let Some(write) = self.deferred.front() {
                 match write {
@@ -163,20 +145,11 @@ impl DocumentPeer for WebPeer {
 
     fn drain_events(&mut self) -> Vec<PeerSyncEvent> {
         let events = self.inner.drain_events();
-        for event in &events {
-            match event {
-                PeerSyncEvent::Ready => {
-                    self.following.clear();
-                    self.loaded.clear();
-                }
-                PeerSyncEvent::RequestFailed {
-                    address: Some(address),
-                    ..
-                } => {
-                    self.loaded.remove(address);
-                }
-                _ => {}
-            }
+        if events
+            .iter()
+            .any(|event| matches!(event, PeerSyncEvent::Ready))
+        {
+            self.following.clear();
         }
         events
     }
