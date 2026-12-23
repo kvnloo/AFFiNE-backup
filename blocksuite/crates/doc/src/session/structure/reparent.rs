@@ -113,37 +113,29 @@ impl PageDocSession {
         let (Some((_, old_children)), Some((new_block, new_children))) = (old, new) else {
             return Ok(None);
         };
+        let old_len = old_siblings.len() as u64;
         if (!same_parent && old_children == new_children)
-            || !matches!(
-                self.session.read_array_at(&old_children, index)?,
-                Some(SessionReadValue::Any(Any::String(id))) if id == block_id
-            )
+            || !self
+                .session
+                .verify_array_str_slice(&old_children, old_len, index, &[block_id])?
         {
             return Ok(None);
         }
         let uncollapse = if same_parent {
             let last = old_siblings.len() - 1;
-            if (src != last
-                && !matches!(
-                    self.session.read_array_at(&old_children, last as u64)?,
-                    Some(SessionReadValue::Any(Any::String(id))) if id == old_siblings[last]
-                ))
-                || self
-                    .session
-                    .read_array_at(&old_children, old_siblings.len() as u64)?
-                    .is_some()
+            if src != last
+                && !self.session.verify_array_str_slice(
+                    &old_children,
+                    old_len,
+                    last as u64,
+                    &old_siblings[last..],
+                )?
             {
                 return Ok(None);
             }
             false
         } else {
-            let has_len = |target, len: u64| -> DocResult<bool> {
-                Ok(self.session.read_array_at(target, len)?.is_none()
-                    && (len == 0 || self.session.read_array_at(target, len - 1)?.is_some()))
-            };
-            if !has_len(&old_children, old_siblings.len() as u64)?
-                || !has_len(&new_children, new_siblings.len() as u64)?
-            {
+            if self.session.read_array_len(&new_children)? != new_siblings.len() as u64 {
                 return Ok(None);
             }
             matches!(

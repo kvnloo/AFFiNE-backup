@@ -283,13 +283,12 @@ impl PageDocSession {
             return Ok(None);
         };
         let children = TypeTarget::Identity(children);
-        let len = siblings.len() as u64;
-        if self.session.read_array_at(&children, len)?.is_some()
-            || !matches!(
-                self.session.read_array_at(&children, anchor_slot)?,
-                Some(SessionReadValue::Any(Any::String(s))) if s == paste.block_id
-            )
-        {
+        if !self.session.verify_array_str_slice(
+            &children,
+            siblings.len() as u64,
+            anchor_slot,
+            &[paste.block_id],
+        )? {
             return Ok(None);
         }
 
@@ -787,6 +786,58 @@ mod tests {
         assert_eq!(page.encode_update_v1()?, bytes);
         assert_eq!(page.local_commits(), commits);
         assert!(!page.can_undo());
+        Ok(())
+    }
+
+    #[test]
+    fn direct_paste_refuses_a_changed_child_container_slot_or_length_without_writes() -> DocResult {
+        let leaves = new_leaves("new", 3);
+        let paste = leaf_paste(5, 5, &leaves);
+        for (name, children) in [
+            (
+                "XML fragment with the expected values",
+                SessionValue::XmlFragment(vec![
+                    SessionValue::Any("p0".into()),
+                    SessionValue::Any("p1".into()),
+                    SessionValue::Any("p2".into()),
+                ]),
+            ),
+            (
+                "wrong anchor slot",
+                SessionValue::Array(vec![
+                    SessionValue::Any("p1".into()),
+                    SessionValue::Any("p0".into()),
+                    SessionValue::Any("p2".into()),
+                ]),
+            ),
+            (
+                "extra child",
+                SessionValue::Array(vec![
+                    SessionValue::Any("p0".into()),
+                    SessionValue::Any("p1".into()),
+                    SessionValue::Any("p2".into()),
+                    SessionValue::Any("extra".into()),
+                ]),
+            ),
+        ] {
+            let mut page = note_page(1)?;
+            let graph = page.take_clean_topology()?.expect("clean topology");
+            page.untracked_edit(|page| {
+                page.session.map_set(
+                    &super::block_target("note"),
+                    "sys:children".into(),
+                    children,
+                )?;
+                Ok(())
+            })?;
+            page.store_clean_topology(graph);
+            let before = page.encode_update_v1()?;
+            let commits = page.local_commits();
+            assert!(page.paste_leaves_direct(&paste, 10)?.is_none(), "{name}");
+            assert_eq!(page.encode_update_v1()?, before, "{name}");
+            assert_eq!(page.local_commits(), commits, "{name}");
+            assert!(!page.can_undo(), "{name}");
+        }
         Ok(())
     }
 

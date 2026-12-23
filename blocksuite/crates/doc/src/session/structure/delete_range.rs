@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashSet};
 
-use y_octo::{Any, SessionReadValue, StateVector, TextDeltaOp, TextInsert, TypeTarget};
+use y_octo::{SessionReadValue, StateVector, TextDeltaOp, TextInsert, TypeTarget};
 
 use crate::{
     DocError, DocResult,
@@ -29,8 +29,8 @@ struct SelectedLeaves {
     removed: Vec<String>,
 }
 
-/// The most blocks to check one by one. Each slot read can walk the child array from its start.
-const MAX_SLOT_READS: usize = 4;
+/// Larger selections also require every child ID in the parent to be nonempty.
+const MAX_SELECTION_WITH_EMPTY_SIBLING: usize = 4;
 
 impl PageDocSession {
     fn is_mounted_on_page<'a>(&self, graph: &'a TxChildGraph, mut id: &'a str) -> bool {
@@ -112,30 +112,13 @@ impl PageDocSession {
             return Ok(None);
         };
         let parent_children = TypeTarget::Identity(arr_id);
-        let len = parent_siblings.len() as u64;
-        if self.session.read_array_at(&parent_children, len)?.is_some()
-            || (len > 0
-                && self
-                    .session
-                    .read_array_at(&parent_children, len - 1)?
-                    .is_none())
-        {
+        if !self.session.verify_array_str_slice(
+            &parent_children,
+            parent_siblings.len() as u64,
+            start_slot,
+            &parent_siblings[start_slot as usize..end_remove],
+        )? {
             return Ok(None);
-        }
-        if !matches!(
-            self.session.read_array_at(&parent_children, start_slot)?,
-            Some(SessionReadValue::Any(Any::String(s))) if s == start.0
-        ) {
-            return Ok(None);
-        }
-        for (offset, expected_id) in removed.iter().enumerate() {
-            let slot = start_slot + 1 + offset as u64;
-            if !matches!(
-                self.session.read_array_at(&parent_children, slot)?,
-                Some(SessionReadValue::Any(Any::String(s))) if s == *expected_id
-            ) {
-                return Ok(None);
-            }
         }
 
         let state = StateVector::decode_v1(self.encode_state_vector_v1()?)?;
@@ -291,6 +274,9 @@ impl PageDocSession {
         let Some((parent_id, anchor_id)) = selection.first() else {
             return Ok(None);
         };
+        if graph.had_dups(parent_id) {
+            return Ok(None);
+        }
         let ids: HashSet<&str> = selection.iter().map(|(_, id)| id.as_str()).collect();
         let Some(siblings) = graph.children(parent_id) else {
             return Ok(None);
@@ -340,36 +326,28 @@ impl PageDocSession {
             return Ok(None);
         };
         let parent_children = TypeTarget::Identity(array);
-        let holds = |slot: usize| -> DocResult<bool> {
-            Ok(matches!(
-                self.session.read_array_at(&parent_children, slot as u64)?,
-                Some(SessionReadValue::Any(Any::String(id))) if siblings.get(slot) == Some(&id)
-            ))
-        };
-        if removed.len() > MAX_SLOT_READS {
-            let (children, had_dups, irregular) = self.scan_children(parent_id)?;
-            if had_dups
-                || irregular
-                || children.len() != siblings.len()
-                || children.iter().any(String::is_empty)
-                || children.get(slots.clone()) != Some(removed)
-            {
-                return Ok(None);
-            }
-        } else {
-            for slot in slots.clone() {
-                if !holds(slot)? {
-                    return Ok(None);
-                }
-            }
+        // The clean graph already checks for duplicate IDs and irregular children.
+        if removed.len() > MAX_SELECTION_WITH_EMPTY_SIBLING && siblings.iter().any(String::is_empty)
+        {
+            return Ok(None);
         }
-        // One string item can take more than one slot. The tail shows such a shift.
-        let len = siblings.len();
-        if !holds(len - 1)?
-            || self
-                .session
-                .read_array_at(&parent_children, len as u64)?
-                .is_some()
+        let len = siblings.len() as u64;
+        if !self.session.verify_array_str_slice(
+            &parent_children,
+            len,
+            first_slot as u64,
+            removed,
+        )? {
+            return Ok(None);
+        }
+        let last = siblings.len() - 1;
+        if !slots.contains(&last)
+            && !self.session.verify_array_str_slice(
+                &parent_children,
+                len,
+                last as u64,
+                &siblings[last..],
+            )?
         {
             return Ok(None);
         }
@@ -626,7 +604,7 @@ impl PageDocSession {
 
 #[cfg(test)]
 mod tests {
-    use y_octo::{SessionTxOrigin, SessionValue, TextAttributes};
+    use y_octo::{Any, SessionTxOrigin, SessionValue, TextAttributes};
 
     use crate::schema::ListType;
 
@@ -1371,6 +1349,14 @@ mod tests {
                 in_note(&five),
                 append_two_unit_string_child,
             ),
+            ("empty ID outside the selection", in_note(&five), |page| {
+                page.untracked_edit(|page| {
+                    page.session
+                        .array_push(&children_target("note"), vec![SessionValue::Any("".into())])?;
+                    Ok(())
+                })?;
+                Ok(())
+            }),
             ("raw access", in_note(&["p1"]), |page| {
                 let _ = page.inner_mut();
                 Ok(())
