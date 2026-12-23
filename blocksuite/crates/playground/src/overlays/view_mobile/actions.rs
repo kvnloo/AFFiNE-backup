@@ -420,7 +420,7 @@ impl PlaygroundView {
 
     /// Delete the currently focused block in one undo step.
     /// When deleting the last remaining block of its parent, inserts a fresh empty paragraph.
-    pub(super) fn delete_current_block(
+    pub(crate) fn delete_current_block(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -454,6 +454,11 @@ impl PlaygroundView {
         } else {
             parent.children.get(slot + 1).map(|n| n.id.clone())
         };
+        let splice = self.delete_selection_splice_candidate(
+            &snapshot,
+            &[(parent_id.clone(), block_id.clone())],
+            fallback_id.is_some(),
+        );
         drop(snapshot);
         let now = self.now_ms(cx) as u64;
         let before = self.selection_snapshot();
@@ -486,6 +491,7 @@ impl PlaygroundView {
             next_focus_id.map(|id| DocumentSelection::caret(DocPoint::new(id, 0)));
         self.editor.last_typing = None;
         self.did_edit(commit, None, window, cx);
+        self.arm_delete_selection_splice(splice);
         Ok(())
     }
 

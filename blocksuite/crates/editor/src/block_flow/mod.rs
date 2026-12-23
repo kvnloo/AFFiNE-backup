@@ -95,11 +95,13 @@ pub enum FlowStructuralSplice<'a> {
         target_id: &'a str,
         removed_id: &'a str,
     },
-    /// Contiguous `removed_ids` after `edited_id` at `slot` were deleted under `parent_id`.
+    /// Contiguous `removed_ids` were deleted under `parent_id`.
+    /// When `edited_id` is `Some(id)`, `id` stays at `slot` and `removed_ids` followed it.
+    /// When `edited_id` is `None`, `removed_ids` started at `slot`.
     DeleteRange {
         parent_id: &'a str,
         slot: usize,
-        edited_id: &'a str,
+        edited_id: Option<&'a str>,
         removed_ids: &'a [String],
     },
     /// Move `block_id` between the end of `inner_id` and the slot after it in the note.
@@ -123,6 +125,12 @@ pub enum FlowStructuralSplice<'a> {
         parent_id: &'a str,
         slot: usize,
         block_id: &'a str,
+    },
+    /// One top-level leaf block moved from `old_slot` to `new_slot` under `parent_id`.
+    Reorder {
+        parent_id: &'a str,
+        old_slot: usize,
+        new_slot: usize,
     },
 }
 #[cfg(not(target_arch = "wasm32"))]

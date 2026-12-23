@@ -329,6 +329,8 @@ impl PlaygroundView {
         let fallback = (fallback_slot.as_ref())
             .filter(|_| remaining_editable.is_none())
             .map(|(parent_id, slot)| (fallback_id.as_str(), parent_id.as_str(), *slot));
+        let splice =
+            self.delete_selection_splice_candidate(&snapshot, &top_selected, fallback.is_some());
         let page = self.page_mut()?;
         let commit = page.delete_selected_blocks(&top_selected, fallback, now)?;
         self.clear_block_selection_fields();
@@ -345,6 +347,7 @@ impl PlaygroundView {
         // The snapshot cache updates its page in place only while no other holder shares it.
         drop(snapshot);
         self.did_edit(commit, None, w, cx);
+        self.arm_delete_selection_splice(splice);
         if self.editor.selection.is_some() {
             self.reset_caret_blink(cx);
         }

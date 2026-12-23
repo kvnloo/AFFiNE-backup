@@ -16,6 +16,8 @@ use crate::{
 
 #[cfg(test)]
 thread_local! {
+    static DELETE_RANGE_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static REORDER_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static REPARENT_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PARAGRAPH_KIND_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INSERT_BATCH_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -32,7 +34,7 @@ pub(crate) enum FlowSpliceOp {
         removed_id: String,
     },
     DeleteRange {
-        edited_id: String,
+        edited_id: Option<String>,
         removed_ids: Vec<String>,
     },
     Reparent {
@@ -48,6 +50,10 @@ pub(crate) enum FlowSpliceOp {
     InsertBatch {
         anchor_id: String,
         inserted_ids: Vec<String>,
+    },
+    Reorder {
+        old_slot: usize,
+        new_slot: usize,
     },
 }
 
@@ -85,7 +91,7 @@ impl FlowSpliceHint {
             } => FlowStructuralSplice::DeleteRange {
                 parent_id: &self.parent_id,
                 slot: self.slot,
-                edited_id,
+                edited_id: edited_id.as_deref(),
                 removed_ids,
             },
             FlowSpliceOp::Reparent {
@@ -116,6 +122,11 @@ impl FlowSpliceHint {
                 slot: self.slot,
                 anchor_id,
                 inserted_ids,
+            },
+            FlowSpliceOp::Reorder { old_slot, new_slot } => FlowStructuralSplice::Reorder {
+                parent_id: &self.parent_id,
+                old_slot: *old_slot,
+                new_slot: *new_slot,
             },
         }
     }
@@ -206,7 +217,7 @@ pub(crate) fn delete_range_splice_candidate(
             note.id.clone(),
             slot,
             FlowSpliceOp::DeleteRange {
-                edited_id: start_id.to_owned(),
+                edited_id: Some(start_id.to_owned()),
                 removed_ids,
             },
         ));
@@ -279,7 +290,209 @@ pub(crate) struct ParagraphKindSplice {
     op: FlowSpliceOp,
 }
 
+pub(crate) struct DeleteSelectionSplice {
+    base: SpliceBase,
+    parent_id: String,
+    slot: usize,
+    removed_ids: Vec<String>,
+    old_children_len: usize,
+    old_title: String,
+    expected_prev_id: Option<String>,
+    expected_next_id: Option<String>,
+}
+
+pub(crate) struct ReorderSplice {
+    base: SpliceBase,
+    parent_id: String,
+    old_slot: usize,
+    new_slot: usize,
+}
+
+fn page_title_plain(snapshot: &PageSnapshot) -> Option<&str> {
+    match &snapshot.root.as_ref()?.content {
+        BlockContent::Page { title } => Some(title.plain.as_str()),
+        _ => None,
+    }
+}
+
 impl PlaygroundView {
+    /// Build a candidate for anchorless `DeleteRange` when all selected `(parent_id, id)` pairs
+    /// form a contiguous range of unfolded leaf children under one top-level Page-visible note.
+    pub(crate) fn delete_selection_splice_candidate(
+        &self,
+        snapshot: &PageSnapshot,
+        top_selected: &[(String, String)],
+        has_fallback: bool,
+    ) -> Option<DeleteSelectionSplice> {
+        if self.mode != crate::PlaygroundMode::Page || has_fallback || top_selected.is_empty() {
+            return None;
+        }
+        let parent_id = &top_selected[0].0;
+        if top_selected.iter().any(|(p, _)| p != parent_id) {
+            return None;
+        }
+        let root = snapshot.root.as_ref()?;
+        let old_title = page_title_plain(snapshot)?.to_owned();
+        let note = root.children.iter().find(|child| {
+            child.id == *parent_id
+                && !child.is_edgeless_only()
+                && matches!(child.content, BlockContent::Note { hidden: false, .. })
+        })?;
+        if note.children.len() <= top_selected.len() {
+            return None;
+        }
+        let selected: std::collections::HashSet<&str> =
+            top_selected.iter().map(|(_, id)| id.as_str()).collect();
+        if selected.len() != top_selected.len() {
+            return None;
+        }
+        let anchor = note
+            .children
+            .iter()
+            .position(|n| n.id == top_selected[0].1)?;
+        let mut min_slot = anchor;
+        while min_slot > 0 && selected.contains(note.children[min_slot - 1].id.as_str()) {
+            min_slot -= 1;
+        }
+        let mut max_slot = anchor;
+        while max_slot + 1 < note.children.len()
+            && selected.contains(note.children[max_slot + 1].id.as_str())
+        {
+            max_slot += 1;
+        }
+        if max_slot - min_slot + 1 != selected.len() {
+            return None;
+        }
+        if !note.children[min_slot..=max_slot]
+            .iter()
+            .all(|n| is_unfolded_leaf_node(n, &self.flow.local_collapsed))
+        {
+            return None;
+        }
+        let removed_ids = note.children[min_slot..=max_slot]
+            .iter()
+            .map(|n| n.id.clone())
+            .collect();
+        let expected_prev_id = min_slot
+            .checked_sub(1)
+            .and_then(|i| note.children.get(i))
+            .map(|n| n.id.clone());
+        let expected_next_id = note.children.get(max_slot + 1).map(|n| n.id.clone());
+        Some(DeleteSelectionSplice {
+            base: self.splice_base(),
+            parent_id: parent_id.clone(),
+            slot: min_slot,
+            removed_ids,
+            old_children_len: note.children.len(),
+            old_title,
+            expected_prev_id,
+            expected_next_id,
+        })
+    }
+
+    /// Arm an anchorless `DeleteRange` hint after `did_edit` once the new snapshot proves every
+    /// selected block was deleted, no fallback was added, and the title did not change.
+    pub(crate) fn arm_delete_selection_splice(&mut self, candidate: Option<DeleteSelectionSplice>) {
+        let Some(c) = candidate else {
+            return;
+        };
+        if self.mode != crate::PlaygroundMode::Page || self.env_rev != c.base.env_rev {
+            return;
+        }
+        let Some(snapshot) = self.snapshot.as_deref() else {
+            return;
+        };
+        if page_title_plain(snapshot) != Some(c.old_title.as_str()) {
+            return;
+        }
+        let Some(note) = snapshot.root.as_ref().and_then(|root| {
+            root.children.iter().find(|child| {
+                child.id == c.parent_id
+                    && !child.is_edgeless_only()
+                    && matches!(child.content, BlockContent::Note { hidden: false, .. })
+            })
+        }) else {
+            return;
+        };
+        if note.children.len() + c.removed_ids.len() != c.old_children_len {
+            return;
+        }
+        let prev_matches = c
+            .slot
+            .checked_sub(1)
+            .and_then(|i| note.children.get(i))
+            .map(|n| n.id.as_str())
+            == c.expected_prev_id.as_deref();
+        let next_matches =
+            note.children.get(c.slot).map(|n| n.id.as_str()) == c.expected_next_id.as_deref();
+        if !prev_matches || !next_matches {
+            return;
+        }
+        self.arm_flow_splice_hint(
+            c.base.epoch,
+            c.base.doc_rev,
+            c.base.had_dirty_text,
+            Some((
+                c.parent_id,
+                c.slot,
+                FlowSpliceOp::DeleteRange {
+                    edited_id: None,
+                    removed_ids: c.removed_ids,
+                },
+            )),
+        );
+    }
+
+    /// Build a candidate for same-parent single-leaf reorder under a top-level Page-visible note.
+    pub(crate) fn reorder_splice_candidate(
+        &self,
+        snapshot: &PageSnapshot,
+        parent_id: &str,
+        old_slot: usize,
+        new_slot: usize,
+    ) -> Option<ReorderSplice> {
+        if self.mode != crate::PlaygroundMode::Page || old_slot == new_slot {
+            return None;
+        }
+        let root = snapshot.root.as_ref()?;
+        let note = root.children.iter().find(|child| {
+            child.id == parent_id
+                && !child.is_edgeless_only()
+                && matches!(child.content, BlockContent::Note { hidden: false, .. })
+        })?;
+        if old_slot >= note.children.len() || new_slot >= note.children.len() {
+            return None;
+        }
+        Some(ReorderSplice {
+            base: self.splice_base(),
+            parent_id: parent_id.to_owned(),
+            old_slot,
+            new_slot,
+        })
+    }
+
+    /// Arm a `Reorder` hint after `did_edit` when the mode and environment revision did not change.
+    pub(crate) fn arm_reorder_splice(&mut self, candidate: Option<ReorderSplice>) {
+        let Some(c) = candidate else {
+            return;
+        };
+        if self.mode != crate::PlaygroundMode::Page || self.env_rev != c.base.env_rev {
+            return;
+        }
+        self.arm_flow_splice_hint(
+            c.base.epoch,
+            c.base.doc_rev,
+            c.base.had_dirty_text,
+            Some((
+                c.parent_id,
+                c.old_slot.min(c.new_slot),
+                FlowSpliceOp::Reorder {
+                    old_slot: c.old_slot,
+                    new_slot: c.new_slot,
+                },
+            )),
+        );
+    }
     /// Take a hint from the current Page layout before a paragraph changes type.
     pub(crate) fn paragraph_kind_splice_candidate<'a>(
         &self,
@@ -440,6 +653,12 @@ pub(crate) fn try_reuse_or_splice_layout(
                 Ok(layout) => {
                     #[cfg(test)]
                     match hint.op {
+                        FlowSpliceOp::DeleteRange { .. } => {
+                            DELETE_RANGE_LAYOUT_SPLICE_HITS.with(|hits| hits.set(hits.get() + 1));
+                        }
+                        FlowSpliceOp::Reorder { .. } => {
+                            REORDER_LAYOUT_SPLICE_HITS.with(|hits| hits.set(hits.get() + 1));
+                        }
                         FlowSpliceOp::Reparent { .. } => {
                             REPARENT_LAYOUT_SPLICE_HITS.with(|hits| hits.set(hits.get() + 1));
                         }
@@ -490,7 +709,8 @@ mod tests {
         DocState, HOME_PAGE_ID, PageSlot, PlaygroundView,
         editor_session::{DocPoint, DocumentSelection},
         layout_splice::{
-            FlowSpliceOp, INSERT_BATCH_LAYOUT_SPLICE_HITS, REPARENT_LAYOUT_SPLICE_HITS,
+            DELETE_RANGE_LAYOUT_SPLICE_HITS, FlowSpliceOp, INSERT_BATCH_LAYOUT_SPLICE_HITS,
+            REORDER_LAYOUT_SPLICE_HITS, REPARENT_LAYOUT_SPLICE_HITS,
         },
     };
 
@@ -1930,6 +2150,247 @@ mod tests {
                 assert_eq!(INSERT_BATCH_LAYOUT_SPLICE_HITS.with(|h| h.get()), hits);
                 assert!(got.stats.laid_out > 3, "embed fallback laid out {}", got.stats.laid_out);
                 assert_flow_parity(&got, &fresh_full_layout(view, width, w), &["p2", "embed0"], "embed");
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn anchorless_delete_and_reorder_splices_hit_fast_path_and_match_cold_layout() {
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                view.set_document(seeded_page(80), cx);
+                let width = view
+                    .current_page_geometry(f32::from(w.viewport_size().width))
+                    .column_width;
+                let _ = view.ensure_layout(width, w).unwrap();
+
+                // 1. Block selection delete (mid range) hits anchorless DeleteRange splice.
+                let del_ids: Vec<String> = (10..20).map(|i| format!("p{i}")).collect();
+                view.set_block_selection(del_ids, false, w, cx);
+                let hits = DELETE_RANGE_LAYOUT_SPLICE_HITS.with(|h| h.get());
+                view.delete_selected_blocks(w, cx).unwrap();
+                assert!(matches!(
+                    view.pending_flow_splice.as_ref().map(|h| &h.op),
+                    Some(FlowSpliceOp::DeleteRange {
+                        edited_id: None,
+                        ..
+                    })
+                ));
+                let got = view.ensure_layout(width, w).unwrap();
+                assert_eq!(DELETE_RANGE_LAYOUT_SPLICE_HITS.with(|h| h.get()), hits + 1);
+                assert_eq!(got.stats.laid_out, 0);
+                assert!(got.lookup.exact_int_y());
+                assert_flow_parity(
+                    &got,
+                    &fresh_full_layout(view, width, w),
+                    &["p9", "p20"],
+                    "delete_selection_mid",
+                );
+                drop(got);
+
+                // 2. Block selection delete at slot == 0 hits anchorless DeleteRange splice.
+                view.set_block_selection(vec!["p0".into(), "p1".into()], false, w, cx);
+                let hits = DELETE_RANGE_LAYOUT_SPLICE_HITS.with(|h| h.get());
+                view.delete_selected_blocks(w, cx).unwrap();
+                let got = view.ensure_layout(width, w).unwrap();
+                assert_eq!(DELETE_RANGE_LAYOUT_SPLICE_HITS.with(|h| h.get()), hits + 1);
+                assert_eq!(got.stats.laid_out, 0);
+                assert_flow_parity(
+                    &got,
+                    &fresh_full_layout(view, width, w),
+                    &["p2", "p3"],
+                    "delete_selection_slot0",
+                );
+                drop(got);
+
+                // 3. Mobile delete_current_block hits anchorless DeleteRange splice.
+                view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p30", 0)));
+                let hits = DELETE_RANGE_LAYOUT_SPLICE_HITS.with(|h| h.get());
+                view.delete_current_block(w, cx).unwrap();
+                let got = view.ensure_layout(width, w).unwrap();
+                assert_eq!(DELETE_RANGE_LAYOUT_SPLICE_HITS.with(|h| h.get()), hits + 1);
+                assert_eq!(got.stats.laid_out, 0);
+                assert_flow_parity(
+                    &got,
+                    &fresh_full_layout(view, width, w),
+                    &["p29", "p31"],
+                    "mobile_delete",
+                );
+                drop(got);
+
+                // 4. move_block_by_shortcut (up & down) hits Reorder splice.
+                view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p40", 0)));
+                for (label, up) in [("shortcut_up", true), ("shortcut_down", false)] {
+                    let hits = REORDER_LAYOUT_SPLICE_HITS.with(|h| h.get());
+                    view.move_block_by_shortcut(up, w, cx).unwrap();
+                    assert!(matches!(
+                        view.pending_flow_splice.as_ref().map(|h| &h.op),
+                        Some(FlowSpliceOp::Reorder { .. })
+                    ));
+                    let got = view.ensure_layout(width, w).unwrap();
+                    assert_eq!(
+                        REORDER_LAYOUT_SPLICE_HITS.with(|h| h.get()),
+                        hits + 1,
+                        "{label}"
+                    );
+                    assert_eq!(got.stats.laid_out, 0, "{label}");
+                    assert!(got.lookup.exact_int_y(), "{label}");
+                    assert_flow_parity(
+                        &got,
+                        &fresh_full_layout(view, width, w),
+                        &["p39", "p40", "p41"],
+                        label,
+                    );
+                    drop(got);
+                }
+
+                // 5. Same-parent single-leaf DnD (run_reorder_many) hits Reorder splice.
+                let hits = REORDER_LAYOUT_SPLICE_HITS.with(|h| h.get());
+                view.run_reorder_many("note", vec!["p50".into()], 35, w, cx)
+                    .unwrap();
+                assert!(matches!(
+                    view.pending_flow_splice.as_ref().map(|h| &h.op),
+                    Some(FlowSpliceOp::Reorder { .. })
+                ));
+                let got = view.ensure_layout(width, w).unwrap();
+                assert_eq!(REORDER_LAYOUT_SPLICE_HITS.with(|h| h.get()), hits + 1);
+                assert_eq!(got.stats.laid_out, 0);
+                assert!(got.lookup.exact_int_y());
+                assert_flow_parity(
+                    &got,
+                    &fresh_full_layout(view, width, w),
+                    &["p50", "p49", "p51"],
+                    "dnd_reorder",
+                );
+                drop(got);
+
+                // 6. Moving a block into a preceding collapsed heading shadow must fail closed.
+                for (label, first_kind, move_id, up, hidden_id) in [
+                    (
+                        "collapsed_h1_move_p_up",
+                        ParagraphType::H1,
+                        "p2",
+                        true,
+                        "p2",
+                    ),
+                    (
+                        "collapsed_h2_move_h1_down",
+                        ParagraphType::H2,
+                        "h1",
+                        false,
+                        "p2",
+                    ),
+                ] {
+                    let mut state = DocState::new(label, 200).unwrap();
+                    state
+                        .workspace
+                        .create_page(HOME_PAGE_ID, "Collapse Reorder", 1)
+                        .unwrap();
+                    let page = state.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+                    page.add_block(
+                        "root",
+                        BlockSpec::Page {
+                            title: "Collapse Reorder".into(),
+                        },
+                        None,
+                        None,
+                        1,
+                    )
+                    .unwrap();
+                    page.add_block(
+                        "note",
+                        BlockSpec::Note { xywh: None },
+                        Some("root"),
+                        None,
+                        2,
+                    )
+                    .unwrap();
+                    page.add_block(
+                        "ha",
+                        BlockSpec::Paragraph {
+                            paragraph_type: first_kind,
+                            text: "Collapsed A".into(),
+                        },
+                        Some("note"),
+                        None,
+                        3,
+                    )
+                    .unwrap();
+                    page.set_block_prop(
+                        "ha",
+                        "prop:collapsed",
+                        y_octo::SessionValue::Any(y_octo::Any::True),
+                        4,
+                    )
+                    .unwrap();
+                    page.add_block(
+                        "h1",
+                        BlockSpec::Paragraph {
+                            paragraph_type: ParagraphType::H1,
+                            text: "Open B".into(),
+                        },
+                        Some("note"),
+                        None,
+                        5,
+                    )
+                    .unwrap();
+                    page.add_block(
+                        "p2",
+                        BlockSpec::Paragraph {
+                            paragraph_type: ParagraphType::Text,
+                            text: "moved body".into(),
+                        },
+                        Some("note"),
+                        None,
+                        6,
+                    )
+                    .unwrap();
+                    page.add_block(
+                        "p3",
+                        BlockSpec::Paragraph {
+                            paragraph_type: ParagraphType::Text,
+                            text: "tail body".into(),
+                        },
+                        Some("note"),
+                        None,
+                        7,
+                    )
+                    .unwrap();
+                    view.set_document(state, cx);
+                    let _ = view.ensure_layout(width, w).unwrap();
+                    view.editor.selection =
+                        Some(DocumentSelection::caret(DocPoint::new(move_id, 0)));
+                    let hits = REORDER_LAYOUT_SPLICE_HITS.with(|h| h.get());
+                    view.move_block_by_shortcut(up, w, cx).unwrap();
+                    let got = view.ensure_layout(width, w).unwrap();
+                    assert_eq!(
+                        REORDER_LAYOUT_SPLICE_HITS.with(|h| h.get()),
+                        hits,
+                        "{label}: must fail closed"
+                    );
+                    assert!(
+                        got.position(hidden_id).is_none(),
+                        "{label}: {hidden_id} must be hidden under collapsed heading"
+                    );
+                    let cold = fresh_full_layout(view, width, w);
+                    assert_eq!(got.blocks.len(), cold.blocks.len(), "{label}: block count");
+                    assert_eq!(got.height, cold.height, "{label}: height");
+                    assert_flow_parity(&got, &cold, &["ha", "h1", "p3"], label);
+                    drop(got);
+                }
             })
             .unwrap();
         });

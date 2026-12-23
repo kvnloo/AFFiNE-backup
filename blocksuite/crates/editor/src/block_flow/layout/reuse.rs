@@ -394,6 +394,21 @@ impl BlockFlow {
                 text_preedit,
             );
         }
+        if let FlowStructuralSplice::Reorder {
+            parent_id,
+            old_slot,
+            new_slot,
+        } = splice
+        {
+            return self.relayout_reorder_splice(
+                previous,
+                input,
+                parent_id,
+                old_slot,
+                new_slot,
+                text_preedit,
+            );
+        }
         if text_preedit.is_some()
             || input.equation_draft.is_some()
             || input.direction != previous.direction
@@ -420,7 +435,8 @@ impl BlockFlow {
             FlowStructuralSplice::DeleteRange { .. }
             | FlowStructuralSplice::Reparent { .. }
             | FlowStructuralSplice::InsertBatch { .. }
-            | FlowStructuralSplice::ParagraphKind { .. } => {
+            | FlowStructuralSplice::ParagraphKind { .. }
+            | FlowStructuralSplice::Reorder { .. } => {
                 return Err((previous, 0));
             }
         };
@@ -453,7 +469,8 @@ impl BlockFlow {
             FlowStructuralSplice::DeleteRange { .. }
             | FlowStructuralSplice::Reparent { .. }
             | FlowStructuralSplice::InsertBatch { .. }
-            | FlowStructuralSplice::ParagraphKind { .. } => {
+            | FlowStructuralSplice::ParagraphKind { .. }
+            | FlowStructuralSplice::Reorder { .. } => {
                 return Err((previous, 0));
             }
         };
@@ -501,7 +518,8 @@ impl BlockFlow {
             FlowStructuralSplice::DeleteRange { .. }
             | FlowStructuralSplice::Reparent { .. }
             | FlowStructuralSplice::InsertBatch { .. }
-            | FlowStructuralSplice::ParagraphKind { .. } => {
+            | FlowStructuralSplice::ParagraphKind { .. }
+            | FlowStructuralSplice::Reorder { .. } => {
                 return Err((previous, 0));
             }
         };

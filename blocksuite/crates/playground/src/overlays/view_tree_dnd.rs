@@ -241,7 +241,7 @@ impl PlaygroundView {
 
     /// Reorder blocks into `parent_id` before `insert_index` in one undo step.
     /// Preserve the multi-block selection.
-    pub(super) fn run_reorder_many(
+    pub(crate) fn run_reorder_many(
         &mut self,
         parent_id: &str,
         child_ids: Vec<String>,
@@ -319,6 +319,15 @@ impl PlaygroundView {
         let anchor_sibling_id = anchor
             .filter(|_| direct.is_none())
             .map(|(_, child)| child.id.clone());
+        let reorder_splice = if let Some((_, old_parent_id, new_idx)) = direct
+            && child_ids.len() == 1
+            && old_parent_id == parent_id
+            && let [(_, _, cur_idx)] = old_parents.as_slice()
+        {
+            self.reorder_splice_candidate(&snapshot, parent_id, *cur_idx, new_idx)
+        } else {
+            None
+        };
         drop(snapshot);
         let before = self.selection_snapshot();
         let now = self.now_ms(cx) as u64;
@@ -377,6 +386,9 @@ impl PlaygroundView {
         }
         let keep_multi = child_ids.len() > 1 || self.editor.block_selection.len() > 1;
         self.did_edit(commit, None, window, cx);
+        if !had_local_collapse {
+            self.arm_reorder_splice(reorder_splice);
+        }
         if keep_multi {
             self.clear_block_selection_fields();
             self.editor.block_selection_anchor = child_ids.first().cloned();

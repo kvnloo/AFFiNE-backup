@@ -1,6 +1,7 @@
 mod fingerprint;
 mod insert_splice;
 mod kind_splice;
+mod reorder_splice;
 mod reparent_splice;
 mod reuse;
 mod splice;
@@ -792,7 +793,7 @@ pub(super) mod tests {
                 Some(FlowStructuralSplice::DeleteRange {
                     parent_id: "note",
                     slot: 0,
-                    edited_id: "p0",
+                    edited_id: Some("p0"),
                     removed_ids: &removed_ids,
                 }),
             ),
@@ -952,7 +953,10 @@ pub(super) mod tests {
                         layout.lookup.exact_int_y(),
                         matches!(
                             operation,
-                            "no dirty images" | "hidden image" | "same image height"
+                            "delete range"
+                                | "no dirty images"
+                                | "hidden image"
+                                | "same image height"
                         ),
                         "{label}",
                     );

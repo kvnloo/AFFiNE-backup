@@ -450,6 +450,19 @@ impl PlaygroundView {
             return Ok(true);
         }
 
+        let reorder_splice = if let [(old_slot, _)] = indices.as_slice()
+            && strip.is_none()
+            && !noop
+        {
+            let dest = if up {
+                target_insert_slot
+            } else {
+                target_insert_slot.saturating_sub(1)
+            };
+            self.reorder_splice_candidate(&snapshot, &parent_id, *old_slot, dest)
+        } else {
+            None
+        };
         drop(snapshot);
         let page = self.page_mut()?;
         let before = if preserve_sel || strip.is_some() {
@@ -508,6 +521,7 @@ impl PlaygroundView {
         }
         self.editor.last_typing = None;
         self.did_edit(commit, None, w, cx);
+        self.arm_reorder_splice(reorder_splice);
         Ok(true)
     }
 
