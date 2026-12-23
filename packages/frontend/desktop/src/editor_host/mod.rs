@@ -27,7 +27,6 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use blocksuite_playground_doc::try_random_client_id;
 use playground::{PlaygroundMode, PlaygroundView};
 use ui::{Context, Entity};
 use ui_tokens::ThemeMode;
@@ -184,11 +183,7 @@ fn apply_update_to_playground(
     view.edit_document(cx, |doc_state| {
         if has_update && let Ok(page) = doc_state.workspace.ensure_page(doc_id) {
             let _ = page.apply_remote_update_v1(update);
-            if page.inner().client_required()
-                && let Ok(cid) = try_random_client_id()
-            {
-                page.inner_mut().set_client(cid);
-            }
+            let _ = page.rotate_client_id_if_required();
         }
         if title_changed {
             let _ = doc_state.workspace.set_page_title(doc_id, title);
@@ -3754,6 +3749,119 @@ pub(crate) mod tests {
                 let view = peek.read(cx);
                 assert!(view.page_readonly());
                 assert!(view.edgeless_readonly());
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn apply_update_rotates_colliding_client_id_without_extra_revision_bump() {
+        use blocksuite_playground_doc::{
+            read::BlockContent,
+            schema::{BlockSpec, ParagraphType},
+            session::PageDocSession,
+        };
+        use playground::PlaygroundMode;
+
+        use super::{DesktopEditorHost, apply_update_to_playground};
+
+        let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-01");
+        let doc_id = state.store.create_doc(
+            "Fast Path Doc",
+            affine_store::directory::DocMode::Page,
+            None,
+            10,
+        );
+        {
+            let entry = state.store.docs.get_mut(&doc_id).unwrap();
+            let sess = entry.ensure_session().unwrap();
+            let note_id = sess
+                .read_page_snapshot()
+                .unwrap()
+                .root
+                .and_then(|r| {
+                    r.children
+                        .iter()
+                        .find(|c| c.flavour == "affine:note")
+                        .map(|c| c.id.clone())
+                })
+                .unwrap();
+            sess.add_block(
+                "p-fast",
+                BlockSpec::Paragraph {
+                    paragraph_type: ParagraphType::Text,
+                    text: "local".into(),
+                },
+                Some(&note_id),
+                None,
+                11,
+            )
+            .unwrap();
+            entry.revision += 1;
+        }
+
+        let (_platform, app, wh, _) = open_test_shell(state, 1280, 680);
+        app.update(|cx| {
+            wh.update(cx, |shell, _, cx| {
+                let mut host = DesktopEditorHost::new();
+                let mounted = host
+                    .mount_editor(
+                        None,
+                        &doc_id,
+                        PlaygroundMode::Page,
+                        ThemeMode::Light,
+                        false,
+                        640.0,
+                        480.0,
+                        &shell.state.store,
+                        cx,
+                    )
+                    .unwrap();
+
+                mounted.entity.update(cx, |view, cx| {
+                    let (colliding_cid, full_update, sv_before, rev_before) = {
+                        let page = view.document().workspace.page(&doc_id).unwrap();
+                        assert!(!page.inner().client_required());
+                        (
+                            page.client_id(),
+                            page.encode_update_v1().unwrap(),
+                            page.encode_state_vector_v1().unwrap(),
+                            page.revision(),
+                        )
+                    };
+
+                    // Author a single-commit remote edit using the client ID of the mounted page.
+                    let mut peer = PageDocSession::new(&doc_id, colliding_cid).unwrap();
+                    peer.apply_remote_update_v1(&full_update).unwrap();
+                    peer.insert_text("p-fast", "prop:text", 0, "peer ", 20)
+                        .unwrap();
+                    let diff = peer.encode_diff_v1(&sv_before).unwrap();
+
+                    let (rev_after, _) =
+                        apply_update_to_playground(view, &doc_id, "Fast Path Doc", &diff, cx);
+
+                    let page = view.document().workspace.page(&doc_id).unwrap();
+                    assert_ne!(page.client_id(), colliding_cid);
+                    assert!(!page.inner().client_required());
+                    // Rotating via `rotate_client_id_if_required` must not add an extra
+                    // `inner_mut()` invalidation revision bump beyond applying the remote diff.
+                    assert_eq!(rev_after, rev_before + 1);
+                    assert_eq!(page.revision(), rev_before + 1);
+
+                    // Follow-up local edit uses the rotated client ID and preserves peer text.
+                    view.edit_document(cx, |doc_state| {
+                        let page = doc_state.workspace.ensure_page(&doc_id).unwrap();
+                        page.insert_text("p-fast", "prop:text", 10, "!", 21)
+                            .unwrap();
+                    });
+                    let page = view.document().workspace.page(&doc_id).unwrap();
+                    assert_eq!(page.revision(), rev_before + 2);
+                    let snap = page.read_page_snapshot().unwrap();
+                    assert!(matches!(
+                        &snap.block("p-fast").unwrap().content,
+                        BlockContent::Paragraph { text, .. } if text.plain == "peer local!"
+                    ));
+                });
             })
             .unwrap();
         });

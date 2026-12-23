@@ -66,11 +66,7 @@ fn load_doc_into_playground(
                 && !update.is_empty()
             {
                 let _ = page.apply_remote_update_v1(&update);
-                if page.inner().client_required()
-                    && let Ok(cid) = try_random_client_id()
-                {
-                    page.inner_mut().set_client(cid);
-                }
+                let _ = page.rotate_client_id_if_required();
             }
             doc_state.workspace = ws;
             if store.has_readonly_sqlite_backing() {

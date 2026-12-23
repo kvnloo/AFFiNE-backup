@@ -30,10 +30,7 @@ pub(super) fn page_session(
     if let Some(update) = update {
         page.apply_remote_update_v1(update).ok()?;
         page.read_page_snapshot().ok()?.root?;
-        if page.inner().client_required() {
-            let next_id = blocksuite_playground_doc::try_random_client_id().ok()?;
-            page.inner_mut().set_client(next_id);
-        }
+        page.rotate_client_id_if_required().ok()?;
     } else {
         let _ = page.add_block(
             "page-root",
@@ -113,8 +110,7 @@ pub(super) fn page_session(
             }
         }
     }
-    let history = page.undo_stack_id();
-    let _ = page.inner_mut().clear_stack_history(history, true, true);
+    let _ = page.clear_undo_history();
     Some(ws)
 }
 
@@ -550,6 +546,111 @@ mod tests {
         assert_eq!(doc.body_preview, doc_summary_from_snapshot(&snapshot));
         assert_eq!(doc.blocks.len(), 4);
         assert!(doc.blocks.capacity() < capacity);
+    }
+
+    #[test]
+    fn page_session_rotates_colliding_client_id_and_clears_undo_history() {
+        let mut seed_ws = DocWorkspaceSession::new("ws-mobile", 42).unwrap();
+        let _ = seed_ws.create_page(ID, "Mobile Fast Path", 10);
+        let seed_page = seed_ws.ensure_page(ID).unwrap();
+        seed_page
+            .add_block(
+                "page-root",
+                BlockSpec::Page {
+                    title: "Mobile Fast Path".into(),
+                },
+                None,
+                None,
+                10,
+            )
+            .unwrap();
+        seed_page
+            .add_block(
+                "note-root",
+                BlockSpec::Note { xywh: None },
+                Some("page-root"),
+                None,
+                10,
+            )
+            .unwrap();
+        seed_page
+            .add_block(
+                "body-p-0",
+                BlockSpec::Paragraph {
+                    paragraph_type: ParagraphType::Text,
+                    text: "hello".into(),
+                },
+                Some("note-root"),
+                None,
+                10,
+            )
+            .unwrap();
+        let update = seed_page.encode_update_v1().unwrap();
+        let doc = MobileDocRecord {
+            id: ID.into(),
+            title: "Mobile Fast Path".into(),
+            body_preview: "hello".into(),
+            tags: Vec::new(),
+            updated_date_ms: Some(10),
+            updated_at_ms: 10,
+            is_favorite: false,
+            trashed: false,
+            journal_date: None,
+            primary_mode: affine_store::directory::DocMode::Page,
+            clock: 0,
+            outgoing_edges: Vec::new(),
+            blocks: vec![MobileDocBlock::Paragraph {
+                id: "body-p-0".into(),
+                text: "hello".into(),
+            }],
+        };
+
+        for (label, maybe_update, expect_rotated) in [
+            ("colliding_update", Some(update.as_slice()), true),
+            ("seeded_without_update", None, false),
+        ] {
+            let mut ws = page_session(42, "ws-mobile", &doc, maybe_update).unwrap();
+            let page = ws.ensure_page(ID).unwrap();
+            assert_eq!(page.client_id() != 42, expect_rotated, "{label}");
+            assert!(!page.inner().client_required(), "{label}");
+            assert!(!page.can_undo() && !page.can_redo(), "{label}");
+
+            let rev_before_edit = page.revision();
+            page.insert_text("body-p-0", "prop:text", 5, " world", 20)
+                .unwrap();
+            assert!(page.revision() > rev_before_edit, "{label}");
+            assert!(page.can_undo(), "{label}");
+            let edited = page.read_page_snapshot().unwrap();
+            assert!(
+                matches!(
+                    &edited.block("body-p-0").unwrap().content,
+                    BlockContent::Paragraph { text, .. } if text.plain == "hello world"
+                ),
+                "{label}"
+            );
+
+            assert!(page.undo().unwrap().is_some(), "{label}");
+            assert!(!page.can_undo(), "{label}");
+            assert!(page.can_redo(), "{label}");
+            let undone = page.read_page_snapshot().unwrap();
+            assert!(
+                matches!(
+                    &undone.block("body-p-0").unwrap().content,
+                    BlockContent::Paragraph { text, .. } if text.plain == "hello"
+                ),
+                "{label}"
+            );
+
+            assert!(page.redo().unwrap().is_some(), "{label}");
+            let redone = page.read_page_snapshot().unwrap();
+            assert!(
+                matches!(
+                    &redone.block("body-p-0").unwrap().content,
+                    BlockContent::Paragraph { text, .. } if text.plain == "hello world"
+                ),
+                "{label}"
+            );
+        }
     }
 
     impl crate::views::MobileShellView {
