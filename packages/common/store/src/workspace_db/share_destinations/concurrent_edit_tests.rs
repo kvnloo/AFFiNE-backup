@@ -180,16 +180,22 @@ fn concurrent_public_rename_and_share_preserve_name_and_members_before_and_after
                     );
                     let rows = doc
                         .root
+                        .session()
+                        .unwrap()
                         .read_array(&TypeTarget::Path(
                             TypePath::root("setting").key("collections"),
                         ))
                         .unwrap();
                     assert!(rows.iter().all(|row| {
                         matches!(row, SessionReadValue::Any(Any::Object(_)))
-                            && field_string(&doc.root, row, "customMeta").as_deref() == Some("keep")
+                            && field_string(doc.root.session().unwrap(), row, "customMeta")
+                                .as_deref()
+                                == Some("keep")
                     }));
                     assert_eq!(
-                        merge_collection(&doc.root, &rows).unwrap().update_date,
+                        merge_collection(doc.root.session().unwrap(), &rows)
+                            .unwrap()
+                            .update_date,
                         Some(42)
                     );
                 });
@@ -270,7 +276,15 @@ fn duplicate_collection_rows_fold_on_rename_and_share_without_losing_members() {
             .unwrap()
             .unwrap();
         for doc in [&renamer, &sharer] {
-            assert_eq!(doc.root.read_array(&collections).unwrap().len(), 1);
+            assert_eq!(
+                doc.root
+                    .session()
+                    .unwrap()
+                    .read_array(&collections)
+                    .unwrap()
+                    .len(),
+                1
+            );
         }
         assert_after_exchange(renamer, &rename_frame, sharer, &share_frame, |doc| {
             assert_eq!(
@@ -319,7 +333,15 @@ fn same_name_rename_merges_duplicate_collection_members() -> StoreResult<()> {
 
         assert!(doc.edit_workspace_navigation(&rename, 42)?.is_some());
         let collections = TypeTarget::Path(TypePath::root("setting").key("collections"));
-        assert_eq!(doc.root.read_array(&collections).unwrap().len(), 1);
+        assert_eq!(
+            doc.root
+                .session()
+                .unwrap()
+                .read_array(&collections)
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(doc.navigation_collections()?, Some(vec![projected]));
         assert!(doc.edit_workspace_navigation(&rename, 43)?.is_none());
     }
@@ -345,7 +367,12 @@ fn share_destinations_validates_targets_and_appends_only_new_tags() -> StoreResu
                 .map(drop)
                 .map_err(y_error)
         })?;
-        let tags_before = doc.root.get_map_value(&target, "tags").unwrap();
+        let tags_before = doc
+            .root
+            .session()
+            .unwrap()
+            .get_map_value(&target, "tags")
+            .unwrap();
         let before = doc.encode_update_v1()?;
         assert!(matches!(
             doc.apply_share_destinations("missing", &[], Some("c"), true),
@@ -362,7 +389,11 @@ fn share_destinations_validates_targets_and_appends_only_new_tags() -> StoreResu
                 .is_some()
         );
         assert_eq!(
-            doc.root.get_map_value(&target, "tags").unwrap(),
+            doc.root
+                .session()
+                .unwrap()
+                .get_map_value(&target, "tags")
+                .unwrap(),
             tags_before
         );
         assert_eq!(
@@ -377,7 +408,11 @@ fn share_destinations_validates_targets_and_appends_only_new_tags() -> StoreResu
         assert_eq!(doc.get_page("page-one")?.unwrap().tags, ["existing", "new"]);
         if let Some(SessionReadValue::Array(id)) = tags_before {
             assert_eq!(
-                doc.root.get_map_value(&target, "tags").unwrap(),
+                doc.root
+                    .session()
+                    .unwrap()
+                    .get_map_value(&target, "tags")
+                    .unwrap(),
                 Some(SessionReadValue::Array(id))
             );
         }
@@ -482,6 +517,8 @@ fn legacy_minimal_root_creates_and_reopens_destinations_sequentially() {
         assert_destinations(&cold, &["one", "two"]);
         let rows = cold
             .root
+            .session()
+            .unwrap()
             .read_array(&TypeTarget::Path(
                 TypePath::root("setting").key("collections"),
             ))
@@ -583,6 +620,8 @@ fn assert_legacy_wire_values(doc: &WorkspaceRootDoc) {
     ] {
         assert_eq!(
             doc.root
+                .session()
+                .unwrap()
                 .get_map_value(&TypeTarget::Path(path), key)
                 .unwrap(),
             Some(SessionReadValue::Any(Any::True))
@@ -590,6 +629,8 @@ fn assert_legacy_wire_values(doc: &WorkspaceRootDoc) {
     }
     let tag_rows = doc
         .root
+        .session()
+        .unwrap()
         .read_array(&TypeTarget::Path(tags.key("options")))
         .unwrap();
     assert!(matches!(
@@ -601,6 +642,8 @@ fn assert_legacy_wire_values(doc: &WorkspaceRootDoc) {
     ));
     let collection_rows = doc
         .root
+        .session()
+        .unwrap()
         .read_array(&TypeTarget::Path(setting.key("collections")))
         .unwrap();
     assert!(matches!(
@@ -608,7 +651,11 @@ fn assert_legacy_wire_values(doc: &WorkspaceRootDoc) {
         SessionReadValue::Any(Any::Null)
     ));
     assert_eq!(
-        field(&doc.root, &collection_rows[0], "customMeta"),
+        field(
+            doc.root.session().unwrap(),
+            &collection_rows[0],
+            "customMeta"
+        ),
         Some(SessionReadValue::Any(Any::True))
     );
 }

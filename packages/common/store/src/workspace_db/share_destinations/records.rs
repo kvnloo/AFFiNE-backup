@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use y_octo::{Any, DocSession, SessionReadValue, SessionValue, TypePath, TypeTarget, YTypeKind};
 
 use super::{
-    CollectionFilter, WorkspaceCollection, WorkspaceTag, array_values, as_string, field, y_error,
+    CollectionFilter, RootRead, RootValue, WorkspaceCollection, WorkspaceTag, array_values, field,
+    y_error,
 };
 use crate::error::StoreResult;
 
@@ -74,16 +75,16 @@ pub(super) enum CollectionChange<'a> {
     Update(&'a WorkspaceCollection),
 }
 
-pub(super) struct MergedCollection<'a> {
-    pub(super) winner: &'a SessionReadValue,
+pub(super) struct MergedCollection<'a, V = SessionReadValue> {
+    pub(super) winner: &'a V,
     pub(super) update_date: Option<i64>,
     pub(super) allow_list: Vec<String>,
 }
 
-pub(super) fn merge_collection<'a>(
-    root: &DocSession<()>,
-    items: impl IntoIterator<Item = &'a SessionReadValue>,
-) -> Option<MergedCollection<'a>> {
+pub(super) fn merge_collection<'a, R: RootRead>(
+    root: &R,
+    items: impl IntoIterator<Item = &'a R::Value>,
+) -> Option<MergedCollection<'a, R::Value>> {
     let mut items = items.into_iter();
     let first = items.next()?;
     let mut merged = MergedCollection {
@@ -93,13 +94,7 @@ pub(super) fn merge_collection<'a>(
     };
     let mut seen = BTreeSet::new();
     for item in std::iter::once(first).chain(items) {
-        let date = match field(root, item, "updateDate") {
-            Some(SessionReadValue::Any(Any::Integer(n))) => Some(i64::from(n)),
-            Some(SessionReadValue::Any(Any::BigInt64(n))) => Some(n),
-            Some(SessionReadValue::Any(Any::Float64(n))) => Some(n.0 as i64),
-            Some(SessionReadValue::Any(Any::Float32(n))) => Some(n.0 as i64),
-            _ => None,
-        };
+        let date = field(root, item, "updateDate").and_then(|date| date.as_i64());
         // For equal dates, keep the first entry in the shared array order.
         if date > merged.update_date {
             merged.winner = item;
@@ -111,7 +106,7 @@ pub(super) fn merge_collection<'a>(
             merged.allow_list.extend(
                 values
                     .into_iter()
-                    .filter_map(as_string)
+                    .filter_map(RootValue::into_string)
                     .filter(|id| seen.insert(id.clone())),
             );
         }
@@ -414,7 +409,7 @@ mod tests {
         ]);
         let updated = root.encode_update_v1().unwrap();
         let reopened = WorkspaceRootDoc::from_update_v1("workspace", 2, &updated).unwrap();
-        yjs::assert_native_map_arrays(&reopened.root, &checks);
+        yjs::assert_native_map_arrays(reopened.root.session().unwrap(), &checks);
         yjs::assert_map_arrays(&project, &updated, &checks);
         assert_eq!(
             reopened.get_page("2").unwrap().unwrap().tags,
@@ -494,7 +489,7 @@ mod tests {
                 [["meta", "pages", 0, "tags"], ["a", "unknown", { "legacy": true }, "b", "c"]]
             ]);
             let reopened = WorkspaceRootDoc::from_update_v1("workspace", 2, &updated).unwrap();
-            yjs::assert_native_map_arrays(&reopened.root, &checks);
+            yjs::assert_native_map_arrays(reopened.root.session().unwrap(), &checks);
             yjs::assert_map_arrays(&project, &updated, &checks);
             assert_eq!(
                 reopened.get_page("p").unwrap().unwrap().tags,
@@ -531,7 +526,7 @@ mod tests {
         let checks = json!(checks);
         let updated = root.encode_update_v1().unwrap();
         let reopened = WorkspaceRootDoc::from_update_v1("workspace", 2, &updated).unwrap();
-        yjs::assert_native_map_arrays(&reopened.root, &checks);
+        yjs::assert_native_map_arrays(reopened.root.session().unwrap(), &checks);
         yjs::assert_map_arrays(&project, &updated, &checks);
     }
 }

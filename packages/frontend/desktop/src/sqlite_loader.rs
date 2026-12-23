@@ -667,7 +667,7 @@ fn open_sqlite_workspace_with_timeout(
         try_random_client_id().context("failed to generate CSPRNG client_id for SQLite open")?;
 
     let mut db = if !root_bytes.is_empty() {
-        let root = WorkspaceRootDoc::from_update_v1_readonly(&*space_id, client_id, &root_bytes)
+        let root = WorkspaceRootDoc::from_update_v1_readonly(&*space_id, client_id, root_bytes)
             .with_context(|| {
                 format!("failed to decode SQLite snapshots/updates for workspace root `{space_id}`")
             })?;

@@ -17,6 +17,8 @@ use self::records::{
 #[cfg(test)]
 use super::PageIdSource;
 use super::WorkspaceRootDoc;
+use super::root_doc_page_tags::read_page_tags;
+use super::root_doc_readonly::{RootBacking, RootRead, RootValue, read_root};
 use crate::error::{StoreError, StoreResult};
 
 /// A tag in the workspace root's tag options.
@@ -95,7 +97,7 @@ impl WorkspaceRootDoc {
     pub(super) fn prepare_navigation_lists(&mut self) -> StoreResult<Vec<ListInit>> {
         let mut lists = Vec::new();
         for (name, path) in [("meta", TAGS), ("setting", COLLECTIONS)] {
-            if let Some(init) = prepare_list_init(&mut self.root, name, path)? {
+            if let Some(init) = prepare_list_init(self.ensure_session()?, name, path)? {
                 lists.push(init);
             }
         }
@@ -113,61 +115,34 @@ impl WorkspaceRootDoc {
     }
 
     fn has_navigation_list(&self, name: &str, path: &[&str]) -> bool {
-        matches!(
-            find_list(&self.root, name, path),
-            Some(SessionReadValue::Array(_) | SessionReadValue::Any(Any::Array(_)))
-        )
+        read_root!(self, root => find_list(root, name, path)
+            .is_some_and(|list| list.is_shared_array() || list.is_plain_array()))
     }
 
     /// Read tag definitions without writing back to the root.
     pub fn navigation_tags(&self) -> StoreResult<Option<Vec<WorkspaceTag>>> {
-        self.read_navigation("meta", TAGS, read_tag)
+        read_root!(self, root => read_navigation(root, "meta", TAGS, read_tag))
     }
 
     /// Read tags with their update date, or creation date when they have no update date.
     pub fn navigation_tags_with_sort_dates(
         &self,
     ) -> StoreResult<Option<Vec<(WorkspaceTag, Option<i64>)>>> {
-        self.read_navigation("meta", TAGS, |root, item| {
+        read_root!(self, root => read_navigation(root, "meta", TAGS, |root, item| {
             let tag = read_tag(root, item)?;
-            let date = |key| match field(root, item, key)? {
-                SessionReadValue::Any(Any::Integer(n)) => Some(i64::from(n)),
-                SessionReadValue::Any(Any::BigInt64(n)) => Some(n),
-                SessionReadValue::Any(Any::Float32(n)) if n.0.is_finite() => Some(n.0 as i64),
-                SessionReadValue::Any(Any::Float64(n)) if n.0.is_finite() => Some(n.0 as i64),
-                _ => None,
+            let date = |key| {
+                let date = root.field(item, key)?;
+                date.as_f64().filter(|date| date.is_finite())?;
+                date.as_i64()
             };
             Some((tag, date("updateDate").or_else(|| date("createDate"))))
-        })
+        }))
     }
 
     /// Read collection definitions without writing back to the root.
     pub fn navigation_collections(&self) -> StoreResult<Option<Vec<WorkspaceCollection>>> {
         NAVIGATION_COLLECTIONS_CALLS.with(|calls| calls.set(calls.get().wrapping_add(1)));
-        let root = &self.root;
-        let Some(items) = find_list(root, "setting", COLLECTIONS)
-            .map(|list| array_values(root, list))
-            .transpose()?
-            .flatten()
-        else {
-            return Ok(None);
-        };
-        let mut positions = BTreeMap::new();
-        let mut groups: Vec<Vec<_>> = Vec::new();
-        for item in &items {
-            if let Some(id) = field_string(root, item, "id") {
-                let position = positions.entry(id).or_insert_with(|| {
-                    groups.push(Vec::new());
-                    groups.len() - 1
-                });
-                groups[*position].push(item);
-            }
-        }
-        let collections = groups
-            .into_iter()
-            .filter_map(|group| merge_collection(root, group))
-            .filter_map(|merged| read_collection(root, merged.winner, merged.allow_list));
-        Ok(Some(collections.collect()))
+        read_root!(self, root => read_collections(root))
     }
 
     #[doc(hidden)]
@@ -175,52 +150,27 @@ impl WorkspaceRootDoc {
         NAVIGATION_COLLECTIONS_CALLS.with(Cell::get)
     }
 
-    fn read_navigation<T>(
-        &self,
-        name: &str,
-        path: &[&str],
-        project: impl Fn(&DocSession<()>, &SessionReadValue) -> Option<T>,
-    ) -> StoreResult<Option<Vec<T>>> {
-        let Some(value) = find_list(&self.root, name, path) else {
-            return Ok(None);
-        };
-        let Some(values) = array_values(&self.root, value)? else {
-            return Ok(None);
-        };
-        Ok(Some(
-            values
-                .iter()
-                .filter_map(|value| project(&self.root, value))
-                .collect(),
-        ))
-    }
-
     /// Return the set of tag IDs registered in the workspace.
     pub fn defined_tag_ids(&self) -> StoreResult<BTreeSet<String>> {
-        let tags = find_list(&self.root, "meta", TAGS)
-            .map(|list| array_values(&self.root, list))
-            .transpose()?
-            .flatten()
-            .unwrap_or_default();
-        Ok(tags
-            .iter()
-            .filter_map(|tag| field_string(&self.root, tag, "id"))
-            .collect())
+        let ids = read_root!(self, root => {
+            read_navigation(root, "meta", TAGS, |root, tag| field_string(root, tag, "id"))
+        })?;
+        Ok(ids.unwrap_or_default())
     }
 
     /// Return the explicitly included documents of an existing collection.
     pub fn collection_allow_list(&self, collection_id: &str) -> StoreResult<Option<Vec<String>>> {
-        let Some(list) = find_list(&self.root, "setting", COLLECTIONS) else {
-            return Ok(None);
-        };
-        let Some(items) = array_values(&self.root, list)? else {
-            return Ok(None);
-        };
-        let matches = matching_items(&self.root, &items, collection_id);
-        Ok(
-            merge_collection(&self.root, matches.into_iter().map(|(_, item)| item))
-                .map(|record| record.allow_list),
-        )
+        read_root!(self, root => {
+            let Some(list) = find_list(root, "setting", COLLECTIONS) else {
+                return Ok(None);
+            };
+            let Some(items) = array_values(root, list)? else {
+                return Ok(None);
+            };
+            let matches = matching_items(root, &items, collection_id);
+            let record = merge_collection(root, matches.into_iter().map(|(_, item)| item));
+            Ok(record.map(|record| record.allow_list))
+        })
     }
 
     pub(super) fn edit_workspace_navigation(
@@ -247,14 +197,16 @@ impl WorkspaceRootDoc {
                 ("setting", COLLECTIONS, id)
             }
         };
-        let list = find_list(&self.root, name, path);
+        self.ensure_session()?;
+        let root = self.root.session()?;
+        let list = find_list(root, name, path);
         let items = list
             .clone()
-            .map(|item| array_values(&self.root, item))
+            .map(|item| array_values(root, item))
             .transpose()?
             .flatten()
             .unwrap_or_default();
-        let matches = matching_items(&self.root, &items, id);
+        let matches = matching_items(root, &items, id);
         let operation = match edit {
             NavigationEdit::AddDocToCollection { .. } => return Ok(None),
             NavigationEdit::CreateTag(tag) => ListEdit::Insert(tag_record(tag, now_ms)),
@@ -264,7 +216,7 @@ impl WorkspaceRootDoc {
             }
             NavigationEdit::RenameCollection { name, .. } => {
                 if let [(_, item)] = matches.as_slice()
-                    && field_string(&self.root, item, "name").as_deref() == Some(name)
+                    && field_string(root, item, "name").as_deref() == Some(name)
                 {
                     return Ok(None);
                 }
@@ -277,9 +229,8 @@ impl WorkspaceRootDoc {
             }
             NavigationEdit::UpdateCollection(collection) => {
                 if let [(_, item)] = matches.as_slice()
-                    && let Some(merged) = merge_collection(&self.root, [*item])
-                    && read_collection(&self.root, item, merged.allow_list).as_ref()
-                        == Some(collection)
+                    && let Some(merged) = merge_collection(root, [*item])
+                    && read_collection(root, item, merged.allow_list).as_ref() == Some(collection)
                 {
                     return Ok(None);
                 }
@@ -292,13 +243,13 @@ impl WorkspaceRootDoc {
             NavigationEdit::DeleteTag(_) | NavigationEdit::DeleteCollection(_) => ListEdit::Remove,
         };
         let pages = match edit {
-            NavigationEdit::DeleteTag(id) => tag_memberships(&self.root, id)?,
+            NavigationEdit::DeleteTag(id) => tag_memberships(root, id)?,
             _ => Vec::new(),
         };
         let changed = match &operation {
             ListEdit::Insert(_) => matches.is_empty(),
             ListEdit::RenameTag(value, _) => matches.first().is_some_and(|(_, previous)| {
-                field_string(&self.root, previous, "value").as_deref() != Some(value)
+                field_string(root, previous, "value").as_deref() != Some(value)
             }),
             ListEdit::Replace(_) | ListEdit::Remove => !matches.is_empty(),
         };
@@ -324,14 +275,12 @@ impl WorkspaceRootDoc {
         change: CollectionChange<'_>,
         now_ms: i64,
     ) -> StoreResult<Option<SessionValue>> {
-        let Some(record) = merge_collection(&self.root, matches.iter().map(|(_, item)| *item))
-        else {
+        let root = self.root.session()?;
+        let Some(record) = merge_collection(root, matches.iter().map(|(_, item)| *item)) else {
             return Ok(None);
         };
         let next_date = now_ms.max(record.update_date.map_or(1, |date| date.saturating_add(1)));
-        record
-            .into_value(&self.root, Some((change, next_date)))
-            .map(Some)
+        record.into_value(root, Some((change, next_date))).map(Some)
     }
 
     /// Validate and apply `tag_ids` (`meta.pages[doc].tags`) and `collection_id`
@@ -376,14 +325,16 @@ impl WorkspaceRootDoc {
             }
         }
 
-        let list = clean_col.and_then(|_| find_list(&self.root, "setting", COLLECTIONS));
+        self.ensure_session()?;
+        let root = self.root.session()?;
+        let list = clean_col.and_then(|_| find_list(root, "setting", COLLECTIONS));
         let items = list
             .clone()
-            .map(|list| array_values(&self.root, list))
+            .map(|list| array_values(root, list))
             .transpose()?
             .flatten()
             .unwrap_or_default();
-        let matches = clean_col.map_or_else(Vec::new, |id| matching_items(&self.root, &items, id));
+        let matches = clean_col.map_or_else(Vec::new, |id| matching_items(root, &items, id));
         if let Some(col_id) = clean_col
             && matches.is_empty()
             && require_destinations_exist
@@ -392,7 +343,7 @@ impl WorkspaceRootDoc {
                 "destination-not-found: missing collection {col_id:?}"
             )));
         }
-        let col_mutation = collection_with_added_member(&self.root, &matches, page_id)?;
+        let col_mutation = collection_with_added_member(root, &matches, page_id)?;
 
         let Some(page_target) = self
             .find_page_map_target(page_id)?
@@ -404,12 +355,13 @@ impl WorkspaceRootDoc {
             None
         } else {
             self.root
+                .session()?
                 .get_map_value(&page_target, "tags")
                 .map_err(y_error)?
         };
         let shared_tags = match &stored_tags {
             Some(SessionReadValue::Array(id)) => {
-                self.read_page_tags(SessionReadValue::Array(id.clone()))?
+                read_page_tags(self.root.session()?, SessionReadValue::Array(id.clone()))?
             }
             _ => Vec::new(),
         };
@@ -468,11 +420,50 @@ impl WorkspaceRootDoc {
     }
 }
 
-fn matching_items<'a>(
-    root: &DocSession<()>,
-    items: &'a [SessionReadValue],
+fn read_navigation<R: RootRead, T, C: FromIterator<T>>(
+    root: &R,
+    name: &str,
+    path: &[&str],
+    project: impl Fn(&R, &R::Value) -> Option<T>,
+) -> StoreResult<Option<C>> {
+    let Some(list) = find_list(root, name, path) else {
+        return Ok(None);
+    };
+    let items = root.array_items(list)?;
+    Ok(items.map(|items| items.filter_map(|item| project(root, &item)).collect()))
+}
+
+fn read_collections<R: RootRead>(root: &R) -> StoreResult<Option<Vec<WorkspaceCollection>>> {
+    let Some(items) = find_list(root, "setting", COLLECTIONS)
+        .map(|list| array_values(root, list))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let mut positions = BTreeMap::new();
+    let mut groups: Vec<Vec<_>> = Vec::new();
+    for item in &items {
+        if let Some(id) = field_string(root, item, "id") {
+            let position = positions.entry(id).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[*position].push(item);
+        }
+    }
+    let collections = groups
+        .into_iter()
+        .filter_map(|group| merge_collection(root, group))
+        .filter_map(|merged| read_collection(root, merged.winner, merged.allow_list));
+    Ok(Some(collections.collect()))
+}
+
+fn matching_items<'a, R: RootRead>(
+    root: &R,
+    items: &'a [R::Value],
     id: &str,
-) -> Vec<(usize, &'a SessionReadValue)> {
+) -> Vec<(usize, &'a R::Value)> {
     items
         .iter()
         .enumerate()
@@ -481,9 +472,9 @@ fn matching_items<'a>(
 }
 
 /// Project one collection record with its merged `allowList`.
-fn read_collection(
-    root: &DocSession<()>,
-    item: &SessionReadValue,
+fn read_collection<R: RootRead>(
+    root: &R,
+    item: &R::Value,
     allow_list: Vec<String>,
 ) -> Option<WorkspaceCollection> {
     let filters = field(root, item, "rules")
@@ -512,31 +503,15 @@ fn y_error(error: impl std::fmt::Display) -> StoreError {
     StoreError::YOcto(error.to_string())
 }
 
-fn field(root: &DocSession<()>, entry: &SessionReadValue, key: &str) -> Option<SessionReadValue> {
-    match entry {
-        SessionReadValue::Map(id) => root
-            .get_map_value(&TypeTarget::Identity(id.clone()), key)
-            .ok()
-            .flatten(),
-        SessionReadValue::Any(Any::Object(values)) => {
-            values.get(key).cloned().map(SessionReadValue::Any)
-        }
-        _ => None,
-    }
+fn field<R: RootRead>(root: &R, entry: &R::Value, key: &str) -> Option<R::Value> {
+    root.field(entry, key)
 }
 
-fn as_string(value: SessionReadValue) -> Option<String> {
-    match value {
-        SessionReadValue::Any(Any::String(value)) => Some(value),
-        _ => None,
-    }
+fn field_string<R: RootRead>(root: &R, entry: &R::Value, key: &str) -> Option<String> {
+    root.field(entry, key)?.into_string()
 }
 
-fn field_string(root: &DocSession<()>, entry: &SessionReadValue, key: &str) -> Option<String> {
-    as_string(field(root, entry, key)?)
-}
-
-fn read_tag(root: &DocSession<()>, item: &SessionReadValue) -> Option<WorkspaceTag> {
+fn read_tag<R: RootRead>(root: &R, item: &R::Value) -> Option<WorkspaceTag> {
     Some(WorkspaceTag {
         id: field_string(root, item, "id")?,
         name: field_string(root, item, "value")?,
@@ -544,31 +519,16 @@ fn read_tag(root: &DocSession<()>, item: &SessionReadValue) -> Option<WorkspaceT
     })
 }
 
-fn find_list(root: &DocSession<()>, name: &str, path: &[&str]) -> Option<SessionReadValue> {
+fn find_list<R: RootRead>(root: &R, name: &str, path: &[&str]) -> Option<R::Value> {
     let (first, rest) = path.split_first()?;
-    let mut value = root
-        .get_map_value(&TypeTarget::Path(TypePath::root(name)), first)
-        .ok()??;
-    for child in rest {
-        value = field(root, &value, child)?;
-    }
-    Some(value)
+    rest.iter()
+        .try_fold(root.root_field(name, first)?, |value, child| {
+            root.field(&value, child)
+        })
 }
 
-pub(super) fn array_values(
-    root: &DocSession<()>,
-    value: SessionReadValue,
-) -> StoreResult<Option<Vec<SessionReadValue>>> {
-    match value {
-        SessionReadValue::Array(id) => root
-            .read_array(&TypeTarget::Identity(id))
-            .map(Some)
-            .map_err(y_error),
-        SessionReadValue::Any(Any::Array(values)) => Ok(Some(
-            values.into_iter().map(SessionReadValue::Any).collect(),
-        )),
-        _ => Ok(None),
-    }
+fn array_values<R: RootRead>(root: &R, value: R::Value) -> StoreResult<Option<Vec<R::Value>>> {
+    Ok(root.array_items(value)?.map(Iterator::collect))
 }
 
 enum TagMembership {
@@ -611,7 +571,7 @@ fn tag_memberships(root: &DocSession<()>, tag: &str) -> StoreResult<Vec<TagMembe
                     .into_iter()
                     .enumerate()
                     .filter_map(|(i, value)| {
-                        (as_string(value).as_deref() == Some(tag)).then_some(i as u64)
+                        (value.into_string().as_deref() == Some(tag)).then_some(i as u64)
                     })
                     .collect();
                 if !indexes.is_empty() {
@@ -810,11 +770,17 @@ mod tests {
         let value = reopened
             .root()
             .root
+            .session()
+            .unwrap()
             .get_map_value(&TypeTarget::Path(TypePath::root("meta")), "properties")
             .expect("read root properties")
             .expect("properties exist");
         assert!(matches!(
-            field(&reopened.root().root, &value, "legacySetting"),
+            field(
+                reopened.root().root.session().unwrap(),
+                &value,
+                "legacySetting"
+            ),
             Some(SessionReadValue::Any(Any::True))
         ));
         assert!(reopened.pending_updates().is_empty());
@@ -856,8 +822,9 @@ mod tests {
                     .expect("share document")
                     .is_some()
             );
-            let list = find_list(&doc.root, "setting", COLLECTIONS).expect("collection list");
-            let rows = array_values(&doc.root, list)
+            let list = find_list(doc.root.session().unwrap(), "setting", COLLECTIONS)
+                .expect("collection list");
+            let rows = array_values(doc.root.session().unwrap(), list)
                 .expect("read list")
                 .expect("array");
             assert!(matches!(
@@ -871,11 +838,11 @@ mod tests {
             }
             let row = &rows[0];
             assert_eq!(
-                field_string(&doc.root, row, "custom").as_deref(),
+                field_string(doc.root.session().unwrap(), row, "custom").as_deref(),
                 Some("preserved")
             );
             assert!(matches!(
-                field(&doc.root, row, "allowList"),
+                field(doc.root.session().unwrap(), row, "allowList"),
                 Some(SessionReadValue::Any(Any::Array(_)))
             ));
             assert_eq!(
@@ -888,6 +855,8 @@ mod tests {
     fn assert_plain_collection_rows(doc: &WorkspaceRootDoc, dates: &[Option<i64>]) {
         let rows = doc
             .root
+            .session()
+            .unwrap()
             .read_array(&TypeTarget::Path(
                 TypePath::root("setting").key("collections"),
             ))
@@ -1002,6 +971,8 @@ mod tests {
         );
         let rows = cold
             .root
+            .session()
+            .unwrap()
             .read_array(&TypeTarget::Path(
                 TypePath::root("setting").key("collections"),
             ))
@@ -1117,11 +1088,14 @@ mod tests {
 
                 let rows = cold
                     .root
+                    .session()
+                    .unwrap()
                     .read_array(&TypeTarget::Path(
                         TypePath::root("setting").key("collections"),
                     ))
                     .unwrap();
-                let dates = if field(&cold.root, &rows[0], "updateDate").is_some() {
+                let dates = if field(cold.root.session().unwrap(), &rows[0], "updateDate").is_some()
+                {
                     [Some(2), None]
                 } else {
                     [None, Some(2)]

@@ -14,17 +14,19 @@ impl WorkspaceRootDoc {
         collection_id: &str,
         doc_id: &str,
     ) -> StoreResult<Option<Vec<u8>>> {
-        let Some(list) = find_list(&self.root, "setting", COLLECTIONS) else {
+        self.ensure_session()?;
+        let root = self.root.session()?;
+        let Some(list) = find_list(root, "setting", COLLECTIONS) else {
             return Ok(None);
         };
-        let Some(items) = array_values(&self.root, list.clone())? else {
+        let Some(items) = array_values(root, list.clone())? else {
             return Ok(None);
         };
-        let matches = matching_items(&self.root, &items, collection_id);
+        let matches = matching_items(root, &items, collection_id);
         if let [(_, SessionReadValue::Map(id))] = matches.as_slice() {
             return self.append_to_shared_allow_list(TypeTarget::Identity(id.clone()), doc_id);
         }
-        let Some(replacement) = collection_with_added_member(&self.root, &matches, doc_id)? else {
+        let Some(replacement) = collection_with_added_member(root, &matches, doc_id)? else {
             return Ok(None);
         };
         self.with_tx(|root| {
@@ -45,13 +47,11 @@ impl WorkspaceRootDoc {
         doc_id: &str,
     ) -> StoreResult<Option<Vec<u8>>> {
         let member = SessionValue::Any(Any::String(doc_id.to_owned()));
-        let allow_list = self
-            .root
-            .get_map_value(&row, "allowList")
-            .map_err(y_error)?;
+        let root = self.root.session()?;
+        let allow_list = root.get_map_value(&row, "allowList").map_err(y_error)?;
         if let Some(SessionReadValue::Array(id)) = allow_list {
             let array = TypeTarget::Identity(id);
-            if self.root.read_array(&array).map_err(y_error)?.iter().any(
+            if root.read_array(&array).map_err(y_error)?.iter().any(
                 |value| matches!(value, SessionReadValue::Any(Any::String(id)) if id == doc_id),
             ) {
                 return Ok(None);
@@ -117,6 +117,8 @@ mod tests {
         let string = |value: &str| SessionValue::Any(Any::String(value.to_owned()));
         let setting = TypeTarget::from(
             root.root
+                .session_mut()
+                .unwrap()
                 .ensure_root("setting", YTypeKind::Map)
                 .map_err(y_error)?,
         );

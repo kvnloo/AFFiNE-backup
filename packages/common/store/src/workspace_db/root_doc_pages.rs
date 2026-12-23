@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, MutexGuard, PoisonError};
 
-use y_octo::{Any, SessionReadValue, TypeIdentity, TypePath, TypeTarget};
+use y_octo::{Any, DocSession, SessionReadValue, TypeIdentity, TypePath, TypeTarget};
 
+use super::root_doc_page_tags::read_page_tags;
+use super::root_doc_readonly::{RootBacking, RootRead, RootValue, read_root};
 use super::{PageMetaEntry, WorkspaceRootDoc};
 use crate::error::{StoreError, StoreResult};
 
@@ -47,7 +49,7 @@ impl WorkspaceRootDoc {
         {
             return Ok(Arc::clone(&cached.entries));
         }
-        let entries = Arc::new(self.scan_pages()?);
+        let entries = Arc::new(read_root!(self, root => scan_pages(root))?);
         *self.lock_pages_cache() = Some(CachedPages {
             revision: self.revision,
             entries: Arc::clone(&entries),
@@ -66,10 +68,15 @@ impl WorkspaceRootDoc {
         if page_id.is_empty() {
             return Ok(None);
         }
-        let Some(target) = self.find_page_map_target(page_id)? else {
-            return Ok(None);
+        let root = match &self.root {
+            RootBacking::Session(root) => root,
+            RootBacking::Readonly(root) => {
+                return Ok(root.find_page(&self.list_pages_shared()?, page_id).cloned());
+            }
         };
-        Ok(Some(self.read_page_map(&target)?))
+        self.indexed_page_target(root, page_id)?
+            .map(|id| read_page_map(root, &SessionReadValue::Map(id)))
+            .transpose()
     }
 
     fn lock_pages_cache(&self) -> MutexGuard<'_, Option<CachedPages>> {
@@ -78,71 +85,24 @@ impl WorkspaceRootDoc {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn scan_pages(&self) -> StoreResult<Vec<PageMetaEntry>> {
-        let pages_target = TypeTarget::Path(TypePath::root("meta").key("pages"));
-        let Ok(items) = self.root.read_array(&pages_target) else {
-            return Ok(Vec::new());
-        };
-
-        let mut result = Vec::with_capacity(items.len());
-        let mut listed = HashSet::with_capacity(items.len());
-        for item in items {
-            let SessionReadValue::Map(map_id) = item else {
-                continue;
-            };
-            let entry = self.read_page_map(&TypeTarget::Identity(map_id))?;
-            if !entry.id.is_empty() && listed.insert(entry.id.clone()) {
-                result.push(entry);
-            }
-        }
-        Ok(result)
-    }
-
-    fn read_page_map(&self, target: &TypeTarget) -> StoreResult<PageMetaEntry> {
-        let entries = self
-            .root
-            .read_map(target)
-            .map_err(|err| StoreError::YOcto(err.to_string()))?;
-        let mut page = PageMetaEntry {
-            id: String::new(),
-            title: String::new(),
-            create_date_ms: 0,
-            updated_date_ms: None,
-            tags: Vec::new(),
-            trashed: false,
-            trash_date_ms: None,
-        };
-        for (key, value) in entries {
-            match key.as_str() {
-                "id" => {
-                    if let SessionReadValue::Any(Any::String(s)) = value {
-                        page.id = s;
-                    }
-                }
-                "title" => {
-                    if let SessionReadValue::Any(Any::String(s)) = value {
-                        page.title = s;
-                    }
-                }
-                "createDate" => {
-                    if let Some(n) = any_to_i64(&value) {
-                        page.create_date_ms = n;
-                    }
-                }
-                "updatedDate" => page.updated_date_ms = any_to_i64(&value),
-                "trash" => page.trashed = matches!(value, SessionReadValue::Any(Any::True)),
-                "trashDate" => page.trash_date_ms = any_to_i64(&value),
-                "tags" => page.tags = self.read_page_tags(value)?,
-                _ => {}
-            }
-        }
-        Ok(page)
-    }
-
-    pub(super) fn find_page_map_target(&self, page_id: &str) -> StoreResult<Option<TypeTarget>> {
+    /// Open the session of the document and find the first `meta.pages` entry of `page_id` in it.
+    pub(super) fn find_page_map_target(
+        &mut self,
+        page_id: &str,
+    ) -> StoreResult<Option<TypeTarget>> {
         if page_id.is_empty() {
             return Ok(None);
         }
+        self.ensure_session()?;
+        let id = self.indexed_page_target(self.root.session()?, page_id)?;
+        Ok(id.map(TypeTarget::Identity))
+    }
+
+    fn indexed_page_target(
+        &self,
+        root: &DocSession<()>,
+        page_id: &str,
+    ) -> StoreResult<Option<TypeIdentity>> {
         let mut guard = self
             .page_index
             .lock()
@@ -151,36 +111,12 @@ impl WorkspaceRootDoc {
             .as_ref()
             .is_none_or(|idx| idx.revision != self.revision)
         {
-            *guard = Some(self.build_page_index()?);
+            *guard = Some(build_page_index(root, self.revision)?);
         }
         Ok(guard
             .as_ref()
             .and_then(|idx| idx.first_target_by_id.get(page_id))
-            .cloned()
-            .map(TypeTarget::Identity))
-    }
-
-    fn build_page_index(&self) -> StoreResult<PageIndex> {
-        let pages_target = TypeTarget::Path(TypePath::root("meta").key("pages"));
-        let items = self.root.read_array(&pages_target).unwrap_or_default();
-        let array_len = items.len() as u64;
-        let mut first_target_by_id = HashMap::with_capacity(items.len());
-        for item in items {
-            if let SessionReadValue::Map(map_id) = item
-                && let Some(SessionReadValue::Any(Any::String(id))) = self
-                    .root
-                    .get_map_value(&TypeTarget::Identity(map_id.clone()), "id")
-                    .map_err(|err| StoreError::YOcto(err.to_string()))?
-                && !id.is_empty()
-            {
-                first_target_by_id.entry(id).or_insert(map_id);
-            }
-        }
-        Ok(PageIndex {
-            revision: self.revision,
-            array_len,
-            first_target_by_id,
-        })
+            .cloned())
     }
 
     /// Drop both page caches before a change that can fail after it edits the document.
@@ -249,15 +185,16 @@ impl WorkspaceRootDoc {
             .take()
             .filter(|idx| idx.revision == prev_rev)
             .and_then(|mut idx| {
+                let root = self.root.session().ok()?;
                 let n = idx.array_len;
                 let (Ok(Some(SessionReadValue::Map(m))), Ok(None)) = (
-                    self.root.read_array_at(&pages_target, n),
-                    self.root.read_array_at(&pages_target, n + 1),
+                    root.read_array_at(&pages_target, n),
+                    root.read_array_at(&pages_target, n + 1),
                 ) else {
                     return None;
                 };
                 let appended = matches!(
-                    self.root.get_map_value(&TypeTarget::Identity(m.clone()), "id"),
+                    root.get_map_value(&TypeTarget::Identity(m.clone()), "id"),
                     Ok(Some(SessionReadValue::Any(Any::String(ref id)))) if id == &page.id
                 );
                 appended.then(|| {
@@ -282,14 +219,73 @@ impl WorkspaceRootDoc {
     }
 }
 
-pub(super) fn any_to_i64(value: &SessionReadValue) -> Option<i64> {
-    match value {
-        SessionReadValue::Any(Any::Integer(n)) => Some(i64::from(*n)),
-        SessionReadValue::Any(Any::BigInt64(n)) => Some(*n),
-        SessionReadValue::Any(Any::Float64(f)) => Some(f.0 as i64),
-        SessionReadValue::Any(Any::Float32(f)) => Some(f.0 as i64),
-        _ => None,
+fn build_page_index(root: &DocSession<()>, revision: u64) -> StoreResult<PageIndex> {
+    let pages_target = TypeTarget::Path(TypePath::root("meta").key("pages"));
+    let items = root.read_array(&pages_target).unwrap_or_default();
+    let array_len = items.len() as u64;
+    let mut first_target_by_id = HashMap::with_capacity(items.len());
+    for item in items {
+        if let SessionReadValue::Map(map_id) = item
+            && let Some(SessionReadValue::Any(Any::String(id))) = root
+                .get_map_value(&TypeTarget::Identity(map_id.clone()), "id")
+                .map_err(|err| StoreError::YOcto(err.to_string()))?
+            && !id.is_empty()
+        {
+            first_target_by_id.entry(id).or_insert(map_id);
+        }
     }
+    Ok(PageIndex {
+        revision,
+        array_len,
+        first_target_by_id,
+    })
+}
+
+fn scan_pages<R: RootRead>(root: &R) -> StoreResult<Vec<PageMetaEntry>> {
+    let Some(items) = root
+        .root_field("meta", "pages")
+        .map(|pages| root.array_items(pages))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(Vec::new());
+    };
+    let mut result = Vec::with_capacity(items.size_hint().0);
+    let mut listed = HashSet::with_capacity(items.size_hint().0);
+    for item in items.filter(RootValue::is_shared_map) {
+        let entry = read_page_map(root, &item)?;
+        if !entry.id.is_empty() && listed.insert(entry.id.clone()) {
+            result.push(entry);
+        }
+    }
+    result.shrink_to_fit();
+    Ok(result)
+}
+
+fn read_page_map<R: RootRead>(root: &R, map: &R::Value) -> StoreResult<PageMetaEntry> {
+    let mut page = PageMetaEntry {
+        id: String::new(),
+        title: String::new(),
+        create_date_ms: 0,
+        updated_date_ms: None,
+        tags: Vec::new(),
+        trashed: false,
+        trash_date_ms: None,
+    };
+    root.visit_map(map, |key, value| {
+        match key {
+            "id" => page.id = value.into_string().unwrap_or_default(),
+            "title" => page.title = value.into_string().unwrap_or_default(),
+            "createDate" => page.create_date_ms = value.as_i64().unwrap_or_default(),
+            "updatedDate" => page.updated_date_ms = value.as_i64(),
+            "trash" => page.trashed = value.is_true(),
+            "trashDate" => page.trash_date_ms = value.as_i64(),
+            "tags" => page.tags = read_page_tags(root, value)?,
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(page)
 }
 
 #[cfg(test)]

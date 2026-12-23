@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use y_octo::{Any, SessionReadValue, SessionValue, TypeTarget};
 
-use super::{WorkspaceRootDoc, share_destinations::array_values};
+use super::WorkspaceRootDoc;
+use super::root_doc_readonly::{RootRead, RootValue};
 use crate::error::{StoreError, StoreResult};
 
 impl WorkspaceRootDoc {
@@ -23,8 +24,9 @@ impl WorkspaceRootDoc {
         // Read the merged array back so the cached tags keep the order of `list_pages`. If the
         // read fails, the cache stays behind and the next list scans `meta.pages` again.
         if update.is_some()
-            && let Ok(Some(value)) = self.root.get_map_value(&target, "tags")
-            && let Ok(tags) = self.read_page_tags(value)
+            && let Ok(root) = self.root.session()
+            && let Ok(Some(value)) = root.get_map_value(&target, "tags")
+            && let Ok(tags) = read_page_tags(root, value)
         {
             self.sync_page_edit(prev_rev, page_id, |page| page.tags = tags);
         }
@@ -37,8 +39,8 @@ impl WorkspaceRootDoc {
         tags: &[String],
     ) -> StoreResult<Option<Vec<u8>>> {
         let wanted: BTreeSet<&str> = tags.iter().map(String::as_str).collect();
-        let current = self
-            .root
+        let root = self.root.session()?;
+        let current = root
             .get_map_value(target, "tags")
             .map_err(|err| StoreError::YOcto(err.to_string()))?;
         let Some(SessionReadValue::Array(array_id)) = current else {
@@ -55,8 +57,7 @@ impl WorkspaceRootDoc {
             });
         };
         let array = TypeTarget::Identity(array_id);
-        let items = self
-            .root
+        let items = root
             .read_array(&array)
             .map_err(|err| StoreError::YOcto(err.to_string()))?;
         let mut kept = BTreeSet::new();
@@ -89,19 +90,20 @@ impl WorkspaceRootDoc {
             Ok(())
         })
     }
+}
 
-    pub(super) fn read_page_tags(&self, value: SessionReadValue) -> StoreResult<Vec<String>> {
-        let Some(values) = array_values(&self.root, value)? else {
-            return Ok(Vec::new());
-        };
-        let mut tags = Vec::new();
-        for value in values {
-            if let SessionReadValue::Any(Any::String(tag)) = value
-                && !tags.contains(&tag)
-            {
-                tags.push(tag);
-            }
+/// Read the distinct tag IDs of a page in the order of its `tags` array.
+pub(super) fn read_page_tags<R: RootRead>(root: &R, value: R::Value) -> StoreResult<Vec<String>> {
+    let mut tags = Vec::new();
+    for tag in root
+        .array_items(value)?
+        .into_iter()
+        .flatten()
+        .filter_map(RootValue::into_string)
+    {
+        if !tags.contains(&tag) {
+            tags.push(tag);
         }
-        Ok(tags)
     }
+    Ok(tags)
 }
