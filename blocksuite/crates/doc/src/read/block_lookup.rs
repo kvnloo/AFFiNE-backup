@@ -11,7 +11,7 @@ use std::{
 use serde_json::Value as JsonValue;
 use y_octo::{Any, SessionReadValue};
 
-use super::{BlockContent, BlockNode, PageSnapshot};
+use super::{BlockContent, BlockNode, MAX_BLOCK_DEPTH, PageSnapshot};
 
 pub(super) const TRIM_TEXT_OR_TITLE: u8 = 1 << 0;
 pub(super) const TRIM_TYPE: u8 = 1 << 1;
@@ -138,6 +138,7 @@ pub(super) struct TrimmedPropsMeta {
 pub struct BlockLookup {
     looked_up: AtomicBool,
     index: OnceLock<Index>,
+    last_len: usize,
     pub(super) trimmed: Option<Arc<TrimmedPropsMeta>>,
 }
 
@@ -153,13 +154,18 @@ impl BlockLookup {
         Self {
             looked_up: AtomicBool::new(false),
             index: OnceLock::new(),
+            last_len: 0,
             trimmed: Some(arc),
         }
     }
 
     pub(super) fn reset_index(&mut self) {
         *self.looked_up.get_mut() = false;
-        self.index = OnceLock::new();
+        if let Some(index) = self.index.take()
+            && !index.nodes.is_empty()
+        {
+            self.last_len = index.nodes.len();
+        }
     }
 
     pub(super) fn remove_trimmed_flag(&mut self, id: &str) {
@@ -194,6 +200,7 @@ impl Clone for BlockLookup {
         Self {
             looked_up: AtomicBool::new(false),
             index: OnceLock::new(),
+            last_len: 0,
             trimmed: self.trimmed.clone(),
         }
     }
@@ -202,10 +209,10 @@ impl Clone for BlockLookup {
 struct Index {
     /// `(parent position, child slot)` of each node in walk order. A node in `root` or
     /// `detached` has the parent `TOP` and its slot in `root` followed by `detached`.
-    nodes: Box<[(u32, u32)]>,
+    nodes: Vec<(u32, u32)>,
     /// `(id_hash(id), position)` of each node, sorted. Empty for a short snapshot and for a
     /// snapshot with a repeated ID.
-    ids: Box<[(u64, u32)]>,
+    ids: Vec<(u64, u32)>,
 }
 
 impl PartialEq for BlockLookup {
@@ -228,53 +235,88 @@ fn id_hash(id: &str) -> u64 {
 }
 
 impl Index {
-    fn build(snapshot: &PageSnapshot) -> Self {
-        let mut nodes = Vec::new();
-        let mut ids = Vec::new();
-        let mut names: Vec<&str> = Vec::new();
-        let mut stack: Vec<(&BlockNode, u32, u32)> = Vec::new();
-        let tops: Vec<&BlockNode> = snapshot.root.iter().chain(&snapshot.detached).collect();
-        for (slot, top) in tops.into_iter().enumerate().rev() {
-            let Ok(slot) = u32::try_from(slot) else {
-                return Self::empty();
-            };
-            stack.push((top, TOP, slot));
+    fn build(snapshot: &PageSnapshot, last_len: usize) -> Self {
+        let tops = snapshot.root.as_slice().iter().chain(&snapshot.detached);
+        let lower_bound = snapshot.root.as_slice().len()
+            + snapshot.detached.len()
+            + tops
+                .map(|top| {
+                    top.children.len()
+                        + top
+                            .children
+                            .iter()
+                            .map(|child| child.children.len())
+                            .sum::<usize>()
+                })
+                .sum::<usize>();
+        let capacity = lower_bound.max(last_len.saturating_add(8));
+        let mut index = Self::empty();
+        if capacity >= LOOKUP_MIN_BLOCKS {
+            if u32::try_from(capacity).is_err() {
+                return index;
+            }
+            index.nodes = Vec::with_capacity(capacity);
+            index.ids = Vec::with_capacity(capacity);
         }
-        // The order of `BlockNode::walk`: a node, then its children in order.
-        while let Some((node, parent, slot)) = stack.pop() {
-            let Ok(position) = u32::try_from(nodes.len()) else {
-                return Self::empty();
-            };
-            nodes.push((parent, slot));
-            ids.push((id_hash(&node.id), position));
-            names.push(&node.id);
-            for (child_slot, child) in node.children.iter().enumerate().rev() {
-                let Ok(child_slot) = u32::try_from(child_slot) else {
+
+        let mut stack = Vec::with_capacity(16);
+        for (first_slot, tops) in [
+            (0, snapshot.root.as_slice()),
+            (snapshot.root.as_slice().len(), snapshot.detached.as_slice()),
+        ] {
+            stack.push((TOP, first_slot, tops.iter()));
+            // Visit each node before its children, in the order of BlockNode::walk.
+            while let Some((parent, next_slot, siblings)) = stack.last_mut() {
+                let Some(node) = siblings.next() else {
+                    stack.pop();
+                    continue;
+                };
+                let (Ok(position), Ok(slot)) =
+                    (u32::try_from(index.nodes.len()), u32::try_from(*next_slot))
+                else {
                     return Self::empty();
                 };
-                stack.push((child, position, child_slot));
+                index.nodes.push((*parent, slot));
+                index.ids.push((id_hash(&node.id), position));
+                *next_slot += 1;
+                if !node.children.is_empty() {
+                    if stack.len() == MAX_BLOCK_DEPTH || position == TOP {
+                        return Self::empty();
+                    }
+                    stack.push((position, 0, node.children.iter()));
+                }
             }
         }
-        if nodes.len() < LOOKUP_MIN_BLOCKS {
+        if index.nodes.len() < LOOKUP_MIN_BLOCKS {
             return Self::empty();
         }
-        ids.sort_unstable();
-        let repeated = ids.windows(2).any(|pair| {
-            pair[0].0 == pair[1].0 && names.get(pair[0].1 as usize) == names.get(pair[1].1 as usize)
-        });
-        if repeated {
-            return Self::empty();
+
+        index.ids.sort_unstable();
+        for group in index
+            .ids
+            .chunk_by(|a, b| a.0 == b.0)
+            .filter(|group| group.len() > 1)
+        {
+            for (i, &(_, position)) in group.iter().enumerate() {
+                let Some(node) = snapshot.node_at(&index, position) else {
+                    return Self::empty();
+                };
+                if group[..i].iter().any(|&(_, previous)| {
+                    snapshot
+                        .node_at(&index, previous)
+                        .is_some_and(|other| other.id == node.id)
+                }) {
+                    return Self::empty();
+                }
+            }
         }
-        Self {
-            nodes: nodes.into_boxed_slice(),
-            ids: ids.into_boxed_slice(),
-        }
+        index
     }
 
     fn empty() -> Self {
         Self {
-            nodes: Box::default(),
-            ids: Box::default(),
+            nodes: Vec::new(),
+            ids: Vec::new(),
         }
     }
 
@@ -304,7 +346,10 @@ impl PageSnapshot {
             self.lookup.looked_up.store(true, Ordering::Relaxed);
             return None;
         }
-        let index = self.lookup.index.get_or_init(|| Index::build(self));
+        let index = self
+            .lookup
+            .index
+            .get_or_init(|| Index::build(self, self.lookup.last_len));
         (!index.ids.is_empty()).then_some(index)
     }
 
@@ -645,6 +690,65 @@ mod tests {
             let copy = snapshot.clone();
             assert!(copy.lookup.index.get().is_none(), "{name}");
             assert_matches_walk(&format!("{name} cloned"), &copy);
+        }
+    }
+
+    #[test]
+    fn block_lookup_checks_all_ids_with_the_same_hash() {
+        // FNV-1a-64 hashes this string to zero. A trailing NUL keeps it at zero.
+        let a = "_\"kWk=-v$c";
+        let b = "_\"kWk=-v$c\0";
+        assert_eq!(id_hash(a), id_hash(b));
+        assert_ne!(a, b);
+
+        for repeated in [false, true] {
+            let mut page = snapshot(3, false);
+            let top = page.root.as_mut().unwrap();
+            top.children.extend([node(a, vec![]), node(b, vec![])]);
+            if repeated {
+                page.detached.push(node(a, vec![]));
+            }
+            for _ in 0..2 {
+                for id in [a, b] {
+                    assert_eq!(
+                        page.block(id).map(std::ptr::from_ref),
+                        walk_first(&page, id).map(std::ptr::from_ref),
+                    );
+                }
+            }
+            assert_eq!(page.lookup.index.get().unwrap().ids.is_empty(), repeated);
+        }
+    }
+
+    #[test]
+    fn block_lookup_sizes_large_indexes_and_keeps_the_size_hint_on_reset() {
+        let mut small = snapshot(1, false);
+        for _ in 0..2 {
+            assert!(small.block("lost-0").is_some());
+        }
+        let index = small.lookup.index.get().unwrap();
+        assert_eq!((index.nodes.capacity(), index.ids.capacity()), (0, 0));
+        small.lookup.reset_index();
+        assert_eq!(small.lookup.last_len, 0);
+
+        let mut page = snapshot(0, false);
+        page.detached = vec![node("lost", vec![])];
+        page.root.as_mut().unwrap().children = (0..10_000)
+            .map(|i| node(&format!("flat-{i}"), vec![]))
+            .collect();
+        for (hint, capacity) in [(0, 10_002), (10_002, 10_010)] {
+            assert_eq!(page.lookup.last_len, hint);
+            assert!(page.lookup.index.get().is_none());
+            assert!(page.block("lost").is_some());
+            assert!(page.lookup.index.get().is_none());
+            assert!(page.block("lost").is_some());
+            let index = page.lookup.index.get().unwrap();
+            assert_eq!(index.nodes.len(), 10_002);
+            assert_eq!(index.nodes.capacity(), capacity);
+            assert_eq!(index.ids.capacity(), capacity);
+            assert!(page.indexed_position("lost").is_some());
+            assert_eq!(page.clone().lookup.last_len, 0);
+            page.lookup.reset_index();
         }
     }
 
