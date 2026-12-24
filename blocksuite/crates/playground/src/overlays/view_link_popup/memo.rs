@@ -51,13 +51,14 @@ pub(crate) struct LinkHoverPending {
     painted_preedit: Option<PaintedPreedit>,
 }
 
-struct PopupPreedit<T> {
+#[derive(Clone)]
+struct PopupPreedit {
     start: DocPoint,
     end: DocPoint,
-    text: T,
+    text: String,
 }
 
-impl<T> PopupPreedit<T> {
+impl PopupPreedit {
     /// Whether the offsets of `target` in the painted text are also its offsets in the
     /// document: the composition leaves its block alone or starts at or after its end.
     fn keeps_offsets_of(&self, target: &LinkPopupTarget) -> bool {
@@ -87,7 +88,7 @@ struct PaintedPreedit {
     page_rev: u64,
     nonce: u64,
     layout: Weak<FlowLayout>,
-    composition: PopupPreedit<String>,
+    composition: PopupPreedit,
 }
 
 /// The text a link popup target was read from: one page of one loaded document at one
@@ -145,6 +146,11 @@ pub(super) fn target_names_decoration(
         }
 }
 
+/// Whether each frame confirms the target of a popup, or closes the popup.
+pub(super) fn frame_confirms(target: &LinkPopupTarget, from_hover: bool) -> bool {
+    from_hover || matches!(target, LinkPopupTarget::Reference { .. })
+}
+
 pub(super) fn reference_override(rich: &RichText, offset: usize, page_id: &str) -> String {
     let Some(reference) = reference_object_at(rich, offset, page_id) else {
         return String::new();
@@ -182,10 +188,7 @@ impl PlaygroundView {
         {
             return;
         }
-        let Some(composition) = self.popup_preedit() else {
-            return;
-        };
-        let Some(page) = self.page() else {
+        let (Some(composition), Some(page)) = (self.popup_preedit(), self.page()) else {
             return;
         };
         let painted = PaintedPreedit {
@@ -194,11 +197,7 @@ impl PlaygroundView {
             page_rev: page.revision(),
             nonce,
             layout: Rc::downgrade(&layout),
-            composition: PopupPreedit {
-                start: composition.start,
-                end: composition.end,
-                text: composition.text.to_owned(),
-            },
+            composition,
         };
         self.link_hover_state().painted_preedit = Some(painted);
     }
@@ -230,7 +229,7 @@ impl PlaygroundView {
     }
 
     // Resolve the same relative selection and direction as the body IME.
-    fn popup_preedit(&self) -> Option<PopupPreedit<&str>> {
+    fn popup_preedit(&self) -> Option<PopupPreedit> {
         let pre = self.editor.preedit.as_ref()?;
         let selection = self
             .page()?
@@ -244,42 +243,44 @@ impl PlaygroundView {
         Some(PopupPreedit {
             start: DocPoint::new(start.0, start.1),
             end: DocPoint::new(end.0, end.1),
-            text: &pre.text,
+            text: pre.text.clone(),
         })
     }
 
-    pub(super) fn popup_layout_text(&self, block_id: &str) -> Option<RichText> {
+    /// The composition that the last frame painted, which the offsets of a hover target count.
+    fn painted_composition(&self) -> Option<PopupPreedit> {
         if self.layout_has_active_preedit() {
-            return self.composed_block_rich_text(block_id, self.popup_preedit().as_ref());
+            return self.popup_preedit();
         }
-        self.composed_block_rich_text(
-            block_id,
-            self.cached_popup_preedit()
-                .map(|painted| &painted.composition),
-        )
+        Some(self.cached_popup_preedit()?.composition.clone())
     }
 
-    /// Whether a hover target names the same place in the document as in the painted text. When
-    /// a page change drops the record of the painted composition, the current one stands in.
-    pub(super) fn popup_target_matches_doc_offsets(&self, target: &LinkPopupTarget) -> bool {
-        if !self.layout_has_active_preedit()
-            && let Some(painted) = self.cached_popup_preedit()
-        {
-            return painted.composition.keeps_offsets_of(target);
-        }
-        self.popup_preedit()
-            .is_none_or(|current| current.keeps_offsets_of(target))
+    pub(super) fn popup_layout_text(&self, block_id: &str) -> Option<RichText> {
+        self.composed_block_rich_text(block_id, self.painted_composition().as_ref())
+    }
+
+    /// Whether nothing changed since the last frame confirmed the popup target `target`.
+    pub(super) fn popup_target_is_current(&self, target: &LinkPopupTarget) -> bool {
+        let key = self.link_read_key();
+        self.link_hover_pending
+            .as_ref()
+            .is_some_and(|state| kept(&state.confirmed, key.as_ref()) == Some(target))
+    }
+
+    /// Whether the offsets of the hover target `target` are also its offsets in the document.
+    pub(super) fn hover_target_keeps_doc_offsets(&self, target: &LinkPopupTarget) -> bool {
+        self.painted_composition()
+            .is_none_or(|composition| composition.keeps_offsets_of(target))
     }
 
     fn composed_block_rich_text(
         &self,
         block_id: &str,
-        composition: Option<&PopupPreedit<impl AsRef<str>>>,
+        composition: Option<&PopupPreedit>,
     ) -> Option<RichText> {
         let page = self.page()?;
         if let Some(PopupPreedit { start, end, text }) = composition {
             if block_id == start.block_id {
-                let text = text.as_ref();
                 let left = page.read_editable_text(&start.block_id).ok()?.0;
                 let right = if end.block_id == start.block_id {
                     None
@@ -293,7 +294,7 @@ impl PlaygroundView {
                 let b = TextBiIndex::new(&right.plain).utf16_to_utf8_clamped(end.offset());
                 let plain = format!("{}{}{}", &left.plain[..a], text, &right.plain[b..]);
                 delta.push(TextDeltaOp::Insert {
-                    insert: TextInsert::Text(text.to_owned()),
+                    insert: TextInsert::Text(text.clone()),
                     format: None,
                 });
                 delta.extend(suffix);
@@ -629,9 +630,8 @@ impl PlaygroundView {
 
     /// Revalidate the open reference or hover target when its source text or title changes.
     pub(super) fn confirm_link_popup(&mut self, now_ms: f64) {
-        let Some(popup) = self.overlays.link_popup().filter(|popup| {
-            popup.from_hover || matches!(popup.target, LinkPopupTarget::Reference { .. })
-        }) else {
+        let popup = self.overlays.link_popup();
+        let Some(popup) = popup.filter(|p| frame_confirms(&p.target, p.from_hover)) else {
             return;
         };
         let target = &popup.target;

@@ -5,7 +5,7 @@
 use blocksuite_editor::i18n::Key;
 use blocksuite_playground_doc::{read::RichText, schema::BlockSpec, session::FormatWrite};
 use ui::{ClipboardItem, Context, Window};
-use y_octo::{AHashMap, Any, SessionValue, TextAttributes, TextDeltaOp};
+use y_octo::{Any, SessionValue, TextAttributes, TextDeltaOp};
 
 use crate::{
     PlaygroundView,
@@ -15,8 +15,8 @@ use crate::{
 use super::{
     LinkPopupAction, LinkPopupTarget, OverlayEvent, ReferenceOpenMode, SelectionFormatKind,
     bounding_rect, card_embed_kind_for_url, embed_view_kind_for_url, find_parent,
-    matching_link_subranges, open_doc_request_from_reference, reference_at, reference_object_at,
-    sanitize_external_url,
+    matching_link_subranges, memo::frame_confirms, open_doc_request_from_reference, reference_at,
+    reference_object_at, sanitize_external_url,
 };
 
 fn slice_utf16_range(text: &str, start: usize, end: usize) -> String {
@@ -30,42 +30,21 @@ fn slice_utf16_range(text: &str, start: usize, end: usize) -> String {
     }
 }
 
-/// Every inline reference to `page_id` in `rich`, in text order.
-fn references_to<'a>(
-    rich: &'a RichText,
-    page_id: &'a str,
-) -> impl Iterator<Item = &'a AHashMap<String, Any>> {
-    rich.delta.iter().filter_map(move |op| {
+/// Whether `rich` holds an inline reference to `page_id`.
+fn has_reference_to(rich: &RichText, page_id: &str) -> bool {
+    rich.delta.iter().any(|op| {
         let TextDeltaOp::Insert {
             format: Some(attrs),
             ..
         } = op
         else {
-            return None;
+            return false;
         };
         let Some(Any::Object(reference)) = attrs.get("reference") else {
-            return None;
+            return false;
         };
-        (matches!(reference.get("type"), Some(Any::String(kind)) if super::is_reference_kind(kind))
-            && matches!(reference.get("pageId"), Some(Any::String(id)) if id == page_id))
-        .then_some(&**reference)
-    })
-}
-
-/// The reference that a read-only action follows: the one at `offset`, or, after the text
-/// moved, any reference to the page when all of them have the same `params`. References with
-/// different `params` give `None`, so the action takes the document without a wrong block.
-fn live_reference_object(
-    rich: &RichText,
-    offset: usize,
-    page_id: &str,
-) -> Option<AHashMap<String, Any>> {
-    reference_object_at(rich, offset, page_id).or_else(|| {
-        let mut references = references_to(rich, page_id);
-        let first = references.next()?;
-        references
-            .all(|other| other.get("params") == first.get("params"))
-            .then(|| first.clone())
+        matches!(reference.get("type"), Some(Any::String(kind)) if super::is_reference_kind(kind))
+            && matches!(reference.get("pageId"), Some(Any::String(id)) if id == page_id)
     })
 }
 
@@ -101,9 +80,12 @@ impl PlaygroundView {
         // A hover target counts its offsets in the painted text, which holds an uncommitted
         // composition. A read-only action reads that text. A write needs an offset that names
         // the same place in the document, or it could change another link or reference.
+        let current = !frame_confirms(&target, from_hover) || self.popup_target_is_current(&target);
         let live_text = if from_hover && read_only_action {
             self.popup_layout_text(target.block_id())
-        } else if !from_hover || self.popup_target_matches_doc_offsets(&target) {
+        } else if read_only_action
+            || (current && (!from_hover || self.hover_target_keeps_doc_offsets(&target)))
+        {
             self.page()
                 .and_then(|page| page.read_editable_text(target.block_id()).ok())
                 .map(|(text, _)| text)
@@ -140,7 +122,7 @@ impl PlaygroundView {
                     let at_offset = reference_at(&doc_text, *utf16_offset)
                         .is_some_and(|(offset, id)| offset == *utf16_offset && id == *page_id);
                     // Text before the reference can change without changing the destination.
-                    let still_in_block = || references_to(&doc_text, page_id).next().is_some();
+                    let still_in_block = || has_reference_to(&doc_text, page_id);
                     if !at_offset && !(read_only_action && still_in_block()) {
                         return None;
                     }
@@ -152,6 +134,11 @@ impl PlaygroundView {
             self.overlays.close_link_popup(now_ms);
             cx.notify();
             return true;
+        };
+        // After a change that no frame shows, the offset can name another reference to the same
+        // document. A read-only action then opens or copies the document without a block.
+        let live_reference = |offset: usize, page_id: &str| {
+            reference_object_at(&doc_text, offset, page_id).filter(|_| current)
         };
         match (action, target) {
             (LinkPopupAction::Open, LinkPopupTarget::Link { url, .. }) => {
@@ -179,7 +166,7 @@ impl PlaygroundView {
                     ..
                 },
             ) => {
-                let ref_obj = live_reference_object(&doc_text, utf16_offset, &page_id);
+                let ref_obj = live_reference(utf16_offset, &page_id);
                 self.overlays.close_link_popup(now_ms);
                 let req = open_doc_request_from_reference(
                     page_id,
@@ -214,7 +201,7 @@ impl PlaygroundView {
                     }
                     _ => return true,
                 };
-                let ref_obj = live_reference_object(&doc_text, utf16_offset, &page_id);
+                let ref_obj = live_reference(utf16_offset, &page_id);
                 let req = open_doc_request_from_reference(page_id, open_mode, ref_obj.as_ref());
                 self.dispatch_open_doc_request(req, window, cx);
             }
@@ -315,7 +302,7 @@ impl PlaygroundView {
                     ..
                 },
             ) => {
-                let ref_obj = live_reference_object(&doc_text, utf16_offset, &page_id);
+                let ref_obj = live_reference(utf16_offset, &page_id);
                 let request = open_doc_request_from_reference(
                     page_id,
                     ReferenceOpenMode::ActiveView,

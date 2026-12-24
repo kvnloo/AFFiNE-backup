@@ -134,6 +134,8 @@ impl PlaygroundView {
         if !self.page_readonly {
             self.sync_link_popup_for_caret(layout, now_ms);
         }
+        // This also confirms a popup that the caret just opened, because no other frame may follow.
+        self.sync_hover_link_popup(now_ms);
         self.overlays.set_database_readonly(self.database_readonly);
         self.overlays
             .set_comment_enabled(self.can_comment_selection());

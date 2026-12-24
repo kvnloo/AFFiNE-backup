@@ -25,7 +25,7 @@ mod tests {
         room_client::DocState,
     };
 
-    use super::super::tests::{element, open, open_with_options};
+    use super::super::tests::{Session, element, open, open_with_options};
 
     #[test]
     fn e1_slash_other_headings_submenu_page_group_and_flat_filter() {
@@ -660,114 +660,127 @@ mod tests {
     #[test]
     fn e1_concurrent_title_unlink_ghost_kb_cleanup_and_ios_overlay_touch_forwarding() {
         // 1. Collaborative TitleLink partial overwrite: `0..9` starts as `https://a.example`, local
-        //    opens `LinkPopup` via hover, remote peer changes `0..2` to `https://b.example` without
-        //    moving text or caret -> `Unlink` on `https://a.example` must preserve `0..2` (`b.example`)
-        //    and clear only `2..9`.
-        let mut state = DocState::new("e1-collab-unlink", 91).unwrap();
-        state
-            .workspace
-            .create_page(HOME_PAGE_ID, "TitleLink", 1)
-            .unwrap();
-        let base_v1 = {
-            let page = state.workspace.ensure_page(HOME_PAGE_ID).unwrap();
-            page.add_block(
-                "r",
-                BlockSpec::Page {
-                    title: "TitleLink".into(),
-                },
-                None,
-                None,
-                1,
-            )
-            .unwrap();
-            page.add_block("n", BlockSpec::Note { xywh: None }, Some("r"), None, 2)
+        //    opens `LinkPopup`, remote peer changes `0..2` to `https://b.example` without moving text
+        //    or caret, and no frame shows it yet. `Unlink` in a hover popup changes nothing. In a
+        //    popup that no pointer opened, it must preserve `0..2` (`b.example`) and clear only `2..9`.
+        let open_popup_before_peer_edit = |from_hover: bool| {
+            let mut state = DocState::new("e1-collab-unlink", 91).unwrap();
+            state
+                .workspace
+                .create_page(HOME_PAGE_ID, "TitleLink", 1)
                 .unwrap();
-            page.add_block(
-                "p1",
-                BlockSpec::Paragraph {
-                    paragraph_type: ParagraphType::Text,
-                    text: "Body paragraph text for selection".into(),
-                },
-                Some("n"),
-                None,
-                3,
-            )
-            .unwrap();
-            page.format_text(
+            let base_v1 = {
+                let page = state.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+                page.add_block(
+                    "r",
+                    BlockSpec::Page {
+                        title: "TitleLink".into(),
+                    },
+                    None,
+                    None,
+                    1,
+                )
+                .unwrap();
+                page.add_block("n", BlockSpec::Note { xywh: None }, Some("r"), None, 2)
+                    .unwrap();
+                page.add_block(
+                    "p1",
+                    BlockSpec::Paragraph {
+                        paragraph_type: ParagraphType::Text,
+                        text: "Body paragraph text for selection".into(),
+                    },
+                    Some("n"),
+                    None,
+                    3,
+                )
+                .unwrap();
+                page.format_text(
+                    "r",
+                    "prop:title",
+                    0,
+                    9,
+                    TextAttributes::from([(
+                        "link".to_string(),
+                        Any::String("https://a.example".into()),
+                    )]),
+                    4,
+                )
+                .unwrap();
+                page.encode_update_v1().unwrap()
+            };
+
+            let session = open(1280, 800, PlaygroundTheme::Light);
+            session.app.update(|cx| {
+                session
+                    .window
+                    .update(cx, |v, _, cx| v.set_document(state, cx))
+                    .unwrap();
+            });
+            session.frame();
+
+            // Open LinkPopup on `r` (`0..9`, `https://a.example`) without caret sync.
+            session.app.update(|cx| {
+                session
+                    .window
+                    .update(cx, |v, _, cx| {
+                        v.overlays.open_link_popup(
+                            blocksuite_editor::overlays::LinkPopupTarget::Link {
+                                block_id: "r".into(),
+                                start_utf16: 0,
+                                end_utf16: 9,
+                                url: "https://a.example".into(),
+                            },
+                            None,
+                            from_hover,
+                            10.0,
+                        );
+                        cx.notify();
+                    })
+                    .unwrap();
+            });
+
+            // Remote collaborator overwrites `0..2` link to `https://b.example`.
+            let mut peer =
+                blocksuite_playground_doc::session::PageDocSession::new(HOME_PAGE_ID, 202).unwrap();
+            peer.apply_remote_update_v1(&base_v1).unwrap();
+            let sv_before = peer.encode_state_vector_v1().unwrap();
+            peer.format_text(
                 "r",
                 "prop:title",
                 0,
-                9,
+                2,
                 TextAttributes::from([(
                     "link".to_string(),
-                    Any::String("https://a.example".into()),
+                    Any::String("https://b.example".into()),
                 )]),
-                4,
+                20,
             )
             .unwrap();
-            page.encode_update_v1().unwrap()
+            let peer_diff = peer.encode_diff_v1(&sv_before).unwrap();
+            session.app.update(|cx| {
+                session
+                    .window
+                    .update(cx, |v, _, cx| {
+                        v.page_mut()
+                            .unwrap()
+                            .apply_remote_update_v1(&peer_diff)
+                            .unwrap();
+                        v.refresh_document();
+                        cx.notify();
+                    })
+                    .unwrap();
+            });
+            (session, peer)
         };
+        let (hovered, _) = open_popup_before_peer_edit(true);
+        let read =
+            |session: &Session| session.view(|v, _| v.page().unwrap().encode_update_v1().unwrap());
+        let before = read(&hovered);
+        hovered.overlay(OverlayEvent::LinkPopupAction(LinkPopupAction::Unlink));
+        assert_eq!(read(&hovered), before);
+        hovered.view(|v, _| assert!(v.overlays.link_popup().is_none()));
 
-        let session = open(1280, 800, PlaygroundTheme::Light);
-        session.app.update(|cx| {
-            session
-                .window
-                .update(cx, |v, _, cx| v.set_document(state, cx))
-                .unwrap();
-        });
-        let _ = session.frame();
-
-        // Open LinkPopup on `r` (`0..9`, `https://a.example`) via hover so even without caret sync,
-        // `handle_link_popup_event(Unlink)` must re-verify live sub-ranges before formatting.
-        session.app.update(|cx| {
-            session
-                .window
-                .update(cx, |v, _, cx| {
-                    v.overlays.open_link_popup(
-                        blocksuite_editor::overlays::LinkPopupTarget::Link {
-                            block_id: "r".into(),
-                            start_utf16: 0,
-                            end_utf16: 9,
-                            url: "https://a.example".into(),
-                        },
-                        None,
-                        true,
-                        10.0,
-                    );
-                    cx.notify();
-                })
-                .unwrap();
-        });
-
-        // Remote collaborator overwrites `0..2` link to `https://b.example`.
-        let mut peer =
-            blocksuite_playground_doc::session::PageDocSession::new(HOME_PAGE_ID, 202).unwrap();
-        peer.apply_remote_update_v1(&base_v1).unwrap();
-        let sv_before = peer.encode_state_vector_v1().unwrap();
-        peer.format_text(
-            "r",
-            "prop:title",
-            0,
-            2,
-            TextAttributes::from([("link".to_string(), Any::String("https://b.example".into()))]),
-            20,
-        )
-        .unwrap();
-        let peer_diff = peer.encode_diff_v1(&sv_before).unwrap();
-        session.app.update(|cx| {
-            session
-                .window
-                .update(cx, |v, _, cx| {
-                    v.page_mut()
-                        .unwrap()
-                        .apply_remote_update_v1(&peer_diff)
-                        .unwrap();
-                    v.refresh_document();
-                    cx.notify();
-                })
-                .unwrap();
-        });
-
+        let (session, mut peer) = open_popup_before_peer_edit(false);
         session.overlay(OverlayEvent::LinkPopupAction(LinkPopupAction::Unlink));
         assert_eq!(
             marks_in_range(&session.text("r"), 0, 2).link.as_deref(),

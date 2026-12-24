@@ -701,8 +701,6 @@ impl PlaygroundView {
         if self.mode != PlaygroundMode::Page {
             return;
         }
-        self.record_popup_preedit();
-        self.confirm_link_popup(now_ms);
         let page_rev = self.page().map_or(0, |p| p.revision());
         let Some(sel) = self.editor.selection.as_ref().filter(|s| s.empty()) else {
             self.last_link_popup_caret = None;
@@ -1149,6 +1147,7 @@ mod tests {
             ("page m after a new page", &first, Some((None, "m")), 9, 1),
         ]);
         advance(&first, LINK_HOVER_DELAY_MS + 10.0);
+        first.frame();
         first.overlay(OverlayEvent::LinkPopupAction(LinkPopupAction::Unlink));
         let left = first.view(|v, _| {
             let (text, _) = v.page().unwrap().read_editable_text("p").unwrap();

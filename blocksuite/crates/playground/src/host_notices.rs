@@ -451,6 +451,8 @@ mod tests {
                     false,
                     10.0,
                 );
+                // The frame that paints the popup confirms its target.
+                v.sync_hover_link_popup(10.0);
                 v.dispatch_overlay(
                     OverlayEvent::LinkPopupAction(LinkPopupAction::ConvertToEmbed),
                     w,

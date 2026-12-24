@@ -1,11 +1,11 @@
 use std::{cell::RefCell, rc::Rc};
 
 use blocksuite_playground_doc::schema::{BlockSpec, ParagraphType};
-use ui::EntityInputHandler;
+use ui::{EntityInputHandler, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
 use y_octo::{Any, TextAttributes};
 
 use crate::{
-    PlaygroundView,
+    PlaygroundMode, PlaygroundOptions, PlaygroundView,
     directory::EditorDocMode,
     editor_session::{DocPoint, DocumentSelection},
     overlays::{
@@ -13,7 +13,7 @@ use crate::{
     },
 };
 
-use super::{ARCH, Desktop, LinkPopupTarget, OPEN, SYNC};
+use super::{ARCH, Desktop, LinkPopupTarget, OPEN, SYNC, center};
 
 /// What happens to paragraph `p` between the hover and the action.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,8 +23,9 @@ enum Drift {
     /// An input method composes before the references, so the painted offsets stay ahead of
     /// the document.
     Compose,
-    /// The references go away.
-    Delete,
+    /// This many UTF-16 units go away from the start of the first reference, and no frame
+    /// shows it yet.
+    Delete(u64),
 }
 
 #[derive(Debug, PartialEq)]
@@ -93,8 +94,8 @@ fn act_after_drift(drift: Drift, blocks: [&str; 2], action: LinkPopupAction) -> 
                 page.insert_text("p", "prop:text", 0, "a", 5).unwrap();
                 v.refresh_document();
             }
-            Drift::Delete => {
-                page.remove_text("p", "prop:text", 4, 4, 5).unwrap();
+            Drift::Delete(length) => {
+                page.remove_text("p", "prop:text", 4, length, 5).unwrap();
                 v.refresh_document();
             }
             Drift::Compose => {}
@@ -115,15 +116,18 @@ fn act_after_drift(drift: Drift, blocks: [&str; 2], action: LinkPopupAction) -> 
 #[test]
 fn drifted_reference_hover_keeps_read_only_actions_and_refuses_writes() {
     use LinkPopupAction as Action;
-    // The target blocks of the two references, and the block that the action still knows.
-    for (drift, blocks, block) in [
-        (Drift::Insert, ["b-1", "b-1"], Some("b-1")),
-        // Two targets in one document: the hovered one is unknown, so only the document opens.
-        (Drift::Insert, ["b-1", "b-2"], None),
+    // The block that a read-only action takes from the hovered reference to `b-1`. A document
+    // edit that no frame shows makes that reference unknown, so only the document opens.
+    let blocks = ["b-1", "b-2"];
+    for (drift, block) in [
+        (Drift::Insert, None),
+        // Only the reference to `b-2` stays, at another offset or at the hovered one.
+        (Drift::Delete(1), None),
+        (Drift::Delete(3), None),
         // The painted offset of the first reference is the document offset of the second.
-        (Drift::Compose, ["b-1", "b-2"], Some("b-1")),
+        (Drift::Compose, Some("b-1")),
     ] {
-        let case = format!("{drift:?} {blocks:?}");
+        let case = format!("{drift:?}");
         for (action, open_mode) in [
             (Action::Open, ReferenceOpenMode::ActiveView),
             (Action::OpenInNewTab, ReferenceOpenMode::NewTab),
@@ -179,7 +183,7 @@ fn deleted_reference_hover_closes_its_popup_without_an_action() {
             popup: false,
             untouched: true,
         };
-        let result = act_after_drift(Drift::Delete, ["b-1", "b-2"], action);
+        let result = act_after_drift(Drift::Delete(4), ["b-1", "b-2"], action);
         assert_eq!(result, closed, "{action:?}");
     }
 }
@@ -203,11 +207,13 @@ impl Composition {
 }
 
 /// A view with `text` in paragraph `p` and `"  tail"` in paragraph `q`. Each
-/// `(block, offset, length, mark)` goes on the text before `composition` starts.
+/// `(block, offset, length, mark)` goes on the text before `composition` starts. Edgeless mode
+/// edits the note of the paragraphs.
 fn open_composed(
     text: &str,
     marks: &[(&str, u64, u64, TextAttributes)],
     composition: Option<Composition>,
+    mode: PlaygroundMode,
 ) -> Desktop {
     let desktop = Desktop::open_with_references(text, &[]);
     desktop.editor(|v, _, cx| {
@@ -222,9 +228,17 @@ fn open_composed(
                 .unwrap();
         }
         v.refresh_document();
+        if mode == PlaygroundMode::Edgeless {
+            v.set_mode_immediate(mode, cx);
+            v.set_edgeless_camera(-200.0, -140.0, 1.0, cx);
+        }
         cx.notify();
     });
     desktop.frame();
+    if mode == PlaygroundMode::Edgeless {
+        desktop.editor(|v, w, cx| assert!(v.edgeless_begin_inline_edit("note", w, cx)));
+        desktop.frame();
+    }
     desktop.editor(|v, w, cx| {
         if let Some(Composition { from, to, text }) = composition {
             let selection = DocumentSelection {
@@ -253,14 +267,27 @@ fn open_composed(
 fn hover(desktop: &Desktop, painted: u64) {
     let chip = desktop.target_point_at(painted);
     assert!(desktop.open_hover(chip).elements.contains_key(OPEN));
+    check_popup(desktop, painted, true);
+}
+
+/// Put the caret on the reference at `offset` in paragraph `p`, which opens its popup.
+fn open_by_caret(desktop: &Desktop, offset: u64) {
+    desktop.editor(|v, w, cx| {
+        v.select_document_range(DocumentSelection::caret(DocPoint::new("p", offset)), w, cx);
+    });
+    desktop.advance(OVERLAY_MOTION_MS + 1.0);
+    check_popup(desktop, offset, false);
+}
+
+fn check_popup(desktop: &Desktop, offset: u64, from_hover: bool) {
     desktop.editor(|v, _, _| {
         let popup = v.overlays.link_popup().unwrap();
-        assert!(popup.from_hover);
+        assert_eq!(popup.from_hover, from_hover);
         let start = match &popup.target {
             LinkPopupTarget::Link { start_utf16, .. } => *start_utf16,
             LinkPopupTarget::Reference { utf16_offset, .. } => *utf16_offset,
         };
-        assert_eq!(start as u64, painted);
+        assert_eq!(start as u64, offset);
     });
 }
 
@@ -278,22 +305,67 @@ fn hover_and_act(desktop: &Desktop, painted: u64, action: LinkPopupAction) -> bo
     act(desktop, action)
 }
 
+/// What happens after the hover, before a frame shows it.
+#[derive(Clone, Copy, Debug)]
+enum Unpainted {
+    Nothing,
+    /// A peer inserts the text at the start of the block.
+    PeerInsert(&'static str, &'static str),
+    CancelComposition,
+}
+
 #[test]
-fn composed_space_before_adjacent_references_refuses_hover_writes() {
+fn popup_writes_refuse_an_offset_that_names_another_reference_in_the_document() {
     use LinkPopupAction as Action;
-    // Each composition paints a reference at 1, where the document has the one to `b-2`.
     let across = Composition {
         from: ("p", 0),
         to: ("q", 0),
         text: " ",
     };
-    for (composition, peer_edit) in [
-        (Composition::at(0, " "), false),
-        // A peer edit that no frame shows yet drops the record of the painted composition.
-        (Composition::at(0, " "), true),
-        (across, false),
+    let page = PlaygroundMode::Page;
+    let mut failures = Vec::new();
+    // Paragraph `p` has only the references to `b-1` and `b-2`. At the time of the action, the
+    // document has one of them at the offset of the popup, and it is not the target.
+    for (mode, by_caret, composition, offset, change) in [
+        (
+            page,
+            false,
+            Some(Composition::at(0, " ")),
+            1,
+            Unpainted::Nothing,
+        ),
+        (
+            PlaygroundMode::Edgeless,
+            false,
+            Some(Composition::at(0, " ")),
+            1,
+            Unpainted::Nothing,
+        ),
+        (page, false, Some(across), 1, Unpainted::Nothing),
+        (
+            page,
+            false,
+            Some(Composition::at(0, " ")),
+            1,
+            Unpainted::PeerInsert("q", "a"),
+        ),
+        (
+            page,
+            false,
+            Some(Composition::at(1, " ")),
+            2,
+            Unpainted::PeerInsert("p", "ab"),
+        ),
+        (page, false, None, 1, Unpainted::PeerInsert("p", "a")),
+        (page, true, None, 1, Unpainted::PeerInsert("p", "a")),
+        (
+            page,
+            false,
+            Some(Composition::at(0, " ")),
+            1,
+            Unpainted::CancelComposition,
+        ),
     ] {
-        let case = format!("{composition:?}, peer edit {peer_edit}");
         for action in [
             Action::EditAlias,
             Action::Unlink,
@@ -302,35 +374,58 @@ fn composed_space_before_adjacent_references_refuses_hover_writes() {
         ] {
             let marks = [("p", 0, "b-1"), ("p", 1, "b-2"), ("q", 0, "b-3")]
                 .map(|(block, offset, to)| (block, offset, 1, reference_to_block(to)));
-            let desktop = open_composed("  ", &marks, Some(composition));
-            hover(&desktop, 1);
-            if peer_edit {
-                desktop.editor(|v, _, _| {
-                    let page = v.state.workspace.page_mut(ARCH).unwrap();
-                    page.insert_text("q", "prop:text", 2, "a", 5).unwrap();
-                    v.refresh_document();
-                });
+            let desktop = open_composed("  ", &marks, composition, mode);
+            if by_caret {
+                open_by_caret(&desktop, offset);
+            } else {
+                hover(&desktop, offset);
             }
-            assert!(!act(&desktop, action), "{case} {action:?}");
-            desktop.editor(|v, _, _| {
-                assert!(v.overlays.link_popup().is_none());
-                assert!(v.overlays.bookmark_prompt().is_none(), "{case} {action:?}");
+            desktop.editor(|v, w, cx| match change {
+                Unpainted::Nothing => {}
+                Unpainted::PeerInsert(block, text) => {
+                    let page = v.state.workspace.page_mut(ARCH).unwrap();
+                    page.insert_text(block, "prop:text", 0, text, 5).unwrap();
+                    v.refresh_document();
+                }
+                Unpainted::CancelComposition => {
+                    v.replace_and_mark_text_in_range(None, "", None, w, cx);
+                    assert!(!v.editor.composing());
+                }
             });
+            let changed = act(&desktop, action);
+            let (closed, prompt) = desktop.editor(|v, _, _| {
+                (
+                    v.overlays.link_popup().is_none(),
+                    v.overlays.bookmark_prompt().is_some(),
+                )
+            });
+            if changed || prompt || !closed {
+                failures.push(format!(
+                    "{mode:?} caret {by_caret} {composition:?} {change:?} {action:?}: changed {changed}, prompt {prompt}, closed {closed}"
+                ));
+            }
         }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
 fn hover_writes_change_the_reference_when_no_composition_is_before_it() {
-    // The last composition starts right at the end of the hovered reference.
+    let other_block = Composition {
+        from: ("q", 0),
+        to: ("q", 0),
+        text: "abc",
+    };
     for composition in [
         None,
         Some(Composition::at(7, "abc")),
+        // This one starts right at the end of the hovered reference.
         Some(Composition::at(1, "abc")),
+        Some(other_block),
     ] {
         let marks =
             [(0, "b-1"), (1, "b-2")].map(|(offset, to)| ("p", offset, 1, reference_to_block(to)));
-        let open = || open_composed("   here", &marks, composition);
+        let open = || open_composed("   here", &marks, composition, PlaygroundMode::Page);
 
         let desktop = open();
         assert!(hover_and_act(&desktop, 0, LinkPopupAction::Unlink));
@@ -364,7 +459,8 @@ fn link_hover_reads_with_any_composition_and_writes_only_without_one_before_it()
         (Some(Composition::at(0, "abc")), 6, false),
     ] {
         let mark = TextAttributes::from([("link".into(), Any::String(URL.into()))]);
-        let open = || open_composed("go link end", &[("p", 3, 4, mark.clone())], composition);
+        let marks = [("p", 3, 4, mark)];
+        let open = || open_composed("go link end", &marks, composition, PlaygroundMode::Page);
 
         let desktop = open();
         assert!(!hover_and_act(&desktop, painted, Action::Open));
@@ -400,4 +496,117 @@ fn link_hover_reads_with_any_composition_and_writes_only_without_one_before_it()
             assert_eq!(!json.to_string().contains(URL), writes, "{composition:?}");
         });
     }
+}
+
+#[test]
+fn unlink_click_during_a_composition_removes_the_hovered_reference() {
+    // The press itself keeps the composition. A platform can commit it before the release.
+    for (composition, painted, commit) in [
+        (Composition::at(0, " "), 1, true),
+        (Composition::at(7, "abc"), 0, true),
+        (Composition::at(7, "abc"), 0, false),
+    ] {
+        let case = format!("{composition:?}, commit {commit}");
+        let marks =
+            [(0, "b-1"), (1, "b-2")].map(|(offset, to)| ("p", offset, 1, reference_to_block(to)));
+        let desktop = open_composed("   here", &marks, Some(composition), PlaygroundMode::Page);
+        hover(&desktop, painted);
+        let more = center(&desktop.frame(), "overlay.link_popup.more");
+        desktop.window.simulate_click(more);
+        let menu = desktop.advance(OVERLAY_MOTION_MS + 1.0);
+        let position = center(&menu, "overlay.link_popup.unlink");
+        desktop.move_to(position);
+        desktop.input(PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }));
+        desktop.editor(|v, w, cx| {
+            assert!(v.editor.composing(), "{case}");
+            if commit {
+                v.unmark_text(w, cx);
+                assert!(!v.editor.composing(), "{case}");
+            }
+        });
+        desktop.frame();
+        desktop.input(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }));
+        desktop.editor(|v, _, _| {
+            assert!(v.overlays.link_popup().is_none(), "{case}");
+            let (_, json) = v.page().unwrap().read_editable_text("p").unwrap();
+            let json = json.to_string();
+            assert!(
+                !json.contains("b-1") && json.contains("b-2"),
+                "{case}: {json}"
+            );
+        });
+    }
+}
+
+#[test]
+fn read_only_page_hover_opens_the_block_of_the_reference() {
+    let options = PlaygroundOptions {
+        hide_chrome: true,
+        page_readonly: true,
+        ..Default::default()
+    };
+    let desktop = Desktop::open_with(options, "LinkedPage", "See  here", &[(4, None)], &[]);
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let sink = opened.clone();
+    desktop.editor(|v, _, cx| {
+        v.set_open_doc_handler(move |request, _, _| sink.borrow_mut().push(request.block_ids));
+        let page = v.state.workspace.page_mut(ARCH).unwrap();
+        page.format_text("p", "prop:text", 4, 1, reference_to_block("b-1"), 4)
+            .unwrap();
+        v.refresh_document();
+        cx.notify();
+    });
+    desktop.frame();
+    assert!(!hover_and_act(&desktop, 4, LinkPopupAction::Open));
+    assert_eq!(*opened.borrow(), [["b-1"]]);
+}
+
+#[test]
+fn caret_popup_acts_on_its_reference_after_one_frame_and_drops_the_block_after_an_edit() {
+    let marks =
+        [(0, "b-1"), (1, "b-2")].map(|(offset, to)| ("p", offset, 1, reference_to_block(to)));
+    let open_second = || {
+        let desktop = open_composed("   here", &marks, None, PlaygroundMode::Page);
+        // The popup is already opaque when it moves to the second reference, so no fade asks
+        // for another frame.
+        open_by_caret(&desktop, 0);
+        desktop.editor(|v, w, cx| {
+            v.select_document_range(DocumentSelection::caret(DocPoint::new("p", 1)), w, cx);
+        });
+        desktop.frame();
+        check_popup(&desktop, 1, false);
+        desktop
+    };
+    for (peer_insert, blocks) in [(false, &["b-2"][..]), (true, &[])] {
+        let desktop = open_second();
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let sink = opened.clone();
+        desktop.editor(|v, _, _| {
+            v.set_open_doc_handler(move |request, _, _| sink.borrow_mut().push(request.block_ids));
+            if peer_insert {
+                let page = v.state.workspace.page_mut(ARCH).unwrap();
+                page.insert_text("p", "prop:text", 0, "a", 5).unwrap();
+                v.refresh_document();
+            }
+        });
+        assert!(!act(&desktop, LinkPopupAction::Open));
+        assert_eq!(*opened.borrow(), [blocks], "peer insert {peer_insert}");
+    }
+    let desktop = open_second();
+    assert!(act(&desktop, LinkPopupAction::Unlink));
+    desktop.editor(|v, _, _| {
+        let (_, json) = v.page().unwrap().read_editable_text("p").unwrap();
+        let json = json.to_string();
+        assert!(json.contains("b-1") && !json.contains("b-2"), "{json}");
+    });
 }
