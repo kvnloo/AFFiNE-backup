@@ -15,12 +15,12 @@ const FRAME: i32 = 24;
 const NEIGHBOR: [u8; 4] = [0, 255, 0, 255];
 
 #[cfg(target_os = "macos")]
-fn renderer() -> impl PlatformHeadlessRenderer {
+pub(crate) fn renderer() -> impl PlatformHeadlessRenderer {
     ui::MetalHeadlessRenderer::new().expect("headless Metal renderer")
 }
 
 #[cfg(target_os = "linux")]
-fn renderer() -> impl PlatformHeadlessRenderer {
+pub(crate) fn renderer() -> impl PlatformHeadlessRenderer {
     ui::WgpuHeadlessRenderer::new().expect("headless wgpu renderer")
 }
 

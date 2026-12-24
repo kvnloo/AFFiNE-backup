@@ -12,6 +12,7 @@ mod draw_text_input_focus;
 #[cfg(not(target_family = "wasm"))]
 mod frame_probe;
 mod hover_click_dispatch;
+mod local_clip_pixels;
 #[cfg(not(target_family = "wasm"))]
 mod reduce_motion_and_image_drop;
 #[cfg(not(target_family = "wasm"))]

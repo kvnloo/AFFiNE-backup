@@ -1096,6 +1096,7 @@ mod tests {
                 Size::new(ScaledPixels(20.), ScaledPixels(20.)),
             ),
             content_mask: crate::scene::unbounded_scaled_content_mask(),
+            local_content_mask: crate::scene::unbounded_scaled_content_mask(),
             background: hsla(0.5, 0.5, 0.5, 1.).into(),
             ..Default::default()
         };

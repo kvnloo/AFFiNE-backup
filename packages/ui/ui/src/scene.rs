@@ -107,8 +107,16 @@ impl Scene {
     }
 
     /// Gives `primitive` its draw order in this scene and adds it, unless
-    /// its content mask hides it.
+    /// its content mask or an empty local clip hides it. The shaders keep the
+    /// edges of a local clip, so an empty one can still draw a line of pixels.
     pub(crate) fn place(&mut self, primitive: &mut Primitive) -> bool {
+        if primitive
+            .local_content_mask()
+            .is_some_and(|mask| mask.bounds.is_empty())
+        {
+            return false;
+        }
+
         let clipped_bounds = primitive
             .screen_bounds()
             .intersect(&primitive.content_mask().bounds);
@@ -273,6 +281,20 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
         }
+    }
+
+    /// The clip in local space. A surface has none.
+    pub fn local_content_mask(&self) -> Option<&ContentMask<ScaledPixels>> {
+        Some(match self {
+            Primitive::Shadow(shadow) => &shadow.local_content_mask,
+            Primitive::Quad(quad) => &quad.local_content_mask,
+            Primitive::Path(path) => &path.local_content_mask,
+            Primitive::Underline(underline) => &underline.local_content_mask,
+            Primitive::MonochromeSprite(sprite) => &sprite.local_content_mask,
+            Primitive::SubpixelSprite(sprite) => &sprite.local_content_mask,
+            Primitive::PolychromeSprite(sprite) => &sprite.local_content_mask,
+            Primitive::Surface(_) => return None,
+        })
     }
 }
 

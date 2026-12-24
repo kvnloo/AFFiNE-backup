@@ -401,6 +401,7 @@ mod tests {
         let quad = |x| Quad {
             bounds: test_bounds(x),
             content_mask: mask,
+            local_content_mask: crate::scene::unbounded_scaled_content_mask(),
             ..Default::default()
         };
         let path = build_96_vertex_path(0);
@@ -454,6 +455,7 @@ mod tests {
             scene.insert_primitive(Quad {
                 bounds: test_bounds(i as f32 * 0.1),
                 content_mask: mask,
+                local_content_mask: crate::scene::unbounded_scaled_content_mask(),
                 ..Default::default()
             });
         }
@@ -471,6 +473,121 @@ mod tests {
             s.order = (n_sprites - 1 - i) as DrawOrder;
         }
         scene.finish();
+    }
+
+    /// Each kind of primitive that has a local clip, with `local_content_mask` as its clip.
+    fn locally_clipped_primitives(
+        local_content_mask: ContentMask<ScaledPixels>,
+    ) -> [crate::Primitive; 7] {
+        let bounds = test_bounds(0.0);
+        let content_mask = crate::scene::unbounded_scaled_content_mask();
+        let transformation = TransformationMatrix::unit();
+        let sprite = MonochromeSprite {
+            local_content_mask,
+            ..make_mono_sprite(0, 0, 0.0)
+        };
+        let path = ScenePath::new(&build_96_vertex_path(0), 1.0, transformation);
+        [
+            Shadow {
+                order: 0,
+                blur_radius: ScaledPixels(4.0),
+                bounds,
+                corner_radii: Default::default(),
+                content_mask,
+                color: Default::default(),
+                element_bounds: bounds,
+                element_corner_radii: Default::default(),
+                inset: 0,
+                pad: 0,
+                transformation,
+                local_content_mask,
+                pad2: [0; 2],
+            }
+            .into(),
+            Quad {
+                bounds,
+                content_mask,
+                local_content_mask,
+                ..Default::default()
+            }
+            .into(),
+            ScenePath {
+                content_mask,
+                local_content_mask,
+                ..path
+            }
+            .into(),
+            Underline {
+                order: 0,
+                pad: 0,
+                bounds,
+                content_mask,
+                color: Default::default(),
+                thickness: ScaledPixels(1.0),
+                wavy: false.into(),
+                transformation,
+                local_content_mask,
+                pad2: [0; 2],
+            }
+            .into(),
+            sprite.into(),
+            SubpixelSprite {
+                order: 0,
+                pad: 0,
+                tile: sprite.tile,
+                bounds,
+                content_mask,
+                color: Default::default(),
+                transformation,
+                local_content_mask,
+            }
+            .into(),
+            PolychromeSprite {
+                order: 0,
+                pad: 0,
+                tile: sprite.tile,
+                grayscale: false.into(),
+                opacity: 1.0,
+                bounds,
+                content_mask,
+                corner_radii: Default::default(),
+                transformation,
+                local_content_mask,
+                pad2: [0; 2],
+            }
+            .into(),
+        ]
+    }
+
+    #[test]
+    fn scene_keeps_and_replays_only_primitives_with_a_local_clip_area() {
+        let rect = |x, y, width, height| ContentMask {
+            bounds: Bounds::new(
+                point(ScaledPixels(x), ScaledPixels(y)),
+                size(ScaledPixels(width), ScaledPixels(height)),
+            ),
+        };
+        let clips = [
+            ("zero width", rect(4.5, 0.0, 0.0, 20.0), 0),
+            ("zero height", rect(0.0, 4.5, 20.0, 0.0), 0),
+            ("partial", rect(4.0, 4.0, 100.0, 100.0), 1),
+            (
+                "unclipped",
+                crate::scene::unbounded_scaled_content_mask(),
+                1,
+            ),
+        ];
+        for (clip, mask, kept) in clips {
+            for (kind, primitive) in locally_clipped_primitives(mask).into_iter().enumerate() {
+                let (mut scene, mut replayed) = (Scene::default(), Scene::default());
+                scene.insert_primitive(primitive);
+                replayed.replay(0..scene.len(), &scene);
+                for scene in [&scene, &replayed] {
+                    let counts = (scene.primitives(false), scene.len());
+                    assert_eq!(counts, (kept, kept), "primitive {kind}, {clip}");
+                }
+            }
+        }
     }
 
     fn swap_shrink_clear(rendered: &mut Scene, next: &mut Scene) {
