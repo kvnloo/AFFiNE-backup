@@ -10,14 +10,15 @@ use ui::{
     IntoElement, KeyDownEvent, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled,
     Window, canvas, div, px, svg,
 };
-use ui_tokens::{Rgba, ThemeMode, icons};
+use ui_tokens::{ThemeMode, icons};
 
 use crate::{
     DesktopFlexExt as _, DesktopModal, DesktopPalette,
     confirm_modal::{
         ConfirmAction, ConfirmFocus, ConfirmIds, ConfirmModal, ConfirmSnapshots, OverlayScroll,
+        dialog_colors,
     },
-    theme_color, theme_shadow, theme_tokens_for,
+    theme_shadow, theme_tokens_for, token_color,
     widgets::{
         single_line_ime,
         single_line_input::{LineStyle, SingleLineCore, SingleLineHost, SingleLineInput},
@@ -89,12 +90,7 @@ impl Render for CreateWorkspaceForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clamp_name();
         let palette = crate::palette_for(self.theme);
-        let tokens = theme_tokens_for(self.theme);
-        let border = theme_color(
-            tokens,
-            "--affine-v2-layer-insideBorder-blackBorder",
-            Rgba::new(0, 0, 0, 26),
-        );
+        let border = dialog_colors(self.theme).border;
         let text = self.name().to_owned();
         let field = div()
             .id("desktop.create_workspace_modal.name_input")
@@ -327,13 +323,8 @@ pub(crate) fn render(
     });
     form.update(cx, |form, _| form.theme = theme);
     let entity = cx.entity();
-    let tokens = theme_tokens_for(theme);
-    let border = theme_color(
-        tokens,
-        "--affine-v2-layer-insideBorder-blackBorder",
-        Rgba::new(0, 0, 0, 26),
-    );
-    let icon = theme_color(tokens, "--affine-v2-icon-primary", Rgba::new(0, 0, 0, 255));
+    let border = dialog_colors(theme).border;
+    let icon = token_color(theme_tokens_for(theme), "--affine-v2-icon-primary");
     let open = form.read(cx).menu_open;
     let (arrow_turn, _) = crate::motion::scalar(
         "desktop.create_workspace_modal.type.arrow",
@@ -485,11 +476,9 @@ fn type_menu(
     label: &'static str,
     icon: ui::Hsla,
 ) -> ui_kit::DismissLayer {
-    let tokens = theme_tokens_for(theme);
-    let panel = theme_color(
-        tokens,
+    let panel = token_color(
+        theme_tokens_for(theme),
         "--affine-v2-layer-background-overlayPanel",
-        Rgba::new(255, 255, 255, 255),
     );
     let (card, trigger) = (state.card.get(), state.trigger_bounds.get());
     let select = {

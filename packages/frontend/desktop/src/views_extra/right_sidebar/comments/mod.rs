@@ -20,6 +20,7 @@ use crate::{
         input::CloudTextInput,
     },
     split_view::DocViewMode,
+    widgets::menu_item::menu_surface,
 };
 
 const ROOT: &str = "desktop.comments";
@@ -125,23 +126,11 @@ impl RenderOnce for CommentsPanel {
                     }),
             );
         }
-        let mut menu = div()
+        let mut menu = menu_surface("desktop.comments.filter.menu", shell.state.theme, palette)
             .absolute()
             .right(px(10.0))
             .top(px(36.0))
-            .w(px(232.0))
-            .flex()
-            .flex_col()
-            .p(px(4.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.bg_elevated)
-            .shadow(crate::theme_shadow(
-                shell.state.theme,
-                "--affine-menu-shadow",
-            ))
-            .occlude();
+            .w(px(232.0));
         for (key, label, checked, toggle) in [
             (
                 "desktop.comments.filter.resolved",

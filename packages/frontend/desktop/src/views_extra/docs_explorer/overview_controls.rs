@@ -7,7 +7,7 @@ use ui::{
     prelude::FluentBuilder as _, px,
 };
 use ui_i18n::Locale;
-use ui_tokens::{Rgba, ThemeMode, icons};
+use ui_tokens::{ThemeMode, icons};
 
 use super::{
     Controls, Destination, Menu, Popup, collection_create,
@@ -17,8 +17,8 @@ use super::{
 };
 use crate::{
     DesktopFlexExt as _, DesktopPalette,
+    confirm_modal::dialog_colors,
     doc_store::DesktopDocStore,
-    theme_color, theme_tokens_for,
     views_extra::{button, button_with_fill, selection_icon},
     widgets::menu_item::{MenuRowStyle, menu_row, menu_surface},
 };
@@ -485,37 +485,16 @@ pub(super) fn name_fields(
     };
     let field_for_palette = field_focus.clone();
     let palette_state = controls.state.clone();
-    let tokens = theme_tokens_for(theme);
     let surface_base = if creating {
         palette.bg_surface
     } else {
         palette.bg_canvas
     };
-    let black_border = theme_color(
-        tokens,
-        "--affine-v2-layer-insideBorder-blackBorder",
-        Rgba::new(0, 0, 0, 26),
-    );
-    let primary_border = theme_color(
-        tokens,
-        "--affine-v2-layer-insideBorder-primaryBorder",
-        Rgba::new(30, 150, 235, 255),
-    );
-    let secondary_bg = surface_base.blend(theme_color(
-        tokens,
-        "--affine-v2-button-secondary",
-        Rgba::new(255, 255, 255, 255),
-    ));
-    let input_bg = surface_base.blend(theme_color(
-        tokens,
-        "--affine-v2-input-background",
-        Rgba::new(255, 255, 255, 255),
-    ));
-    let primary_bg = surface_base.blend(theme_color(
-        tokens,
-        "--affine-v2-button-primary",
-        Rgba::new(30, 150, 235, 255),
-    ));
+    let colors = dialog_colors(theme);
+    let (black_border, primary_border) = (colors.border, colors.primary_border);
+    let secondary_bg = surface_base.blend(colors.secondary);
+    let input_bg = surface_base.blend(colors.input);
+    let primary_bg = surface_base.blend(colors.primary);
 
     let color = div()
         .id("desktop.explorer.overview.palette")

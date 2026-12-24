@@ -4,15 +4,13 @@ use std::rc::Rc;
 
 use affine_i18n::Key;
 use ui::{
-    AnyElement, BoxShadow, Context, Entity, FocusHandle, FontWeight, InteractiveElement,
-    KeyDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
-    svg,
+    AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement, KeyDownEvent,
+    ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, svg,
 };
-use ui_tokens::Rgba;
 
 use crate::{
     CLOSE_ICON_SVG, DesktopFlexExt as _, DesktopPalette, DesktopRoute,
-    confirm_modal::{ConfirmAction, float_confirm},
+    confirm_modal::{ConfirmAction, dialog_colors, float_confirm, focus_ring},
     sidebar::SidebarSection,
     theme_color, theme_shadow, theme_tokens_for,
     views_extra::TextField,
@@ -328,38 +326,16 @@ impl DesktopShellView {
         let save_label = Key::ShellWorkbenchSave.t(locale);
 
         let tokens = theme_tokens_for(theme);
-        let token = |name, fallback| theme_color(tokens, name, fallback);
-        let panel_bg = token(
+        let panel_bg = theme_color(
+            tokens,
             "--affine-background-overlay-panel-color",
             tokens.background_overlay_panel,
         );
-        let border = token(
-            "--affine-v2-layer-insideBorder-blackBorder",
-            Rgba::new(0, 0, 0, 26),
-        );
-        let secondary = panel_bg.blend(token(
-            "--affine-v2-button-secondary",
-            Rgba::new(255, 255, 255, 255),
-        ));
-        let input_bg = panel_bg.blend(token(
-            "--affine-v2-input-background",
-            Rgba::new(255, 255, 255, 255),
-        ));
-        let confirm_fill = panel_bg.blend(token(
-            "--affine-v2-button-primary",
-            Rgba::new(30, 150, 235, 255),
-        ));
-        let primary_border = token(
-            "--affine-v2-layer-insideBorder-primaryBorder",
-            Rgba::new(30, 150, 235, 255),
-        );
-        let ring = move |style: ui::StyleRefinement| {
-            style.shadow(
-                [BoxShadow::new(px(0.0), px(0.0), primary_border).spread_radius(px(1.0))]
-                    .into_iter()
-                    .collect(),
-            )
-        };
+        let colors = dialog_colors(theme);
+        let (border, primary_border) = (colors.border, colors.primary_border);
+        let secondary = panel_bg.blend(colors.secondary);
+        let confirm_fill = panel_bg.blend(colors.primary);
+        let ring = focus_ring(primary_border);
         let input_border = if prompt.input_focus.is_focused(window) {
             primary_border
         } else {
@@ -510,7 +486,7 @@ impl DesktopShellView {
                             .flex()
                             .items_center()
                             .rounded(px(8.0))
-                            .bg(input_bg)
+                            .bg(panel_bg.blend(colors.input))
                             .border_1()
                             .border_color(input_border)
                             .child(div().flex_1().min_w_0().child(prompt.input.clone())),

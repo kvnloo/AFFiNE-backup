@@ -10,7 +10,7 @@ use crate::{
     DesktopFlexExt,
     import_export::{ExportFormat, deliver, export},
     motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement, TriggerBounds, trigger_probe},
-    widgets::menu_item::menu_label,
+    widgets::menu_item::{menu_divider, menu_label, menu_surface},
 };
 
 use super::{
@@ -162,7 +162,7 @@ pub(super) fn submenu(
     theme: ThemeMode,
     cx: &mut Context<DesktopShellView>,
 ) -> impl IntoElement {
-    let panel = crate::widgets::menu_item::menu_surface("export-submenu", theme, palette)
+    let panel = menu_surface("export-submenu", theme, palette)
         .snapshot(
             ui::snap_id!("desktop.header.export"),
             Some(ui::snap_id!("desktop.shell.root")),
@@ -426,12 +426,7 @@ impl RenderOnce for ExportRows {
                                 .child(Key::DocExportShareViaPrintDesc.t(locale))
                                 .into_any_element()
                         } else {
-                            div()
-                                .h(px(1.0))
-                                .my(px(4.0))
-                                .flex_shrink(0.0)
-                                .bg(palette.border)
-                                .into_any_element()
+                            menu_divider(palette).into_any_element()
                         }
                     });
                     let row = button(

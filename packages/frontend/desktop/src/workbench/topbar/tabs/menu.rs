@@ -10,7 +10,7 @@ use ui::{
 use super::{DesktopPalette, DesktopShellView, SPLIT_BREAKPOINT, TabStripScroll};
 use crate::{
     motion::anchored_overlay::AnchoredOverlay,
-    widgets::menu_item::{menu_label, menu_surface},
+    widgets::menu_item::{menu_divider, menu_label, menu_surface},
 };
 
 const MENU_WIDTH: f32 = 200.0;
@@ -194,13 +194,7 @@ pub(super) fn render_tab_menu(
         });
     for (index, group) in groups.into_iter().enumerate() {
         if index > 0 {
-            panel = panel.child(
-                div()
-                    .h(px(1.0))
-                    .my(px(4.0))
-                    .flex_shrink(0.0)
-                    .bg(palette.border),
-            );
+            panel = panel.child(menu_divider(palette));
         }
         for (action, id, label) in group {
             let label = label.t(locale);

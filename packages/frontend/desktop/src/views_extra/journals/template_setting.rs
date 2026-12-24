@@ -16,7 +16,7 @@ use crate::{
         popover::{measure_trigger, menu_popover},
         template_menu::{
             HOW_TO_USE_TEMPLATE_URL, TemplateEmptyLinkFocus, template_doc_icon, template_empty_row,
-            trap_template_empty_tab,
+            template_menu_surface, trap_template_empty_tab,
         },
     },
     widgets::menu_item::{apply_menu_row_hover, menu_divider, menu_row_icon},
@@ -153,27 +153,15 @@ pub(super) fn render_journal_template_setting(
 
     if open && writable {
         let templates = store.template_docs();
-        let mut menu = div()
-            .id("desktop.inspector.journal.template_menu")
-            .snapshot(
-                ui::snap_id!("desktop.inspector.journal.template_menu"),
-                Some(ui::snap_id!("desktop.inspector")),
-            )
-            .w(px(280.0))
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .p(px(6.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.bg_elevated)
-            .shadow(crate::theme_shadow(
-                view.state.theme,
-                "--affine-menu-shadow",
-            ));
-        menu.style().max_size.height = Some(px(300.0).into());
-        menu.style().overflow.y = Some(ui::Overflow::Scroll);
+        let mut menu = template_menu_surface(
+            "desktop.inspector.journal.template_menu",
+            view.state.theme,
+            palette,
+        )
+        .snapshot(
+            ui::snap_id!("desktop.inspector.journal.template_menu"),
+            Some(ui::snap_id!("desktop.inspector")),
+        );
         if templates.is_empty() {
             let link_menu = menu_state.clone();
             let link_focus = TemplateEmptyLinkFocus::default();

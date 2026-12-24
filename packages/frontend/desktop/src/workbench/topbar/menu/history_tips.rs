@@ -12,7 +12,10 @@ use ui::{
 use ui_tokens::{Rgba, TYPOGRAPHY, ThemeMode};
 
 use super::{DesktopPalette, DesktopShellView, DocTarget, HeaderOverlay, OverlayKind};
-use crate::{theme_color, theme_shadow, theme_tokens_for};
+use crate::{
+    confirm_modal::{dialog_colors, focus_ring},
+    theme_color, theme_shadow, theme_tokens_for, token_color,
+};
 
 /// The `OverlayModal` width and the size of its top image.
 const WIDTH: f32 = 400.0;
@@ -161,32 +164,15 @@ impl HistoryTips {
         let theme = shell.state.theme;
         let locale = shell.state.locale();
         let tokens = theme_tokens_for(theme);
-        let token = |name, fallback| theme_color(tokens, name, fallback);
-        let panel_bg = token(
+        let panel_bg = theme_color(
+            tokens,
             "--affine-background-overlay-panel-color",
             tokens.background_overlay_panel,
         );
-        let border = token(
-            "--affine-v2-layer-insideBorder-blackBorder",
-            Rgba::new(0, 0, 0, 26),
-        );
-        let secondary = token(
-            "--affine-v2-button-secondary",
-            Rgba::new(255, 255, 255, 255),
-        );
-        let primary = token("--affine-v2-button-primary", Rgba::new(30, 150, 235, 255));
-        let ring = token(
-            "--affine-v2-layer-insideBorder-primaryBorder",
-            Rgba::new(30, 150, 235, 255),
-        );
-        let ring = move |style: ui::StyleRefinement| {
-            style.shadow(
-                [ui::BoxShadow::new(px(0.0), px(0.0), ring).spread_radius(px(1.0))]
-                    .into_iter()
-                    .collect(),
-            )
-        };
-        let surface = panel_bg.blend(secondary);
+        let colors = dialog_colors(theme);
+        let (border, primary) = (colors.border, colors.primary);
+        let ring = focus_ring(colors.primary_border);
+        let surface = panel_bg.blend(colors.secondary);
         let button = |id: &'static str, label: &'static str, focus: &FocusHandle| {
             div()
                 .id(id)
@@ -301,7 +287,7 @@ impl HistoryTips {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(token("--affine-white-80", Rgba::new(255, 255, 255, 204)));
+            .bg(token_color(tokens, "--affine-white-80"));
         let mask = crate::confirm_modal::backdrop_press(mask).into_any_element();
         let card = card.into_any_element();
         let modal = crate::motion::modal_enter_layer(

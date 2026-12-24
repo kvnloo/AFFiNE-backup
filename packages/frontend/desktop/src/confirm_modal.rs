@@ -6,14 +6,43 @@ use std::{cell::Cell, rc::Rc};
 use affine_i18n::Key;
 use blocksuite_editor::scroll::{ScrollAxis, wheel_delta};
 use ui::{
-    AnyElement, App, BoxShadow, Div, EntityId, FocusHandle, FontWeight, InteractiveElement,
+    AnyElement, App, BoxShadow, Div, EntityId, FocusHandle, FontWeight, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, SharedString, SnapshotId, Stateful,
-    StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas, div, px, svg,
 };
 use ui_i18n::Locale;
-use ui_tokens::{FONT_SANS, Rgba, TYPOGRAPHY, ThemeMode, icons};
+use ui_tokens::{FONT_SANS, TYPOGRAPHY, ThemeMode, icons};
 
-use crate::{DesktopPalette, theme_color, theme_shadow, theme_tokens_for};
+use crate::{DesktopPalette, theme_color, theme_shadow, theme_tokens_for, token_color};
+
+/// The button, input, and border colors that dialogs share. A fill can be translucent, so a
+/// caller blends it over its own surface.
+pub(crate) struct DialogColors {
+    pub(crate) border: Hsla,
+    pub(crate) primary_border: Hsla,
+    pub(crate) secondary: Hsla,
+    pub(crate) primary: Hsla,
+    pub(crate) input: Hsla,
+}
+
+pub(crate) fn dialog_colors(mode: ThemeMode) -> DialogColors {
+    let token = |name| token_color(theme_tokens_for(mode), name);
+    DialogColors {
+        border: token("--affine-v2-layer-insideBorder-blackBorder"),
+        primary_border: token("--affine-v2-layer-insideBorder-primaryBorder"),
+        secondary: token("--affine-v2-button-secondary"),
+        primary: token("--affine-v2-button-primary"),
+        input: token("--affine-v2-input-background"),
+    }
+}
+
+/// The 1 px outline of a focused dialog button.
+pub(crate) fn focus_ring(color: Hsla) -> impl Fn(StyleRefinement) -> StyleRefinement + Copy {
+    move |style| {
+        let ring = BoxShadow::new(px(0.0), px(0.0), color).spread_radius(px(1.0));
+        style.shadow([ring].into_iter().collect())
+    }
+}
 
 /// A vertical scroll viewport that keeps its offset between frames.
 #[derive(Default)]
@@ -292,37 +321,21 @@ impl ConfirmModal<'_> {
         let cancel_label: SharedString =
             custom_cancel.unwrap_or_else(|| Key::SettingsGeneralCancel.t(locale).into());
         let tokens = theme_tokens_for(self.theme);
-        let token = |name, fallback| theme_color(tokens, name, fallback);
-        let panel_bg = token(
+        let panel_bg = theme_color(
+            tokens,
             "--affine-background-overlay-panel-color",
             tokens.background_overlay_panel,
         );
-        let border = token(
-            "--affine-v2-layer-insideBorder-blackBorder",
-            Rgba::new(0, 0, 0, 26),
-        );
-        let secondary = token(
-            "--affine-v2-button-secondary",
-            Rgba::new(255, 255, 255, 255),
-        );
+        let colors = dialog_colors(self.theme);
+        let border = colors.border;
         let confirm_fill = if destructive {
-            token("--affine-v2-button-error", Rgba::new(237, 63, 63, 255))
+            token_color(tokens, "--affine-v2-button-error")
         } else {
-            token("--affine-v2-button-primary", Rgba::new(30, 150, 235, 255))
+            colors.primary
         };
-        let primary_border = token(
-            "--affine-v2-layer-insideBorder-primaryBorder",
-            Rgba::new(30, 150, 235, 255),
-        );
-        let ring = move |style: ui::StyleRefinement| {
-            style.shadow(
-                [BoxShadow::new(px(0.0), px(0.0), primary_border).spread_radius(px(1.0))]
-                    .into_iter()
-                    .collect(),
-            )
-        };
+        let ring = focus_ring(colors.primary_border);
         // An opaque fill covers the part of the shadow inside the button.
-        let surface = panel_bg.blend(secondary);
+        let surface = panel_bg.blend(colors.secondary);
         let close = div()
             .id(ids.close)
             .snapshot(close_snap, dialog_parent.clone())
@@ -527,4 +540,37 @@ pub(crate) fn float_confirm(
     )
     .priority(1)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use ui::Hsla;
+    use ui_tokens::ThemeMode;
+
+    use super::dialog_colors;
+    use crate::{theme_tokens_for, token_color};
+
+    #[test]
+    fn both_themes_define_the_shared_dialog_tokens() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let colors = dialog_colors(mode);
+            let tokens = theme_tokens_for(mode);
+            for (name, color) in [
+                ("border", colors.border),
+                ("primary border", colors.primary_border),
+                ("secondary", colors.secondary),
+                ("primary", colors.primary),
+                ("input", colors.input),
+                ("error", token_color(tokens, "--affine-v2-button-error")),
+                ("icon", token_color(tokens, "--affine-v2-icon-primary")),
+                (
+                    "overlay panel",
+                    token_color(tokens, "--affine-v2-layer-background-overlayPanel"),
+                ),
+                ("white 80", token_color(tokens, "--affine-white-80")),
+            ] {
+                assert_ne!(color, Hsla::default(), "{mode:?}: {name}");
+            }
+        }
+    }
 }

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use affine_i18n::Key;
 use ui::{
     App, Context, Div, InteractiveElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, canvas, div, px,
+    StatefulInteractiveElement, Styled, canvas, px,
 };
 use ui_i18n::Locale;
 use ui_tokens::{ThemeMode, icons};
@@ -18,10 +18,12 @@ use crate::{
         popover::menu_panel,
         template_menu::{
             HOW_TO_USE_TEMPLATE_URL, TemplateEmptyLinkFocus, TemplatePopup, create_template,
-            template_doc_icon, template_empty_row, template_row, trap_template_empty_tab,
+            template_doc_icon, template_empty_row, template_menu_surface, template_row,
+            trap_template_empty_tab,
         },
     },
     split_view::DesktopRoute,
+    widgets::menu_item::menu_divider,
     workbench::DesktopShellView,
 };
 
@@ -90,24 +92,11 @@ pub(crate) fn render_template_menu(
 ) -> AnchoredOverlay {
     let workspace = store.active_workspace().id.clone();
     let locale = Locale::parse(language);
-    let mut panel = div()
-        .id("desktop.sidebar.template_menu")
+    let mut panel = template_menu_surface("desktop.sidebar.template_menu", theme, palette)
         .snapshot(
             ui::snap_id!("desktop.sidebar.template_menu"),
             Some(ui::snap_id!("desktop.sidebar")),
-        )
-        .w(px(280.0))
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .p(px(6.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.bg_elevated)
-        .shadow(crate::theme_shadow(theme, "--affine-menu-shadow"));
-    panel.style().max_size.height = Some(px(300.0).into());
-    panel.style().overflow.y = Some(ui::Overflow::Scroll);
+        );
     let templates = store.template_docs();
     if templates.is_empty() {
         let source = popup.bounds.clone();
@@ -167,32 +156,24 @@ pub(crate) fn render_template_menu(
     }
     if !readonly {
         let source = popup.bounds.clone();
-        panel = panel
-            .child(
-                div()
-                    .h(px(1.0))
-                    .flex_shrink(0.0)
-                    .my(px(4.0))
-                    .bg(palette.border),
+        panel = panel.child(menu_divider(palette)).child(
+            template_row(
+                "sidebar-new-template".into(),
+                ui::snap_id!("desktop.sidebar.template.new"),
+                Key::ShellMenuNewTemplate.t(locale).into(),
+                palette,
+                None,
             )
-            .child(
-                template_row(
-                    "sidebar-new-template".into(),
-                    ui::snap_id!("desktop.sidebar.template.new"),
-                    Key::ShellMenuNewTemplate.t(locale).into(),
-                    palette,
-                    None,
-                )
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if close(view, &source, cx)
-                        && view.state.store.active_workspace().id == workspace
-                        && !view.is_workspace_readonly()
-                    {
-                        create_template(view, cx);
-                        close_drawer(&mut view.state.sidebar, window);
-                    }
-                })),
-            );
+            .on_click(cx.listener(move |view, _, window, cx| {
+                if close(view, &source, cx)
+                    && view.state.store.active_workspace().id == workspace
+                    && !view.is_workspace_readonly()
+                {
+                    create_template(view, cx);
+                    close_drawer(&mut view.state.sidebar, window);
+                }
+            })),
+        );
     }
     let weak = cx.weak_entity();
     let source = popup.bounds.clone();

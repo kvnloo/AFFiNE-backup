@@ -12,6 +12,7 @@ use crate::{
     DesktopFlexExt, DesktopPalette,
     doc_store::{DesktopDocMeta, DesktopDocStore},
     motion::anchored_overlay::TriggerBounds,
+    widgets::menu_item::menu_surface_base,
     workbench::{
         DesktopShellView,
         page_header::doc_icon::{DocFallbackIcon, doc_icon_or_palette},
@@ -76,6 +77,21 @@ pub(crate) fn trap_template_empty_tab(
             app.stop_propagation();
         }
     })
+}
+
+/// The scrolling surface of a template menu.
+pub(crate) fn template_menu_surface(
+    id: impl Into<ElementId>,
+    theme: ThemeMode,
+    palette: DesktopPalette,
+) -> Stateful<Div> {
+    let mut menu = menu_surface_base(id, theme, palette)
+        .w(px(280.0))
+        .gap(px(2.0))
+        .p(px(6.0));
+    menu.style().max_size.height = Some(px(300.0).into());
+    menu.style().overflow.y = Some(ui::Overflow::Scroll);
+    menu
 }
 
 struct TemplateEmptyRow {

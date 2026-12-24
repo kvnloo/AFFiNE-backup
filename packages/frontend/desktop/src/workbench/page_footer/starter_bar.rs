@@ -21,10 +21,11 @@ use crate::{
         popover::{measure_trigger, menu_popover},
         template_menu::{
             HOW_TO_USE_TEMPLATE_URL, TemplateEmptyLinkFocus, create_template, template_empty_row,
-            template_row, trap_template_empty_tab,
+            template_menu_surface, template_row, trap_template_empty_tab,
         },
     },
     split_view::{DocViewMode, PaneId},
+    widgets::menu_item::menu_divider,
     workbench::page_header::doc_icon::{DocFallbackIcon, doc_icon_or_palette},
 };
 
@@ -485,24 +486,15 @@ pub(super) fn render_starter_bar(
         );
 
     if template_menu_open {
-        let mut menu = div()
-            .id(starter_id(pane_idx, "starter-bar-template-menu"))
-            .snapshot(
-                starter_snap(pane_idx, ".template_menu"),
-                Some(ui::snap_id!("desktop.workbench")),
-            )
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .w(px(280.0))
-            .p(px(6.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.bg_elevated)
-            .shadow(crate::theme_shadow(snapshot.theme, "--affine-menu-shadow"));
-        menu.style().max_size.height = Some(px(300.0).into());
-        menu.style().overflow.y = Some(ui::Overflow::Scroll);
+        let mut menu = template_menu_surface(
+            starter_id(pane_idx, "starter-bar-template-menu"),
+            snapshot.theme,
+            palette,
+        )
+        .snapshot(
+            starter_snap(pane_idx, ".template_menu"),
+            Some(ui::snap_id!("desktop.workbench")),
+        );
         if snapshot.templates.is_empty() {
             let link_shell = shell.clone();
             let link_key = (pane_idx, ws_id.to_owned(), doc_id.to_owned());
@@ -603,44 +595,36 @@ pub(super) fn render_starter_bar(
         let workspace = ws_id.to_owned();
         let key = (pane_idx, workspace.clone(), doc_id.to_owned());
         let close = shell.clone();
-        menu = menu
-            .child(
-                div()
-                    .h(px(1.0))
-                    .flex_shrink(0.0)
-                    .my(px(4.0))
-                    .bg(palette.border),
+        menu = menu.child(menu_divider(palette)).child(
+            template_row(
+                starter_id(pane_idx, "starter-bar-new-template"),
+                starter_snap(pane_idx, ".new_template"),
+                snapshot.new_template.into(),
+                palette,
+                None,
             )
-            .child(
-                template_row(
-                    starter_id(pane_idx, "starter-bar-new-template"),
-                    starter_snap(pane_idx, ".new_template"),
-                    snapshot.new_template.into(),
-                    palette,
-                    None,
-                )
-                .on_click(move |_, _, app| {
-                    let _ = create.update(app, |view, cx| {
-                        if view.state.store.active_workspace().id != workspace
-                            || view
-                                .state
-                                .split
-                                .panes
-                                .get(pane_idx)
-                                .and_then(|pane| pane.active_route().doc_id())
-                                != Some(key.2.as_str())
-                        {
-                            return;
-                        }
-                        view.page_footer_cache
-                            .borrow_mut()
-                            .starter_template_menu_open
-                            .remove(&key);
-                        view.state.split.focus_pane(pane_idx);
-                        create_template(view, cx);
-                    });
-                }),
-            );
+            .on_click(move |_, _, app| {
+                let _ = create.update(app, |view, cx| {
+                    if view.state.store.active_workspace().id != workspace
+                        || view
+                            .state
+                            .split
+                            .panes
+                            .get(pane_idx)
+                            .and_then(|pane| pane.active_route().doc_id())
+                            != Some(key.2.as_str())
+                    {
+                        return;
+                    }
+                    view.page_footer_cache
+                        .borrow_mut()
+                        .starter_template_menu_open
+                        .remove(&key);
+                    view.state.split.focus_pane(pane_idx);
+                    create_template(view, cx);
+                });
+            }),
+        );
         let key = (pane_idx, ws_id.to_owned(), doc_id.to_owned());
         root = root.child(menu_popover(
             bounds,

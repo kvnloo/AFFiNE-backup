@@ -13,6 +13,7 @@ use ui_tokens::icons;
 use crate::{
     DesktopFlexExt, DesktopPalette, DesktopShellView, WorkspaceKind,
     split_view::DocViewMode,
+    widgets::menu_item::{menu_divider, menu_surface_base},
     workbench::motion::{effective_docked_inspector_width, effective_sidebar_width},
 };
 
@@ -57,37 +58,33 @@ pub(super) fn render(
     let max_card_h = (height - top - 8.0).clamp(0.0, SHARE_MENU_MAX_HEIGHT);
     let menu_bounds = share_bounds.clone();
 
-    let mut card = crate::widgets::menu_item::menu_surface_base(
-        "desktop.header.share",
-        shell.state.theme,
-        palette,
-    )
-    .snapshot(
-        ui::snap_id!("desktop.header.share"),
-        Some(ui::snap_id!("desktop.shell.root")),
-    )
-    .track_focus(&shell.header_focus)
-    .absolute()
-    .left(px(left))
-    .top(px(top))
-    .w(px(menu_width))
-    .gap(px(8.0))
-    .p(px(12.0))
-    .text_color(palette.text_primary)
-    .on_mouse_down_out(
-        cx.listener(move |shell, event: &ui::MouseDownEvent, window, cx| {
-            if menu_bounds.as_ref().is_some_and(|bounds| {
-                [bounds.dropdown.get(), bounds.access_panel.get()]
-                    .into_iter()
-                    .flatten()
-                    .any(|area| area.contains(&event.position))
-            }) {
-                return;
-            }
-            shell.close_header_overlay(window, cx);
-        }),
-    )
-    .child(export_menu::share_tabs(is_export_tab, palette, cx));
+    let mut card = menu_surface_base("desktop.header.share", shell.state.theme, palette)
+        .snapshot(
+            ui::snap_id!("desktop.header.share"),
+            Some(ui::snap_id!("desktop.shell.root")),
+        )
+        .track_focus(&shell.header_focus)
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .w(px(menu_width))
+        .gap(px(8.0))
+        .p(px(12.0))
+        .text_color(palette.text_primary)
+        .on_mouse_down_out(
+            cx.listener(move |shell, event: &ui::MouseDownEvent, window, cx| {
+                if menu_bounds.as_ref().is_some_and(|bounds| {
+                    [bounds.dropdown.get(), bounds.access_panel.get()]
+                        .into_iter()
+                        .flatten()
+                        .any(|area| area.contains(&event.position))
+                }) {
+                    return;
+                }
+                shell.close_header_overlay(window, cx);
+            }),
+        )
+        .child(export_menu::share_tabs(is_export_tab, palette, cx));
     if let Some(bounds) = &share_bounds {
         card = card.child(share_copy_link::bounds_probe(bounds.card.clone()));
     }
@@ -143,13 +140,7 @@ pub(super) fn render(
                 );
                 card = card
                     .children(publish_section)
-                    .child(
-                        div()
-                            .h(px(1.0))
-                            .my(px(4.0))
-                            .flex_shrink(0.0)
-                            .bg(palette.border),
-                    )
+                    .child(menu_divider(palette))
                     .child(share_copy_link::render_split_button(
                         shell, target, mode, base, *choices, *copied, false, bounds, palette, cx,
                     ));

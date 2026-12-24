@@ -176,6 +176,11 @@ pub(crate) fn theme_color(t: &ThemeTokens, css_var: &str, fallback: Rgba) -> Hsl
     rgba_to_hsla(t.color(css_var).unwrap_or(fallback))
 }
 
+/// The color of `css_var`, which both themes define.
+pub(crate) fn token_color(t: &ThemeTokens, css_var: &str) -> Hsla {
+    t.color(css_var).map(rgba_to_hsla).unwrap_or_default()
+}
+
 pub(crate) fn theme_shadow<S: FromIterator<ui::BoxShadow>>(mode: ThemeMode, token: &str) -> S {
     theme_tokens_for(mode)
         .shadow(token)
