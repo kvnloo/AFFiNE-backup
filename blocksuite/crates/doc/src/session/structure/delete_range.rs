@@ -9,8 +9,8 @@ use crate::{
 };
 
 use super::{
-    ChildGraph, PageCommit, PageDocSession, TxChildGraph, child_values, children_target,
-    descendants, sanitize_single_line_delta, split_delta,
+    ChildGraph, HistorySpliceOrigin, PageCommit, PageDocSession, TxChildGraph, child_values,
+    children_target, descendants, sanitize_single_line_delta, split_delta,
 };
 
 struct DirectDeleteRange {
@@ -27,6 +27,8 @@ struct SelectedLeaves {
     parent_children: TypeTarget,
     first_slot: usize,
     removed: Vec<String>,
+    /// Adjacent surviving leaf `(anchor_id, anchor_before)` for history splice.
+    anchor: Option<(String, bool)>,
 }
 
 /// Larger selections also require every child ID in the parent to be nonempty.
@@ -203,22 +205,16 @@ impl PageDocSession {
                 return Ok(None);
             }
         }
-        if !matches!(
-            self.session.get_map_value(&self.blocks_target, start.0)?,
-            Some(SessionReadValue::Map(_))
-        ) {
-            return Ok(None);
-        }
-        for id in &removed {
+        for id in std::iter::once(start.0).chain(removed.iter().map(String::as_str)) {
             if !matches!(
                 self.session.get_map_value(&self.blocks_target, id)?,
                 Some(SessionReadValue::Map(_))
+            ) || matches!(
+                self.block_flavour(id)?.as_str(),
+                "affine:page" | "affine:surface"
             ) {
                 return Ok(None);
             }
-        }
-        if self.block_flavour(start.0)? == "affine:page" {
-            return Ok(None);
         }
 
         let Some(mut graph) = self.take_clean_topology()? else {
@@ -233,9 +229,20 @@ impl PageDocSession {
         };
 
         let removed_sorted: BTreeSet<&str> = removed.iter().map(String::as_str).collect();
+        let edited_id = (!plan.delta.is_empty()).then(|| start.0.to_owned());
+        let origin = self
+            .open_history_group
+            .is_none()
+            .then(|| HistorySpliceOrigin::BatchDelete {
+                parent_id: plan.parent_id.clone(),
+                edited_id: edited_id.clone(),
+                removed_ids: removed.clone(),
+                anchor_id: start.0.to_owned(),
+                anchor_before: false,
+            });
         let hint = DirectTopologyHint::DeleteRange {
             parent_id: plan.parent_id.clone(),
-            edited_id: (!plan.delta.is_empty()).then(|| start.0.to_owned()),
+            edited_id,
             removed_ids: removed.clone(),
         };
         let commit = self.run_direct_undo_step(now_ms, Some(hint), |session, blocks_target| {
@@ -252,6 +259,13 @@ impl PageDocSession {
             }
             Ok(())
         })?;
+        if commit.is_some() {
+            let mut origins = self.history_splice_origins.borrow_mut();
+            match origin {
+                Some(origin) => origins.push_direct(origin),
+                None => origins.clear(),
+            }
+        }
         if commit.is_some()
             && graph.remove_contiguous_leaves(
                 &plan.parent_id,
@@ -361,11 +375,19 @@ impl PageDocSession {
         {
             return Ok(None);
         }
+        let anchor = if first_slot > 0 {
+            siblings.get(first_slot - 1).map(|id| (id.clone(), false))
+        } else {
+            siblings
+                .get(first_slot + removed.len())
+                .map(|id| (id.clone(), true))
+        };
         Ok(Some(SelectedLeaves {
             parent_id: parent_id.clone(),
             parent_children,
             first_slot,
             removed: removed.to_vec(),
+            anchor,
         }))
     }
 
@@ -397,7 +419,22 @@ impl PageDocSession {
             parent_children,
             first_slot,
             removed,
+            anchor,
         } = leaves;
+        let origin = self
+            .open_history_group
+            .is_none()
+            .then_some(anchor)
+            .flatten()
+            .map(
+                |(anchor_id, anchor_before)| HistorySpliceOrigin::BatchDelete {
+                    parent_id: parent_id.clone(),
+                    edited_id: None,
+                    removed_ids: removed.clone(),
+                    anchor_id,
+                    anchor_before,
+                },
+            );
         let hint = DirectTopologyHint::DeleteRange {
             parent_id: parent_id.clone(),
             edited_id: None,
@@ -410,6 +447,13 @@ impl PageDocSession {
             }
             Ok(())
         })?;
+        if commit.is_some() {
+            let mut origins = self.history_splice_origins.borrow_mut();
+            match origin {
+                Some(origin) => origins.push_direct(origin),
+                None => origins.clear(),
+            }
+        }
         if commit.is_some() && graph.remove_contiguous_leaves(&parent_id, first_slot, &removed) {
             self.store_clean_topology(graph);
         }

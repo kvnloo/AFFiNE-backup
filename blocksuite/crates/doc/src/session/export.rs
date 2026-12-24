@@ -227,6 +227,9 @@ impl PageDocSession {
                         new_slot,
                     });
             }
+            HistorySpliceOrigin::BatchInsert { .. } | HistorySpliceOrigin::BatchDelete { .. } => {
+                return origin.classify_batch(&self.snapshot_cache.borrow(), self, commit, redo);
+            }
         };
         let mut transient_id: Option<&str> = None;
         let mut parent_id: Option<&str> = None;
@@ -396,6 +399,36 @@ impl PageDocSession {
                     moved_id: block_id.clone(),
                     old_slot: *old_slot,
                     new_slot: *new_slot,
+                },
+                (
+                    DirectTopologyPatch::DeleteRange {
+                        parent_id,
+                        edited_id,
+                        removed_ids,
+                        ..
+                    },
+                    _,
+                ) => DirectTopologyHint::DeleteRange {
+                    parent_id: parent_id.clone(),
+                    edited_id: edited_id.clone(),
+                    removed_ids: removed_ids.clone(),
+                },
+                (
+                    DirectTopologyPatch::InsertBatch {
+                        parent_id,
+                        anchor_id,
+                        inserted_ids,
+                        anchor_changed,
+                        before,
+                        ..
+                    },
+                    _,
+                ) => DirectTopologyHint::InsertBatch {
+                    parent_id: parent_id.clone(),
+                    anchor_id: anchor_id.clone(),
+                    inserted_ids: inserted_ids.clone(),
+                    anchor_changed: *anchor_changed,
+                    before: *before,
                 },
                 _ => DirectTopologyHint::History(patch.clone()),
             };

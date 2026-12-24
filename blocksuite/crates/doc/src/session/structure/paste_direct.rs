@@ -6,7 +6,9 @@ use y_octo::{
 
 use crate::{DocResult, read::DirectTopologyHint};
 
-use super::{PageCommit, PageDocSession, TxChildGraph, block_target, split_delta};
+use super::{
+    HistorySpliceOrigin, PageCommit, PageDocSession, TxChildGraph, block_target, split_delta,
+};
 
 /// A multi-line paste of plain text into one paragraph or list block.
 ///
@@ -206,11 +208,22 @@ impl PageDocSession {
             ..
         } = plan;
         let ids: Vec<String> = blocks.iter().map(|(id, _)| id.clone()).collect();
+        let anchor_changed = removes.0 > 0 || removes.1 > 0 || !paste.head.is_empty();
+        let origin = self
+            .open_history_group
+            .is_none()
+            .then(|| HistorySpliceOrigin::BatchInsert {
+                parent_id: paste.parent_id.to_owned(),
+                anchor_id: paste.block_id.to_owned(),
+                inserted_ids: ids.clone(),
+                anchor_changed,
+                before: false,
+            });
         let hint = DirectTopologyHint::InsertBatch {
             parent_id: paste.parent_id.to_owned(),
             anchor_id: paste.block_id.to_owned(),
             inserted_ids: ids.clone(),
-            anchor_changed: removes.0 > 0 || removes.1 > 0 || !paste.head.is_empty(),
+            anchor_changed,
             before: false,
         };
         let commit = self.run_direct_undo_step(now_ms, Some(hint), |session, blocks_target| {
@@ -233,6 +246,13 @@ impl PageDocSession {
             }
             Ok(())
         })?;
+        if commit.is_some() {
+            let mut origins = self.history_splice_origins.borrow_mut();
+            match origin {
+                Some(origin) => origins.push_direct(origin),
+                None => origins.clear(),
+            }
+        }
         if commit.is_some()
             && self.session.tx_depth() == 0
             && (paste.slot..)

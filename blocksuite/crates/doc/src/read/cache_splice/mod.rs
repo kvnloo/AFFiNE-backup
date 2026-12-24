@@ -6,6 +6,7 @@
 //! read, shared `Arc<PageSnapshot>`, or invariant mismatch fails closed to full reassembly.
 
 mod batch;
+mod history_batch;
 mod insert_batch;
 mod patch;
 mod reparent;
@@ -158,7 +159,9 @@ fn matches_direct_topology_patch(
             target_id.as_str(),
             source_id.as_str(),
         ),
-        DirectTopologyPatch::Reorder { .. } => return None,
+        DirectTopologyPatch::Reorder { .. }
+        | DirectTopologyPatch::DeleteRange { .. }
+        | DirectTopologyPatch::InsertBatch { .. } => return None,
     };
     for change in &commit.changed {
         let path = change.path.as_ref().filter(|p| p.root == "blocks")?;
@@ -402,7 +405,9 @@ impl SnapshotReadCache {
                 self.pending_topology_patch = Some(DirectTopologyHint::History(patch));
                 true
             }
-            DirectTopologyPatch::Reorder { .. } => false,
+            DirectTopologyPatch::Reorder { .. }
+            | DirectTopologyPatch::DeleteRange { .. }
+            | DirectTopologyPatch::InsertBatch { .. } => false,
         }
     }
 }
@@ -482,7 +487,9 @@ pub(super) fn try_splice_assembled(
             *source_slot,
             source_id,
         ),
-        DirectTopologyPatch::Reorder { .. } => false,
+        DirectTopologyPatch::Reorder { .. }
+        | DirectTopologyPatch::DeleteRange { .. }
+        | DirectTopologyPatch::InsertBatch { .. } => false,
     }
 }
 

@@ -84,6 +84,35 @@ impl PlaygroundView {
                 old_slot.min(new_slot),
                 crate::layout_splice::FlowSpliceOp::Reorder { old_slot, new_slot },
             )),
+            DirectTopologyPatch::DeleteRange {
+                parent_id,
+                slot,
+                edited_id,
+                removed_ids,
+            } => Some((
+                parent_id,
+                slot,
+                crate::layout_splice::FlowSpliceOp::DeleteRange {
+                    edited_id,
+                    removed_ids,
+                },
+            )),
+            DirectTopologyPatch::InsertBatch {
+                parent_id,
+                slot,
+                anchor_id,
+                inserted_ids,
+                before,
+                ..
+            } => Some((
+                parent_id,
+                slot,
+                crate::layout_splice::FlowSpliceOp::InsertBatch {
+                    anchor_id,
+                    inserted_ids,
+                    before,
+                },
+            )),
         };
         self.arm_flow_splice_hint(pre.old_epoch, pre.old_doc_rev, false, candidate);
     }
@@ -237,7 +266,10 @@ mod tests {
             EditorDocSummary, WorkspaceDocDirectory,
         },
         editor_session::{DocPoint, DocumentSelection, text_content},
-        layout_splice::{FlowSpliceOp, REORDER_LAYOUT_SPLICE_HITS},
+        layout_splice::{
+            DELETE_RANGE_LAYOUT_SPLICE_HITS, FlowSpliceOp, INSERT_BATCH_LAYOUT_SPLICE_HITS,
+            REORDER_LAYOUT_SPLICE_HITS,
+        },
     };
 
     fn cold_layout_for_view(
@@ -1046,6 +1078,398 @@ mod tests {
                     text_content(view.snapshot.as_ref().unwrap().root.as_ref().unwrap()),
                     Some(title_before.as_str())
                 );
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn fractional_paste_undo_and_cross_block_delete_redo_match_cold_layout_bits() {
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                let width = view
+                    .current_page_geometry(f32::from(w.viewport_size().width))
+                    .column_width;
+                for (redo, label) in [(false, "paste undo"), (true, "cross block delete redo")] {
+                    view.set_document(seed_history_page(80), cx);
+                    view.set_editor_font_size(16.6, cx);
+                    drop(view.ensure_layout(width, w).unwrap());
+                    if redo {
+                        view.editor.selection = Some(DocumentSelection {
+                            anchor: DocPoint::new("p10", 4),
+                            focus: DocPoint::new("p59", 5),
+                        });
+                        view.edit_key("backspace", false, w, cx).unwrap();
+                        drop(view.ensure_layout(width, w).unwrap());
+                        view.history(false, w, cx).unwrap();
+                    } else {
+                        view.editor.selection =
+                            Some(DocumentSelection::caret(DocPoint::new("p20", 5)));
+                        view.paste_slice(
+                            crate::clipboard::Slice::from_plain("first\nsecond\nthird"),
+                            false,
+                            w,
+                            cx,
+                        )
+                        .unwrap();
+                    }
+                    let previous = view.ensure_layout(width, w).unwrap();
+                    assert!(!previous.lookup.exact_int_y(), "{label}");
+                    drop(previous);
+
+                    let hits = DELETE_RANGE_LAYOUT_SPLICE_HITS.with(std::cell::Cell::get);
+                    view.history(redo, w, cx).unwrap();
+                    assert!(
+                        matches!(
+                            view.pending_flow_splice.as_ref().map(|hint| &hint.op),
+                            Some(FlowSpliceOp::DeleteRange {
+                                edited_id: Some(_),
+                                ..
+                            })
+                        ),
+                        "{label}"
+                    );
+                    let layout = view.ensure_layout(width, w).unwrap();
+                    assert_eq!(
+                        DELETE_RANGE_LAYOUT_SPLICE_HITS.with(std::cell::Cell::get),
+                        hits,
+                        "{label}"
+                    );
+                    let cold = cold_layout_for_view(view, width, w);
+                    assert_eq!(layout.height.to_bits(), cold.height.to_bits(), "{label}");
+                    assert_eq!(layout.blocks.len(), cold.blocks.len(), "{label}");
+                    for (actual, expected) in layout.blocks.iter().zip(&cold.blocks) {
+                        assert_eq!(actual.block_id, expected.block_id, "{label}");
+                        assert_eq!(actual.x.to_bits(), expected.x.to_bits(), "{label}");
+                        assert_eq!(
+                            actual.y.to_bits(),
+                            expected.y.to_bits(),
+                            "{label}: {}",
+                            actual.block_id
+                        );
+                    }
+                }
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn paste_delete_mobile_and_divider_history_splice_layout_and_fall_back_safely() {
+        let platform = HeadlessPlatform::new(1280, 800, 1.0);
+        let app = Application::with_platform(platform).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let win = app
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+
+        app.update(|cx| {
+            win.update(cx, |view, w, cx| {
+                let del_hits = || DELETE_RANGE_LAYOUT_SPLICE_HITS.with(std::cell::Cell::get);
+                let ins_hits = || INSERT_BATCH_LAYOUT_SPLICE_HITS.with(std::cell::Cell::get);
+                let width = view
+                    .current_page_geometry(f32::from(w.viewport_size().width))
+                    .column_width;
+
+                // 1. Paste 50 -> Undo -> Redo -> Undo -> Redo.
+                view.set_document(seed_history_page(80), cx);
+                drop(view.ensure_layout(width, w).unwrap());
+                let before_ptr = Arc::as_ptr(view.snapshot.as_ref().unwrap());
+                view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p20", 5)));
+                let selection_before = view.editor.selection.clone();
+                let lines: String = (0..50)
+                    .map(|i| format!("pasted line {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                view.paste_slice(crate::clipboard::Slice::from_plain(&lines), false, w, cx)
+                    .unwrap();
+                let selection_after = view.editor.selection.clone();
+                let pasted = view.ensure_layout(width, w).unwrap();
+                assert_full_cold_parity(view, &pasted, width, w, "paste_50 forward");
+                drop(pasted);
+
+                for (step, redo) in [false, true, false, true].into_iter().enumerate() {
+                    let label = format!("paste_50 step={step} redo={redo}");
+                    let d0 = del_hits();
+                    let i0 = ins_hits();
+                    view.history(redo, w, cx).unwrap();
+                    assert_eq!(
+                        view.editor.selection.as_ref(),
+                        if redo {
+                            selection_after.as_ref()
+                        } else {
+                            selection_before.as_ref()
+                        },
+                        "selection after history redo={redo}"
+                    );
+                    assert_eq!(
+                        Arc::as_ptr(view.snapshot.as_ref().unwrap()),
+                        before_ptr,
+                        "{label}"
+                    );
+                    let layout = view.ensure_layout(width, w).unwrap();
+                    if redo {
+                        assert_eq!(ins_hits(), i0 + 1, "{label}");
+                    } else {
+                        assert_eq!(del_hits(), d0 + 1, "{label}");
+                    }
+                    assert_full_cold_parity(view, &layout, width, w, &label);
+                }
+
+                // 2. Delete 50 (cross-block with edited_id) -> Undo -> Redo -> Undo -> Redo.
+                view.set_document(seed_history_page(80), cx);
+                drop(view.ensure_layout(width, w).unwrap());
+                let before_ptr = Arc::as_ptr(view.snapshot.as_ref().unwrap());
+                view.editor.selection = Some(DocumentSelection {
+                    anchor: DocPoint::new("p10", 4),
+                    focus: DocPoint::new("p59", 5),
+                });
+                let selection_before = view.editor.selection.clone();
+                view.edit_key("backspace", false, w, cx).unwrap();
+                let selection_after = view.editor.selection.clone();
+                let deleted = view.ensure_layout(width, w).unwrap();
+                assert_full_cold_parity(view, &deleted, width, w, "delete_50 cross forward");
+                drop(deleted);
+
+                for (step, redo) in [false, true, false, true].into_iter().enumerate() {
+                    let label = format!("delete_50_cross step={step} redo={redo}");
+                    let d0 = del_hits();
+                    let i0 = ins_hits();
+                    view.history(redo, w, cx).unwrap();
+                    assert_eq!(
+                        view.editor.selection.as_ref(),
+                        if redo {
+                            selection_after.as_ref()
+                        } else {
+                            selection_before.as_ref()
+                        },
+                        "selection after history redo={redo}"
+                    );
+                    assert_eq!(
+                        Arc::as_ptr(view.snapshot.as_ref().unwrap()),
+                        before_ptr,
+                        "{label}"
+                    );
+                    let layout = view.ensure_layout(width, w).unwrap();
+                    if redo {
+                        assert_eq!(del_hits(), d0 + 1, "{label}");
+                    } else {
+                        assert_eq!(ins_hits(), i0 + 1, "{label}");
+                    }
+                    assert_full_cold_parity(view, &layout, width, w, &label);
+                }
+
+                // 3. Delete 50 (anchorless block selection) + slot 0 Mobile Delete -> Undo/Redo.
+                view.set_document(seed_history_page(120), cx);
+                drop(view.ensure_layout(width, w).unwrap());
+                let before_ptr = Arc::as_ptr(view.snapshot.as_ref().unwrap());
+                let sel_ids: Vec<String> = (10..60).map(|i| format!("p{i}")).collect();
+                view.set_block_selection(sel_ids, false, w, cx);
+                let selection_before = view.editor.selection.clone();
+                view.delete_selected_blocks(w, cx).unwrap();
+                let selection_after = view.editor.selection.clone();
+                drop(view.ensure_layout(width, w).unwrap());
+
+                for (step, redo) in [false, true, false, true].into_iter().enumerate() {
+                    let label = format!("delete_50_sel step={step} redo={redo}");
+                    let d0 = del_hits();
+                    let i0 = ins_hits();
+                    view.history(redo, w, cx).unwrap();
+                    assert_eq!(
+                        view.editor.selection.as_ref(),
+                        if redo {
+                            selection_after.as_ref()
+                        } else {
+                            selection_before.as_ref()
+                        },
+                        "selection after history redo={redo}"
+                    );
+                    assert_eq!(
+                        Arc::as_ptr(view.snapshot.as_ref().unwrap()),
+                        before_ptr,
+                        "{label}"
+                    );
+                    let layout = view.ensure_layout(width, w).unwrap();
+                    if redo {
+                        assert_eq!(del_hits(), d0 + 1, "{label}");
+                        assert_eq!(layout.stats.laid_out, 0, "{label}");
+                    } else {
+                        assert_eq!(ins_hits(), i0 + 1, "{label}");
+                    }
+                    assert_full_cold_parity(view, &layout, width, w, &label);
+                }
+
+                // Mobile Delete at slot == 0 (deletes p0, anchor_before = true on p1).
+                view.set_document(seed_history_page(40), cx);
+                drop(view.ensure_layout(width, w).unwrap());
+                let before_ptr = Arc::as_ptr(view.snapshot.as_ref().unwrap());
+                view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p0", 0)));
+                let selection_before = view.editor.selection.clone();
+                view.delete_current_block(w, cx).unwrap();
+                let selection_after = view.editor.selection.clone();
+                let mob = view.ensure_layout(width, w).unwrap();
+                assert_full_cold_parity(view, &mob, width, w, "mobile_delete_slot0 forward");
+                drop(mob);
+
+                for (step, redo) in [false, true, false, true].into_iter().enumerate() {
+                    let label = format!("mobile_delete_slot0 step={step} redo={redo}");
+                    let d0 = del_hits();
+                    let i0 = ins_hits();
+                    view.history(redo, w, cx).unwrap();
+                    assert_eq!(
+                        view.editor.selection.as_ref(),
+                        if redo {
+                            selection_after.as_ref()
+                        } else {
+                            selection_before.as_ref()
+                        },
+                        "selection after history redo={redo}"
+                    );
+                    assert_eq!(
+                        Arc::as_ptr(view.snapshot.as_ref().unwrap()),
+                        before_ptr,
+                        "{label}"
+                    );
+                    let layout = view.ensure_layout(width, w).unwrap();
+                    if redo {
+                        assert_eq!(del_hits(), d0 + 1, "{label}");
+                        assert_eq!(layout.stats.laid_out, 0, "{label}");
+                    } else {
+                        assert_eq!(ins_hits(), i0 + 1, "{label}");
+                    }
+                    assert_full_cold_parity(view, &layout, width, w, &label);
+                }
+
+                // 4. slash_divider -> Undo -> Redo -> Undo -> Redo.
+                view.set_document(seed_history_page(40), cx);
+                drop(view.ensure_layout(width, w).unwrap());
+                let before_ptr = Arc::as_ptr(view.snapshot.as_ref().unwrap());
+                view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p10", 0)));
+                let selection_before = view.editor.selection.clone();
+                view.run_slash_command("p10", crate::overlays::SlashCommand::Divider, false, w, cx)
+                    .unwrap();
+                let selection_after = view.editor.selection.clone();
+                let div_layout = view.ensure_layout(width, w).unwrap();
+                assert_full_cold_parity(view, &div_layout, width, w, "slash_divider forward");
+                drop(div_layout);
+
+                for (step, redo) in [false, true, false, true].into_iter().enumerate() {
+                    let label = format!("slash_divider step={step} redo={redo}");
+                    let d0 = del_hits();
+                    let i0 = ins_hits();
+                    view.history(redo, w, cx).unwrap();
+                    assert_eq!(
+                        view.editor.selection.as_ref(),
+                        if redo {
+                            selection_after.as_ref()
+                        } else {
+                            selection_before.as_ref()
+                        },
+                        "selection after history redo={redo}"
+                    );
+                    assert_eq!(
+                        Arc::as_ptr(view.snapshot.as_ref().unwrap()),
+                        before_ptr,
+                        "{label}"
+                    );
+                    let layout = view.ensure_layout(width, w).unwrap();
+                    if redo {
+                        assert_eq!(ins_hits(), i0 + 1, "{label}");
+                    } else {
+                        assert_eq!(del_hits(), d0 + 1, "{label}");
+                    }
+                    assert_full_cold_parity(view, &layout, width, w, &label);
+                }
+
+                // 5. md_divider (before && anchor_changed) falls back cleanly with 0 splice hits.
+                view.set_document(seed_history_page(30), cx);
+                drop(view.ensure_layout(width, w).unwrap());
+                view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p10", 0)));
+                for ch in ["-", "-", "-", " "] {
+                    ui::EntityInputHandler::replace_text_in_range(view, None, ch, w, cx);
+                }
+                let selection_before = Some(DocumentSelection::caret(DocPoint::new("p10", 4)));
+                let selection_after = view.editor.selection.clone();
+                drop(view.ensure_layout(width, w).unwrap());
+                let d0 = del_hits();
+                let i0 = ins_hits();
+                for redo in [false, true] {
+                    view.history(redo, w, cx).unwrap();
+                    assert_eq!(
+                        view.editor.selection.as_ref(),
+                        if redo {
+                            selection_after.as_ref()
+                        } else {
+                            selection_before.as_ref()
+                        },
+                        "selection after history redo={redo}"
+                    );
+                    assert!(view.pending_flow_splice.is_none(), "md_divider redo={redo}");
+                    let layout = view.ensure_layout(width, w).unwrap();
+                    assert_full_cold_parity(view, &layout, width, w, "md_divider");
+                }
+                assert_eq!(del_hits(), d0);
+                assert_eq!(ins_hits(), i0);
+
+                // 6. EmbedLinkedDoc suppresses FlowSpliceHint on paste undo/redo.
+                let mut embed_state = seed_history_page(15);
+                let page = embed_state.workspace.ensure_page(HOME_PAGE_ID).unwrap();
+                page.add_block(
+                    "embed-card",
+                    BlockSpec::EmbedLinkedDoc {
+                        page_id: HOME_PAGE_ID.into(),
+                        style: "horizontal".into(),
+                        caption: String::new(),
+                    },
+                    Some("note"),
+                    None,
+                    100,
+                )
+                .unwrap();
+                view.set_document(embed_state, cx);
+                drop(view.ensure_layout(width, w).unwrap());
+                view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p5", 2)));
+                let selection_before = view.editor.selection.clone();
+                view.paste_slice(crate::clipboard::Slice::from_plain("a\nb\nc"), false, w, cx)
+                    .unwrap();
+                let selection_after = view.editor.selection.clone();
+                drop(view.ensure_layout(width, w).unwrap());
+                let d0 = del_hits();
+                let i0 = ins_hits();
+                for redo in [false, true] {
+                    view.history(redo, w, cx).unwrap();
+                    assert_eq!(
+                        view.editor.selection.as_ref(),
+                        if redo {
+                            selection_after.as_ref()
+                        } else {
+                            selection_before.as_ref()
+                        },
+                        "selection after history redo={redo}"
+                    );
+                    assert!(view.pending_flow_splice.is_none(), "embed redo={redo}");
+                    let layout = view.ensure_layout(width, w).unwrap();
+                    assert_full_cold_parity(view, &layout, width, w, "embed");
+                }
+                assert_eq!(del_hits(), d0);
+                assert_eq!(ins_hits(), i0);
             })
             .unwrap();
         });

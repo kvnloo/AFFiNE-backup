@@ -34,12 +34,18 @@ fn matches_delete_commit(
     let [commit] = commits else {
         return false;
     };
-    if !matches!(commit.origin_kind, SessionOriginKind::LocalTransact)
+    // History sends a hint only after `matches_history_delete_range` checked the live children.
+    let is_history = matches!(
+        commit.origin_kind,
+        SessionOriginKind::Undo { .. } | SessionOriginKind::Redo { .. }
+    );
+    if !(commit.origin_kind == SessionOriginKind::LocalTransact || is_history)
         || !commit.subdocs_added.is_empty()
         || !commit.subdocs_removed.is_empty()
     {
         return false;
     }
+    let expected: BTreeSet<&str> = removed_ids.iter().map(String::as_str).collect();
     let mut removed = BTreeSet::new();
     let mut changed_children = false;
     for change in &commit.changed {
@@ -53,13 +59,11 @@ fn matches_delete_commit(
                 changed_children = true;
             }
             [Key(id), Key(field)] if Some(id.as_str()) == edited_id && field == "prop:text" => {}
+            [Key(id), ..] if is_history && expected.contains(id.as_str()) => {}
             _ => return false,
         }
     }
-    changed_children
-        && !removed_ids.is_empty()
-        && removed.len() == removed_ids.len()
-        && removed_ids.iter().all(|id| removed.remove(id.as_str()))
+    changed_children && !removed_ids.is_empty() && removed == expected
 }
 
 fn is_body_leaf(node: &BlockNode) -> bool {
@@ -235,9 +239,11 @@ impl SnapshotReadCache {
         for (slot, id) in (start..end).zip(edited.into_iter().chain(removed_ids)) {
             let node = parent.children.get(slot)?;
             let leaf = self.leaves.get(id)?;
+            let removable_divider =
+                edited_id != Some(id.as_str()) && matches!(node.content, BlockContent::Divider);
             if node.id != *id
                 || parent_leaf.children.get(slot)? != id
-                || !is_body_leaf(node)
+                || !(is_body_leaf(node) || (removable_divider && node.children.is_empty()))
                 || !leaf.children.is_empty()
                 || leaf.flavour != node.flavour
                 || self.assembled_paths.get(id)?.child_slot_of(parent_path) != Some(slot)
@@ -427,9 +433,11 @@ mod tests {
     }
 
     #[test]
-    fn undo_redo_and_unread_deletions_rebuild_without_retaining_old_history_hints() -> DocResult {
+    fn undo_redo_splices_after_delete_range_and_unread_deletions_rebuild() -> DocResult {
         let mut page = seed_multi_note_page(12)?;
-        drop(page.read_page_snapshot_arc()?);
+        let initial = page.read_page_snapshot_arc()?;
+        let ptr = Arc::as_ptr(&initial);
+        drop(initial);
         let before_split = page.export_doc_json()?;
         page.split_text_block("p9", "split", 2, para(""), 10)?;
         drop(verify_snapshot_and_paths(&page, "split")?);
@@ -439,38 +447,38 @@ mod tests {
         assert_hits(&page, 1);
         let after_range = page.export_doc_json()?;
 
-        for expected in [&before_range, &before_split] {
+        for (step, expected) in [&before_range, &before_split].into_iter().enumerate() {
             assert!(page.undo()?.is_some());
-            assert!(page.take_last_history_topology_patch().is_none());
+            assert!(
+                page.take_last_history_topology_patch().is_some(),
+                "undo {step}"
+            );
             assert_eq!(page.read_page_title()?.as_deref(), Some("Title"));
-            {
-                let cache = page.snapshot_cache_mut();
-                assert!(!cache.has_pending_topology_patch());
-                assert!(!cache.is_initialized() || cache.assembled_full_rebuild);
-            }
-            drop(verify_snapshot_and_paths(&page, "undo")?);
+            assert!(page.snapshot_cache_mut().has_pending_topology_patch());
+            let snap = verify_snapshot_and_paths(&page, "undo")?;
+            assert_eq!(Arc::as_ptr(&snap), ptr, "undo {step}");
             assert_eq!(&page.export_doc_json()?, expected);
         }
-        for expected in [&before_range, &after_range] {
+        for (step, expected) in [&before_range, &after_range].into_iter().enumerate() {
             assert!(page.redo()?.is_some());
-            assert!(page.take_last_history_topology_patch().is_none());
+            assert!(
+                page.take_last_history_topology_patch().is_some(),
+                "redo {step}"
+            );
             assert_eq!(page.read_page_title()?.as_deref(), Some("Title"));
-            {
-                let cache = page.snapshot_cache_mut();
-                assert!(!cache.has_pending_topology_patch());
-                assert!(!cache.is_initialized() || cache.assembled_full_rebuild);
-            }
-            drop(verify_snapshot_and_paths(&page, "redo")?);
+            assert!(page.snapshot_cache_mut().has_pending_topology_patch());
+            let snap = verify_snapshot_and_paths(&page, "redo")?;
+            assert_eq!(Arc::as_ptr(&snap), ptr, "redo {step}");
             assert_eq!(&page.export_doc_json()?, expected);
         }
-        assert_hits(&page, 1);
+        assert_hits(&page, 2);
 
         delete(&mut page, 4, 1, 30)?;
         assert!(page.snapshot_cache_mut().has_pending_topology_patch());
         delete(&mut page, 6, 2, 40)?;
         assert!(page.snapshot_cache_mut().assembled_full_rebuild);
         drop(verify_snapshot_and_paths(&page, "unread deletions")?);
-        assert_hits(&page, 1);
+        assert_hits(&page, 2);
         Ok(())
     }
 

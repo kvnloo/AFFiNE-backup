@@ -40,7 +40,12 @@ fn matches_insert_batch_commit(
     let [commit] = commits else {
         return false;
     };
-    if commit.origin_kind != SessionOriginKind::LocalTransact
+    // History sends a hint only after `matches_history_insert_batch` checked the live children.
+    let is_history = matches!(
+        commit.origin_kind,
+        SessionOriginKind::Undo { .. } | SessionOriginKind::Redo { .. }
+    );
+    if !(commit.origin_kind == SessionOriginKind::LocalTransact || is_history)
         || !commit.subdocs_added.is_empty()
         || !commit.subdocs_removed.is_empty()
     {
@@ -72,10 +77,16 @@ fn matches_insert_batch_commit(
             {
                 text += 1;
             }
+            [Key(id), ..] if is_history && inserted.contains(id.as_str()) => {}
             _ => return false,
         }
     }
-    entries == 1 && children == 1 && text == usize::from(anchor_changed)
+    let text_ok = if is_history {
+        text <= usize::from(anchor_changed)
+    } else {
+        text == usize::from(anchor_changed)
+    };
+    entries == 1 && children == 1 && text_ok
 }
 
 /// The IDs as a set, when they are all distinct, not empty, and apart from the parent and the
@@ -300,6 +311,11 @@ impl SnapshotReadCache {
             || !anchor_leaf.children.is_empty()
             || parent_leaf.children.get(slot + 1) != next.map(|node| &node.id)
             || next.is_some_and(|node| is_numbered_list(&node.content))
+            || (before
+                && slot
+                    .checked_sub(1)
+                    .and_then(|prev| parent.children.get(prev))
+                    .is_some_and(|node| is_numbered_list(&node.content)))
             || under_collapsed_heading(&parent.children[..slot])
         {
             return Ok(None);

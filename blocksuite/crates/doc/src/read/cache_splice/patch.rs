@@ -22,9 +22,28 @@ pub enum DirectTopologyPatch {
         old_slot: usize,
         new_slot: usize,
     },
+    /// A contiguous range of leaves removed from one parent.
+    /// When `edited_id` is `Some`, it sits at `slot` and `removed_ids` followed it.
+    /// When `edited_id` is `None`, `removed_ids` started at `slot`.
+    DeleteRange {
+        parent_id: String,
+        slot: usize,
+        edited_id: Option<String>,
+        removed_ids: Vec<String>,
+    },
+    /// A batch of leaves inserted before or after `anchor_id`, which sat at `slot` before the edit.
+    InsertBatch {
+        parent_id: String,
+        slot: usize,
+        anchor_id: String,
+        inserted_ids: Vec<String>,
+        anchor_changed: bool,
+        before: bool,
+    },
 }
 
-// The cache applies a `Reorder` patch from history as a `Reparent` hint with one parent.
+// The cache applies `Reorder`, `DeleteRange`, and `InsertBatch` patches from history through
+// their dedicated direct hints.
 pub(crate) enum DirectTopologyHint {
     History(DirectTopologyPatch),
     DeleteRange {
@@ -57,7 +76,10 @@ impl DirectTopologyHint {
 impl DirectTopologyPatch {
     pub(super) fn parent_id(&self) -> &str {
         match self {
-            Self::Split { parent_id, .. } | Self::Reorder { parent_id, .. } => parent_id,
+            Self::Split { parent_id, .. }
+            | Self::Reorder { parent_id, .. }
+            | Self::DeleteRange { parent_id, .. }
+            | Self::InsertBatch { parent_id, .. } => parent_id,
             Self::Merge {
                 source_parent_id, ..
             } => source_parent_id,

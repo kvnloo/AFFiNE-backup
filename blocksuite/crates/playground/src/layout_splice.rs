@@ -16,11 +16,11 @@ use crate::{
 
 #[cfg(test)]
 thread_local! {
-    static DELETE_RANGE_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static DELETE_RANGE_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static REORDER_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static REPARENT_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PARAGRAPH_KIND_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static INSERT_BATCH_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static INSERT_BATCH_LAYOUT_SPLICE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

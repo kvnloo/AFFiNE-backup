@@ -16,6 +16,7 @@ use crate::{DocError, DocResult, schema::BlockSpec};
 use super::{
     ChildGraph, PageCommit, PageDocSession, SelectionSnapshot, TxChildGraph,
     any_to_normalized_json, block_target, child_values, children_target, descendants,
+    history_origin::{DirectHistoryOp, HistorySpliceOrigin},
     sanitize_single_line_delta, split_delta,
 };
 #[cfg(test)]

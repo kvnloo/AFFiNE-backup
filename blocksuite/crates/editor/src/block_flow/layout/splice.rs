@@ -2,7 +2,7 @@
 
 use super::{
     BTreeSet, BlockContent, BlockFlow, BlockNode, BodyArgs, FlowBlock, FlowEnvironment, FlowInput,
-    FlowLayout, FlowStats, FormFactor, Rc, TextPreedit, Window,
+    FlowKind, FlowLayout, FlowStats, FormFactor, Rc, TextPreedit, Window,
     insert_splice::is_numbered_list,
     is_exact_f32_int, node_has_gutter_chevron,
     reuse::{is_splice_eligible_kind, is_splice_eligible_node, top_level_node_align},
@@ -120,7 +120,8 @@ impl BlockFlow {
                 && old_removed.x == 0.0
                 && old_removed.args.list_depth == 0
                 && old_removed.args.width == input.width
-                && is_splice_eligible_kind(old_removed.body.kind)
+                && (is_splice_eligible_kind(old_removed.body.kind)
+                    || old_removed.body.kind == FlowKind::Divider)
                 && !self.local_collapsed.contains(removed_id)
                 && !self.local_expanded.contains(removed_id)
                 && self
@@ -158,6 +159,13 @@ impl BlockFlow {
             }
         }
 
+        if !previous.lookup.exact_int_y()
+            || !is_exact_f32_int(old_b0.y)
+            || !is_exact_f32_int(previous.height)
+        {
+            return Err((previous, 0));
+        }
+
         let mut layout = match Rc::try_unwrap(previous) {
             Ok(layout) => layout,
             Err(previous) => return Err((previous, 0)),
@@ -175,7 +183,10 @@ impl BlockFlow {
         let mut dirty = BTreeSet::new();
         dirty.insert(b0_node.id.clone());
         let phone_calendar_can_add = calendar_can_add && input.form_factor == FormFactor::Phone;
-        let (new_b0_body, stats) = self.with_pass(
+        let old_b0 = &layout.blocks[flow_idx];
+        let old_last = &layout.blocks[after_flow_idx - 1];
+        let next_block = layout.blocks.get(after_flow_idx);
+        let (placed, stats) = self.with_pass(
             input,
             window,
             Some(&dirty),
@@ -183,29 +194,43 @@ impl BlockFlow {
             None,
             |pass, env_fp| {
                 let env = FlowEnvironment::new(env_fp, phone_calendar_can_add);
-                (pass.body_for(b0_node, args0, env), pass.stats)
+                let old_body = pass.previous.get(edited_id).cloned();
+                let old_mention = pass.mention_blocks.contains(edited_id);
+                let body = pass.body_for(b0_node, args0, env);
+                let bottom = body.margin_bottom;
+                let end_y = old_b0.y + body.height;
+                let (seam, old_seam) = match next_block {
+                    Some(next) => (end_y + bottom.max(next.body.margin_top), next.y),
+                    None => (
+                        end_y + bottom,
+                        old_last.y + old_last.body.height + old_last.body.margin_bottom,
+                    ),
+                };
+                let dy = seam - old_seam;
+                let height = layout.height + dy;
+                if body.margin_top != old_b0.body.margin_top
+                    || ![body.margin_top, body.height, bottom, seam, dy.abs(), height]
+                        .into_iter()
+                        .all(is_exact_f32_int)
+                {
+                    match old_body {
+                        Some(entry) => pass.previous.insert(edited_id.to_owned(), entry),
+                        None => pass.previous.remove(edited_id),
+                    };
+                    if old_mention {
+                        pass.mention_blocks.insert(edited_id.to_owned());
+                    } else {
+                        pass.mention_blocks.remove(edited_id);
+                    }
+                    return (None, pass.stats);
+                }
+                (Some((body, dy, height)), pass.stats)
             },
         );
-        if new_b0_body.margin_top != layout.blocks[flow_idx].body.margin_top {
+        let Some((new_b0_body, dy, height)) = placed else {
             return Err((Rc::new(layout), stats.laid_out));
-        }
-
-        let b0_y = layout.blocks[flow_idx].y;
-        let old_last = &layout.blocks[after_flow_idx - 1];
-        let dy = if let Some(next_blk) = layout.blocks.get(after_flow_idx) {
-            let new_next_y =
-                b0_y + new_b0_body.height + new_b0_body.margin_bottom.max(next_blk.body.margin_top);
-            new_next_y - next_blk.y
-        } else {
-            let old_end = old_last.y + old_last.body.height + old_last.body.margin_bottom;
-            let new_end = b0_y + new_b0_body.height + new_b0_body.margin_bottom;
-            new_end - old_end
         };
-
         let b0_chevron = node_has_gutter_chevron(new_b0_body.kind, b0_node, next_visible);
-        let new_b0_exact = is_exact_f32_int(new_b0_body.margin_top)
-            && is_exact_f32_int(new_b0_body.height)
-            && is_exact_f32_int(new_b0_body.margin_bottom);
         let blk0 = &mut layout.blocks[flow_idx];
         blk0.body = new_b0_body;
         blk0.args = args0;
@@ -223,8 +248,8 @@ impl BlockFlow {
             for block in &mut layout.blocks[tail_start..] {
                 block.y += dy;
             }
-            layout.height += dy;
         }
+        layout.height = height;
         if flow_idx > 0
             && let Some(prev_node) = note.children[..slot]
                 .iter()
@@ -237,15 +262,7 @@ impl BlockFlow {
                 node_has_gutter_chevron(prev_blk.body.kind, prev_node, Some(b0_node));
         }
 
-        if layout.lookup.exact_int_y()
-            && new_b0_exact
-            && is_exact_f32_int(dy.abs())
-            && is_exact_f32_int(layout.height)
-        {
-            layout.lookup.clear_indexes();
-        } else {
-            layout.lookup.clear_indexes_and_exact_y();
-        }
+        layout.lookup.clear_indexes();
         layout.stats = FlowStats {
             laid_out: stats.laid_out,
             reused: layout.blocks.len().saturating_sub(stats.laid_out),
@@ -294,7 +311,8 @@ impl BlockFlow {
         {
             let valid = is_top_level_block(old_removed, removed_id)
                 && !previous.lookup.is_folded(removed_id)
-                && is_splice_eligible_kind(old_removed.body.kind)
+                && (is_splice_eligible_kind(old_removed.body.kind)
+                    || old_removed.body.kind == FlowKind::Divider)
                 && !self.local_collapsed.contains(removed_id)
                 && !self.local_expanded.contains(removed_id)
                 && self

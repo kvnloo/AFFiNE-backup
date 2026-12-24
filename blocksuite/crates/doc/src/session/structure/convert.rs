@@ -374,16 +374,28 @@ impl PageDocSession {
 
         let graph = self.clean_topology.take();
         let at = at as u64;
+        let before = at == slot;
+        let anchor_changed = removal.is_some();
+        let inserted_ids: Vec<String> = [Some(divider_id), trailing_id]
+            .into_iter()
+            .flatten()
+            .map(str::to_owned)
+            .collect();
+        let origin =
+            (single_parents && !(before && anchor_changed) && self.open_history_group.is_none())
+                .then(|| super::HistorySpliceOrigin::BatchInsert {
+                    parent_id: parent.to_owned(),
+                    anchor_id: id.to_owned(),
+                    inserted_ids: inserted_ids.clone(),
+                    anchor_changed,
+                    before,
+                });
         let hint = single_parents.then(|| DirectTopologyHint::InsertBatch {
             parent_id: parent.to_owned(),
             anchor_id: id.to_owned(),
-            inserted_ids: [Some(divider_id), trailing_id]
-                .into_iter()
-                .flatten()
-                .map(str::to_owned)
-                .collect(),
-            anchor_changed: removal.is_some(),
-            before: at == slot,
+            inserted_ids,
+            anchor_changed,
+            before,
         });
         let commit = self.run_direct_undo_step(now_ms, hint, |session, blocks| {
             if let Some((text, start, len)) = &removal {
@@ -402,6 +414,13 @@ impl PageDocSession {
             }
             Ok(())
         })?;
+        if commit.is_some() {
+            let mut origins = self.history_splice_origins.borrow_mut();
+            match origin {
+                Some(origin) => origins.push_direct(origin),
+                None => origins.clear(),
+            }
+        }
         if commit.is_some()
             && let Some(mut graph) = graph
             && graph.add_block(divider_id, Some(parent), Some(at))

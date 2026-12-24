@@ -2,6 +2,12 @@
 
 use std::collections::VecDeque;
 
+use y_octo::SessionCommit;
+
+use crate::read::{DirectTopologyPatch, SnapshotReadCache};
+
+use super::{PageDocSession, SelectionSnapshot};
+
 const MAX_HISTORY_SPLICE_ORIGINS: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +40,131 @@ pub(in crate::session) enum HistorySpliceOrigin {
         before_slot: usize,
         after_slot: usize,
     },
+    /// The first edit inserted `inserted_ids` beside `anchor_id` in `parent_id`.
+    /// Never recorded when `before && anchor_changed` holds.
+    BatchInsert {
+        parent_id: String,
+        anchor_id: String,
+        inserted_ids: Vec<String>,
+        anchor_changed: bool,
+        before: bool,
+    },
+    /// The first edit removed `removed_ids` from `parent_id`.
+    /// `anchor_id` is the surviving adjacent leaf (`anchor_before == true` when `removed_ids`
+    /// started at slot 0 and `anchor_id` was the following sibling).
+    BatchDelete {
+        parent_id: String,
+        edited_id: Option<String>,
+        removed_ids: Vec<String>,
+        anchor_id: String,
+        anchor_before: bool,
+    },
+}
+
+impl HistorySpliceOrigin {
+    /// Classify a batch history step (`BatchInsert` or `BatchDelete`) against `commit` and
+    /// live CRDT state in `page`.
+    pub(in crate::session) fn classify_batch(
+        &self,
+        cache: &SnapshotReadCache,
+        page: &PageDocSession,
+        commit: &SessionCommit<SelectionSnapshot>,
+        redo: bool,
+    ) -> Option<DirectTopologyPatch> {
+        match self {
+            Self::BatchInsert {
+                parent_id,
+                anchor_id,
+                inserted_ids,
+                anchor_changed,
+                before,
+            } => {
+                if *before && *anchor_changed {
+                    return None;
+                }
+                if redo {
+                    let slot = cache.matches_history_insert_batch(
+                        page,
+                        commit,
+                        parent_id,
+                        anchor_id,
+                        inserted_ids,
+                        *anchor_changed,
+                        *before,
+                    )?;
+                    Some(DirectTopologyPatch::InsertBatch {
+                        parent_id: parent_id.clone(),
+                        slot,
+                        anchor_id: anchor_id.clone(),
+                        inserted_ids: inserted_ids.clone(),
+                        anchor_changed: *anchor_changed,
+                        before: *before,
+                    })
+                } else {
+                    let edited_id = anchor_changed.then(|| anchor_id.clone());
+                    let slot = cache.matches_history_delete_range(
+                        page,
+                        commit,
+                        parent_id,
+                        edited_id.as_deref(),
+                        inserted_ids,
+                    )?;
+                    Some(DirectTopologyPatch::DeleteRange {
+                        parent_id: parent_id.clone(),
+                        slot,
+                        edited_id,
+                        removed_ids: inserted_ids.clone(),
+                    })
+                }
+            }
+            Self::BatchDelete {
+                parent_id,
+                edited_id,
+                removed_ids,
+                anchor_id,
+                anchor_before,
+            } => {
+                if redo {
+                    let slot = cache.matches_history_delete_range(
+                        page,
+                        commit,
+                        parent_id,
+                        edited_id.as_deref(),
+                        removed_ids,
+                    )?;
+                    Some(DirectTopologyPatch::DeleteRange {
+                        parent_id: parent_id.clone(),
+                        slot,
+                        edited_id: edited_id.clone(),
+                        removed_ids: removed_ids.clone(),
+                    })
+                } else {
+                    let anchor_changed = edited_id.is_some();
+                    if *anchor_before && anchor_changed {
+                        return None;
+                    }
+                    let slot = cache.matches_history_insert_batch(
+                        page,
+                        commit,
+                        parent_id,
+                        anchor_id,
+                        removed_ids,
+                        anchor_changed,
+                        *anchor_before,
+                    )?;
+                    Some(DirectTopologyPatch::InsertBatch {
+                        parent_id: parent_id.clone(),
+                        slot,
+                        anchor_id: anchor_id.clone(),
+                        inserted_ids: removed_ids.clone(),
+                        anchor_changed,
+                        before: *anchor_before,
+                    })
+                }
+            }
+            Self::SplitMerge { .. } | Self::Reorder { .. } => None,
+        }
+    }
 }
 
 #[derive(Default)]

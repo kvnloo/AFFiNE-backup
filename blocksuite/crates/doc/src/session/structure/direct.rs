@@ -9,11 +9,11 @@ use crate::{
     DocError, DocResult,
     read::{DirectTopologyHint, DirectTopologyPatch},
     schema::{BlockSpec, ListType},
-    session::history_origin::{DirectHistoryOp, HistorySpliceOrigin},
 };
 
 use super::{
-    PageCommit, PageDocSession, SelectionSnapshot, TxChildGraph, block_target, split_delta,
+    DirectHistoryOp, HistorySpliceOrigin, PageCommit, PageDocSession, SelectionSnapshot,
+    TxChildGraph, block_target, split_delta,
 };
 
 pub(super) enum DirectOutcome<T, F> {
@@ -109,6 +109,27 @@ impl PageDocSession {
                     graph.move_child(&id, parent_id, *old_slot, parent_id, *new_slot)
                 })
             }
+            DirectTopologyPatch::DeleteRange {
+                parent_id,
+                slot,
+                edited_id,
+                removed_ids,
+            } => {
+                let first_remove = *slot + usize::from(edited_id.is_some());
+                graph.remove_contiguous_leaves(parent_id, first_remove, removed_ids)
+            }
+            DirectTopologyPatch::InsertBatch {
+                parent_id,
+                slot,
+                inserted_ids,
+                before,
+                ..
+            } => {
+                let first_insert = if *before { *slot } else { *slot + 1 };
+                (first_insert as u64..)
+                    .zip(inserted_ids)
+                    .all(|(at, id)| graph.add_block(id, Some(parent_id), Some(at)))
+            }
         };
         if !ok || !graph.is_clean_single_parent() {
             *slot = None;
@@ -178,12 +199,18 @@ impl PageDocSession {
         let commit = commit?;
         let preserve_history_origins = commit.is_some()
             && match &topology_hint {
-                Some(DirectTopologyHint::History(_)) => true,
+                Some(DirectTopologyHint::History(_))
+                | Some(DirectTopologyHint::DeleteRange { .. }) => true,
                 Some(DirectTopologyHint::Reparent {
                     old_parent_id,
                     new_parent_id,
                     ..
                 }) => old_parent_id == new_parent_id,
+                Some(DirectTopologyHint::InsertBatch {
+                    before,
+                    anchor_changed,
+                    ..
+                }) => !(*before && *anchor_changed),
                 _ => false,
             };
         if commit.is_some()
