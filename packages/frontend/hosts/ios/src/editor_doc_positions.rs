@@ -308,14 +308,22 @@ impl IosEditorRuntime {
             .unwrap_or_default()
     }
 
+    /// Without an editor that takes input, this reports no selection and the current
+    /// `menu_request_seq` of the mounted editor, so the host can expire its menu requests.
     pub(crate) fn document_selection_geometry(&mut self) -> playground::DocumentSelectionGeometry {
-        self.app
-            .update(|cx| {
-                self.view().update(cx, |view, window, _| {
+        self.app.update(|cx| {
+            self.view()
+                .update(cx, |view, window, _| {
                     view.document_selection_geometry(window)
                 })
-            })
-            .unwrap_or_default()
+                .unwrap_or_else(|_| playground::DocumentSelectionGeometry {
+                    menu_request_seq: self
+                        .root
+                        .mounted_editor(cx)
+                        .map_or(0, |editor| editor.read(cx).selection_menu_request_seq()),
+                    ..Default::default()
+                })
+        })
     }
 
     pub(crate) fn begin_document_selection_drag(&mut self, handle: u8) -> bool {
