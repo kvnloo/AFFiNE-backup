@@ -57,6 +57,30 @@ struct PopupPreedit<T> {
     text: T,
 }
 
+impl<T> PopupPreedit<T> {
+    /// Whether the offsets of `target` in the painted text are also its offsets in the
+    /// document: the composition leaves its block alone or starts at or after its end.
+    fn keeps_offsets_of(&self, target: &LinkPopupTarget) -> bool {
+        let (block_id, end) = match target {
+            LinkPopupTarget::Link {
+                block_id,
+                end_utf16,
+                ..
+            } => (block_id, *end_utf16),
+            LinkPopupTarget::Reference {
+                block_id,
+                utf16_offset,
+                ..
+            } => (block_id, *utf16_offset + 1),
+        };
+        if *block_id == self.start.block_id {
+            end <= self.start.offset() as usize
+        } else {
+            *block_id != self.end.block_id
+        }
+    }
+}
+
 struct PaintedPreedit {
     doc_rev: u64,
     doc_epoch: u64,
@@ -233,6 +257,18 @@ impl PlaygroundView {
             self.cached_popup_preedit()
                 .map(|painted| &painted.composition),
         )
+    }
+
+    /// Whether a hover target names the same place in the document as in the painted text. When
+    /// a page change drops the record of the painted composition, the current one stands in.
+    pub(super) fn popup_target_matches_doc_offsets(&self, target: &LinkPopupTarget) -> bool {
+        if !self.layout_has_active_preedit()
+            && let Some(painted) = self.cached_popup_preedit()
+        {
+            return painted.composition.keeps_offsets_of(target);
+        }
+        self.popup_preedit()
+            .is_none_or(|current| current.keeps_offsets_of(target))
     }
 
     fn composed_block_rich_text(

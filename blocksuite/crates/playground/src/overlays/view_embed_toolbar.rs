@@ -353,18 +353,11 @@ impl PlaygroundView {
             | BlockContent::EmbedSyncedDoc { page_id, .. }
                 if !page_id.is_empty() =>
             {
-                let params = node.props.get("prop:params");
-                let request = super::open_doc_request_from_json_params(
+                self.doc_request_url(&super::open_doc_request_from_json_params(
                     page_id.clone(),
                     ReferenceOpenMode::ActiveView,
-                    params,
-                );
-                self.workspace_link_url(
-                    page_id,
-                    params.and_then(|v| v.get("mode")).and_then(|v| v.as_str()),
-                    &request.block_ids,
-                    &request.element_ids,
-                )
+                    node.props.get("prop:params"),
+                ))
             }
             BlockContent::Bookmark { url, .. } | BlockContent::ExternalEmbed { url, .. }
                 if !url.is_empty() =>

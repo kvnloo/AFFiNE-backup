@@ -2,7 +2,12 @@
 
 use std::fmt::Write as _;
 
-use crate::{PlaygroundView, rich_text::InlineReference};
+use crate::{
+    PlaygroundView,
+    directory::EditorDocMode,
+    overlays::{OpenDocRequest, open_doc_request_from_inline},
+    rich_text::InlineReference,
+};
 
 /// Percent-encode every byte outside the RFC 3986 unreserved set.
 pub(crate) fn percent_encode(value: &str) -> String {
@@ -312,6 +317,21 @@ impl PlaygroundView {
         )
     }
 
+    /// The link that `Copy link` of a document reference or card gives (`0.27.5`
+    /// `generateDocUrl`).
+    pub(crate) fn doc_request_url(&self, request: &OpenDocRequest) -> String {
+        let mode = request.mode.map(|mode| match mode {
+            EditorDocMode::Page => "page",
+            EditorDocMode::Edgeless => "edgeless",
+        });
+        self.workspace_link_url(
+            &request.doc_id,
+            mode,
+            &request.block_ids,
+            &request.element_ids,
+        )
+    }
+
     pub fn set_block_link_origin(&mut self, origin: Option<&str>) {
         let origin = origin.map(|origin| origin.trim_end_matches('/'));
         if self.block_link_origin.as_deref() != origin {
@@ -394,13 +414,7 @@ impl PlaygroundView {
             Some(alias) if !alias.is_empty() => alias.to_owned(),
             _ => self.resolve_ref_title(&reference.page_id, ""),
         };
-        let params = reference.params.clone().unwrap_or_default();
-        let url = self.workspace_link_url(
-            &reference.page_id,
-            params.mode.as_deref(),
-            &params.block_ids,
-            &params.element_ids,
-        );
+        let url = self.doc_request_url(&open_doc_request_from_inline(reference));
         (title, url)
     }
 

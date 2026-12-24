@@ -22,6 +22,8 @@ use crate::{
 
 use super::{LinkPopupTarget, reference_at};
 
+mod drift;
+
 const POPUP: &str = "overlay.link_popup";
 const OPEN: &str = "overlay.link_popup.open";
 const TITLE: &str = "Offline Sync Protocol v1";
@@ -264,10 +266,10 @@ impl Desktop {
     }
 
     fn reference_point(&self) -> Point<Pixels> {
-        self.reference_point_at(4)
+        self.target_point_at(4)
     }
 
-    fn reference_point_at(&self, offset: u64) -> Point<Pixels> {
+    fn target_point_at(&self, offset: u64) -> Point<Pixels> {
         self.editor(|v, window, _| {
             let (_, layout, transform) = v.active_overlay_target().unwrap();
             let block = layout.block("p").unwrap();
@@ -278,7 +280,10 @@ impl Desktop {
                 .iter()
                 .find(|d| {
                     d.source_utf16.start == offset
-                        && matches!(d.kind, DecorationKind::ReferenceChip(_))
+                        && matches!(
+                            d.kind,
+                            DecorationKind::ReferenceChip(_) | DecorationKind::Link(_)
+                        )
                 })
                 .unwrap();
             let x =
@@ -472,7 +477,7 @@ fn check_clicked_reference_after_preedit(earlier_preedit: Option<&str>, render_p
             desktop.frame();
         }
         let old_offset = 7 + earlier_preedit.map_or(0, |text| text.encode_utf16().count() as u64);
-        let old_chip = desktop.reference_point_at(old_offset);
+        let old_chip = desktop.target_point_at(old_offset);
         let check_popup = |from_hover| {
             desktop.editor(|v, _, _| {
                 let popup = v.overlays.link_popup().unwrap();
@@ -500,7 +505,7 @@ fn check_clicked_reference_after_preedit(earlier_preedit: Option<&str>, render_p
         });
         let chip = if render_preedit {
             desktop.frame();
-            let chip = desktop.reference_point_at(moved as u64);
+            let chip = desktop.target_point_at(moved as u64);
             assert_ne!(chip, old_chip);
             assert_eq!(
                 desktop.open_hover(chip).elements[OPEN].text.as_deref(),
