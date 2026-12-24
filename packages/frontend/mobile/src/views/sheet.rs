@@ -399,7 +399,7 @@ pub(super) fn render_active_sheet(
                     .h(px(44.0))
                     .flex_shrink(0.0)
                     .rounded(px(10.0))
-                    .bg(palette.accent)
+                    .bg(palette.button_primary)
                     .flex()
                     .items_center()
                     .justify_center()

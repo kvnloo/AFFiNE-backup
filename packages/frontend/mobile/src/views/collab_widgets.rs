@@ -62,7 +62,9 @@ pub(super) fn button(
 ) -> ui::Stateful<ui::Div> {
     let (bg, fg, border) = match (kind, disabled) {
         (_, true) => (palette.bg_pill, palette.text_muted, palette.border),
-        (ButtonKind::Primary, false) => (palette.accent, ui::white(), palette.accent),
+        (ButtonKind::Primary, false) => {
+            (palette.button_primary, ui::white(), palette.button_primary)
+        }
         (ButtonKind::Secondary, false) => {
             (palette.bg_surface, palette.text_primary, palette.border)
         }

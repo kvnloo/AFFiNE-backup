@@ -624,7 +624,7 @@ pub(super) fn render_date_picker(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(selected, |dot| dot.bg(palette.accent))
+                    .when(selected, |dot| dot.bg(palette.button_primary))
                     .text_size(px(14.0))
                     .text_color(color)
                     .child(day),

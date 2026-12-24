@@ -178,7 +178,7 @@ pub(super) fn render_enable_cloud_content(
             "mobile.sheet.enable_cloud.adopt_btn",
             Key::MobileShellEnableCloudAdoptAction.t(locale),
             ui::white(),
-            palette.accent,
+            palette.button_primary,
             false,
             palette.border,
             a11y_bounds,
@@ -207,7 +207,7 @@ pub(super) fn render_enable_cloud_content(
             "mobile.sheet.enable_cloud.start_btn",
             label,
             ui::white(),
-            palette.accent,
+            palette.button_primary,
             false,
             palette.border,
             a11y_bounds,
@@ -386,7 +386,7 @@ pub(super) fn render_reauth_banner(
                         .h(px(30.0))
                         .px(px(12.0))
                         .rounded(px(15.0))
-                        .bg(palette.accent)
+                        .bg(palette.button_primary)
                         .flex()
                         .items_center()
                         .justify_center()

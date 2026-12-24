@@ -25,8 +25,8 @@ use affine_client::{
     },
 };
 use affine_mobile::{
-    Locale, MobileRoute, MobileSheet, MobileShellView, MobileTab, MobileWorkspaceBridge,
-    register_mobile_fonts, seed_showcase_state,
+    Locale, MobileAppState, MobileRoute, MobileSheet, MobileShellView, MobileTab,
+    MobileWorkspaceBridge, register_mobile_fonts, seed_showcase_state,
     state::{MobileCloudHost, SignInField},
 };
 use affine_store::{AccountScope, CanonicalOrigin};
@@ -1609,5 +1609,115 @@ fn add_server_and_sign_in_fields_submit_on_enter_and_return_and_paste_one_line()
         }
         app.platform.run_until_parked();
         assert_eq!(*passwords.lock().unwrap(), ["secret"], "{submit:?}");
+    }
+}
+
+/// The primary pair of `button.css.ts` in `0.27.5` is `button/primary` under
+/// `button/pureWhiteText` in both themes, and the selected journal day uses the same pair.
+#[test]
+fn primary_buttons_and_selected_journal_day_paint_button_primary_under_white_in_both_themes() {
+    const TODAY: &str = "2026-11-25";
+    fn open(state: &mut MobileAppState, sheet: MobileSheet) {
+        state.open_sheet(sheet, 0.0);
+        state.settle_animations(500.0);
+    }
+    fn sign_in_alice(state: &mut MobileAppState) -> AccountScope {
+        let scope = AccountScope {
+            origin: CanonicalOrigin::parse("https://app.affine.pro").unwrap(),
+            user_id: "alice".into(),
+        };
+        state.register_signed_in_account(scope.clone(), "alice@example.com", "Cloud", 0.0);
+        scope
+    }
+    /// The relative luminance of WCAG 2.
+    fn luminance(color: ui_tokens::Rgba) -> f32 {
+        let linear = |channel: u8| {
+            let value = f32::from(channel) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    }
+    type Setup = fn(&mut MobileAppState);
+    let cases: [(&str, Setup); 9] = [
+        ("mobile.sheet.sign_in.continue_btn", |s| {
+            open(s, MobileSheet::SignIn)
+        }),
+        ("mobile.sheet.notifications.sign_in", |s| {
+            open(s, MobileSheet::Notifications)
+        }),
+        ("mobile.sheet.enable_cloud.start_btn", |s| {
+            sign_in_alice(s);
+            let id = s.active_workspace_id().to_string();
+            s.start_enable_cloud_for_workspace(&id, None, 0.0);
+            s.settle_animations(500.0);
+        }),
+        ("mobile.sheet.account.sign_in_btn", |s| {
+            open(s, MobileSheet::Account)
+        }),
+        ("mobile.sheet.share.enable_cloud_btn", |s| {
+            s.open_doc("doc-arch", Origin::Direct(DirectKind::Home));
+            open(s, MobileSheet::Share);
+        }),
+        ("mobile.sheet.add_server.connect_btn", |s| {
+            open(s, MobileSheet::AddServer);
+            s.cloud.server_url_field.text = "https://affine.example.com".into();
+        }),
+        ("mobile.sheet.sign_out.wait_btn", |s| {
+            let scope = sign_in_alice(s);
+            s.request_sign_out(&scope, 3, 0.0);
+            s.settle_animations(500.0);
+        }),
+        ("mobile.page.not_found_back_btn", |s| {
+            s.route = MobileRoute::Page("doc-does-not-exist".into());
+        }),
+        ("mobile.page.journal_strip.day.2026-11-25", |s| {
+            s.open_doc("doc-journal", Origin::Direct(DirectKind::Home));
+        }),
+    ];
+    for (theme, tokens) in [
+        (ThemeMode::Light, &ui_tokens::LIGHT_THEME),
+        (ThemeMode::Dark, &ui_tokens::DARK_THEME),
+    ] {
+        let fill = tokens.color("--affine-v2-button-primary").unwrap();
+        let label = tokens.color("--affine-v2-button-pureWhiteText").unwrap();
+        // The pair of `0.27.5` gives 3.17:1.
+        let contrast = (luminance(label) + 0.05) / (luminance(fill) + 0.05);
+        assert!((contrast - 3.17).abs() < 0.01, "{theme:?}: {contrast}");
+        for (id, setup) in cases {
+            let mut state = seed_showcase_state(Locale::En, theme, TODAY);
+            setup(&mut state);
+            let app = TestApp::launch_with_state(390, 844, state);
+            assert!(app.has_element(id), "{theme:?} {id}");
+            let (paint, white) = app
+                .app
+                .update(|cx| {
+                    app.window_handle.update(cx, |_, window, _| {
+                        let element = window.frame_snapshot().elements[id].clone();
+                        let image = window.render_to_image().unwrap();
+                        let white = image
+                            .enumerate_pixels()
+                            .filter(|(x, y, pixel)| {
+                                element.bounds.contains_point(*x as f32, *y as f32)
+                                    && pixel.0[..3]
+                                        .iter()
+                                        .zip([label.r, label.g, label.b])
+                                        .all(|(a, b)| a.abs_diff(b) <= 12)
+                            })
+                            .count();
+                        (element.paint, white)
+                    })
+                })
+                .unwrap();
+            assert_eq!(
+                paint.and_then(|paint| paint.bg_rgba),
+                Some([fill.r, fill.g, fill.b, fill.a]),
+                "{theme:?} {id}"
+            );
+            assert!(white >= 4, "{theme:?} {id}: {white} label pixels");
+        }
     }
 }

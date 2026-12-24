@@ -455,7 +455,7 @@ pub(super) fn render_page(
                     .min_w(px(120.0))
                     .px(px(16.0))
                     .rounded(px(10.0))
-                    .bg(palette.accent)
+                    .bg(palette.button_primary)
                     .text_color(ui::white())
                     .text_size(px(14.0 * font_scale))
                     .flex()

@@ -154,7 +154,7 @@ pub(in crate::views) fn action_button(
     a11y_bounds: &A11yBoundsMap,
 ) -> ui::Stateful<ui::Div> {
     let bg = if primary && !disabled {
-        palette.accent
+        palette.button_primary
     } else {
         palette.bg_pill
     };

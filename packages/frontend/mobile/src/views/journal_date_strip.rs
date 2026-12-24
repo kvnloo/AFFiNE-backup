@@ -15,7 +15,8 @@ use crate::locale_format;
 use crate::state::MobileAppState;
 
 use super::{
-    A11yBoundsMap, MobilePalette, MobileShellView, a11y_bounds_probe, row_dir, week_days_for_date,
+    A11yBoundsMap, MobilePalette, MobileShellView, a11y_bounds_probe,
+    journals::journal_day_dot_color, row_dir, week_days_for_date,
 };
 
 /// IDs and steps of the two week buttons, in reading order.
@@ -249,16 +250,14 @@ pub(super) fn render_journal_date_strip(
                     .w(px(3.0))
                     .h(px(3.0))
                     .rounded(px(1.5))
-                    .bg(if !has_journal {
-                        ui::transparent_black()
-                    } else if is_selected {
-                        ui::white()
+                    .bg(if has_journal {
+                        journal_day_dot_color(is_selected, palette)
                     } else {
-                        palette.accent
+                        ui::transparent_black()
                     }),
             );
             if is_selected {
-                cell = cell.bg(palette.accent);
+                cell = cell.bg(palette.button_primary);
             } else {
                 cell = cell.on_click(cx.listener(move |this, _, _, cx| {
                     let t = this.now_ms(cx);

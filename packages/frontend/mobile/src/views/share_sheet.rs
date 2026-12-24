@@ -312,7 +312,7 @@ fn render_local_share_content(
         .flex_shrink(0.0)
         .px(px(14.0))
         .rounded(px(12.0))
-        .bg(palette.accent)
+        .bg(palette.button_primary)
         .flex()
         .items_center()
         .justify_center()
