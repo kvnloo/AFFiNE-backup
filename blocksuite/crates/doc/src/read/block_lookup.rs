@@ -115,6 +115,8 @@ pub(super) fn trimmed_prop_bit(flavour: &str, key: &str, value: &SessionReadValu
 
 /// Snapshots with fewer blocks walk the tree: an index costs more than it saves.
 const LOOKUP_MIN_BLOCKS: usize = 64;
+/// Snapshots with more IDs of one hash than this get no index.
+const MAX_SAME_HASH: usize = 8;
 /// The parent of a node in `root` or `detached`.
 const TOP: u32 = u32::MAX;
 
@@ -161,9 +163,7 @@ impl BlockLookup {
 
     pub(super) fn reset_index(&mut self) {
         *self.looked_up.get_mut() = false;
-        if let Some(index) = self.index.take()
-            && !index.nodes.is_empty()
-        {
+        if let Some(index) = self.index.take() {
             self.last_len = index.nodes.len();
         }
     }
@@ -280,7 +280,7 @@ impl Index {
                 index.ids.push((id_hash(&node.id), position));
                 *next_slot += 1;
                 if !node.children.is_empty() {
-                    if stack.len() == MAX_BLOCK_DEPTH || position == TOP {
+                    if stack.len() > MAX_BLOCK_DEPTH || position == TOP {
                         return Self::empty();
                     }
                     stack.push((position, 0, node.children.iter()));
@@ -297,6 +297,10 @@ impl Index {
             .chunk_by(|a, b| a.0 == b.0)
             .filter(|group| group.len() > 1)
         {
+            // The check below is quadratic, and only crafted IDs share a hash this often.
+            if group.len() > MAX_SAME_HASH {
+                return Self::empty();
+            }
             for (i, &(_, position)) in group.iter().enumerate() {
                 let Some(node) = snapshot.node_at(&index, position) else {
                     return Self::empty();
@@ -353,6 +357,13 @@ impl PageSnapshot {
         (!index.ids.is_empty()).then_some(index)
     }
 
+    /// Build the index now if there is none, and tell whether lookups use it. A `true` result
+    /// also means that no ID repeats. A short snapshot, for example, gives `false`.
+    pub fn ensure_indexed(&self) -> bool {
+        self.lookup.looked_up.store(true, Ordering::Relaxed);
+        self.index().is_some()
+    }
+
     /// The node at `position` of `index`. A parent precedes its children in walk order, so a
     /// stale index ends too.
     fn node_at(&self, index: &Index, position: u32) -> Option<&BlockNode> {
@@ -386,6 +397,27 @@ impl PageSnapshot {
             .chain(self.detached.iter())
             .flat_map(BlockNode::walk)
             .find(|node| node.id == id)
+    }
+
+    /// The parent of the block with `id` in the tree under `root`, and the child slot of the
+    /// block. The root and the blocks in `detached` have no parent here. With a repeated ID,
+    /// this is the first parent in walk order that lists the ID.
+    pub fn parent_of(&self, id: &str) -> Option<(&BlockNode, usize)> {
+        if let Some((index, position)) = self.indexed_position(id) {
+            let &(parent, slot) = index.nodes.get(position as usize)?;
+            let (mut above, mut top_slot) = (parent, slot);
+            // `TOP` is past the last position, so the loop ends at a node without a parent.
+            while let Some(&(next, slot)) = index.nodes.get(above as usize) {
+                (above, top_slot) = (next, slot);
+            }
+            return ((top_slot as usize) < self.root.as_slice().len())
+                .then(|| self.node_at(index, parent))?
+                .map(|parent| (parent, slot as usize));
+        }
+        self.root.as_ref()?.walk().find_map(|node| {
+            let slot = node.children.iter().position(|child| child.id == id)?;
+            Some((node, slot))
+        })
     }
 
     /// Find a block by id in the tree under `root`, for a change that keeps the tree shape.
@@ -634,6 +666,28 @@ mod tests {
             .find(|node| node.id == id)
     }
 
+    fn walk_parent<'a>(snapshot: &'a PageSnapshot, id: &str) -> Option<(&'a BlockNode, usize)> {
+        for node in snapshot.root.iter().flat_map(BlockNode::walk) {
+            for (slot, child) in node.children.iter().enumerate() {
+                if child.id == id {
+                    return Some((node, slot));
+                }
+            }
+        }
+        None
+    }
+
+    fn assert_same_parent(name: &str, snapshot: &PageSnapshot, id: &str) {
+        let key = |found: Option<(&BlockNode, usize)>| {
+            found.map(|(node, slot)| (std::ptr::from_ref(node), slot))
+        };
+        assert_eq!(
+            key(snapshot.parent_of(id)),
+            key(walk_parent(snapshot, id)),
+            "{name} parent of {id}"
+        );
+    }
+
     fn assert_matches_walk(name: &str, snapshot: &PageSnapshot) {
         // The first two rounds cover the first lookup and the built index.
         for round in 0..2 {
@@ -646,12 +700,13 @@ mod tests {
                     walk_first(snapshot, id).map(std::ptr::from_ref),
                     "{name} round {round} {id}"
                 );
+                assert_same_parent(&format!("{name} round {round}"), snapshot, id);
             }
         }
     }
 
     #[test]
-    fn block_lookups_match_the_first_walk_match_before_and_after_tree_changes() {
+    fn block_and_parent_lookups_match_a_walk_before_and_after_tree_changes() {
         type Change = fn(&mut PageSnapshot);
         let changes: [(&str, usize, bool, Change); 7] = [
             ("short", 1, false, |_| {}),
@@ -718,6 +773,31 @@ mod tests {
             }
             assert_eq!(page.lookup.index.get().unwrap().ids.is_empty(), repeated);
         }
+
+        for (count, indexed) in [(MAX_SAME_HASH, true), (MAX_SAME_HASH + 1, false)] {
+            let mut page = snapshot(3, false);
+            let ids: Vec<_> = (0..count).map(|n| a.to_owned() + &"\0".repeat(n)).collect();
+            let top = page.root.as_mut().unwrap();
+            top.children.extend(ids.iter().map(|id| node(id, vec![])));
+            assert_eq!(page.ensure_indexed(), indexed, "{count}");
+            for id in &ids {
+                assert_eq!(page.block(id).map(|node| &node.id), Some(id));
+            }
+        }
+    }
+
+    #[test]
+    fn index_covers_the_same_depth_as_the_snapshot_reader() {
+        for (depth, indexed) in [(MAX_BLOCK_DEPTH, true), (MAX_BLOCK_DEPTH + 1, false)] {
+            let leaf = node(&format!("n{depth}"), vec![]);
+            let root = (0..depth)
+                .rev()
+                .fold(leaf, |child, n| node(&format!("n{n}"), vec![child]));
+            let mut page = snapshot(0, false);
+            page.root = Some(root);
+            assert_eq!(page.ensure_indexed(), indexed, "{depth}");
+            assert_same_parent("deep", &page, &format!("n{depth}"));
+        }
     }
 
     #[test]
@@ -749,6 +829,64 @@ mod tests {
             assert!(page.indexed_position("lost").is_some());
             assert_eq!(page.clone().lookup.last_len, 0);
             page.lookup.reset_index();
+        }
+
+        // A page that got short drops the hint.
+        page.root.as_mut().unwrap().children.truncate(5);
+        assert!(!page.ensure_indexed());
+        page.lookup.reset_index();
+        assert_eq!(page.lookup.last_len, 0);
+    }
+
+    #[test]
+    fn parent_of_reads_the_root_tree_only_with_and_without_an_index() {
+        let parent = |snapshot: &PageSnapshot, id: &str| {
+            let (node, slot) = snapshot.parent_of(id)?;
+            Some((node.id.clone(), slot))
+        };
+        for (name, notes, repeat, indexed) in [
+            ("short", 1, false, false),
+            ("long", 3, false, true),
+            ("repeated id", 3, true, false),
+        ] {
+            let snapshot = snapshot(notes, repeat);
+            // The first round is the first lookup, and `ensure_indexed` builds the index after it.
+            for round in 0..2 {
+                assert_eq!(
+                    parent(&snapshot, "b0-3"),
+                    Some(("note0".into(), 3)),
+                    "{name}"
+                );
+                assert_eq!(
+                    parent(&snapshot, "c0-0"),
+                    Some(("b0-29".into(), 0)),
+                    "{name}"
+                );
+                for id in ["page", "lost", "lost-0", "new"] {
+                    assert_eq!(parent(&snapshot, id), None, "{name} round {round} {id}");
+                }
+                assert_eq!(snapshot.ensure_indexed(), indexed, "{name}");
+            }
+            let first_repeat = repeat.then(|| ("b0-29".into(), 1));
+            assert_eq!(parent(&snapshot, "dup"), first_repeat, "{name}");
+        }
+    }
+
+    #[test]
+    fn parent_of_matches_the_walk_on_a_flat_page_of_10_000_blocks() {
+        let mut page = snapshot(0, false);
+        page.root.as_mut().unwrap().children = (0..10_000)
+            .map(|i| node(&format!("flat-{i}"), vec![]))
+            .collect();
+        for indexed in [false, true] {
+            assert_eq!(page.lookup.index.get().is_some(), indexed);
+            for id in ["flat-0", "flat-5000", "flat-9999", "page", "lost-0", "new"] {
+                assert_same_parent("flat", &page, id);
+                if !indexed {
+                    page.lookup.reset_index();
+                }
+            }
+            assert!(page.ensure_indexed());
         }
     }
 

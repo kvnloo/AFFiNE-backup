@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use blocksuite_playground_doc::{
     DocResult,
-    read::{BlockContent, BlockNode, PageSnapshot},
+    read::{BlockContent, BlockNode, MAX_BLOCK_DEPTH, PageSnapshot},
     schema::{ListType, ParagraphType},
 };
 use ui::{Context, KeyDownEvent, Window};
@@ -45,10 +45,12 @@ pub(super) fn conversion_shortcut(key: &str, alt: bool, shift: bool) -> Option<S
     None
 }
 
-/// First-match lookups built in one pass over a [`PageSnapshot`]: [`Self::block`] matches
-/// [`PageSnapshot::block`] (root tree, then detached trees) and [`Self::parent_of`] matches
-/// [`parent_of`] (root tree only).
+/// First-match lookups with the results of [`PageSnapshot::block`] (root tree, then detached
+/// trees) and [`parent_of`] (root tree only). They use the index of the snapshot. If it has
+/// none, as with few blocks or a repeated ID, one pass over the snapshot fills the maps.
 pub(super) struct SnapshotParentIndex<'a> {
+    /// The snapshot, if its own index serves the lookups. The maps are then empty.
+    indexed: Option<&'a PageSnapshot>,
     blocks: HashMap<&'a str, &'a BlockNode>,
     root_parents: HashMap<&'a str, (&'a BlockNode, usize)>,
     pub(super) has_duplicate_ids: bool,
@@ -57,10 +59,14 @@ pub(super) struct SnapshotParentIndex<'a> {
 impl<'a> SnapshotParentIndex<'a> {
     pub(super) fn new(snapshot: &'a PageSnapshot) -> Self {
         let mut index = Self {
+            indexed: snapshot.ensure_indexed().then_some(snapshot),
             blocks: HashMap::new(),
             root_parents: HashMap::new(),
             has_duplicate_ids: false,
         };
+        if index.indexed.is_some() {
+            return index;
+        }
         for node in snapshot.root.iter().flat_map(BlockNode::walk) {
             for (pos, child) in node.children.iter().enumerate() {
                 index.root_parents.entry(&*child.id).or_insert((node, pos));
@@ -76,18 +82,23 @@ impl<'a> SnapshotParentIndex<'a> {
     }
 
     pub(super) fn block(&self, id: &str) -> Option<&'a BlockNode> {
-        self.blocks.get(id).copied()
+        self.indexed
+            .map_or_else(|| self.blocks.get(id).copied(), |page| page.block(id))
     }
 
     pub(super) fn parent_of(&self, id: &str) -> Option<(&'a BlockNode, usize)> {
-        self.root_parents.get(id).copied()
+        let mapped = || self.root_parents.get(id).copied();
+        self.indexed.map_or_else(mapped, |page| page.parent_of(id))
     }
 
-    /// Root-tree ancestors of `id`, nearest first. At most one step per indexed block, so a
-    /// parent cycle of duplicate IDs ends.
+    /// Root-tree ancestors of `id`, nearest first. Duplicate IDs can make a parent cycle, so
+    /// the steps have a limit.
     pub(super) fn ancestors(&self, id: &str) -> impl Iterator<Item = &'a BlockNode> + '_ {
         let up = |id: &str| self.parent_of(id).map(|(parent, _)| parent);
-        std::iter::successors(up(id), move |node| up(&node.id)).take(self.blocks.len())
+        let limit = self
+            .indexed
+            .map_or(self.blocks.len(), |_| MAX_BLOCK_DEPTH + 1);
+        std::iter::successors(up(id), move |node| up(&node.id)).take(limit)
     }
 }
 
@@ -280,16 +291,11 @@ impl PlaygroundView {
             .and_then(|id| snapshot.block(id))
             .map(|parent| paragraph_slot(&snapshot, parent, 0))
             .map(|(parent, slot)| (parent.id.clone(), slot as u64));
-        let mut deleted_subtree_ids: BTreeSet<String> = BTreeSet::new();
-        for (_, id) in &top_selected {
-            if let Some(node) = index.block(id) {
-                for desc in node.walk() {
-                    deleted_subtree_ids.insert(desc.id.clone());
-                }
-            } else {
-                deleted_subtree_ids.insert(id.clone());
-            }
-        }
+        let deleted_subtree_ids: BTreeSet<String> = (top_selected.iter())
+            .filter_map(|(_, id)| index.block(id))
+            .flat_map(BlockNode::walk)
+            .map(|node| node.id.clone())
+            .collect();
         let return_caret_id = (self.block_selection_return_caret.take())
             .filter(|id| !deleted_subtree_ids.contains(id) && snapshot.block(id).is_some());
         let keep_kb = std::mem::take(&mut self.keep_keyboard_on_block_selection);
@@ -855,6 +861,29 @@ mod tests {
                 );
             }
         }
+        // A long page with unique IDs needs no maps, and gives what the maps give.
+        let rows = (0..40).map(|i| node(&format!("p{i}"), vec![node(&format!("c{i}"), vec![])]));
+        let long = snapshot(
+            node("r", vec![node("n", rows.collect())]),
+            vec![node("d", vec![leaf("e")])],
+        );
+        let index = SnapshotParentIndex::new(&long);
+        assert!(index.indexed.is_some() && index.blocks.is_empty() && !index.has_duplicate_ids);
+        let ids = |id: &str| -> Vec<&str> { index.ancestors(id).map(|a| a.id.as_str()).collect() };
+        for (id, found, want) in [
+            ("r", true, &[][..]),
+            ("n", true, &["r"]),
+            ("p7", true, &["n", "r"]),
+            ("c39", true, &["p39", "n", "r"]),
+            ("d", true, &[]),
+            ("e", true, &[]),
+            ("missing", false, &[]),
+        ] {
+            assert_eq!(index.block(id).is_some_and(|n| n.id == id), found, "{id}");
+            assert_eq!(ids(id), want, "{id}");
+        }
+        assert_eq!(index.parent_of("p7").map(|(_, slot)| slot), Some(7));
+
         let index = SnapshotParentIndex::new(&cases[1].0);
         assert!(index.block("z").is_some(), "a duplicate keeps its subtree");
 
@@ -976,6 +1005,38 @@ mod tests {
             walk(c, 0, &mut out);
         }
         out
+    }
+
+    #[test]
+    fn delete_of_50_blocks_skips_covered_children_and_keeps_the_other_blocks() {
+        let names: Vec<String> = (0..80).map(|i| format!("p{i}")).collect();
+        let mut blocks: Vec<_> = names
+            .iter()
+            .map(|id| (id.as_str(), None, para(ParagraphType::Text, id)))
+            .collect();
+        for (child, parent) in [("in", "p20"), ("kept", "p5"), ("lone", "p6")] {
+            blocks.push((child, Some(parent), para(ParagraphType::Text, child)));
+        }
+        run_steps(
+            page_doc(&blocks),
+            DocumentSelection::caret(DocPoint::new("p0", 0)),
+            &[],
+            |view, w, cx| {
+                let before = outline(view);
+                // `in` goes with its parent, and `lone` goes without its parent.
+                let mut ids = names[10..60].to_vec();
+                ids.extend(["in".to_string(), "lone".to_string(), "missing".to_string()]);
+                view.set_block_selection(ids.clone(), false, w, cx);
+                view.delete_selected_blocks(w, cx).unwrap();
+                let mut want = before.clone();
+                want.retain(|(id, ..)| !ids.contains(id));
+                assert_eq!(want.len(), 80 + 3 - 52);
+                assert_eq!(outline(view), want);
+                assert!(view.editor.block_selection.is_empty());
+                view.history(false, w, cx).unwrap();
+                assert_eq!(outline(view), before, "one undo step");
+            },
+        );
     }
 
     /// Opens `doc` in a 1280 × 800 headless view, places `selection`, and runs `steps` with a

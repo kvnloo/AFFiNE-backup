@@ -142,18 +142,25 @@ impl PlaygroundView {
         }
         let (start, end) = self.composition_endpoints()?;
         let RichText { delta, plain } = self.composed_text(&start, &end)?;
-        let mut snapshot = clone_page_preedit_snapshot(self.page_snapshot()?);
-        if start.block_id != end.block_id {
+        let base = self.page_snapshot()?;
+        // The copy changes its tree below, and a lookup before that can leave it an old index.
+        let range = if start.block_id != end.block_id {
             let scope = self.active_content_scope();
             let blocks =
-                RangeBlocks::between_in_scope(&snapshot, &scope, &start.block_id, &end.block_id)?;
+                RangeBlocks::between_in_scope(base, &scope, &start.block_id, &end.block_id)?;
             let leaf_parent = if blocksuite_playground_doc::schema::is_leaf_flavour(
-                &snapshot.block(&start.block_id)?.flavour,
+                &base.block(&start.block_id)?.flavour,
             ) {
-                Some(parent_of(&snapshot, &start.block_id)?.0.id.clone())
+                Some(&parent_of(base, &start.block_id)?.0.id)
             } else {
                 None
             };
+            Some((blocks, leaf_parent))
+        } else {
+            None
+        };
+        let mut snapshot = clone_page_preedit_snapshot(base);
+        if let Some((blocks, leaf_parent)) = range {
             let root = snapshot.root.as_mut()?;
             let children: Vec<_> = blocks
                 .survivors
@@ -175,7 +182,7 @@ impl PlaygroundView {
                     note.children.splice(0..0, children);
                 }
             } else if let Some(parent_id) = leaf_parent {
-                let parent = node_mut(root, &parent_id)?;
+                let parent = node_mut(root, parent_id)?;
                 let slot = parent
                     .children
                     .iter()
@@ -258,4 +265,73 @@ fn clone_page_preedit_snapshot(snapshot: &PageSnapshot) -> PageSnapshot {
     #[cfg(test)]
     super::tests_preedit_block::PAGE_SNAPSHOT_CLONES.with(|count| count.set(count.get() + 1));
     snapshot.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use blocksuite_playground_doc::schema::{BlockSpec, ParagraphType};
+    use ui::{AppContext as _, EntityInputHandler as _};
+
+    use super::*;
+    use crate::{DocState, HOME_PAGE_ID};
+
+    #[test]
+    fn preedit_from_a_code_block_removes_the_range_and_leaves_no_index_of_the_old_tree() {
+        let mut doc = DocState::new(HOME_PAGE_ID, 17).unwrap();
+        doc.workspace.create_page(HOME_PAGE_ID, "Doc", 0).unwrap();
+        let page = doc.workspace.page_mut(HOME_PAGE_ID).unwrap();
+        let title = BlockSpec::Page {
+            title: "Doc".into(),
+        };
+        page.add_block("root", title, None, None, 0).unwrap();
+        let note = BlockSpec::Note { xywh: None };
+        page.add_block("note", note, Some("root"), None, 0).unwrap();
+        let code = BlockSpec::Code {
+            text: "code".into(),
+            language: None,
+            caption: String::new(),
+        };
+        page.add_block("code", code, Some("note"), None, 0).unwrap();
+        for n in 0..70 {
+            let text = BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::Text,
+                text: "text".into(),
+            };
+            page.add_block(format!("p{n}"), text, Some("note"), None, 0)
+                .unwrap();
+        }
+        let platform = ui::HeadlessPlatform::new(1280, 800, 1.0);
+        let app = ui::Application::with_platform(platform.clone()).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let window = app
+            .update(|cx| {
+                cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+        app.update(|cx| {
+            window
+                .update(cx, |view, _, cx| view.set_document(doc, cx))
+                .unwrap()
+        });
+        platform.windows()[0].request_frame();
+        let check = |view: &mut PlaygroundView, w: &mut Window, cx: &mut Context<_>| {
+            let selection = DocumentSelection {
+                anchor: DocPoint::new("code", 2),
+                focus: DocPoint::new("p67", 2),
+            };
+            view.select_document_range(selection, w, cx);
+            view.replace_and_mark_text_in_range(None, "ni", None, w, cx);
+            // The page is long enough for an index, and the shown copy is not.
+            assert!(view.page_snapshot().unwrap().ensure_indexed());
+            let shown = view.preedit_snapshot().unwrap();
+            assert!(!shown.ensure_indexed());
+            let note = shown.block("note").unwrap();
+            let ids: Vec<_> = note.children.iter().map(|node| &*node.id).collect();
+            assert_eq!(ids, ["code", "p68", "p69"]);
+        };
+        app.update(|cx| window.update(cx, check).unwrap());
+    }
 }

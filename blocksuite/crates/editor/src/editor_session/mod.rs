@@ -753,12 +753,7 @@ pub fn node_mut<'a>(node: &'a mut BlockNode, id: &str) -> Option<&'a mut BlockNo
 }
 
 pub fn parent_of<'a>(snapshot: &'a PageSnapshot, id: &str) -> Option<(&'a BlockNode, usize)> {
-    snapshot.root.as_ref()?.walk().find_map(|node| {
-        node.children
-            .iter()
-            .position(|c| c.id == id)
-            .map(|pos| (node, pos))
-    })
+    snapshot.parent_of(id)
 }
 
 /// Where a new paragraph goes when it would go into `parent` at `slot`. An

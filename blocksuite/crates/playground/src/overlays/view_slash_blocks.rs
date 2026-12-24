@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use blocksuite_editor::i18n::Key;
 use blocksuite_playground_doc::{
     DocError, DocResult,
-    read::{BlockContent, BlockNode},
+    read::{BlockContent, BlockNode, PageSnapshot, slot_after_collapsed_heading},
     schema::{BlockSpec, DatabaseColumnSpec, DatabaseSpec, DatabaseViewSpec, ParagraphType},
     session::SelectionSnapshot,
 };
@@ -78,6 +78,58 @@ fn slash_database_spec(command: SlashCommand) -> Option<DatabaseSpec> {
         }],
         ..DatabaseSpec::default()
     })
+}
+
+/// For more blocks than this, one walk of the tree costs less than the lookups of all parents.
+const MAX_INDEXED_DRAG: usize = 256;
+
+/// The outermost blocks of `ids` under the root and the blocks folded under each collapsed
+/// heading of `ids`, in document order, by a walk of the whole tree.
+fn walked_drag_ids<'a>(snapshot: &'a PageSnapshot, mut ids: HashSet<&'a str>) -> Vec<String> {
+    fn expand<'a>(node: &'a BlockNode, ids: &mut HashSet<&'a str>) {
+        for (slot, child) in node.children.iter().enumerate() {
+            if ids.contains(child.id.as_str()) {
+                let folded = slot + 1..slot_after_collapsed_heading(node, slot);
+                ids.extend(node.children[folded].iter().map(|sib| sib.id.as_str()));
+            }
+            expand(child, ids);
+        }
+    }
+    fn collect(node: &BlockNode, ids: &HashSet<&str>, out: &mut Vec<String>) {
+        for child in &node.children {
+            if ids.contains(child.id.as_str()) {
+                out.push(child.id.clone());
+            } else {
+                collect(child, ids, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(root) = &snapshot.root {
+        expand(root, &mut ids);
+        collect(root, &ids, &mut out);
+    }
+    out
+}
+
+/// [`walked_drag_ids`] for a snapshot without repeated IDs: reads only the parents of `ids`.
+fn indexed_drag_ids(snapshot: &PageSnapshot, ids: &HashSet<&str>) -> Vec<String> {
+    // The child slots from the root to each block. They sort in document order, and a block
+    // sorts before the blocks under it.
+    let mut found: Vec<(Vec<usize>, &str)> = Vec::new();
+    for (parent, slot) in ids.iter().filter_map(|id| snapshot.parent_of(id)) {
+        let up = |node: &BlockNode| snapshot.parent_of(&node.id);
+        let mut path: Vec<usize> = std::iter::successors(up(parent), |(node, _)| up(node))
+            .map(|(_, slot)| slot)
+            .collect();
+        path.reverse();
+        for at in slot..slot_after_collapsed_heading(parent, slot) {
+            found.push(([&path[..], &[at]].concat(), &parent.children[at].id));
+        }
+    }
+    found.sort_unstable();
+    found.dedup_by(|(path, _), (kept, _)| path.starts_with(kept));
+    found.into_iter().map(|(_, id)| id.to_owned()).collect()
 }
 
 impl PlaygroundView {
@@ -324,54 +376,19 @@ impl PlaygroundView {
     /// dragged collapsed Heading (`H1`–`H6` with `collapsed == true`) so dragging a
     /// collapsed section never orphans its hidden body or swallows target blocks.
     pub(crate) fn resolve_multi_drag_ids(&self, block_id: &str) -> Vec<String> {
-        let Some(root) = self.snapshot.as_ref().and_then(|s| s.root.as_ref()) else {
-            return vec![block_id.to_string()];
-        };
-        let mut selected: HashSet<String> = if self.editor.block_selection.len() > 1
-            && self.editor.block_selection.iter().any(|id| id == block_id)
-        {
-            self.editor.block_selection.iter().cloned().collect()
+        let selection = &self.editor.block_selection;
+        let ids = if selection.len() > 1 && selection.iter().any(|id| id == block_id) {
+            selection.iter().map(String::as_str).collect()
         } else {
-            HashSet::from([block_id.to_string()])
+            HashSet::from([block_id])
         };
-
-        fn expand_collapsed_headings(node: &BlockNode, selected: &mut HashSet<String>) {
-            let mut i = 0;
-            while i < node.children.len() {
-                let child = &node.children[i];
-                if selected.contains(&child.id)
-                    && matches!(
-                        child.content,
-                        BlockContent::Paragraph {
-                            collapsed: true,
-                            ..
-                        }
-                    )
-                    && child.heading_level().is_some()
-                {
-                    let end =
-                        blocksuite_playground_doc::read::slot_after_collapsed_heading(node, i);
-                    for sib in &node.children[i + 1..end] {
-                        selected.insert(sib.id.clone());
-                    }
-                }
-                expand_collapsed_headings(child, selected);
-                i += 1;
+        let out = match self.snapshot.as_deref() {
+            Some(snapshot) if ids.len() <= MAX_INDEXED_DRAG && snapshot.ensure_indexed() => {
+                indexed_drag_ids(snapshot, &ids)
             }
-        }
-        expand_collapsed_headings(root, &mut selected);
-
-        let mut out = Vec::new();
-        fn walk(node: &BlockNode, selected: &HashSet<String>, out: &mut Vec<String>) {
-            for child in &node.children {
-                if selected.contains(&child.id) {
-                    out.push(child.id.clone());
-                } else {
-                    walk(child, selected, out);
-                }
-            }
-        }
-        walk(root, &selected, &mut out);
+            Some(snapshot) => walked_drag_ids(snapshot, ids),
+            None => Vec::new(),
+        };
         if out.is_empty() {
             vec![block_id.to_string()]
         } else {
@@ -428,8 +445,7 @@ impl PlaygroundView {
                 let Some((parent, slot)) = find_parent(root, anchor_id) else {
                     return Ok(());
                 };
-                let insert_slot =
-                    blocksuite_playground_doc::read::slot_after_collapsed_heading(parent, slot);
+                let insert_slot = slot_after_collapsed_heading(parent, slot);
                 if let Some(slice) = self.slice_for_block_ids(&ids) {
                     self.duplicate_slice_after_block(&parent.id, insert_slot, &slice, window, cx)?;
                 }
@@ -1425,6 +1441,131 @@ pub(in crate::overlays) mod ime_menu_tests {
                 format!("{trigger}尾😀"),
                 "{surface:?}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod drag_ids_tests {
+    use super::*;
+
+    /// A paragraph of `kind`. A collapsed heading folds the siblings below it.
+    fn block(
+        id: &str,
+        kind: ParagraphType,
+        collapsed: bool,
+        children: Vec<BlockNode>,
+    ) -> BlockNode {
+        BlockNode {
+            id: id.into(),
+            flavour: "affine:paragraph".into(),
+            version: None,
+            content: BlockContent::Paragraph {
+                kind,
+                text: Default::default(),
+                collapsed,
+                text_align: None,
+            },
+            props: Default::default(),
+            children,
+        }
+    }
+
+    fn text(id: &str, children: Vec<BlockNode>) -> BlockNode {
+        block(id, ParagraphType::Text, false, children)
+    }
+
+    fn page(children: Vec<BlockNode>) -> PageSnapshot {
+        PageSnapshot {
+            doc_id: "drag".into(),
+            root: Some(text("root", children)),
+            detached: vec![text("lost", vec![text("lost-child", vec![])])],
+            surface_ref_registration: Default::default(),
+            lookup: Default::default(),
+        }
+    }
+
+    #[test]
+    fn drag_ids_pack_folded_sections_and_drop_covered_blocks_in_document_order() {
+        use ParagraphType::{H1, H2, Text};
+        let cases: [(&[&str], &[&str]); 9] = [
+            (&["a"], &["a"]),
+            (&["a2"], &["a2"]),
+            (&["h1"], &["h1", "b", "h2", "c"]),
+            (&["h2"], &["h2", "c"]),
+            (&["open"], &["open"]),
+            // A child of a folded block goes with it, and the order is that of the document.
+            (
+                &["z0", "b1", "h1", "a2", "a"],
+                &["a", "h1", "b", "h2", "c", "z0"],
+            ),
+            (&["root", "a"], &["a"]),
+            (&["root"], &[]),
+            (&["lost", "lost-child", "missing"], &[]),
+        ];
+        // The long page has an index, and the short page has none.
+        for filler in [1, 80] {
+            let mut children = vec![
+                text("a", vec![text("a1", vec![]), text("a2", vec![])]),
+                block("h1", H1, true, vec![]),
+                text("b", vec![text("b1", vec![])]),
+                block("h2", H2, true, vec![]),
+                block("c", Text, true, vec![]),
+                block("open", H1, false, vec![]),
+            ];
+            children.extend((0..filler).map(|i| text(&format!("z{i}"), vec![])));
+            let page = page(children);
+            assert_eq!(page.ensure_indexed(), filler > 1);
+            for (ids, want) in cases {
+                let ids: HashSet<&str> = ids.iter().copied().collect();
+                assert_eq!(indexed_drag_ids(&page, &ids), want, "{ids:?}");
+                assert_eq!(walked_drag_ids(&page, ids.clone()), want, "{ids:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_drag_ids_match_the_walk_on_generated_pages() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as usize
+        };
+        for case in 0..200 {
+            // Each block goes under one of the last open blocks, so trees nest and widen.
+            let mut open = vec![text("root", vec![])];
+            for i in 0..90 {
+                let keep = 1 + next(open.len().min(6));
+                while open.len() > keep {
+                    let Some(done) = open.pop() else { break };
+                    open.last_mut().unwrap().children.push(done);
+                }
+                let kind = [
+                    ParagraphType::Text,
+                    ParagraphType::H1,
+                    ParagraphType::H2,
+                    ParagraphType::H3,
+                ][next(4)];
+                open.push(block(&format!("b{i}"), kind, next(2) == 0, vec![]));
+            }
+            while open.len() > 1 {
+                let done = open.pop().unwrap();
+                open.last_mut().unwrap().children.push(done);
+            }
+            let page = page(open.remove(0).children);
+            assert!(page.ensure_indexed());
+            for count in [1, 2, 7, 40] {
+                let ids: Vec<String> = (0..count).map(|_| format!("b{}", next(92))).collect();
+                let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                let indexed = indexed_drag_ids(&page, &ids);
+                assert_eq!(
+                    indexed,
+                    walked_drag_ids(&page, ids.clone()),
+                    "{case} {ids:?}"
+                );
+            }
         }
     }
 }
