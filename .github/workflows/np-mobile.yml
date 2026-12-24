@@ -513,7 +513,8 @@ jobs:
           kinds=(mermaid math pdf)
           pids=()
           optimize_wasm() {
-            wasm-opt -Oz --strip-debug --strip-producers \
+            # The function order needs the name section of the input. Do not strip names before this command.
+            wasm-opt -Oz --reorder-functions-by-name --strip-debug --strip-producers \
               --enable-bulk-memory \
               --enable-nontrapping-float-to-int \
               --enable-sign-ext \
@@ -632,7 +633,8 @@ jobs:
           kinds=(typst)
           pids=()
           optimize_wasm() {
-            wasm-opt -Oz --strip-debug --strip-producers \
+            # The function order needs the name section of the input. Do not strip names before this command.
+            wasm-opt -Oz --reorder-functions-by-name --strip-debug --strip-producers \
               --enable-bulk-memory \
               --enable-nontrapping-float-to-int \
               --enable-sign-ext \

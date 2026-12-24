@@ -17,7 +17,7 @@ Build the worker with the preview worker profile and the `simd128` target featur
 
 ```sh
 CARGO_ENCODED_RUSTFLAGS="-Ctarget-feature=+simd128" cargo rustc --locked --profile wasm-worker-size -p affine-web-search-worker --lib --crate-type cdylib --target wasm32-unknown-unknown
-wasm-opt -Oz --strip-debug --strip-producers --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-simd \
+wasm-opt -Oz --reorder-functions-by-name --strip-debug --strip-producers --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-simd \
   target/wasm32-unknown-unknown/wasm-worker-size/affine_web_search_worker.wasm -o search-worker.wasm
 ```
 

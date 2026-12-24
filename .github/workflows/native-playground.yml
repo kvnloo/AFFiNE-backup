@@ -481,7 +481,8 @@ jobs:
           (
             t_opt=$(date +%s)
             # Run -Oz once to save CI time. Check the result against the same 5 MiB Brotli budget.
-            wasm-opt -Oz --strip-debug --strip-producers \
+            # The function order needs the name section of the input. Do not strip names before this command.
+            wasm-opt -Oz --reorder-functions-by-name --strip-debug --strip-producers \
               --enable-bulk-memory --enable-nontrapping-float-to-int \
               --enable-sign-ext --enable-mutable-globals --enable-simd \
               "$raw" -o "$opt"
@@ -498,7 +499,8 @@ jobs:
           # The block search worker of Web Desktop: its own module, loaded at the first search.
           CARGO_ENCODED_RUSTFLAGS="$WASM_RUSTFLAGS" cargo rustc --locked --profile wasm-worker-size -p affine-web-search-worker --lib --crate-type cdylib --target wasm32-unknown-unknown
           search_wasm="$desktop_pkg/search-worker.wasm"
-          wasm-opt -Oz --strip-debug --strip-producers \
+          # The function order needs the name section of the input. Do not strip names before this command.
+          wasm-opt -Oz --reorder-functions-by-name --strip-debug --strip-producers \
             --enable-bulk-memory \
             --enable-nontrapping-float-to-int \
             --enable-sign-ext \
@@ -864,7 +866,8 @@ jobs:
           raw="$desktop_pkg/affine_desktop_bg.wasm"
           opt="$desktop_pkg/affine_desktop_bg.opt.wasm"
           # Run -Oz once to save CI time. Check the result against the same 5 MiB Brotli budget.
-          wasm-opt -Oz --strip-debug --strip-producers \
+          # The function order needs the name section of the input. Do not strip names before this command.
+          wasm-opt -Oz --reorder-functions-by-name --strip-debug --strip-producers \
             --enable-bulk-memory --enable-nontrapping-float-to-int \
             --enable-sign-ext --enable-mutable-globals --enable-simd \
             "$raw" -o "$opt"
@@ -1150,7 +1153,8 @@ jobs:
 
           CARGO_ENCODED_RUSTFLAGS="$WASM_RUSTFLAGS" cargo build --locked --profile wasm-release-size -p playground --lib --target wasm32-unknown-unknown
           wasm-bindgen --target web --out-dir "$playground_pkg" --out-name playground "$wasm_target/playground.wasm"
-          wasm-opt -Oz --converge --strip-debug --strip-producers \
+          # The function order needs the name section of the input. Do not strip names before this command.
+          wasm-opt -Oz --converge --reorder-functions-by-name --strip-debug --strip-producers \
             --enable-bulk-memory --enable-nontrapping-float-to-int \
             --enable-sign-ext --enable-mutable-globals --enable-simd \
             "$playground_pkg/playground_bg.wasm" -o "$playground_pkg/playground_bg.opt.wasm"
