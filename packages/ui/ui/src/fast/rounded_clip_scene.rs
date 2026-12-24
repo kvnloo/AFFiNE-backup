@@ -139,6 +139,7 @@ mod tests {
                 _ => scene.insert_primitive(Quad {
                     bounds: at,
                     content_mask: crate::scene::unbounded_scaled_content_mask(),
+                    local_content_mask: crate::scene::unbounded_scaled_content_mask(),
                     background: hsla(0.6, 0.5, 0.5, if op == b't' { 0.5 } else { 1. }).into(),
                     ..Default::default()
                 }),
