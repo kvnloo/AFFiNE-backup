@@ -1311,7 +1311,7 @@
   "settings.general.cancel": "キャンセル",
   "settings.general.close": "閉じる",
   "settings.general.color_scheme": "カラーモード",
-  "settings.general.color_scheme_desc": "AFFiNE で使用する配色モードを選択します。",
+  "settings.general.color_scheme_desc": "カラーモードを選択",
   "settings.general.custom_font_desc": "テキスト体験をカスタマイズします。",
   "settings.general.custom_font_title": "フォントファミリーをカスタムする",
   "settings.general.default_page_width": "既定のページ幅",

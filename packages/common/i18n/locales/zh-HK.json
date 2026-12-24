@@ -1311,7 +1311,7 @@
   "settings.general.cancel": "取消",
   "settings.general.close": "關閉",
   "settings.general.color_scheme": "色彩模式",
-  "settings.general.color_scheme_desc": "選擇 AFFiNE 使用的色彩模式。",
+  "settings.general.color_scheme_desc": "選擇您的配色方案",
   "settings.general.custom_font_desc": "自訂您的文本體驗。",
   "settings.general.custom_font_title": "自訂字體",
   "settings.general.default_page_width": "預設頁面寬度",

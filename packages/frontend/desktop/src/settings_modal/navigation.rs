@@ -1,10 +1,12 @@
 //! Fixed account header and settings navigation.
 
 use affine_i18n::Key;
+use ui::prelude::FluentBuilder;
 use ui::{
     App, Div, Entity, FontWeight, InteractiveElement, MouseButton, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
+use ui_kit::LogicalStyled as _;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::backup_page;
@@ -143,16 +145,24 @@ impl SettingsModal {
         let tokens = crate::theme_tokens_for(state.theme);
         let icon_color =
             crate::theme_color(tokens, "--affine-v2-icon-primary", tokens.text_primary);
+        let compact = scroll.is_none();
+        let direction = window.layout_direction();
         let title = div()
-            .px(px(8.0))
+            .ps(px(8.0), direction)
+            .pe(px(if compact { 8.0 } else { 20.0 }), direction)
             .text_size(px(18.0))
             .line_height(px(26.0))
             .font_weight(FontWeight::SEMIBOLD)
             .child(Key::SettingsGeneralSettings.t(locale));
         let notifications = account.shows_notifications();
-        let card = account.render(self, page, selection, stops, window, app);
+        let card = account
+            .render(self, page, selection, stops, window, app)
+            .map(|card| {
+                div()
+                    .pe(px(if compact { 0.0 } else { 12.0 }), direction)
+                    .child(card)
+            });
         stops.set_scroll(scroll.cloned());
-        let compact = scroll.is_none();
         let mut item = |tab: Page| {
             let selection = selection.clone();
             let label = tab.nav_label(locale);
@@ -174,7 +184,7 @@ impl SettingsModal {
                 ui::transparent_black()
             })
             .min_w_0()
-            .px(px(if compact { 5.0 } else { 7.0 }))
+            .px(px(if compact { 5.0 } else { 8.0 }))
             .h(px(30.0))
             .flex_shrink(0.0)
             .text_size(px(if compact { 13.0 } else { 14.0 }))
@@ -201,7 +211,8 @@ impl SettingsModal {
             .flex_col()
             .flex_shrink(0.0)
             .bg(palette.bg_surface)
-            .px(px(12.0))
+            .ps(px(12.0), direction)
+            .when(compact, |nav| nav.pe(px(12.0), direction))
             .gap(px(if compact { 6.0 } else { 16.0 }))
             .child(title)
             .children(card);
@@ -258,6 +269,7 @@ impl SettingsModal {
                 .min_h(ui::relative(1.0))
                 .gap(px(16.0))
                 .pb(px(12.0))
+                .pe(px(12.0), direction)
                 .child(group(general_header, &general))
                 .child(group(workspace_header, &workspace));
             nav.w(px(width))
@@ -270,7 +282,14 @@ impl SettingsModal {
                         scroll,
                         body,
                     )
-                    .flex_1(),
+                    .relative()
+                    .flex_1()
+                    .child(scroll.scrollbar(
+                        "settings-nav-scrollbar",
+                        ui::snap_id!("desktop.settings.navigation.scroll.thumb"),
+                        tokens,
+                        app,
+                    )),
                 )
         } else {
             let tabs = general.into_iter().chain(workspace);

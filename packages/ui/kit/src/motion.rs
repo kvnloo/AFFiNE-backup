@@ -88,6 +88,11 @@ pub const QUICK_PANEL_FADE_SCALE: MotionPreset = MotionPreset {
     curve: EASE_IN_OUT,
 };
 pub const POPOVER_SLIDE_FADE: MotionPreset = MODAL_FADE_SCALE;
+/// A scrollbar track widens under the pointer over 150 ms with the CSS default `ease` curve.
+pub const SCROLLBAR_WIDEN: MotionPreset = MotionPreset {
+    duration_ms: 150.0,
+    curve: EASE,
+};
 /// A modal backdrop fades in over 150 ms with the CSS default `ease` curve.
 pub const MASK_FADE: MotionPreset = MotionPreset {
     duration_ms: 150.0,
@@ -319,6 +324,7 @@ mod tests {
     fn presets_match_their_duration_and_curve() {
         for (preset, duration_ms, [x1, y1, x2, y2]) in [
             (PANEL_SLIDE, 300.0, [0.25, 0.1, 0.25, 1.0]),
+            (SCROLLBAR_WIDEN, 150.0, [0.25, 0.1, 0.25, 1.0]),
             (SEGMENT_SLIDE, 250.0, [0.18, 0.22, 0.0, 1.0]),
             (TOGGLE_KNOB, 200.0, [0.27, 0.2, 0.25, 1.51]),
             (CHEVRON_ROTATE, 200.0, [0.25, 0.1, 0.25, 1.0]),
