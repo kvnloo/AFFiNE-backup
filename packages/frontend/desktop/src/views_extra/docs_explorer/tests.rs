@@ -305,7 +305,7 @@ impl ExplorerShell {
         self.window.request_frame();
     }
 
-    fn scroll(&self, pos: Point<ui::Pixels>, delta_y: f32) {
+    pub(super) fn scroll(&self, pos: Point<ui::Pixels>, delta_y: f32) {
         self.window
             .dispatch_input(PlatformInput::Scroll(ScrollEvent {
                 position: pos,
@@ -1545,7 +1545,7 @@ mod display_menu_frames {
             assert!(shell.contains("desktop.explorer.submenu"));
             assert!(shell.contains("desktop.explorer.display.group.tags"));
             // Verify Display menu anchors strictly below the Display button (`side: bottom, align: end, sideOffset: 8`)
-            // and its flyout submenu passes frame-audit without overlapping or clipping in 1280x800.
+            // and its flyout submenu covers only the padding of the menu and is not clipped in 1280x800.
             let trigger = shell.bounds("desktop.explorer.display");
             let menu = shell.bounds("desktop.explorer.menu");
             let submenu = shell.bounds("desktop.explorer.submenu");
@@ -1559,8 +1559,8 @@ mod display_menu_frames {
                 "{tag}: Display popover right edge not aligned to Display trigger: trigger={trigger:?} menu={menu:?}"
             );
             assert!(
-                submenu.x + submenu.width <= menu.x + 1.0 || submenu.x >= menu.x + menu.width - 1.0,
-                "{tag}: flyout submenu overlapped parent Display menu: menu={menu:?} submenu={submenu:?}"
+                submenu.right() <= menu.x + 9.0 || submenu.x >= menu.right() - 9.0,
+                "{tag}: flyout submenu covers more than the padding of the Display menu: menu={menu:?} submenu={submenu:?}"
             );
             assert!(
                 qa.y + qa.height <= menu.y + menu.height + 1.0,

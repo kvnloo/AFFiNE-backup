@@ -10,9 +10,11 @@ use ui_tokens::{ThemeMode, icons};
 
 use crate::{
     DesktopFlexExt, DesktopPalette,
-    doc_store::{DesktopDocMeta, DesktopDocStore},
+    doc_store::{DesktopDocMeta, DesktopDocStore, ExplorerIconData},
     motion::anchored_overlay::TriggerBounds,
-    widgets::menu_item::menu_surface_base,
+    widgets::menu_item::{
+        MENU_ICON_SIZE, MENU_PADDING, MenuRowKind, menu_label, menu_row_box, menu_surface,
+    },
     workbench::{
         DesktopShellView,
         page_header::doc_icon::{DocFallbackIcon, doc_icon_or_palette},
@@ -32,13 +34,20 @@ pub(crate) fn template_doc_icon(
     palette: DesktopPalette,
 ) -> AnyElement {
     let fallback = DocFallbackIcon::from_doc(doc, today).icon_svg();
-    doc_icon_or_palette(
-        store.doc_icon(&doc.id).as_ref(),
-        fallback,
-        16.0,
-        16.0,
-        palette,
-    )
+    template_icon(store.doc_icon(&doc.id).as_ref(), fallback, palette)
+}
+
+/// The icon of a template at the size and the color of a menu row icon.
+pub(crate) fn template_icon(
+    custom: Option<&ExplorerIconData>,
+    fallback: &'static [u8],
+    palette: DesktopPalette,
+) -> AnyElement {
+    let palette = DesktopPalette {
+        text_secondary: palette.icon_primary,
+        ..palette
+    };
+    doc_icon_or_palette(custom, fallback, MENU_ICON_SIZE, MENU_ICON_SIZE, palette)
 }
 
 pub(crate) const HOW_TO_USE_TEMPLATE_URL: &str = "https://affine.pro/blog/how-to-use-template";
@@ -80,12 +89,14 @@ pub(crate) fn trap_template_empty_tab(
 }
 
 /// The scrolling surface of a template menu.
-pub(crate) fn template_menu_surface(id: impl Into<ElementId>, theme: ThemeMode) -> Stateful<Div> {
-    let mut menu = menu_surface_base(id, theme)
-        .w(px(280.0))
-        .gap(px(2.0))
-        .p(px(6.0));
-    menu.style().max_size.height = Some(px(300.0).into());
+pub(crate) fn template_menu_surface(
+    id: impl Into<ElementId>,
+    theme: ThemeMode,
+    palette: DesktopPalette,
+) -> Stateful<Div> {
+    let mut menu = menu_surface(id, theme, palette).w(px(280.0));
+    // The list of `0.27.5` is at most 360 px high inside the padding.
+    menu.style().max_size.height = Some(px(360.0 + 2.0 * MENU_PADDING).into());
     menu.style().overflow.y = Some(ui::Overflow::Scroll);
     menu
 }
@@ -221,31 +232,15 @@ pub(crate) fn template_row(
     palette: DesktopPalette,
     icon: Option<AnyElement>,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
+    let kind = MenuRowKind::Normal;
+    menu_row_box(id, kind, palette)
         .snapshot(snapshot, None)
         .snapshot_text(title.clone())
-        .min_h(px(28.0))
-        .py(px(4.0))
-        .flex_shrink(0.0)
-        .px(px(8.0))
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .text_size(px(13.0))
-        .text_color(palette.text_primary)
-        .hover(move |s| s.bg(palette.hover_overlay))
         .child(icon.unwrap_or_else(|| {
-            svg()
-                .data(icons::TEMPLATE.svg.as_bytes())
-                .size(px(16.0))
-                .flex_shrink(0.0)
-                .text_color(palette.text_secondary)
+            kind.icon(icons::TEMPLATE.svg.as_bytes(), palette)
                 .into_any_element()
         }))
-        .child(div().min_w_0().child(title))
+        .child(menu_label(title))
 }
 
 pub(crate) fn create_template(shell: &mut DesktopShellView, cx: &mut Context<DesktopShellView>) {

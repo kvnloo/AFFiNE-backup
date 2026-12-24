@@ -13,7 +13,7 @@ use ui_tokens::{ThemeMode, icons};
 
 use super::DesktopShellView;
 use crate::{
-    DesktopFlexExt, DesktopPalette,
+    DesktopPalette,
     contributions::{pane_visit_and_mode, run_editor_action},
     doc_store::{DesktopDocStore, ExplorerIconData},
     motion::anchored_overlay::{OverlayPlacement, TriggerBounds},
@@ -21,12 +21,12 @@ use crate::{
         popover::{measure_trigger, menu_popover},
         template_menu::{
             HOW_TO_USE_TEMPLATE_URL, TemplateEmptyLinkFocus, create_template, template_empty_row,
-            template_menu_surface, template_row, trap_template_empty_tab,
+            template_icon, template_menu_surface, template_row, trap_template_empty_tab,
         },
     },
     split_view::{DocViewMode, PaneId},
     widgets::menu_item::menu_divider,
-    workbench::page_header::doc_icon::{DocFallbackIcon, doc_icon_or_palette},
+    workbench::page_header::doc_icon::DocFallbackIcon,
 };
 
 pub(super) const STARTER_BAR_HEIGHT: f32 = 34.0;
@@ -489,6 +489,7 @@ pub(super) fn render_starter_bar(
         let mut menu = template_menu_surface(
             starter_id(pane_idx, "starter-bar-template-menu"),
             snapshot.theme,
+            palette,
         )
         .snapshot(
             starter_snap(pane_idx, ".template_menu"),
@@ -526,67 +527,51 @@ pub(super) fn render_starter_bar(
                 let click_shell = shell.clone();
                 let close_key = (pane_idx, ws_id.to_owned(), doc_id.to_owned());
                 let item_snap = starter_snap(pane_idx, &format!(".template_item.{tpl_id}"));
-                let icon = doc_icon_or_palette(
-                    tpl.custom_icon.as_ref(),
-                    tpl.fallback_svg,
-                    16.0,
-                    16.0,
-                    palette,
-                );
+                let icon = template_icon(tpl.custom_icon.as_ref(), tpl.fallback_svg, palette);
                 menu = menu.child(
-                    div()
-                        .id(ElementId::NamedInteger(
+                    template_row(
+                        ElementId::NamedInteger(
                             SharedString::new_static("starter-bar-template-item"),
                             ui::hash(&(pane_idx, tpl_id.as_str())),
-                        ))
-                        .snapshot(item_snap, Some(ui::snap_id!("desktop.workbench")))
-                        .snapshot_text(label.clone())
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .h(px(28.0))
-                        .flex_shrink(0.0)
-                        .px(px(8.0))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_primary)
-                        .hover(move |s| s.bg(palette.hover_overlay))
-                        .child(icon)
-                        .child(div().min_w_0().truncate().child(label))
-                        .on_click(move |_, _, app| {
-                            let tpl_id = tpl_id.clone();
-                            let close_key = close_key.clone();
-                            let _ = click_shell.update(app, |view, cx| {
-                                view.page_footer_cache
-                                    .borrow_mut()
-                                    .starter_template_menu_open
-                                    .remove(&close_key);
-                                cx.notify();
-                                let (target_pane, target_ws, target_doc) = &close_key;
-                                if view.is_workspace_readonly()
-                                    || view.state.store.active_workspace().id != *target_ws
+                        ),
+                        item_snap,
+                        label,
+                        palette,
+                        Some(icon),
+                    )
+                    .on_click(move |_, _, app| {
+                        let tpl_id = tpl_id.clone();
+                        let close_key = close_key.clone();
+                        let _ = click_shell.update(app, |view, cx| {
+                            view.page_footer_cache
+                                .borrow_mut()
+                                .starter_template_menu_open
+                                .remove(&close_key);
+                            cx.notify();
+                            let (target_pane, target_ws, target_doc) = &close_key;
+                            if view.is_workspace_readonly()
+                                || view.state.store.active_workspace().id != *target_ws
+                            {
+                                return;
+                            }
+                            if let Some(pane) = view.state.split.panes.get(*target_pane)
+                                && pane.active_route().doc_id() == Some(target_doc.as_str())
+                            {
+                                view.state.split.focus_pane(*target_pane);
+                                view.sync_editors(cx);
+                                let now = view.state.next_timestamp_ms();
+                                if view
+                                    .state
+                                    .store
+                                    .apply_template_to_empty_doc(&tpl_id, target_doc, now)
                                 {
-                                    return;
-                                }
-                                if let Some(pane) = view.state.split.panes.get(*target_pane)
-                                    && pane.active_route().doc_id() == Some(target_doc.as_str())
-                                {
-                                    view.state.split.focus_pane(*target_pane);
                                     view.sync_editors(cx);
-                                    let now = view.state.next_timestamp_ms();
-                                    if view
-                                        .state
-                                        .store
-                                        .apply_template_to_empty_doc(&tpl_id, target_doc, now)
-                                    {
-                                        view.sync_editors(cx);
-                                        view.flush_persistence();
-                                        cx.notify();
-                                    }
+                                    view.flush_persistence();
+                                    cx.notify();
                                 }
-                            });
-                        }),
+                            }
+                        });
+                    }),
                 );
             }
         }

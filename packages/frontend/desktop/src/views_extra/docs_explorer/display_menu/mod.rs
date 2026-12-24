@@ -16,15 +16,16 @@ use ui_tokens::ThemeMode;
 use super::{
     Controls,
     display_sections::{
-        SUBMENU_ROOT, StopSlot, menu_divider, order_direction_icon, property_pill,
-        render_grouping_list, render_ordering_list, render_quick_actions_list, section_label,
-        submenu_trigger, supported_custom_property_defs, view_toggle,
+        SUBMENU_ROOT, StopSlot, order_direction_icon, property_pill, render_grouping_list,
+        render_ordering_list, render_quick_actions_list, section_label, submenu_trigger,
+        supported_custom_property_defs, view_toggle,
     },
     popup_anchor::TriggerBounds,
 };
 use crate::{
     DesktopPalette,
     doc_store::{ExplorerGroupBy, ExplorerOrder, ExplorerRouteScope, ExplorerViewMode},
+    widgets::menu_item::{MENU_PADDING, menu_divider},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +70,7 @@ pub(super) fn render_display_menu(
     app: &mut App,
 ) -> (Stateful<Div>, Option<Stateful<Div>>) {
     let vp_w: f32 = window.viewport_size().width.into();
-    let menu_w = (vp_w - 16.0).clamp(220.0, 288.0);
+    let menu_w = (vp_w - 16.0).clamp(220.0, 296.0);
     let (view, prefs) = controls.read_prefs(scope, app);
     let (active_submenu, trigger_out) = {
         let m = menu_entity.read(app);
@@ -162,20 +163,20 @@ pub(super) fn render_display_menu(
         pair
     };
 
-    let mut content = div().flex().flex_col().gap(px(2.0)).p(px(6.0)).w_full();
+    let mut content = div().flex().flex_col().p(px(MENU_PADDING)).w_full();
     if view_picker {
         content = content
             .child(section_label(
                 Key::ShellWorkbenchDisplayView.t(locale),
                 palette,
             ))
-            .child(view_toggle(
+            .child(div().px(px(4.0)).pb(px(4.0)).child(view_toggle(
                 controls,
                 4.0,
                 palette,
                 app,
                 Some([next_stop(), next_stop(), next_stop()]),
-            ))
+            )))
             .child(menu_divider(palette));
     }
     let group_label = prefs
@@ -277,8 +278,8 @@ pub(super) fn render_display_menu(
         .flex()
         .flex_wrap()
         .gap(px(4.0))
-        .px(px(6.0))
-        .pb(px(4.0));
+        .pt(px(4.0))
+        .pb(px(8.0));
     for (index, (key, label, snapshot)) in system_properties.into_iter().enumerate() {
         let active = prefs.has_property(key);
         let controls = controls.clone();
@@ -299,9 +300,8 @@ pub(super) fn render_display_menu(
         .flex()
         .flex_wrap()
         .gap(px(4.0))
-        .px(px(6.0))
-        .pt(px(2.0))
-        .pb(px(4.0));
+        .pt(px(4.0))
+        .pb(px(8.0));
     for (index, (key, label, snapshot)) in workspace_builtin_properties.into_iter().enumerate() {
         let active = prefs.has_property(key);
         let controls = controls.clone();
@@ -354,8 +354,8 @@ pub(super) fn render_display_menu(
         .flex()
         .flex_wrap()
         .gap(px(4.0))
-        .px(px(6.0))
-        .pb(px(4.0));
+        .pt(px(4.0))
+        .pb(px(8.0));
     if view == ExplorerViewMode::List {
         let controls = controls.clone();
         view_wrap = view_wrap.child(property_pill(
@@ -526,5 +526,57 @@ mod tests {
         assert_ne!(focused().as_ref(), Some(&first_view));
         shell.key("enter");
         assert!(shell.contains("pane.1/desktop.explorer.display.group.createdAt"));
+    }
+
+    #[test]
+    fn display_menu_and_submenus_use_0_27_5_metrics() {
+        let seed = || DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-03");
+        let shell = ExplorerShell::open(1280, 800, seed());
+        shell.click("desktop.explorer.display");
+        let menu = shell.bounds("desktop.explorer.menu");
+        let grouping = shell.bounds("desktop.explorer.display.grouping");
+        let ordering = shell.bounds("desktop.explorer.display.ordering");
+        assert_eq!(menu.width, 296.0);
+        assert_eq!((grouping.x - menu.x, grouping.y - menu.y), (8.0, 8.0));
+        assert_eq!(grouping.height, 30.0);
+        assert_eq!(ordering.height, 30.0);
+        assert_eq!(ordering.y - grouping.bottom(), 0.0);
+
+        shell.click("desktop.explorer.display.grouping");
+        let sub = shell.bounds("desktop.explorer.submenu");
+        let g1 = shell.bounds("desktop.explorer.display.group.tags");
+        let g2 = shell.bounds("desktop.explorer.display.group.createdBy");
+        assert_eq!((g1.x - sub.x, g1.y - sub.y), (8.0, 8.0));
+        assert_eq!(g1.height, 30.0);
+        assert_eq!(g2.y - g1.bottom(), 4.0);
+
+        shell.click("desktop.explorer.display.ordering");
+        let o1 = shell.bounds("desktop.explorer.display.order.title");
+        let o2 = shell.bounds("desktop.explorer.display.order.tags");
+        assert_eq!(o1.height, 30.0);
+        assert_eq!(o2.y - o1.bottom(), 4.0);
+
+        shell.click("desktop.explorer.display.quick_actions");
+        let q1 = shell.bounds("desktop.explorer.display.qa.favorite");
+        let q2 = shell.bounds("desktop.explorer.display.qa.tab");
+        assert_eq!(q1.height, 30.0);
+        assert!(q2.y - q1.bottom() >= 4.0);
+
+        // Short window: scroll Grouping submenu to its last item (`Remove group`) and click it.
+        let short = ExplorerShell::open(640, 320, seed());
+        short.click("desktop.explorer.display");
+        short.click("desktop.explorer.display.grouping");
+        let sub = short.bounds("desktop.explorer.submenu");
+        short.scroll(
+            ui::point(px(sub.x + sub.width / 2.0), px(sub.y + sub.height / 2.0)),
+            -1200.0,
+        );
+        short.click("desktop.explorer.display.group.remove");
+        let text = short.update(|_, window, _| {
+            window.frame_snapshot().elements["desktop.explorer.display.grouping"]
+                .text
+                .clone()
+        });
+        assert_eq!(text.as_deref(), Some("Grouping\n"));
     }
 }

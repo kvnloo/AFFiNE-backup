@@ -24,6 +24,10 @@ use crate::{
     doc_store::{
         DisplayPreference, ExplorerGroupBy, ExplorerOrder, ExplorerRouteScope, ExplorerViewMode,
     },
+    widgets::menu_item::{
+        MENU_GAP, MENU_ICON_SIZE, MENU_PADDING, MenuRowKind, menu_check, menu_divider, menu_label,
+        menu_row_box, menu_submenu_arrow,
+    },
 };
 
 pub(super) const SUBMENU_ROOT: &str = "desktop.explorer.submenu";
@@ -176,22 +180,12 @@ pub(super) fn close_submenu_on_hover(
     el
 }
 
-pub(super) fn menu_divider(palette: DesktopPalette) -> Div {
-    div()
-        .h(px(1.0))
-        .my(px(4.0))
-        .mx(px(4.0))
-        .flex_shrink(0.0)
-        .bg(palette.border)
-}
-
 pub(super) fn section_label(label: &'static str, palette: DesktopPalette) -> Div {
     div()
-        .px(px(8.0))
-        .py(px(2.0))
-        .text_size(px(12.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette.text_secondary)
+        .p(px(4.0))
+        .text_size(px(14.0))
+        .line_height(px(22.0))
+        .text_color(palette.text_primary)
         .child(label)
 }
 
@@ -223,26 +217,15 @@ pub(super) fn submenu_trigger(
     let m_hover = menu_entity.clone();
     let m_click = menu_entity.clone();
     let m_key = menu_entity.clone();
-    let mut row = div()
-        .id(id)
+    let mut row = menu_row_box(id, MenuRowKind::Normal, palette)
         .snapshot(snapshot, Some(ui::snap_id!("desktop.explorer.menu")))
         .snapshot_text(ui::snap_id!("{label}\n{current}"))
         .track_focus(&focus)
         .tab_stop(true)
         .relative()
-        .h(px(30.0))
-        .px(px(8.0))
-        .rounded(px(4.0))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .text_size(px(13.0))
-        .cursor_pointer()
         .when(open, |r| r.bg(palette.hover_color))
-        .hover(move |s| s.bg(palette.hover_color))
         .child(probe)
-        .child(div().text_color(palette.text_primary).child(label))
+        .child(menu_label(label))
         .child(
             div()
                 .flex()
@@ -253,7 +236,6 @@ pub(super) fn submenu_trigger(
                     right.child(
                         max_width(div(), px(120.0))
                             .truncate()
-                            .text_size(px(12.0))
                             .text_color(palette.text_secondary)
                             .child(current.to_owned()),
                     )
@@ -265,13 +247,7 @@ pub(super) fn submenu_trigger(
                         .flex_shrink(0.0)
                         .text_color(palette.accent)
                 }))
-                .child(
-                    svg()
-                        .data(icons::ARROW_RIGHT_SMALL.svg.as_bytes())
-                        .size(px(14.0))
-                        .flex_shrink(0.0)
-                        .text_color(palette.text_muted),
-                ),
+                .child(menu_submenu_arrow(palette)),
         )
         .on_click(move |_: &ClickEvent, _, app| {
             app.stop_propagation();
@@ -465,7 +441,12 @@ pub(super) fn render_grouping_list(
         None,
     ));
 
-    let mut list = div().flex().flex_col().gap(px(2.0)).p(px(6.0)).w_full();
+    let mut list = div()
+        .flex()
+        .flex_col()
+        .gap(px(MENU_GAP))
+        .p(px(MENU_PADDING))
+        .w_full();
     for (idx, (key, label, value)) in group_options.into_iter().enumerate() {
         if value.is_none() {
             list = list.child(menu_divider(palette));
@@ -473,37 +454,18 @@ pub(super) fn render_grouping_list(
         let active = prefs.group_by == value;
         let controls = controls.clone();
         let val = value.clone();
-        let row = div()
-            .id(("explorer-display-group", idx))
-            .snapshot(
-                ui::snap_id!("desktop.explorer.display.group.{key}"),
-                Some(ui::snap_id!("{SUBMENU_ROOT}")),
-            )
-            .snapshot_text(ui::snap_id!("{label}"))
-            .h(px(28.0))
-            .px(px(8.0))
-            .rounded(px(4.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .text_size(px(13.0))
-            .text_color(if value.is_none() {
-                palette.text_secondary
-            } else {
-                palette.text_primary
-            })
-            .cursor_pointer()
-            .hover(move |s| s.bg(palette.hover_color))
-            .child(div().min_w_0().truncate().child(label))
-            .when(active, |r| {
-                r.child(
-                    svg()
-                        .data(icons::DONE.svg.as_bytes())
-                        .size(px(15.0))
-                        .flex_shrink(0.0)
-                        .text_color(palette.accent),
-                )
-            });
+        let row = menu_row_box(
+            ("explorer-display-group", idx),
+            MenuRowKind::Normal,
+            palette,
+        )
+        .snapshot(
+            ui::snap_id!("desktop.explorer.display.group.{key}"),
+            Some(ui::snap_id!("{SUBMENU_ROOT}")),
+        )
+        .snapshot_text(ui::snap_id!("{label}"))
+        .child(menu_label(label))
+        .when(active, |r| r.child(menu_check(palette)));
         list = list.child(attach_stop(row, next_stop(), move |_, app| {
             let val = val.clone();
             controls.update_display_prefs(scope, app, move |p| {
@@ -611,36 +573,34 @@ pub(super) fn render_ordering_list(
         ));
     }
 
-    let mut list = div().flex().flex_col().gap(px(2.0)).p(px(6.0)).w_full();
+    let mut list = div()
+        .flex()
+        .flex_col()
+        .gap(px(MENU_GAP))
+        .p(px(MENU_PADDING))
+        .w_full();
     for (idx, (key, label, target_order)) in order_options.into_iter().enumerate() {
         let active = prefs.order == target_order;
         let controls = controls.clone();
-        let row = div()
-            .id(("desktop.explorer.display.order", idx))
-            .snapshot(
-                ui::snap_id!("desktop.explorer.display.order.{key}"),
-                Some(ui::snap_id!("{SUBMENU_ROOT}")),
+        let row = menu_row_box(
+            ("desktop.explorer.display.order", idx),
+            MenuRowKind::Normal,
+            palette,
+        )
+        .snapshot(
+            ui::snap_id!("desktop.explorer.display.order.{key}"),
+            Some(ui::snap_id!("{SUBMENU_ROOT}")),
+        )
+        .child(menu_label(label))
+        .when(active, |r| {
+            r.child(
+                svg()
+                    .data(order_direction_icon(prefs.ascending).svg.as_bytes())
+                    .size(px(MENU_ICON_SIZE))
+                    .flex_shrink(0.0)
+                    .text_color(palette.accent),
             )
-            .h(px(28.0))
-            .px(px(8.0))
-            .rounded(px(4.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .text_size(px(13.0))
-            .text_color(palette.text_primary)
-            .cursor_pointer()
-            .hover(move |s| s.bg(palette.hover_color))
-            .child(div().min_w_0().truncate().child(label))
-            .when(active, |r| {
-                r.child(
-                    svg()
-                        .data(order_direction_icon(prefs.ascending).svg.as_bytes())
-                        .size(px(14.0))
-                        .flex_shrink(0.0)
-                        .text_color(palette.accent),
-                )
-            });
+        });
         list = list.child(attach_stop(row, next_stop(), move |_, app| {
             let target = target_order.clone();
             controls.update_display_prefs(scope, app, move |p| {
@@ -665,7 +625,12 @@ pub(super) fn render_quick_actions_list(
     palette: DesktopPalette,
     next_stop: &mut impl FnMut() -> StopSlot,
 ) -> Div {
-    let mut qa_list = div().flex().flex_col().gap(px(2.0)).p(px(6.0)).w_full();
+    let mut qa_list = div()
+        .flex()
+        .flex_col()
+        .gap(px(MENU_GAP))
+        .p(px(MENU_PADDING))
+        .w_full();
     let mut items: Vec<(&'static str, &'static str, bool, fn(&mut DisplayPreference))> = vec![(
         "favorite",
         Key::ShellWorkbenchFavoriteAction.t(locale),
@@ -702,40 +667,31 @@ pub(super) fn render_quick_actions_list(
     }
     for (key, label, checked, toggle) in items {
         let controls = controls.clone();
-        let row = div()
-            .id(SharedString::from(format!(
-                "desktop.explorer.display.qa.{key}"
-            )))
-            .snapshot(
-                ui::snap_id!("desktop.explorer.display.qa.{key}"),
-                Some(ui::snap_id!("{SUBMENU_ROOT}")),
-            )
-            .h(px(28.0))
-            .px(px(8.0))
-            .rounded(px(4.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .text_size(px(13.0))
-            .text_color(palette.text_primary)
-            .cursor_pointer()
-            .hover(move |s| s.bg(palette.hover_color))
-            .child(
-                svg()
-                    .data(if checked {
-                        icons::CHECKBOX_CHECKED_LINEAR.svg.as_bytes()
-                    } else {
-                        icons::CHECKBOX_UNCHECKED.svg.as_bytes()
-                    })
-                    .size(px(15.0))
-                    .flex_shrink(0.0)
-                    .text_color(if checked {
-                        palette.accent
-                    } else {
-                        palette.text_muted
-                    }),
-            )
-            .child(div().min_w_0().truncate().child(label));
+        let row = menu_row_box(
+            SharedString::from(format!("desktop.explorer.display.qa.{key}")),
+            MenuRowKind::Normal,
+            palette,
+        )
+        .snapshot(
+            ui::snap_id!("desktop.explorer.display.qa.{key}"),
+            Some(ui::snap_id!("{SUBMENU_ROOT}")),
+        )
+        .child(
+            svg()
+                .data(if checked {
+                    icons::CHECKBOX_CHECKED_LINEAR.svg.as_bytes()
+                } else {
+                    icons::CHECKBOX_UNCHECKED.svg.as_bytes()
+                })
+                .size(px(MENU_ICON_SIZE))
+                .flex_shrink(0.0)
+                .text_color(if checked {
+                    palette.accent
+                } else {
+                    palette.icon_primary
+                }),
+        )
+        .child(menu_label(label));
         qa_list = qa_list.child(attach_stop(row, next_stop(), move |_, app| {
             controls.update_display_prefs(scope, app, toggle);
         }));

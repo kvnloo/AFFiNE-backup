@@ -2,8 +2,8 @@
 
 use affine_i18n::Key;
 use ui::{
-    App, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, ParentElement,
-    SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled, Window, div,
+    App, Div, Entity, FocusHandle, FontWeight, InteractiveElement, ParentElement, SharedString,
+    StatefulInteractiveElement, StrikethroughStyle, Styled, Window, div,
     prelude::FluentBuilder as _, px, svg,
 };
 use ui_tokens::icons;
@@ -16,10 +16,10 @@ use crate::{
         popover::{measure_trigger, menu_popover},
         template_menu::{
             HOW_TO_USE_TEMPLATE_URL, TemplateEmptyLinkFocus, template_doc_icon, template_empty_row,
-            template_menu_surface, trap_template_empty_tab,
+            template_menu_surface, template_row, trap_template_empty_tab,
         },
     },
-    widgets::menu_item::{apply_menu_row_hover, menu_divider, menu_row_icon},
+    widgets::menu_item::{MenuRowKind, menu_check, menu_divider, menu_row},
     workbench::DesktopShellView,
 };
 
@@ -153,12 +153,15 @@ pub(super) fn render_journal_template_setting(
 
     if open && writable {
         let templates = store.template_docs();
-        let mut menu =
-            template_menu_surface("desktop.inspector.journal.template_menu", view.state.theme)
-                .snapshot(
-                    ui::snap_id!("desktop.inspector.journal.template_menu"),
-                    Some(ui::snap_id!("desktop.inspector")),
-                );
+        let mut menu = template_menu_surface(
+            "desktop.inspector.journal.template_menu",
+            view.state.theme,
+            palette,
+        )
+        .snapshot(
+            ui::snap_id!("desktop.inspector.journal.template_menu"),
+            Some(ui::snap_id!("desktop.inspector")),
+        );
         if templates.is_empty() {
             let link_menu = menu_state.clone();
             let link_focus = TemplateEmptyLinkFocus::default();
@@ -192,61 +195,37 @@ pub(super) fn render_journal_template_setting(
                 let shell = shell.downgrade();
                 let menu_state = menu_state.clone();
                 menu = menu.child(
-                    div()
-                        .id(ElementId::NamedInteger(
-                            SharedString::new_static("journal-template-option"),
-                            ui::hash(&candidate_id),
-                        ))
-                        .snapshot(
-                            ui::snap_id!(
-                                "desktop.inspector.journal.template.option.{candidate_id}"
-                            ),
-                            Some(ui::snap_id!("desktop.inspector")),
-                        )
-                        .snapshot_text(title.clone())
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .h(px(28.0))
-                        .flex_shrink(0.0)
-                        .px(px(8.0))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_primary)
-                        .hover(move |s| s.bg(palette.hover_color))
-                        .child(template_doc_icon(
+                    template_row(
+                        ("journal-template-option", ui::hash(&candidate_id)).into(),
+                        ui::snap_id!("desktop.inspector.journal.template.option.{candidate_id}"),
+                        title,
+                        palette,
+                        Some(template_doc_icon(
                             store,
                             tpl,
                             &view.state.today_date,
                             palette,
-                        ))
-                        .child(div().min_w_0().flex_1().truncate().child(title))
-                        .children(selected.then(|| {
-                            svg()
-                                .data(icons::DONE.svg.as_bytes())
-                                .size(px(14.0))
-                                .flex_shrink(0.0)
-                                .text_color(palette.accent)
-                        }))
-                        .on_click(move |_, _, app| {
-                            let id = candidate_id.clone();
-                            let _ = shell.update(app, |shell, cx| {
-                                if shell.is_workspace_readonly() {
-                                    return;
-                                }
-                                let mut next = shell.state.store.template_settings();
-                                next.journal_template_id = Some(id);
-                                if shell.state.store.set_template_settings(next) {
-                                    shell.flush_persistence();
-                                }
-                                cx.notify();
-                            });
-                            menu_state.update(app, |state, cx| {
-                                state.open = false;
-                                cx.notify();
-                            });
-                        }),
+                        )),
+                    )
+                    .when(selected, |row| row.child(menu_check(palette)))
+                    .on_click(move |_, _, app| {
+                        let id = candidate_id.clone();
+                        let _ = shell.update(app, |shell, cx| {
+                            if shell.is_workspace_readonly() {
+                                return;
+                            }
+                            let mut next = shell.state.store.template_settings();
+                            next.journal_template_id = Some(id);
+                            if shell.state.store.set_template_settings(next) {
+                                shell.flush_persistence();
+                            }
+                            cx.notify();
+                        });
+                        menu_state.update(app, |state, cx| {
+                            state.open = false;
+                            cx.notify();
+                        });
+                    }),
                 );
             }
         }
@@ -254,39 +233,19 @@ pub(super) fn render_journal_template_setting(
             let shell = shell.downgrade();
             let menu_state = menu_state.clone();
             let delete_label = Key::ShellWorkbenchDelete.t(locale);
-            menu = menu.child(menu_divider(palette).w_full()).child(
-                apply_menu_row_hover(
-                    div()
-                        .id("desktop.inspector.journal.template.delete")
-                        .snapshot(
-                            ui::snap_id!("desktop.inspector.journal.template.delete"),
-                            Some(ui::snap_id!("desktop.inspector")),
-                        )
-                        .snapshot_text(delete_label)
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .h(px(28.0))
-                        .flex_shrink(0.0)
-                        .px(px(8.0))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_primary),
-                    "journal-template-delete",
-                    true,
-                    true,
+            menu = menu.child(menu_divider(palette)).child(
+                menu_row(
+                    "desktop.inspector.journal.template.delete",
+                    delete_label,
+                    Some(icons::DELETE.svg.as_bytes()),
+                    MenuRowKind::Danger,
                     palette,
                 )
-                .child(menu_row_icon(
-                    icons::DELETE.svg.as_bytes(),
-                    16.0,
-                    palette.text_secondary,
-                    "journal-template-delete",
-                    true,
-                    palette,
-                ))
-                .child(delete_label)
+                .snapshot(
+                    ui::snap_id!("desktop.inspector.journal.template.delete"),
+                    Some(ui::snap_id!("desktop.inspector")),
+                )
+                .snapshot_text(delete_label)
                 .on_click(move |_, _, app| {
                     let _ = shell.update(app, |shell, cx| {
                         if shell.is_workspace_readonly() {

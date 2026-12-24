@@ -287,7 +287,7 @@ fn new_doc_menu(
         popover::menu_panel,
         template_menu::{
             HOW_TO_USE_TEMPLATE_URL, TemplateEmptyLinkFocus, template_doc_icon, template_empty_row,
-            template_row, trap_template_empty_tab,
+            template_menu_surface, template_row, trap_template_empty_tab,
         },
     };
 
@@ -299,16 +299,10 @@ fn new_doc_menu(
         ..palette
     };
     let template_bounds = PopupTriggerBounds::default();
-    let mut submenu = popup_surface(
-        (
-            "desktop.sidebar.new_doc_templates",
-            ui::snap_id!("desktop.sidebar.new_doc_templates"),
-        ),
-        280.0,
-        palette,
+    let mut submenu = sidebar_panel(
+        template_menu_surface("desktop.sidebar.new_doc_templates", theme, palette),
+        ui::snap_id!("desktop.sidebar.new_doc_templates"),
     );
-    submenu.style().max_size.height = Some(px(256.0).into());
-    submenu.style().overflow.y = Some(ui::Overflow::Scroll);
     let docs = store.template_docs();
     let empty_link_focus = docs.is_empty().then(TemplateEmptyLinkFocus::default);
     if let Some(link_focus) = empty_link_focus.clone() {
@@ -435,7 +429,7 @@ fn new_doc_menu(
                 let escape_shell = cx.entity();
                 AnchoredOverlay::for_trigger(
                     template_bounds,
-                    OverlayPlacement::RightEnd,
+                    OverlayPlacement::Submenu,
                     menu_panel(submenu, focus, move |_, app| {
                         escape_shell.update(app, |shell, cx| {
                             shell.state.sidebar.dismiss_popups();
@@ -444,7 +438,7 @@ fn new_doc_menu(
                     }),
                 )
                 .priority(1)
-                .gap(px(2.0))
+                .gap(px(16.0))
                 .on_dismiss({
                     let shell = cx.entity();
                     move |window, app| {

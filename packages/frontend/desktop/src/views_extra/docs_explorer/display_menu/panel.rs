@@ -19,6 +19,10 @@ use super::{
 use crate::{
     DesktopPalette,
     doc_store::{DisplayPreference, ExplorerRouteScope},
+    widgets::menu_item::{
+        MENU_GAP, MENU_MIN_WIDTH, MENU_PADDING, MENU_ROW_HEIGHT, MENU_SEPARATOR_HEIGHT,
+        menu_surface_base,
+    },
 };
 
 #[derive(Default)]
@@ -182,9 +186,11 @@ pub(super) fn build_menu_panel(
     let m_keys = menu_entity.clone();
     let state_close = controls.state.clone();
     let return_focus = controls.focus.clone();
-    crate::widgets::menu_item::menu_surface_base(panel_id, theme)
+    menu_surface_base(panel_id, theme)
         .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
         .w(px(width))
+        .text_size(px(14.0))
+        .line_height(px(22.0))
         .text_color(palette.text_primary)
         .on_key_down(move |event, window, app| {
             let key = event.keystroke.key.as_str();
@@ -256,7 +262,7 @@ pub(super) fn render_submenu_panel(
     app: &mut App,
 ) -> Stateful<Div> {
     let vp_w: f32 = window.viewport_size().width.into();
-    let submenu_w = (vp_w - 16.0).clamp(180.0, 220.0);
+    let submenu_w = (vp_w - 16.0).clamp(MENU_MIN_WIDTH, 220.0);
     let custom_count = supported_custom_property_defs(custom_defs).len();
     let stop_count = match kind {
         DisplaySubmenu::Grouping => 12 + custom_count,
@@ -264,10 +270,11 @@ pub(super) fn render_submenu_panel(
         DisplaySubmenu::QuickActions => 2 + usize::from(can_split) + 2 * usize::from(writable),
     };
     let vp_h: f32 = window.viewport_size().height.into();
-    let est_h = stop_count as f32 * 30.0
-        + 12.0
+    let est_h = 2.0 * MENU_PADDING
+        + stop_count as f32 * MENU_ROW_HEIGHT
+        + stop_count.saturating_sub(1) as f32 * MENU_GAP
         + if kind == DisplaySubmenu::Grouping {
-            9.0
+            MENU_SEPARATOR_HEIGHT + MENU_GAP
         } else {
             0.0
         };

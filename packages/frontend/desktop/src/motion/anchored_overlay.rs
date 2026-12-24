@@ -288,8 +288,16 @@ impl Element for PlacedOverlay {
             let h = below.max(if below >= min_h { below } else { above });
             panel.style().max_size.height = Some(h.max(min_h).min(max_h).into());
         } else if matches!(this.placement, OverlayPlacement::Submenu) {
-            panel.style().max_size.height =
-                Some((vp.height - this.margin * 2.0).max(px(0.0)).into());
+            // A panel with a smaller maximum height of its own keeps it.
+            let room = (vp.height - this.margin * 2.0).max(px(0.0));
+            let height = &mut panel.style().max_size.height;
+            *height =
+                match *height {
+                    Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(
+                        own,
+                    )))) if own < room => *height,
+                    _ => Some(room.into()),
+                };
         }
         let presence = this.enter_key.take().map_or(this.presence, |k| {
             super::overlay_presence(k, Some(()), POPOVER_SLIDE_FADE, w, app)

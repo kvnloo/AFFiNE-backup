@@ -19,7 +19,8 @@ pub(crate) const MENU_PADDING: f32 = 8.0;
 /// The height of a separator, without the gaps around it.
 pub(crate) const MENU_SEPARATOR_HEIGHT: f32 = 8.0;
 
-const MENU_ICON_SIZE: f32 = 20.0;
+/// The width and the height of a row icon.
+pub(crate) const MENU_ICON_SIZE: f32 = 20.0;
 const ROW_GROUP: &str = "menu-row";
 
 /// The colors of a menu row and its reaction to the pointer.

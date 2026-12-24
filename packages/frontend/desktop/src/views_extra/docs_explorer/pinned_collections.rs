@@ -5,12 +5,10 @@ use ui::{
     App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, Pixels, SharedString,
     Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, svg,
 };
-use ui_tokens::{TYPOGRAPHY, ThemeMode, icons};
+use ui_tokens::{ThemeMode, icons};
 
 use super::{Controls, Menu, max_width, vertical_scroll};
-use crate::{
-    CLOSE_ICON_SVG, DesktopFlexExt, DesktopPalette, PLUS_ICON_SVG, theme_color, theme_tokens_for,
-};
+use crate::{CLOSE_ICON_SVG, DesktopPalette, PLUS_ICON_SVG};
 
 pub(super) fn render_pinned_collections(
     controls: &Controls,
@@ -263,48 +261,42 @@ pub(super) fn render_add_pinned_menu(
             .collect();
         (unpinned, store.collections.is_empty())
     });
-    let tokens = theme_tokens_for(theme);
-    let icon_color = theme_color(tokens, "--affine-v2-icon-primary", tokens.text_secondary);
+    use crate::widgets::menu_item::{
+        MENU_GAP, MENU_ICON_SIZE, MENU_PADDING, MenuRowKind, menu_divider, menu_row,
+        menu_surface_base,
+    };
 
-    let mut list = div().flex().flex_col().gap(px(2.0)).p(px(4.0));
+    let mut list = div()
+        .flex()
+        .flex_col()
+        .gap(px(MENU_GAP))
+        .p(px(MENU_PADDING));
     let start = controls.clone();
     list = list
         .child(
-            div()
-                .id("desktop.explorer.pinned.filter")
-                .snapshot(
-                    ui::snap_id!("desktop.explorer.pinned.filter"),
-                    Some(ui::snap_id!("desktop.explorer.menu")),
-                )
-                .h(px(30.0))
-                .px(px(8.0))
-                .rounded(px(4.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .text_size(px(13.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(palette.hover_color))
-                .on_click(move |_: &ClickEvent, window, app| {
-                    app.stop_propagation();
-                    start.start_filters(window, app);
-                })
-                .child(
-                    svg()
-                        .data(icons::FILTER.svg.as_bytes())
-                        .size(px(16.0))
-                        .flex_shrink(0.0)
-                        .text_color(palette.text_secondary),
-                )
-                .child(Key::ShellWorkbenchFilter.t(locale)),
+            menu_row(
+                "desktop.explorer.pinned.filter",
+                Key::ShellWorkbenchFilter.t(locale),
+                Some(icons::FILTER.svg.as_bytes()),
+                MenuRowKind::Normal,
+                palette,
+            )
+            .snapshot(
+                ui::snap_id!("desktop.explorer.pinned.filter"),
+                Some(ui::snap_id!("desktop.explorer.menu")),
+            )
+            .on_click(move |_: &ClickEvent, window, app| {
+                app.stop_propagation();
+                start.start_filters(window, app);
+            }),
         )
-        .child(div().h(px(1.0)).my(px(4.0)).bg(palette.border));
+        .child(menu_divider(palette));
     if unpinned.is_empty() {
         list = list.child(
             div()
-                .px(px(8.0))
+                .px(px(4.0))
                 .py(px(6.0))
-                .text_size(px(13.0))
+                .text_size(px(14.0))
                 .text_color(palette.text_muted)
                 .child(if no_collections {
                     Key::ShellWorkbenchNoCollections.t(locale)
@@ -322,85 +314,57 @@ pub(super) fn render_add_pinned_menu(
             let controls = controls.clone();
             let id_click = col_id.clone();
             list = list.child(
-                div()
-                    .id(ElementId::NamedInteger(
+                menu_row(
+                    ElementId::NamedInteger(
                         SharedString::new_static("explorer-pinned-add"),
                         ui::hash(&col_id),
-                    ))
-                    .snapshot(
-                        ui::snap_id!("desktop.explorer.pinned.add_option.{col_id}"),
-                        Some(ui::snap_id!("desktop.explorer.menu")),
-                    )
-                    .h(px(30.0))
-                    .px(px(8.0))
-                    .rounded(px(4.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .text_size(px(13.0))
-                    .text_color(palette.text_primary)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(palette.hover_color))
-                    .on_click(move |_: &ClickEvent, window, app| {
-                        app.stop_propagation();
-                        window.focus(&controls.pinned_add_focus, app);
-                        controls.pin_collection(&id_click, app);
-                    })
-                    .child(
-                        svg()
-                            .data(icons::COLLECTIONS.svg.as_bytes())
-                            .size(px(TYPOGRAPHY.font_h5_px))
-                            .flex_shrink(0.0)
-                            .text_color(icon_color),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(title))
-                    .child(
-                        svg()
-                            .data(PLUS_ICON_SVG)
-                            .size(px(14.0))
-                            .flex_shrink(0.0)
-                            .text_color(palette.text_muted),
                     ),
+                    title,
+                    Some(icons::COLLECTIONS.svg.as_bytes()),
+                    MenuRowKind::Normal,
+                    palette,
+                )
+                .snapshot(
+                    ui::snap_id!("desktop.explorer.pinned.add_option.{col_id}"),
+                    Some(ui::snap_id!("desktop.explorer.menu")),
+                )
+                .on_click(move |_: &ClickEvent, window, app| {
+                    app.stop_propagation();
+                    window.focus(&controls.pinned_add_focus, app);
+                    controls.pin_collection(&id_click, app);
+                })
+                .child(
+                    svg()
+                        .data(PLUS_ICON_SVG)
+                        .size(px(MENU_ICON_SIZE))
+                        .flex_shrink(0.0)
+                        .text_color(palette.icon_primary),
+                ),
             );
         }
     }
 
     if writable {
-        list = list
-            .child(div().h(px(1.0)).my(px(4.0)).bg(palette.border))
-            .child(
-                div()
-                    .id("desktop.explorer.pinned.new_collection")
-                    .snapshot(
-                        ui::snap_id!("desktop.explorer.pinned.new_collection"),
-                        Some(ui::snap_id!("desktop.explorer.menu")),
-                    )
-                    .h(px(30.0))
-                    .px(px(8.0))
-                    .rounded(px(4.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .text_size(px(13.0))
-                    .text_color(palette.text_primary)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(palette.hover_color))
-                    .on_click({
-                        let controls = controls.clone();
-                        move |_: &ClickEvent, _, app| {
-                            app.stop_propagation();
-                            controls.create_and_pin_collection(app);
-                        }
-                    })
-                    .child(
-                        svg()
-                            .data(PLUS_ICON_SVG)
-                            .size(px(16.0))
-                            .flex_shrink(0.0)
-                            .text_color(palette.text_secondary),
-                    )
-                    .child(Key::ShellWorkbenchNewCollection.t(locale)),
-            );
+        list = list.child(menu_divider(palette)).child(
+            menu_row(
+                "desktop.explorer.pinned.new_collection",
+                Key::ShellWorkbenchNewCollection.t(locale),
+                Some(PLUS_ICON_SVG),
+                MenuRowKind::Normal,
+                palette,
+            )
+            .snapshot(
+                ui::snap_id!("desktop.explorer.pinned.new_collection"),
+                Some(ui::snap_id!("desktop.explorer.menu")),
+            )
+            .on_click({
+                let controls = controls.clone();
+                move |_: &ClickEvent, _, app| {
+                    app.stop_propagation();
+                    controls.create_and_pin_collection(app);
+                }
+            }),
+        );
     }
 
     let mut scroll = div()
@@ -409,12 +373,12 @@ pub(super) fn render_add_pinned_menu(
         .w_full()
         .overflow_hidden()
         .child(vertical_scroll("desktop.explorer.pinned.add_scroll", list));
-    scroll.style().max_size.height = Some((max_height - px(2.0)).clamp(px(0.0), px(320.0)).into());
+    scroll.style().max_size.height = Some(max_height.clamp(px(0.0), px(320.0)).into());
 
     let state = controls.state.clone();
     let state_escape = state.clone();
     let return_focus = controls.pinned_add_focus.clone();
-    let mut menu = crate::widgets::menu_item::menu_surface_base("explorer-menu", theme)
+    let mut menu = menu_surface_base("explorer-menu", theme)
         .snapshot(
             ui::snap_id!("desktop.explorer.menu"),
             Some(ui::snap_id!("desktop.workbench")),
@@ -432,6 +396,8 @@ pub(super) fn render_add_pinned_menu(
             }
         })
         .w(px(224.0))
+        .text_size(px(14.0))
+        .line_height(px(22.0))
         .text_color(palette.text_primary)
         .child(scroll);
     menu.interactivity().on_mouse_down_out(move |_, _, app| {
@@ -523,5 +489,46 @@ mod tests {
         shell.click("desktop.explorer.pinned.item.col-rust-core");
         shell.click("desktop.explorer.pinned.remove.col-rust-core");
         assert!(!shell.contains("desktop.explorer.pinned.item.col-rust-core"));
+    }
+
+    #[test]
+    fn add_pinned_menu_uses_0_27_5_metrics_and_scrolls_to_last_item_in_short_window() {
+        let seed = || {
+            let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-03");
+            for i in 0..10 {
+                state.store.create_collection(&format!("Collection {i}"));
+            }
+            state
+        };
+        let shell = ExplorerShell::open(1280, 800, seed());
+        shell.click("desktop.explorer.pinned.add");
+        let panel = shell.bounds("desktop.explorer.menu");
+        let filter = shell.bounds("desktop.explorer.pinned.filter");
+        let first = shell.bounds("desktop.explorer.pinned.add_option.col-rust-core");
+        let second = shell.bounds("desktop.explorer.pinned.add_option.col-whiteboards");
+        assert_eq!((filter.x - panel.x, filter.y - panel.y), (8.0, 8.0));
+        assert_eq!(filter.height, 30.0);
+        assert_eq!(first.height, 30.0);
+        assert_eq!(second.y - first.bottom(), 4.0);
+
+        // Short window: the menu clamps and scrolls to the last item (`New collection`).
+        let short = ExplorerShell::open(900, 380, seed());
+        short.click("desktop.explorer.pinned.add");
+        let menu = short.bounds("desktop.explorer.menu");
+        assert!(menu.bottom() <= 380.5, "menu exceeded viewport: {menu:?}");
+        short.scroll(
+            ui::point(
+                ui::px(menu.x + menu.width / 2.0),
+                ui::px(menu.y + menu.height / 2.0),
+            ),
+            -1200.0,
+        );
+        let new_col = short.bounds("desktop.explorer.pinned.new_collection");
+        assert!(
+            new_col.bottom() <= menu.bottom() + 0.5,
+            "last item not scrolled into view: {new_col:?} vs {menu:?}"
+        );
+        short.click("desktop.explorer.pinned.new_collection");
+        assert!(short.contains("desktop.collection_editor"));
     }
 }

@@ -92,10 +92,11 @@ pub(crate) fn render_template_menu(
 ) -> AnchoredOverlay {
     let workspace = store.active_workspace().id.clone();
     let locale = Locale::parse(language);
-    let mut panel = template_menu_surface("desktop.sidebar.template_menu", theme).snapshot(
-        ui::snap_id!("desktop.sidebar.template_menu"),
-        Some(ui::snap_id!("desktop.sidebar")),
-    );
+    let mut panel = template_menu_surface("desktop.sidebar.template_menu", theme, palette)
+        .snapshot(
+            ui::snap_id!("desktop.sidebar.template_menu"),
+            Some(ui::snap_id!("desktop.sidebar")),
+        );
     let templates = store.template_docs();
     if templates.is_empty() {
         let source = popup.bounds.clone();

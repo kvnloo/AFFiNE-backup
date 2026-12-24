@@ -378,7 +378,6 @@ impl RenderOnce for DocsExplorer {
                                 OverlayPlacement::Submenu,
                                 sub,
                             )
-                            .gap(px(9.0))
                             .margin(px(8.0))
                             .priority(1)
                             .bounds_out(submenu_bounds.clone())

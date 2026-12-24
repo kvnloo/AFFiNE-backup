@@ -22,6 +22,7 @@ use crate::{
     },
     doc_store::{DesktopDocStore, WorkspaceKind},
     settings_modal::WorkspaceAvatar,
+    widgets::menu_item::{MENU_PADDING, MenuRowKind, menu_divider, menu_row},
 };
 
 /// The account of the avatar and whether its session expired.
@@ -196,19 +197,18 @@ fn user_info_menu(
         trigger_bounds,
         cx,
     )
-    .p(px(6.0))
-    .gap(px(2.0))
+    .p(px(MENU_PADDING))
+    .text_size(px(14.0))
+    .line_height(px(22.0))
     .child(header)
     .children(quota.map(|quota| cloud_usage(quota, locale, palette)))
-    .child(div().h(px(1.0)).w_full().my(px(4.0)).bg(palette.border))
+    .child(menu_divider(palette))
     .child(
-        menu_action_row(
+        menu_row(
             "sidebar-user-settings",
-            ui_tokens::icons::ACCOUNT.svg.as_bytes(),
             Key::DesktopMenuAccountSettings.t(locale),
-            palette.text_secondary,
-            palette.text_primary,
-            false,
+            Some(ui_tokens::icons::ACCOUNT.svg.as_bytes()),
+            MenuRowKind::Normal,
             palette,
         )
         .snapshot(ui::snap_id!("sidebar-user-settings"), None)
@@ -219,13 +219,11 @@ fn user_info_menu(
         })),
     )
     .children(admin.then(|| {
-        menu_action_row(
+        menu_row(
             "sidebar-user-admin",
-            ui_tokens::icons::ADMIN.svg.as_bytes(),
             Key::SettingsAdminTitle.t(locale),
-            palette.text_secondary,
-            palette.text_primary,
-            false,
+            Some(ui_tokens::icons::ADMIN.svg.as_bytes()),
+            MenuRowKind::Normal,
             palette,
         )
         .snapshot(ui::snap_id!("sidebar-user-admin"), None)
@@ -236,13 +234,11 @@ fn user_info_menu(
         }))
     }))
     .child(
-        menu_action_row(
+        menu_row(
             "sidebar-user-sign-out",
-            ui_tokens::icons::SIGN_OUT.svg.as_bytes(),
             Key::DesktopMenuSignOut.t(locale),
-            palette.text_secondary,
-            palette.text_primary,
-            false,
+            Some(ui_tokens::icons::SIGN_OUT.svg.as_bytes()),
+            MenuRowKind::Normal,
             palette,
         )
         .snapshot(ui::snap_id!("sidebar-user-sign-out"), None)
@@ -869,6 +865,17 @@ mod tests {
                 shell
                     .update(cx, |_, window, _| {
                         let frame = window.frame_snapshot();
+                        let panel = frame.elements["sidebar-user-menu"].bounds;
+                        let settings = frame.elements["sidebar-user-settings"].bounds;
+                        let admin = frame.elements["sidebar-user-admin"].bounds;
+                        let sign_out = frame.elements["sidebar-user-sign-out"].bounds;
+                        assert_eq!(settings.x - panel.x, 8.0);
+                        assert_eq!(
+                            (settings.height, admin.height, sign_out.height),
+                            (30.0, 30.0, 30.0)
+                        );
+                        assert_eq!(admin.y - settings.bottom(), 0.0);
+                        assert_eq!(sign_out.y - admin.bottom(), 0.0);
                         for (id, label) in [
                             ("sidebar-user-settings", "Account Settings"),
                             ("sidebar-user-admin", "Admin Panel"),
