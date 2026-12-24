@@ -149,7 +149,7 @@ The composition root attaches optional collaboration ports (`DesktopCollabPorts`
 Run inside `packages/frontend/` with root NAPI flags cleared:
 
 ```sh
-CARGO_ENCODED_RUSTFLAGS="" cargo check --locked -p affine-desktop --target wasm32-unknown-unknown
+CARGO_ENCODED_RUSTFLAGS="" cargo check --locked -p affine-web-desktop-host --lib --target wasm32-unknown-unknown
 CARGO_ENCODED_RUSTFLAGS="" cargo test --locked -p affine-desktop
 CARGO_ENCODED_RUSTFLAGS="" cargo run --locked -p affine-desktop --features harness --bin desktop-harness -- audit
 CARGO_ENCODED_RUSTFLAGS="" cargo run --locked -p affine-desktop --features harness --bin desktop-harness -- gallery --out evidence/desktop
