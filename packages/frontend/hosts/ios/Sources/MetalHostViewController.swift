@@ -1988,6 +1988,8 @@ final class MetalHostViewController:
   private(set) var shellAccessibilityBridge: ShellAccessibilityBridge?
   private var textInteraction: UITextInteraction?
   private var textInteractionIsReadonly = false
+  /// A new `UITextInteraction` shows no highlight or handles for a selection made before it.
+  private var selectionDisplayNeedsActivation = false
   var isTextInteractionReadonlyForTesting: Bool { textInteractionIsReadonly }
   private var editMenuInteraction: UIEditMenuInteraction?
   private var systemGestureStartPoint: [ObjectIdentifier: CGPoint] = [:]
@@ -2303,6 +2305,7 @@ final class MetalHostViewController:
     observedSystemGestures.removeAll()
     systemGestureStartPoint.removeAll()
     textInteractionIsReadonly = readonly
+    selectionDisplayNeedsActivation = true
     let interaction = UITextInteraction(for: readonly ? .nonEditable : .editable)
     interaction.delegate = self
     interaction.textInput = hostView
@@ -2673,6 +2676,19 @@ final class MetalHostViewController:
         && snap.has_selection
       {
         hostView.notifySystemSelectionUpdated()
+      }
+    }
+    // The gesture check keeps the host from changing the display while UIKit tracks a finger.
+    // This is a precaution. No test reproduces a fault without it.
+    if selectionDisplayNeedsActivation
+      && hasVisibleRange
+      && !isSystemSelectionGestureActive
+    {
+      selectionDisplayNeedsActivation = false
+      if #available(iOS 17, *) {
+        for case let display as UITextSelectionDisplayInteraction in hostView.interactions {
+          display.isActivated = true
+        }
       }
     }
     if !snap.has_selection || snap.action_mask == 0 {
