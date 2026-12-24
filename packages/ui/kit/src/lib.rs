@@ -22,6 +22,7 @@ pub mod sheet;
 pub mod single_line_ime;
 pub mod snapshot_meta;
 pub mod tooltip;
+pub mod vertical_scrollbar;
 pub mod virtual_list;
 
 pub use breadcrumb::{

@@ -808,9 +808,112 @@ mod tests {
             assert!(row.top() >= pane.top(), "{last_row}");
             assert!(footer.top() >= row.bottom(), "{last_row}");
             assert!(
-                (pane.bottom() - footer.bottom() - px(20.0)).abs() <= px(0.5),
+                (pane.bottom() - footer.bottom() - px(40.0)).abs() <= px(0.5),
                 "{last_row}"
             );
+        }
+    }
+
+    #[test]
+    fn settings_desktop_geometry_thumb_drag_wheel_and_footer() {
+        for (width, panel_width, nav_width) in [(800, 700.0, 175.0), (1440, 1280.0, 242.0)] {
+            let app = Session::new(width, 900, ThemeMode::Light);
+            let panel = app.bounds("desktop.settings.modal");
+            let nav = app.bounds("desktop.settings.navigation");
+            let pane = app.bounds("desktop.settings.scroll");
+            assert_eq!(panel.size, ui::size(px(panel_width), px(765.0)));
+            assert_eq!(nav.size.width, px(nav_width));
+            assert!(app.bounds(Page::Account.id()).right() <= nav.right() - px(12.0));
+            assert_eq!(app.bounds(Page::Shortcuts.id()).size.height, px(30.0));
+            assert_eq!(nav.right(), pane.left());
+
+            for (page, last_row) in [
+                (Page::Editor, None),
+                (Page::Shortcuts, None),
+                (Page::Storage, Some("desktop.settings.storage.export_quick")),
+                (Page::About, Some("desktop.settings.about.terms")),
+                (
+                    Page::Preference,
+                    Some("desktop.settings.preference.delete_workspace"),
+                ),
+            ] {
+                app.click(page.id());
+                app.run_until_parked();
+                let thumb = app.bounds("desktop.settings.scroll.thumb");
+                assert_eq!(thumb.size.width, px(8.0), "{page:?}");
+                assert!(thumb.size.height < pane.size.height, "{page:?}");
+
+                app.drag(
+                    thumb.center(),
+                    ui::point(thumb.center().x - px(40.0), pane.bottom() + px(10.0)),
+                );
+                let dragged = app.bounds("desktop.settings.scroll.thumb");
+                for delta in [40.0, -40.0] {
+                    let before = app.bounds(FOOTER_ID).top();
+                    app.window
+                        .dispatch_input(ui::PlatformInput::Scroll(ui::ScrollEvent {
+                            position: dragged.center(),
+                            delta: ui::ScrollDelta::Pixels(ui::point(px(0.0), px(delta))),
+                            modifiers: ui::Modifiers::default(),
+                            touch_phase: ui::TouchPhase::Moved,
+                            source: ui::ScrollSource::Pointer,
+                        }));
+                    app.window.request_frame();
+                    assert!(
+                        (app.bounds(FOOTER_ID).top() - before) * delta > px(0.0),
+                        "{page:?}: the wheel over the thumb scrolls the page"
+                    );
+                }
+                let footer = app.bounds(FOOTER_ID);
+                assert!(
+                    (pane.bottom() - footer.bottom() - px(40.0)).abs() <= px(0.5),
+                    "{page:?}"
+                );
+                if let Some(id) = last_row {
+                    let row = app.bounds(id);
+                    assert!(
+                        row.top() >= pane.top() && row.bottom() <= footer.top(),
+                        "{id}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn settings_navigation_thumb_drags_to_the_last_page_beside_its_gutter_in_a_short_window() {
+        for direction in [ui::Direction::Ltr, ui::Direction::Rtl] {
+            let app = Session::new(800, 480, ThemeMode::Light);
+            app.shell(|_, window, cx| {
+                window.set_root_layout_direction(direction);
+                cx.notify();
+            });
+            app.run_until_parked();
+            let nav = app.bounds("desktop.settings.navigation");
+            let viewport = app.bounds("desktop.settings.navigation.scroll");
+            let start = app.bounds("desktop.settings.navigation.scroll.thumb");
+            assert_eq!(start.top(), viewport.top(), "{direction:?}");
+            assert!(start.size.height < viewport.size.height, "{direction:?}");
+
+            app.drag(
+                start.center(),
+                ui::point(start.center().x, viewport.bottom() + px(10.0)),
+            );
+            let thumb = app.bounds("desktop.settings.navigation.scroll.thumb");
+            let row = app.bounds(Page::WORKSPACE.last().expect("workspace page").id());
+            assert!(
+                (thumb.bottom() - viewport.bottom()).abs() <= px(0.5),
+                "{direction:?}"
+            );
+            assert!(
+                (viewport.bottom() - row.bottom() - px(12.0)).abs() <= px(0.5),
+                "{direction:?}"
+            );
+            let (edge, gutter) = match direction {
+                ui::Direction::Ltr => (nav.right() - start.right(), nav.right() - row.right()),
+                ui::Direction::Rtl => (start.left() - nav.left(), row.left() - nav.left()),
+            };
+            assert_eq!((edge, gutter), (px(0.0), px(12.0)), "{direction:?}");
         }
     }
 

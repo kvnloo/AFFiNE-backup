@@ -34,6 +34,7 @@ mod pages;
 mod properties;
 mod properties_page;
 mod property_row;
+mod scroll;
 mod shortcuts_page;
 mod storage_page;
 mod template_picker;
@@ -237,7 +238,7 @@ impl RenderOnce for SettingsModal {
             .w_full()
             .flex_shrink(0.0)
             .pt(px(if compact { 20.0 } else { 40.0 }))
-            .pb(px(20.0))
+            .pb(px(if compact { 20.0 } else { 40.0 }))
             .pl(px(side))
             .pr(px(right))
             .child(
@@ -254,8 +255,15 @@ impl RenderOnce for SettingsModal {
             )
             .child(self.render_footer(locale, mode, &mut stops, window, app));
         let pane = scroll_area("desktop.settings.scroll", &page_scroll, body)
+            .relative()
             .flex_1()
-            .min_w_0();
+            .min_w_0()
+            .child(page_scroll.scrollbar(
+                "settings-page-scrollbar",
+                ui::snap_id!("desktop.settings.scroll.thumb"),
+                theme,
+                app,
+            ));
         stops.set_scroll(None);
         let close_focus = focus_stop("desktop.settings.close", &mut stops, window, app).handle;
         let close_down = close_focus.clone();
@@ -618,6 +626,30 @@ mod tests {
         pub(super) fn click_point(&self, at: Point<Pixels>) {
             self.window.simulate_click(at);
             self.window.request_frame();
+        }
+
+        /// Presses the primary button at `from`, moves to `to`, and releases it there.
+        pub(super) fn drag(&self, from: Point<Pixels>, to: Point<Pixels>) {
+            for input in [
+                ui::PlatformInput::MouseDown(ui::MouseDownEvent {
+                    position: from,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                ui::PlatformInput::MouseMove(ui::MouseMoveEvent {
+                    position: to,
+                    pressed_button: Some(ui::MouseButton::Left),
+                    ..Default::default()
+                }),
+                ui::PlatformInput::MouseUp(ui::MouseUpEvent {
+                    position: to,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+            ] {
+                self.window.dispatch_input(input);
+            }
+            self.run_until_parked();
         }
 
         pub(super) fn scroll_page(&self, delta: f32) {
