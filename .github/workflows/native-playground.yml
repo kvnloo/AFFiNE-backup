@@ -1569,6 +1569,7 @@ jobs:
         run: |
           cargo test --locked -p ui --lib -- platform:: text_system::
           cargo test --locked -p ui --features harness --test metal_atlas_fence
+          cargo test --locked -p ui --features harness --test ui_harness_integration
 
       - name: Test Desktop on macOS
         env:
