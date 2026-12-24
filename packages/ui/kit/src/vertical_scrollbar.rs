@@ -1,9 +1,13 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use ui::{
-    App, Bounds, DispatchPhase, Hsla, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, RenderOnce, SnapshotId, Styled, Window, canvas, div,
-    prelude::FluentBuilder, px,
+    App, Bounds, Direction, DispatchPhase, HitboxBehavior, Hsla, InteractiveElement, IntoElement,
+    MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce,
+    SnapshotId, Styled, Task, Window, canvas, div, point, prelude::FluentBuilder, px, size,
 };
 
 use crate::{
@@ -14,12 +18,15 @@ use crate::{
 const TRACK_WIDTH: f32 = 8.0;
 const WIDE_TRACK_WIDTH: f32 = 11.0;
 const MIN_THUMB_HEIGHT: f32 = 18.0;
+const HIDE_DELAY: Duration = Duration::from_millis(600);
 
 /// An overlay scrollbar at the inline end of a relatively positioned viewport.
 ///
 /// Add it after the scroll content. It reads `range` in prepaint, after the content has its
-/// layout, so the thumb matches the content from the first frame. The track widens while the
-/// pointer is over it or drags the thumb. The wheel over the track scrolls the content behind it.
+/// layout, so the thumb matches the content from the first frame. The bar shows while the pointer
+/// is over the viewport or drags the thumb, and hides 600 ms after that. A scroll without the
+/// pointer does not show it. The track widens while the pointer is over it or drags the thumb.
+/// The wheel over the track scrolls the content behind it.
 pub struct VerticalScrollbar<R, F> {
     pub id: &'static str,
     pub thumb_id: SnapshotId,
@@ -45,10 +52,62 @@ struct Grab {
 }
 
 #[derive(Default)]
+enum Visibility {
+    #[default]
+    Hidden,
+    Shown,
+    /// The pointer left. The task hides the bar, and the pointer cancels it when it comes back.
+    Leaving(#[expect(dead_code, reason = "a dropped task stops")] Task<()>),
+}
+
+/// Where the pointer is.
+#[derive(Clone, Copy, PartialEq)]
+struct PointerOver {
+    viewport: bool,
+    track: bool,
+}
+
+#[derive(Default)]
 struct PointerState {
     grab: Cell<Option<Grab>>,
+    visibility: RefCell<Visibility>,
     hovered: Cell<bool>,
     width: Cell<ScalarTransition>,
+}
+
+impl PointerState {
+    /// The last position that `update` got.
+    fn over(&self) -> PointerOver {
+        PointerOver {
+            viewport: matches!(*self.visibility.borrow(), Visibility::Shown),
+            track: self.hovered.get(),
+        }
+    }
+
+    fn update(self: &Rc<Self>, over: PointerOver, window: &mut Window, app: &mut App) {
+        if self.hovered.replace(over.track) != over.track {
+            window.refresh();
+        }
+        let mut visibility = self.visibility.borrow_mut();
+        match (&*visibility, over.viewport) {
+            (Visibility::Hidden, true) => {
+                *visibility = Visibility::Shown;
+                window.refresh();
+            }
+            (Visibility::Leaving(_), true) => *visibility = Visibility::Shown,
+            (Visibility::Shown, false) => {
+                let state = Rc::downgrade(self);
+                *visibility = Visibility::Leaving(window.spawn(app, async move |window| {
+                    window.background_executor().timer(HIDE_DELAY).await;
+                    if let Some(state) = state.upgrade() {
+                        state.visibility.replace(Visibility::Hidden);
+                        window.update(|window, _| window.refresh()).ok();
+                    }
+                }));
+            }
+            (Visibility::Hidden | Visibility::Leaving(_), false) | (Visibility::Shown, true) => {}
+        }
+    }
 }
 
 /// The thumb in a viewport of `height`: its height and its top.
@@ -78,13 +137,15 @@ where
         let paint_scroll = scroll.clone();
         canvas(
             move |bounds: Bounds<Pixels>, window, app| {
+                let viewport = window.insert_hitbox(bounds, HitboxBehavior::Normal).id;
                 let height = f32::from(bounds.size.height);
                 let (offset, max) = (self.range)();
-                let Some((thumb_height, thumb_top)) = thumb_span(height, offset, max) else {
+                let shown = !matches!(*state.visibility.borrow(), Visibility::Hidden);
+                let span = thumb_span(height, offset, max).filter(|_| shown);
+                let Some((thumb_height, thumb_top)) = span else {
                     state.grab.set(None);
-                    state.hovered.set(false);
                     state.width.set(ScalarTransition::default());
-                    return None;
+                    return (viewport, None);
                 };
                 let travel = height - thumb_height;
                 let track_top = f32::from(bounds.origin.y);
@@ -101,13 +162,24 @@ where
                 if width.is_active(self.now_ms) {
                     window.request_animation_frame();
                 }
-                let hover_state = state.clone();
-                let mut track = div()
+                let width = px(width.sample(self.now_ms));
+                let track_x = match direction {
+                    Direction::Ltr => bounds.origin.x + bounds.size.width - width,
+                    Direction::Rtl => bounds.origin.x,
+                };
+                let track_bounds = Bounds::new(
+                    point(track_x, bounds.origin.y),
+                    size(width, bounds.size.height),
+                );
+                let track_hitbox = window
+                    .insert_hitbox(track_bounds, HitboxBehavior::Normal)
+                    .id;
+                let track = div()
                     .id(self.id)
                     .absolute()
                     .top_0()
                     .inset_e(px(0.0), direction)
-                    .w(px(width.sample(self.now_ms)))
+                    .w(width)
                     .h(bounds.size.height)
                     .block_mouse_except_scroll()
                     .when(wide, |track| {
@@ -125,6 +197,8 @@ where
                             thumb_height / 2.0
                         };
                         state.grab.set(Some(Grab { offset, on_thumb }));
+                        // A touch can press without a move first, while the bar waits to hide.
+                        state.visibility.replace(Visibility::Shown);
                         if !on_thumb {
                             scroll(((y - offset) / travel).clamp(0.0, 1.0) * max, window, app);
                         }
@@ -152,10 +226,6 @@ where
                             })
                             .snapshot(self.thumb_id, None),
                     );
-                track.interactivity().on_hover(move |hovered, window, _| {
-                    hover_state.hovered.set(*hovered);
-                    window.refresh();
-                });
                 let mut element = div()
                     .relative()
                     .w(bounds.size.width)
@@ -163,39 +233,63 @@ where
                     .child(track)
                     .into_any_element();
                 element.prepaint_as_root(bounds.origin, bounds.size.into(), window, app);
-                Some((element, travel, max))
+                (viewport, Some((element, track_hitbox, travel, max)))
             },
-            move |bounds, prepared, window, app| {
-                let Some((mut element, travel, max)) = prepared else {
-                    return;
+            move |bounds, (viewport, bar), window, app| {
+                let mut track = None;
+                let mut drag_range = (0.0, 0.0);
+                if let Some((mut element, track_hitbox, travel, max)) = bar {
+                    element.paint(window, app);
+                    track = Some(track_hitbox);
+                    drag_range = (travel, max);
+                }
+                // The track blocks hover behind it, but not the wheel, so this test finds both.
+                let over = move |window: &Window| PointerOver {
+                    viewport: viewport.should_handle_scroll(window),
+                    track: track.is_some_and(|track| track.should_handle_scroll(window)),
                 };
-                element.paint(window, app);
+                // The layout can change under a pointer that does not move.
+                let painted_over = over(window);
+                if paint_state.grab.get().is_none() && paint_state.over() != painted_over {
+                    let state = paint_state.clone();
+                    window.defer(app, move |window, app| {
+                        state.update(painted_over, window, app);
+                    });
+                }
                 let move_state = paint_state.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, app| {
                     if phase != DispatchPhase::Capture {
                         return;
                     }
-                    let Some(grab) = move_state.grab.get() else {
-                        return;
-                    };
-                    if event.pressed_button != Some(MouseButton::Left) {
+                    if let Some(grab) = move_state.grab.get() {
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            let (travel, max) = drag_range;
+                            let y = f32::from(event.position.y - bounds.origin.y);
+                            paint_scroll(
+                                ((y - grab.offset) / travel).clamp(0.0, 1.0) * max,
+                                window,
+                                app,
+                            );
+                            app.stop_propagation();
+                            return;
+                        }
                         move_state.grab.set(None);
                         window.refresh();
-                        return;
                     }
-                    let y = f32::from(event.position.y - bounds.origin.y);
-                    paint_scroll(
-                        ((y - grab.offset) / travel).clamp(0.0, 1.0) * max,
-                        window,
-                        app,
-                    );
-                    app.stop_propagation();
+                    move_state.update(over(window), window, app);
+                });
+                let exit_state = paint_state.clone();
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, window, app| {
+                    if phase == DispatchPhase::Capture && exit_state.grab.get().is_none() {
+                        exit_state.update(over(window), window, app);
+                    }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, app| {
                     if phase == DispatchPhase::Capture
                         && event.button == MouseButton::Left
                         && paint_state.grab.take().is_some()
                     {
+                        paint_state.update(over(window), window, app);
                         window.refresh();
                         app.stop_propagation();
                     }
@@ -231,10 +325,14 @@ mod tests {
         now_ms: Rc<Cell<f64>>,
         policy: Rc<Cell<MotionPolicy>>,
         presses_behind: Rc<Cell<u32>>,
+        mounted: Rc<Cell<bool>>,
+        covered: Rc<Cell<bool>>,
+        renders: Rc<Cell<u32>>,
     }
 
     impl Render for Probe {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
             let (offset, wheel_offset) = (self.offset.clone(), self.offset.clone());
             let range = (self.offset.clone(), self.max.clone());
             let (content_max, max) = (self.content_max.clone(), self.max.clone());
@@ -258,21 +356,26 @@ mod tests {
                     move |_, _, _| max.set(content_max.get()),
                     |_, (), _, _| {},
                 ))
-                .child(ui::ViewElement::new(VerticalScrollbar {
-                    id: "scrollbar-test-track",
-                    thumb_id: ui::snap_id!("scrollbar-test-thumb"),
-                    range: move || (range.0.get(), range.1.get()),
-                    thumb: ui::rgb(THUMB).into(),
-                    hover_thumb: ui::rgb(HOVER_THUMB).into(),
-                    track: ui::rgb(0xeeeeee).into(),
-                    border: ui::rgb(0xdddddd).into(),
-                    now_ms: self.now_ms.get(),
-                    policy: self.policy.get(),
-                    on_scroll: move |next, window: &mut Window, _: &mut App| {
-                        offset.set(next);
-                        window.refresh();
-                    },
-                }))
+                .when(self.mounted.get(), |host| {
+                    host.child(ui::ViewElement::new(VerticalScrollbar {
+                        id: "scrollbar-test-track",
+                        thumb_id: ui::snap_id!("scrollbar-test-thumb"),
+                        range: move || (range.0.get(), range.1.get()),
+                        thumb: ui::rgb(THUMB).into(),
+                        hover_thumb: ui::rgb(HOVER_THUMB).into(),
+                        track: ui::rgb(0xeeeeee).into(),
+                        border: ui::rgb(0xdddddd).into(),
+                        now_ms: self.now_ms.get(),
+                        policy: self.policy.get(),
+                        on_scroll: move |next, window: &mut Window, _: &mut App| {
+                            offset.set(next);
+                            window.refresh();
+                        },
+                    }))
+                })
+                .when(self.covered.get(), |host| {
+                    host.child(div().absolute().top_0().size_full().occlude())
+                })
         }
     }
 
@@ -296,6 +399,9 @@ mod tests {
                 now_ms: Rc::new(Cell::new(0.0)),
                 policy: Rc::new(Cell::new(policy)),
                 presses_behind: Rc::new(Cell::new(0)),
+                mounted: Rc::new(Cell::new(true)),
+                covered: Rc::new(Cell::new(false)),
+                renders: Rc::new(Cell::new(0)),
             };
             let platform = HeadlessPlatform::new(200, 160, 1.0);
             let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
@@ -328,11 +434,54 @@ mod tests {
             }
         }
 
-        fn set_max(&self, max: f32) {
-            self.probe.content_max.set(max);
+        fn notify(&self) {
             self.app
                 .update(|app| self.handle.update(app, |_, _, cx| cx.notify()))
-                .expect("set the range");
+                .expect("render the host again");
+        }
+
+        fn set_max(&self, max: f32) {
+            self.probe.content_max.set(max);
+            self.notify();
+        }
+
+        /// The callbacks that wait for the next frame. Each one asks the platform for a frame.
+        fn next_frame_callbacks(&self) -> u64 {
+            self.app.update(|app| {
+                app.debug_state()["windows"][0]["frame"]["next_frame_callbacks"]
+                    .as_u64()
+                    .expect("next-frame callback count")
+            })
+        }
+
+        fn needs_draw(&self) -> bool {
+            self.app.update(|app| {
+                app.debug_state()["windows"][0]["frame"]["dirty"]
+                    .as_bool()
+                    .expect("dirty state")
+            })
+        }
+
+        /// The thumb box `ms` later on the test clock.
+        fn after_ms(&self, ms: u64) -> Option<[f32; 4]> {
+            self.platform.advance_clock(Duration::from_millis(ms));
+            self.thumb().map(|thumb| thumb.0)
+        }
+
+        /// Checks that the bar hides 600 ms from now, and draws no frame before that.
+        fn assert_hides_in_600_ms(&self, context: &str) {
+            assert!(self.thumb().is_some(), "{context}: at once");
+            let renders = self.probe.renders.get();
+            for ms in [200, 200, 199] {
+                assert!(self.after_ms(ms).is_some(), "{context}: 599 ms");
+                assert_eq!(self.next_frame_callbacks(), 0, "{context}: next frame");
+            }
+            assert_eq!(self.probe.renders.get(), renders, "{context}: idle frames");
+            assert!(!self.needs_draw(), "{context}: no redraw at 599 ms");
+            self.platform.advance_clock(Duration::from_millis(1));
+            self.platform.run_until_parked();
+            assert!(self.needs_draw(), "{context}: redraw at 600 ms");
+            assert!(self.thumb().is_none(), "{context}: 600 ms");
         }
 
         /// The thumb after the frames that the last input asked for.
@@ -414,6 +563,7 @@ mod tests {
             (Direction::Rtl, 4.0, 0.0, 0.0),
         ] {
             let ui = Fixture::new(direction, MotionPolicy::INSTANT, 60.0, 0.0);
+            ui.move_to(100.0, 50.0, None);
             assert!(ui.thumb().is_none(), "{direction:?}");
             ui.set_max(120.0);
             ui.window.request_frame();
@@ -484,6 +634,7 @@ mod tests {
     #[test]
     fn hover_widens_the_track_on_the_css_ease_curve_and_at_once_without_motion() {
         let ui = Fixture::new(Direction::Ltr, MotionPolicy::LIVE, 0.0, 120.0);
+        ui.move_to(100.0, 110.0, None);
         assert_eq!(ui.thumb_at_ms(0.0)[2], 8.0);
         ui.move_to(196.0, 110.0, None);
         // The line takes 1 px of the track as soon as the pointer enters.
@@ -496,13 +647,149 @@ mod tests {
         assert!(widths.is_sorted(), "{widths:?}");
         assert!(widths[0] > 7.0 && widths[0] < 10.0, "{widths:?}");
         assert_eq!(widths[3], 10.0);
+        assert_eq!(ui.next_frame_callbacks(), 0, "wide");
 
         ui.move_to(100.0, 110.0, None);
         assert_eq!(ui.thumb_at_ms(2000.0)[2], 11.0);
         assert_eq!(ui.thumb_at_ms(2150.0)[2], 8.0);
+        assert_eq!(ui.next_frame_callbacks(), 0, "at rest");
 
         ui.probe.policy.set(MotionPolicy::REDUCED);
         ui.move_to(196.0, 110.0, None);
         assert_eq!(ui.thumb_at_ms(3000.0)[2], 10.0);
+    }
+
+    #[test]
+    fn scrollbar_shows_for_a_pointer_over_the_viewport_and_hides_600_ms_after_it_leaves() {
+        for (direction, x) in [(Direction::Ltr, 196.0), (Direction::Rtl, 4.0)] {
+            let ui = Fixture::new(direction, MotionPolicy::INSTANT, 0.0, 120.0);
+            let outside = (100.0, 150.0);
+            // A headless window opens with the pointer at its origin.
+            ui.move_to(outside.0, outside.1, None);
+            assert!(ui.after_ms(1000).is_none(), "{direction:?}: no pointer");
+            ui.probe.offset.set(60.0);
+            ui.notify();
+            assert!(
+                ui.thumb().is_none(),
+                "{direction:?}: scroll without pointer"
+            );
+
+            ui.move_to(100.0, 20.0, None);
+            assert_eq!(ui.thumb().expect("enter").0[1], 30.0, "{direction:?}");
+            ui.move_to(outside.0, outside.1, None);
+            ui.assert_hides_in_600_ms(&format!("{direction:?}: leave"));
+
+            ui.move_to(100.0, 20.0, None);
+            ui.move_to(outside.0, outside.1, None);
+            assert!(ui.after_ms(300).is_some(), "{direction:?}: 300 ms");
+            ui.move_to(100.0, 20.0, None);
+            assert!(ui.thumb().is_some(), "{direction:?}: back in time");
+            let renders = ui.probe.renders.get();
+            assert!(ui.after_ms(1000).is_some(), "{direction:?}: back in time");
+            assert_eq!(
+                ui.probe.renders.get(),
+                renders,
+                "{direction:?}: back in time, no blink"
+            );
+            ui.move_to(outside.0, outside.1, None);
+            ui.assert_hides_in_600_ms(&format!("{direction:?}: second leave"));
+
+            ui.move_to(100.0, 20.0, None);
+            assert!(ui.thumb().is_some(), "{direction:?}");
+            ui.window
+                .dispatch_input(PlatformInput::MouseExited(MouseExitEvent::default()));
+            ui.assert_hides_in_600_ms(&format!("{direction:?}: window exit"));
+
+            ui.move_to(x, 60.0, None);
+            assert!(ui.thumb().is_some(), "{direction:?}");
+            ui.press(x, 60.0);
+            ui.move_to(outside.0, outside.1, Some(MouseButton::Left));
+            assert!(ui.after_ms(1000).is_some(), "{direction:?}: drag outside");
+            ui.release(outside.0, outside.1);
+            ui.assert_hides_in_600_ms(&format!("{direction:?}: release outside"));
+
+            ui.move_to(100.0, 20.0, None);
+            assert!(ui.thumb().is_some(), "{direction:?}");
+            ui.move_to(outside.0, outside.1, None);
+            assert!(ui.after_ms(300).is_some(), "{direction:?}: 300 ms");
+            ui.press(x, 90.0);
+            assert!(ui.after_ms(1000).is_some(), "{direction:?}: press, no move");
+            ui.move_to(outside.0, 60.0, Some(MouseButton::Left));
+            assert_eq!(ui.probe.offset.get(), 60.0, "{direction:?}: drag goes on");
+            ui.release(outside.0, outside.1);
+            ui.assert_hides_in_600_ms(&format!("{direction:?}: second release"));
+
+            ui.probe.mounted.set(false);
+            ui.notify();
+            ui.move_to(100.0, 20.0, None);
+            assert!(ui.thumb().is_none(), "{direction:?}: not mounted");
+            ui.probe.mounted.set(true);
+            ui.notify();
+            assert!(ui.thumb().is_some(), "{direction:?}: under a still pointer");
+
+            ui.probe.covered.set(true);
+            ui.notify();
+            ui.assert_hides_in_600_ms(&format!("{direction:?}: covered"));
+            ui.probe.covered.set(false);
+            ui.notify();
+            assert!(ui.thumb().is_some(), "{direction:?}: not covered");
+
+            ui.move_to(outside.0, outside.1, None);
+            assert!(ui.after_ms(300).is_some(), "{direction:?}: 300 ms");
+            ui.probe.mounted.set(false);
+            ui.notify();
+            assert!(ui.thumb().is_none(), "{direction:?}: unmounted");
+            ui.platform.advance_clock(Duration::from_secs(1));
+            ui.platform.run_until_parked();
+            assert!(!ui.needs_draw(), "{direction:?}: no redraw after unmount");
+            ui.probe.mounted.set(true);
+            ui.notify();
+            assert!(ui.thumb().is_none(), "{direction:?}: mounted again");
+            ui.move_to(100.0, 20.0, None);
+            assert!(ui.thumb().is_some(), "{direction:?}: enter again");
+            ui.move_to(outside.0, outside.1, None);
+            ui.assert_hides_in_600_ms(&format!("{direction:?}: leave again"));
+        }
+    }
+
+    #[test]
+    fn scrollbar_is_at_rest_when_overflow_returns_during_hover_or_drag() {
+        for pressed in [None, Some(MouseButton::Left)] {
+            let ui = Fixture::new(Direction::Ltr, MotionPolicy::LIVE, 0.0, 120.0);
+            ui.move_to(196.0, 30.0, None);
+            ui.thumb_at_ms(0.0);
+            assert_eq!(ui.thumb_at_ms(1000.0)[2], 10.0, "{pressed:?}");
+            if pressed.is_some() {
+                ui.press(196.0, 30.0);
+            }
+            ui.set_max(0.0);
+            assert!(ui.thumb().is_none(), "{pressed:?}");
+            ui.move_to(196.0, 110.0, pressed);
+            ui.set_max(120.0);
+            ui.window.request_frame();
+            let rest = Some(([192.0, 0.0, 8.0, 60.0], THUMB));
+            assert_eq!(ui.drawn_thumb(), rest, "{pressed:?}: first frame");
+
+            ui.move_to(196.0, 90.0, pressed);
+            assert_eq!(ui.probe.offset.get(), 0.0, "{pressed:?}: no drag goes on");
+            ui.thumb_at_ms(2000.0);
+            assert_eq!(ui.thumb_at_ms(2150.0)[2], 10.0, "{pressed:?}: hover");
+        }
+    }
+
+    #[test]
+    fn release_after_a_drag_draws_the_track_for_the_pointer_position_in_the_next_frame() {
+        for (y, width) in [(110.0, 10.0), (150.0, 8.0)] {
+            let ui = Fixture::new(Direction::Ltr, MotionPolicy::INSTANT, 0.0, 120.0);
+            ui.move_to(196.0, 30.0, None);
+            assert!(ui.thumb().is_some(), "{y}");
+            ui.press(196.0, 30.0);
+            ui.move_to(100.0, 40.0, Some(MouseButton::Left));
+            assert!(ui.thumb().is_some(), "{y}");
+            ui.move_to(196.0, y, Some(MouseButton::Left));
+            ui.release(196.0, y);
+            ui.window.request_frame();
+            assert_eq!(ui.drawn_thumb().expect("scroll thumb").0[2], width, "{y}");
+        }
     }
 }

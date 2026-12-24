@@ -628,6 +628,19 @@ mod tests {
             self.window.request_frame();
         }
 
+        pub(super) fn hover(&self, at: Point<Pixels>) {
+            self.window
+                .dispatch_input(ui::PlatformInput::MouseMove(ui::MouseMoveEvent {
+                    position: at,
+                    ..Default::default()
+                }));
+            self.window.request_frame();
+        }
+
+        pub(super) fn shows(&self, id: &str) -> bool {
+            self.shell(|_, window, _| window.frame_snapshot().elements.contains_key(id))
+        }
+
         /// Presses the primary button at `from`, moves to `to`, and releases it there.
         pub(super) fn drag(&self, from: Point<Pixels>, to: Point<Pixels>) {
             for input in [

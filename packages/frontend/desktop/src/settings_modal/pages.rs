@@ -839,6 +839,7 @@ mod tests {
             ] {
                 app.click(page.id());
                 app.run_until_parked();
+                app.hover(pane.center());
                 let thumb = app.bounds("desktop.settings.scroll.thumb");
                 assert_eq!(thumb.size.width, px(8.0), "{page:?}");
                 assert!(thumb.size.height < pane.size.height, "{page:?}");
@@ -891,6 +892,8 @@ mod tests {
             app.run_until_parked();
             let nav = app.bounds("desktop.settings.navigation");
             let viewport = app.bounds("desktop.settings.navigation.scroll");
+            assert!(!app.shows("desktop.settings.navigation.scroll.thumb"));
+            app.hover(viewport.center());
             let start = app.bounds("desktop.settings.navigation.scroll.thumb");
             assert_eq!(start.top(), viewport.top(), "{direction:?}");
             assert!(start.size.height < viewport.size.height, "{direction:?}");
