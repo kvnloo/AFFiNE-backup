@@ -1997,6 +1997,8 @@ final class MetalHostViewController:
   private var lastCollapsedMenuCaretKey: (Int, Int) = (-1, -1)
   private(set) var presentedMenuAnchorRect: CGRect?
   private var lastPresentedMenuSeq: UInt64 = 0
+  /// The newest menu request when the editor last had no selection to act on.
+  private var expiredMenuSeq: UInt64 = 0
   private var menuSuppressedByMotion = false
   private(set) var lastWrittenClipboard: [String: String] = [:]
   private(set) var lastWrittenPasteboardChangeCount: Int = -1
@@ -2674,6 +2676,11 @@ final class MetalHostViewController:
       }
     }
     if !snap.has_selection || snap.action_mask == 0 {
+      // A menu request belongs to the selection that made it. UIKit shows its own menu after a
+      // double tap and can leave that request pending. A sheet that takes the input ends it, so
+      // the selection that returns with the focus shows no menu until a new request.
+      expiredMenuSeq = snap.menu_request_seq
+      lastPresentedMenuSeq = 0
       menuSuppressedByMotion = false
       if presentedMenuAnchorRect != nil {
         presentedMenuAnchorRect = nil
@@ -2697,7 +2704,9 @@ final class MetalHostViewController:
       }
       return
     }
-    let seqAdvanced = snap.menu_request_seq != lastPresentedMenuSeq && snap.menu_request_seq > 0
+    let seqAdvanced = snap.menu_request_seq > 0
+      && snap.menu_request_seq != lastPresentedMenuSeq
+      && snap.menu_request_seq != expiredMenuSeq
     let restoreAfterMotion = menuSuppressedByMotion && !snap.is_collapsed && lastPresentedMenuSeq > 0
     let caretKey = (Int(affine_ios_host_selected_range(handle).location), Int(affine_ios_host_utf16_len(handle)))
     if !seqAdvanced && snap.is_collapsed && (!lastPresentedMenuWasCollapsed || caretKey != lastCollapsedMenuCaretKey) {

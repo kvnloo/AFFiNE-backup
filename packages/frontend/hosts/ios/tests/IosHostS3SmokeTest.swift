@@ -374,6 +374,7 @@ struct IosHostS3SmokeTest {
       testMetalHostViewControllerEndToEndTextSelectionDragCopyAndMenu()
       testSelectionSyncKeepsDismissedKeyboardHidden()
       testOnlyTextInteractionTapRestoresDismissedKeyboard()
+      try await testSheetExpiresMenuRequestsAndKeepsSelection()
       try testControllerRetriesShellMountAfterClosingBootstrapStore()
       try testFirstLocalWorkspaceRequiresTrustedEmptyStateAndResumesReservation()
       smokeLog("START [6/12]: native GPU editor mount and IME")
@@ -1252,6 +1253,139 @@ struct IosHostS3SmokeTest {
       )
     }
     _ = canvas.resignFirstResponder()
+  }
+
+  /// Counts each `UIEditMenuInteraction.presentEditMenu(with:)` call while `body` runs.
+  @MainActor
+  private static func countingEditMenus(_ body: (_ count: () -> Int) async throws -> Void) async throws {
+    typealias Present = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    let selector = #selector(UIEditMenuInteraction.presentEditMenu(with:))
+    guard let method = class_getInstanceMethod(UIEditMenuInteraction.self, selector) else {
+      requireS3(false, "UIEditMenuInteraction must present menus")
+      return
+    }
+    let original = method_getImplementation(method)
+    let present = unsafeBitCast(original, to: Present.self)
+    var count = 0
+    let counting: @convention(block) (AnyObject, AnyObject) -> Void = { interaction, configuration in
+      count += 1
+      present(interaction, selector, configuration)
+    }
+    let replacement = imp_implementationWithBlock(counting)
+    method_setImplementation(method, replacement)
+    defer {
+      method_setImplementation(method, original)
+      imp_removeBlock(replacement)
+    }
+    try await body { count }
+  }
+
+  /// A sheet that captures input ends the menu requests of the selection under it. The selection
+  /// comes back without a menu, and a new request and the end of a scroll show the menu again.
+  @MainActor
+  static func testSheetExpiresMenuRequestsAndKeepsSelection() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("sheet-menu-\(UUID())")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let workspaceID = try prepareLocalWorkspace(directory)
+    let key = LegacyLocalStorageProbe.localWorkspaceKey
+    let bootstrap = HostBootstrapCoordinator(documentsDirectory: directory)
+    _ = try bootstrap.applySnapshot(LegacyLocalStorageSnapshot(
+      origin: "capacitor://localhost", length: 1, keys: [key],
+      entries: [key: "[\"\(workspaceID)\"]"], idbAccessCount: 0
+    ))
+    let controller = MetalHostViewController(bootstrapCoordinator: bootstrap)
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+    controller.view.layoutIfNeeded()
+    controller.retryBootstrapIfNeeded()
+    controller.renderFrameNow()
+    guard let host = controller.hostPointer else {
+      requireS3(false, "Sheet menu test needs a shell host")
+      return
+    }
+    let canvas = controller.textHostView
+
+    var touchID: UInt64 = 0
+    func touch(_ phase: UInt8, _ point: CGPoint) {
+      let ms = UInt64(CACurrentMediaTime() * 1000)
+      affine_ios_host_touch_event(host, touchID, phase, Float(point.x), Float(point.y), ms)
+    }
+    func tap(_ prefix: String) {
+      guard let point = shellNodeCenter(host, prefix) else {
+        requireS3(false, "shell node \(prefix) must be published with bounds")
+        return
+      }
+      touchID += 1
+      touch(0, point)
+      touch(2, point)
+      controller.renderFrameNow()
+    }
+    // The controller presents a menu on the next turn of the main queue.
+    func settle() async {
+      controller.renderFrameNow()
+      controller.syncDocumentSelectionFromEditor()
+      await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
+    }
+    func selection() -> AffineDocumentSelectionSnapshot { affine_ios_host_document_selection_snapshot(host) }
+
+    tap("mobile.home.doc.")
+    await waitForPageBlocks(host) { controller.renderFrameNow() }
+    guard let block = shellNodeCenter(host, "mobile.page.block.") else { return }
+
+    try await countingEditMenus { menus in
+      for pending in [false, true] {
+        let label = pending ? "pending request" : "shown request"
+        let before = menus()
+        requireS3(
+          affine_ios_host_select_word_at_point(host, 40, Float(block.y)),
+          "\(label): select a word of the page"
+        )
+        await settle()
+        requireS3(menus() == before + 1, "\(label): a selection gesture must show the menu")
+        if pending {
+          // A sync during the gesture of UIKit does not take its request.
+          affine_ios_host_bump_selection_menu_request_seq(host)
+        }
+        let requested = selection()
+        requireS3(requested.has_selection && !requested.is_collapsed, "\(label): the word must be selected")
+        let shown = menus()
+
+        tap("mobile.page.more_btn")
+        await settle()
+        let covered = selection()
+        requireS3(!covered.has_selection && covered.action_mask == 0, "\(label): the sheet must capture input")
+        requireS3(affine_ios_host_handle_back(host), "\(label): back must close the sheet")
+        await settle()
+        await settle()
+        let restored = selection()
+        requireS3(restored.has_selection && !restored.is_collapsed, "\(label): the word must stay selected")
+        requireS3(canvas.isFirstResponder, "\(label): the canvas must be first responder")
+        requireS3(menus() == shown, "\(label): a closed sheet must show no menu, got \(menus() - shown)")
+
+        // UIKit reports a finished gesture on the same selection.
+        affine_ios_host_bump_selection_menu_request_seq(host)
+        await settle()
+        requireS3(menus() == shown + 1, "\(label): a new request must show the menu")
+
+        touchID += 1
+        touch(0, block)
+        touch(1, CGPoint(x: block.x, y: block.y - 24))
+        await settle()
+        requireS3(selection().menu_suppressed_for_motion, "\(label): a scroll must hide the menu")
+        touch(3, CGPoint(x: block.x, y: block.y - 24))
+        await settle()
+        requireS3(!selection().menu_suppressed_for_motion, "\(label): the scroll must end")
+        requireS3(menus() == shown + 2, "\(label): the menu must return after the scroll")
+      }
+    }
+    _ = canvas.resignFirstResponder()
+    smokeLog("PASS: a sheet expires menu requests, and gestures and scrolls still show the menu")
   }
 
   /// 6. S6 native GPU PlaygroundView mount: zero HostTextPreviewView, live CAMetalLayer,

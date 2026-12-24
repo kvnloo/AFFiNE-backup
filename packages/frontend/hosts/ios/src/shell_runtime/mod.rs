@@ -721,6 +721,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn covered_page_editor_reports_its_menu_request_without_a_selection() {
+        let mut rt = IosEditorRuntime::new_shell(390.0, 844.0, 3.0, FormFactor::Phone, &launch())
+            .expect("shell runtime");
+        let _ = rt.render_frame(0.1);
+        assert_eq!(rt.document_selection_geometry().menu_request_seq, 0);
+        show_test_pages(&mut rt);
+        tap(&mut rt, 1, "mobile.home.doc.");
+        focus_page_text(&mut rt);
+        rt.app
+            .update(|cx| {
+                rt.view()
+                    .update(cx, |view, _, _| view.bump_selection_menu_request_seq())
+            })
+            .expect("page editor");
+        let shown = rt.document_selection_geometry();
+        assert_eq!((shown.has_selection, shown.menu_request_seq), (true, 1));
+
+        open_sheet(&mut rt, MobileSheet::DocActions);
+        let covered = rt.document_selection_geometry();
+        assert_eq!((covered.has_selection, covered.action_mask), (false, 0));
+        assert_eq!(covered.menu_request_seq, 1);
+    }
+
     fn open_sheet(rt: &mut IosEditorRuntime, sheet: MobileSheet) {
         if let Some(shell) = rt.root.shell() {
             let _ = rt.app.update(|cx| {

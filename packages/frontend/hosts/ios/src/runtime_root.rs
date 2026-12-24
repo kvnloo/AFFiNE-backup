@@ -50,6 +50,14 @@ impl RuntimeRoot {
             }
         }
     }
+
+    /// The root editor, or the embedded editor of the shell also while it takes no input.
+    pub(crate) fn mounted_editor(self, cx: &App) -> Option<Entity<PlaygroundView>> {
+        match self {
+            Self::Editor(handle) => handle.entity(cx).ok(),
+            Self::Shell(handle) => handle.read(cx).ok()?.page_editor().cloned(),
+        }
+    }
 }
 
 /// Handle to the page editor that owns text input, with the `WindowHandle` call shape.
