@@ -414,7 +414,7 @@ pub(super) fn render_add_pinned_menu(
     let state = controls.state.clone();
     let state_escape = state.clone();
     let return_focus = controls.pinned_add_focus.clone();
-    let mut menu = crate::widgets::menu_item::menu_surface_base("explorer-menu", theme, palette)
+    let mut menu = crate::widgets::menu_item::menu_surface_base("explorer-menu", theme)
         .snapshot(
             ui::snap_id!("desktop.explorer.menu"),
             Some(ui::snap_id!("desktop.workbench")),

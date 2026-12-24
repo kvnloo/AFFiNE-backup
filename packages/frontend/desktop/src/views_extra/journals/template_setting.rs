@@ -153,15 +153,12 @@ pub(super) fn render_journal_template_setting(
 
     if open && writable {
         let templates = store.template_docs();
-        let mut menu = template_menu_surface(
-            "desktop.inspector.journal.template_menu",
-            view.state.theme,
-            palette,
-        )
-        .snapshot(
-            ui::snap_id!("desktop.inspector.journal.template_menu"),
-            Some(ui::snap_id!("desktop.inspector")),
-        );
+        let mut menu =
+            template_menu_surface("desktop.inspector.journal.template_menu", view.state.theme)
+                .snapshot(
+                    ui::snap_id!("desktop.inspector.journal.template_menu"),
+                    Some(ui::snap_id!("desktop.inspector")),
+                );
         if templates.is_empty() {
             let link_menu = menu_state.clone();
             let link_focus = TemplateEmptyLinkFocus::default();

@@ -5,10 +5,9 @@ use affine_store::workspace_db::{FavoriteKind, FavoriteRef};
 use ui::{
     App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
     Point, RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder as _, px, svg,
+    prelude::FluentBuilder as _, px,
 };
 use ui_i18n::Locale;
-use ui_tokens::icons;
 
 use super::{
     Popup, ShellRenderCx, SidebarSection, SidebarState, close_drawer,
@@ -25,7 +24,7 @@ use crate::{
     motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement, TriggerBounds},
     sidebar_tree::DocPath,
     split_view::DesktopRoute,
-    widgets::menu_item::{MenuRowStyle, menu_divider, menu_row},
+    widgets::menu_item::{MenuRowKind, menu_divider, menu_row, menu_submenu_arrow, menu_surface},
     workbench::DesktopShellView,
 };
 
@@ -35,9 +34,6 @@ use commands::Command;
 pub(crate) use commands::add_doc_or_folder;
 
 const SPLIT_BREAKPOINT: Pixels = px(640.0);
-const MENU_ROW_HEIGHT: Pixels = px(30.0);
-const MENU_SEPARATOR_MARGIN: Pixels = px(4.0);
-const MENU_PADDING_AND_BORDER: Pixels = px(10.0);
 
 #[derive(Clone, Debug)]
 pub(crate) enum TreeTarget {
@@ -118,7 +114,6 @@ pub(crate) struct TreeMenu {
     rename: Option<Entity<NameInput>>,
     pub(super) confirm: Option<Entity<CollectionConfirm>>,
     favorite: bool,
-    scroll_y: Pixels,
     add_others_open: bool,
     add_others_trigger: TriggerBounds,
     add_others_bounds: TriggerBounds,
@@ -144,7 +139,6 @@ impl TreeMenu {
             rename: None,
             confirm: None,
             favorite,
-            scroll_y: px(0.0),
             add_others_open: false,
             add_others_trigger: TriggerBounds::default(),
             add_others_bounds: TriggerBounds::default(),
@@ -284,54 +278,40 @@ impl RenderOnce for TreePopup {
         let max_h = (viewport.height - px(16.0)).max(px(0.0));
         let mut panel = self.panel;
         panel.style().max_size.height = Some(max_h.into());
+        panel.style().overflow.y = Some(ui::Overflow::Scroll);
 
-        let mut content = div().w_full().flex().flex_col().flex_shrink(0.0);
-        let mut height = px(0.0);
         for command in self.commands {
             if matches!(command, Command::OpenSplit) && viewport.width < SPLIT_BREAKPOINT {
                 continue;
             }
             if command.dangerous() && !matches!(command, Command::RemovePlacement) {
-                height += MENU_SEPARATOR_MARGIN * 2.0 + px(1.0);
-                content = content.child(menu_divider(self.palette));
+                panel = panel.child(menu_divider(self.palette));
             }
             let (text, icon) = command.presentation(self.tree.favorite);
             let (key, label) = (command.id(), text.t(self.locale));
-            let icon_color = if command.accent_icon(self.tree.favorite) {
-                self.palette.accent
+            let kind = if command.dangerous() {
+                MenuRowKind::Danger
+            } else if command.accent_icon(self.tree.favorite) {
+                MenuRowKind::Accent
             } else {
-                self.palette.text_secondary
+                MenuRowKind::Normal
             };
             let target = self.tree.target.clone();
             let enabled = !readonly || !command.writes();
             let shell = self.shell.clone();
             let is_add_others = matches!(command, Command::AddOthers);
-            let mut row = tree_menu_row(
-                key,
-                label,
-                (icon, icon_color),
-                self.palette,
-                enabled,
-                command.dangerous(),
-            )
-            .snapshot(
-                ui::snap_id!("{key}"),
-                Some(ui::snap_id!("desktop.sidebar.tree_menu")),
-            )
-            .snapshot_text(label);
+            let mut row = menu_row(key, label, Some(icon), kind.enabled(enabled), self.palette)
+                .snapshot(
+                    ui::snap_id!("{key}"),
+                    Some(ui::snap_id!("desktop.sidebar.tree_menu")),
+                )
+                .snapshot_text(label);
             if is_add_others {
                 let hover_shell = shell.clone();
                 let click_shell = shell.clone();
                 row = row
                     .relative()
-                    .child(
-                        svg()
-                            .data(icons::ARROW_RIGHT_SMALL.svg.as_bytes())
-                            .size(px(16.0))
-                            .flex_shrink(0.0)
-                            .mirror_in_rtl(true)
-                            .text_color(self.palette.text_secondary),
-                    )
+                    .child(menu_submenu_arrow(self.palette))
                     .child(trigger_hit_area(self.tree.add_others_trigger.clone()))
                     .when(enabled, |el| {
                         el.on_click(move |_, _, app| {
@@ -383,72 +363,36 @@ impl RenderOnce for TreePopup {
                     })
                 });
             }
-            height += MENU_ROW_HEIGHT;
-            content = content.child(row);
+            panel = panel.child(row);
         }
 
-        if height > px(0.0) {
-            let max_scroll = (height + MENU_PADDING_AND_BORDER - max_h).max(px(0.0));
-            let scroll_y = self.tree.scroll_y.min(max_scroll);
-            panel = panel.child(content.relative().top(-scroll_y));
-            if max_scroll > px(0.0) {
-                let shell = self.shell.clone();
-                panel = panel
-                    .snapshot_scroll_range(
-                        ui::point(px(0.0), scroll_y),
-                        ui::point(px(0.0), max_scroll),
-                    )
-                    .overflow_hidden()
-                    .on_scroll(move |event, _, app| {
-                        let dy = event.delta.pixel_delta(MENU_ROW_HEIGHT).y;
-                        shell.update(app, |shell, cx| {
-                            if let Some(Popup::Tree(tree)) = &mut shell.state.sidebar.popup {
-                                tree.scroll_y = (tree.scroll_y - dy).clamp(px(0.0), max_scroll);
-                                cx.stop_propagation();
-                                cx.notify();
-                            }
-                        });
-                    });
-            }
-        }
         let submenu = (self.tree.add_others_open && !readonly).then(|| {
             let theme = self.shell.read(app).state.theme;
-            let mut sub_panel = crate::widgets::menu_item::menu_surface(
-                "sidebar-tree-add-others-menu",
-                theme,
-                self.palette,
-            )
-            .snapshot(
-                ui::snap_id!("desktop.sidebar.tree_menu.add_others_menu"),
-                Some(ui::snap_id!("desktop.sidebar.tree_menu")),
-            );
+            let mut sub_panel = menu_surface("sidebar-tree-add-others-menu", theme, self.palette)
+                .snapshot(
+                    ui::snap_id!("desktop.sidebar.tree_menu.add_others_menu"),
+                    Some(ui::snap_id!("desktop.sidebar.tree_menu")),
+                );
             for command in [Command::AddTags, Command::AddCollections] {
                 let (text, icon) = command.presentation(false);
                 let (key, label) = (command.id(), text.t(self.locale));
                 let target = self.tree.target.clone();
                 let shell = self.shell.clone();
-                let row = tree_menu_row(
-                    key,
-                    label,
-                    (icon, self.palette.text_secondary),
-                    self.palette,
-                    true,
-                    false,
-                )
-                .snapshot(
-                    ui::snap_id!("{key}"),
-                    Some(ui::snap_id!("desktop.sidebar.tree_menu.add_others_menu")),
-                )
-                .snapshot_text(label)
-                .on_click(move |_, window, app| {
-                    shell.update(app, |this, cx| {
-                        command.run(this, &target, window, cx);
-                        cx.notify();
+                let row = menu_row(key, label, Some(icon), MenuRowKind::Normal, self.palette)
+                    .snapshot(
+                        ui::snap_id!("{key}"),
+                        Some(ui::snap_id!("desktop.sidebar.tree_menu.add_others_menu")),
+                    )
+                    .snapshot_text(label)
+                    .on_click(move |_, window, app| {
+                        shell.update(app, |this, cx| {
+                            command.run(this, &target, window, cx);
+                            cx.notify();
+                        });
                     });
-                });
                 sub_panel = sub_panel.child(row);
             }
-            let sub_root = command_root("sidebar-tree-add-others-root", 180.0, sub_panel);
+            let sub_root = command_root("sidebar-tree-add-others-root", sub_panel);
             AnchoredOverlay::for_trigger(
                 self.tree.add_others_trigger.clone(),
                 OverlayPlacement::Submenu,
@@ -458,29 +402,13 @@ impl RenderOnce for TreePopup {
             .priority(1)
             .bounds_out(self.tree.add_others_bounds.clone())
         });
-        let root = command_root("desktop.sidebar.tree_menu.root", 214.0, panel);
+        let root = command_root("desktop.sidebar.tree_menu.root", panel);
         let main = AnchoredOverlay::at_point(self.tree.position, root)
             .margin(px(8.0))
             .ignore_bounds(self.tree.add_others_bounds)
             .enter_key("desktop.sidebar.tree_menu");
         div().child(main).children(submenu).into_any_element()
     }
-}
-
-fn tree_menu_row(
-    id: &'static str,
-    label: &'static str,
-    (icon, icon_color): (&'static [u8], ui::Hsla),
-    palette: DesktopPalette,
-    enabled: bool,
-    danger: bool,
-) -> Stateful<Div> {
-    let style = MenuRowStyle::new(30.0, 6.0, 4.0, 8.0, 14.0, 20.0, palette)
-        .colors(palette.text_primary, icon_color)
-        .disabled_opacity(0.3);
-    menu_row(id, id, label, icon, style, enabled, danger, palette)
-        .overflow_hidden()
-        .when(!enabled, |row| row.cursor_default())
 }
 
 fn begin_rename(
@@ -527,7 +455,6 @@ fn begin_rename(
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         window.request_virtual_keyboard();
-        tree.scroll_y = px(0.0);
         let palette = crate::palette_for(shell.state.theme);
         let lang = &shell.state.display_language;
         tree.rename = Some(cx.new(|_| NameInput::new(value, focus, palette, lang)));

@@ -81,7 +81,7 @@ impl Controls {
         self.create_doc(collection, mode)
     }
 
-    fn create_doc(
+    pub(super) fn create_doc(
         &self,
         collection: Option<String>,
         mode: Option<DocMode>,

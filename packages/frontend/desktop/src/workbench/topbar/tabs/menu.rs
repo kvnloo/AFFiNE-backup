@@ -10,7 +10,7 @@ use ui::{
 use super::{DesktopPalette, DesktopShellView, SPLIT_BREAKPOINT, TabStripScroll};
 use crate::{
     motion::anchored_overlay::AnchoredOverlay,
-    widgets::menu_item::{menu_divider, menu_label, menu_surface},
+    widgets::menu_item::{menu_divider, menu_label, menu_surface_base},
 };
 
 const MENU_WIDTH: f32 = 200.0;
@@ -174,7 +174,8 @@ pub(super) fn render_tab_menu(
     }
     let groups = groups(shell, tab, f32::from(viewport.width) >= SPLIT_BREAKPOINT)?;
     let locale = shell.state.locale();
-    let mut panel = menu_surface("desktop.app_tabs.menu", shell.state.theme, palette)
+    let mut panel = menu_surface_base("desktop.app_tabs.menu", shell.state.theme)
+        .p(px(4.0))
         .snapshot(
             ui::snap_id!("desktop.app_tabs.menu"),
             Some(ui::snap_id!("desktop.shell.root")),

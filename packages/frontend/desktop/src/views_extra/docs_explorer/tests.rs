@@ -2236,6 +2236,109 @@ mod menu_popups {
     }
 
     #[test]
+    fn document_row_and_filter_menus_scroll_to_their_last_row_in_a_short_window_and_run_it() {
+        let open = |height| {
+            let state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-05");
+            ExplorerShell::open(1280, height, state)
+        };
+        let scroll_to_end = |shell: &ExplorerShell, panel: &str, height: f32| {
+            let menu = shell.bounds(panel);
+            assert!(menu.y >= 0.0 && menu.bottom() <= height, "{menu:?}");
+            shell.scroll(point(px(menu.x + 20.0), px(menu.center_y())), -10_000.0);
+            menu
+        };
+        let assert_inside = |shell: &ExplorerShell, row: &str, menu: ui::SnapshotRect| {
+            let row = shell.bounds(row);
+            assert!(row.y >= menu.y && row.bottom() <= menu.bottom(), "{row:?}");
+        };
+
+        let shell = open(210);
+        shell
+            .window
+            .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position: {
+                    let row = shell.bounds("desktop.list.doc.doc-arch");
+                    point(px(row.x + 60.0), px(row.center_y()))
+                },
+                ..Default::default()
+            }));
+        shell.window.request_frame();
+        shell.click("desktop.explorer.doc_menu.doc-arch");
+        let menu = scroll_to_end(&shell, "desktop.explorer.menu", 210.0);
+        // Six rows need 216 px, and the window has 210 px.
+        assert!(menu.height < 216.0, "{menu:?} must scroll");
+        let trash = "desktop.explorer.menu.trash";
+        assert_inside(&shell, trash, menu);
+        shell.click(trash);
+        assert!(!shell.contains("desktop.explorer.menu"));
+
+        // A window under 280 px high shows no filter bar.
+        let shell = open(300);
+        shell.click("desktop.explorer.pinned.add");
+        shell.click("desktop.explorer.pinned.filter");
+        let menu = scroll_to_end(&shell, "desktop.explorer.filters.menu", 300.0);
+        let last = "desktop.explorer.filters.menu.item.9";
+        assert!(!shell.contains("desktop.explorer.filters.menu.item.10"));
+        assert_inside(&shell, last, menu);
+        shell.click(last);
+        assert!(shell.contains("desktop.explorer.filters.filter.method.0"));
+    }
+
+    #[test]
+    fn collection_row_menu_stays_inside_a_short_window() {
+        let shell = ExplorerShell::open(
+            1280,
+            330,
+            DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-05"),
+        );
+        shell.click("desktop.explorer.nav.collections");
+        shell.click("desktop.explorer.overview.more.col-rust-core");
+        for row in ["favorite", "delete"] {
+            let row = shell.bounds(&format!("desktop.explorer.overview.menu.{row}"));
+            assert!(row.y >= 0.0 && row.bottom() <= 330.0, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn document_row_menu_trash_row_stays_neutral_under_the_pointer() {
+        // `explorer/docs-view/more-menu.tsx` of `0.27.5` gives this item no `type="danger"`.
+        let shell = ExplorerShell::open(
+            1280,
+            800,
+            DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-05"),
+        );
+        let palette = crate::palette_for(ThemeMode::Light);
+        let hover = |id: &str| {
+            let row = shell.bounds(id);
+            shell
+                .window
+                .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(row.x + 60.0), px(row.center_y())),
+                    ..Default::default()
+                }));
+            shell.window.request_frame();
+        };
+        hover("desktop.list.doc.doc-arch");
+        shell.click("desktop.explorer.doc_menu.doc-arch");
+        let trash = "desktop.explorer.menu.trash";
+        hover(trash);
+        let row = shell.bounds(trash);
+        shell.update(|_, window, _| {
+            let scene = window.rendered_scene();
+            let has_fill = |color: ui::Hsla| {
+                scene.quads.iter().any(|quad| {
+                    let center = quad.bounds.center();
+                    (row.x..row.right()).contains(&center.x.0)
+                        && (row.y..row.bottom()).contains(&center.y.0)
+                        && quad.background == color.into()
+                })
+            };
+            assert!(has_fill(palette.hover_color));
+            assert!(!has_fill(palette.danger_soft));
+        });
+    }
+
+    #[test]
     fn explorer_tag_popups_leave_their_triggers_visible() {
         let shell = ExplorerShell::open(
             1280,
@@ -2296,7 +2399,7 @@ mod menu_popups {
             })
         };
 
-        // Collections row menu: unfavorited -> "Add to favorites", all 5 items have aligned 16px icons.
+        // Collections row menu: unfavorited -> "Add to favorites", all 5 items have aligned 20px icons.
         shell.click("desktop.explorer.nav.collections");
         shell.click("desktop.explorer.overview.more.col-rust-core");
         let fav_text = shell.update(|_, window, _| {
@@ -2317,7 +2420,7 @@ mod menu_popups {
         ];
         let base_bounds = shell.bounds(col_items[0]);
         let (base_icon_x, base_icon_w, _) = inspect_icon(&shell, col_items[0]).expect("fav icon");
-        assert!((base_icon_w - 16.0).abs() <= 0.5);
+        assert!((base_icon_w - 20.0).abs() <= 0.5);
         for id in &col_items {
             let b = shell.bounds(id);
             assert_eq!(
@@ -2327,10 +2430,10 @@ mod menu_popups {
             );
             let (ix, iw, color) = inspect_icon(&shell, id).expect("leading icon");
             assert!((ix - base_icon_x).abs() <= 0.5, "{id}: icon x misaligned");
-            assert!((iw - 16.0).abs() <= 0.5, "{id}: icon size != 16");
+            assert!((iw - 20.0).abs() <= 0.5, "{id}: icon size != 20");
             if id.ends_with(".delete") {
                 assert_eq!(
-                    color, palette.text_secondary,
+                    color, palette.icon_primary,
                     "{id}: delete icon must be neutral at rest"
                 );
             }
@@ -2403,8 +2506,8 @@ mod menu_popups {
         shell.click("desktop.explorer.overview.more.architecture");
         let (_, tag_del_w, tag_del_color) =
             inspect_icon(&shell, "desktop.explorer.overview.menu.delete").expect("tag delete icon");
-        assert!((tag_del_w - 16.0).abs() <= 0.5);
-        assert_eq!(tag_del_color, palette.text_secondary);
+        assert!((tag_del_w - 20.0).abs() <= 0.5);
+        assert_eq!(tag_del_color, palette.icon_primary);
         let tag_del = shell.bounds("desktop.explorer.overview.menu.delete");
         shell
             .window

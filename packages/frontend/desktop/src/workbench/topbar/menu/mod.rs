@@ -12,7 +12,7 @@ use std::{cell::Cell, rc::Rc};
 use affine_i18n::Key;
 use affine_store::directory::DocMode;
 use ui::{
-    AnyElement, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
+    AnyElement, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Stateful,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 
@@ -30,13 +30,11 @@ use super::{
     APP_TABS_HEIGHT, ControlId, DesktopPalette, DesktopShellView, DocTarget, HEADER_HEIGHT,
     SPLIT_BREAKPOINT, button, detail_header::shows_lock_button, doc_link, glyph, icon_button,
 };
-use crate::widgets::menu_item::{MenuRowStyle, menu_divider, menu_row, menu_surface};
+use crate::widgets::menu_item::{MENU_GAP, MenuRowKind, menu_divider, menu_row, menu_surface};
 
 use actions::{MenuAction, run_menu_action};
 use trash_confirm::{OverlayScroll, TrashConfirm, center_dialog};
 
-/// The width of the `More` menu for short labels.
-const MENU_WIDTH: f32 = 228.0;
 /// The space that the `More` menu keeps from the edges of the window.
 const MENU_MARGIN: f32 = 8.0;
 
@@ -276,6 +274,26 @@ impl DesktopShellView {
     }
 }
 
+/// A row of a header menu, with the focus of a header button.
+fn menu_item(
+    id: impl Into<ControlId>,
+    label: &'static str,
+    icon: icons::IconDef,
+    kind: MenuRowKind,
+    palette: DesktopPalette,
+    on_click: impl Fn(&ui::ClickEvent, &mut Window, &mut ui::App) + 'static,
+) -> Stateful<ui::Div> {
+    let ControlId { element, snapshot } = id.into();
+    menu_row(element, label, Some(icon.svg.as_bytes()), kind, palette)
+        .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench.topbar")))
+        .snapshot_text(label)
+        .when(kind != MenuRowKind::Disabled, |row| {
+            row.tab_index(0)
+                .focus_visible(move |style| style.bg(palette.bg_active))
+                .on_click(on_click)
+        })
+}
+
 pub(in crate::workbench) fn render_header_overlay(
     shell: &DesktopShellView,
     size: (f32, f32),
@@ -428,16 +446,14 @@ pub(in crate::workbench) fn render_header_overlay(
             .iter()
             .filter(|group| group.iter().any(Option::is_some));
 
-        let row_height = if height < 520.0 { 26.0 } else { 32.0 };
         let mut menu = menu_surface("desktop.header.menu", shell.state.theme, palette)
             .snapshot(
                 ui::snap_id!("desktop.header.menu"),
                 Some(ui::snap_id!("desktop.shell.root")),
             )
-            .track_focus(&shell.header_focus)
-            .min_w(px(MENU_WIDTH));
+            .track_focus(&shell.header_focus);
         menu.style().max_size.height = Some(px((height - 2.0 * MENU_MARGIN).max(0.0)).into());
-        let mut rows = div().flex().flex_col();
+        let mut rows = div().flex().flex_col().gap(px(MENU_GAP));
         for (index, group) in groups.enumerate() {
             if index != 0 {
                 rows = rows.child(menu_divider(palette));
@@ -447,11 +463,10 @@ pub(in crate::workbench) fn render_header_overlay(
                 let disabled = (locked && action.edits_doc())
                     || (pane_locked && action.edits_locked_pane())
                     || (matches!(action, Duplicate) && !entry.is_hydrated());
-                let danger = matches!(action, Trash);
-                let icon_color = if matches!(action, Favorite) && entry.meta.is_favorite {
-                    palette.accent
-                } else {
-                    palette.text_primary
+                let kind = match action {
+                    Trash => MenuRowKind::Danger,
+                    Favorite if entry.meta.is_favorite => MenuRowKind::Accent,
+                    _ => MenuRowKind::Normal,
                 };
                 if matches!(action, Export) {
                     rows = rows.child(export_menu::trigger(export_row.clone(), palette, cx));
@@ -461,31 +476,14 @@ pub(in crate::workbench) fn render_header_overlay(
                 let on_click = cx.listener(move |shell, _, window, cx| {
                     run_menu_action(action, &target, shell, palette, window, cx);
                 });
-                let style = MenuRowStyle::new(row_height, 8.0, 6.0, 8.0, 14.0, 18.0, palette)
-                    .colors(palette.text_primary, icon_color)
-                    .normal_hover(palette.bg_hover)
-                    .disabled_opacity(0.3);
-                let mut row = menu_row(
-                    id,
-                    "header-menu-danger",
+                let mut row = menu_item(
+                    ControlId::new(id, ui::snap_id!("desktop.header.menu.{id}")),
                     label,
-                    icon.svg.as_bytes(),
-                    style,
-                    !disabled,
-                    danger,
+                    icon,
+                    kind.enabled(!disabled),
                     palette,
-                )
-                .snapshot(
-                    ui::snap_id!("desktop.header.menu.{id}"),
-                    Some(ui::snap_id!("desktop.workbench.topbar")),
-                )
-                .snapshot_text(label)
-                .when(disabled, |el| el.cursor(ui::CursorStyle::Arrow))
-                .when(!disabled, |el| {
-                    el.tab_index(0)
-                        .focus_visible(move |s| s.bg(palette.bg_active))
-                        .on_click(on_click)
-                });
+                    on_click,
+                );
                 row.interactivity()
                     .on_hover(cx.listener(|shell, hovered, _, cx| {
                         if *hovered
@@ -664,7 +662,12 @@ mod tests {
     use ui_tokens::ThemeMode;
 
     use super::*;
-    use crate::{DesktopAppState, editor_host::tests::open_test_shell, palette_for};
+    use crate::{
+        DesktopAppState,
+        editor_host::tests::open_test_shell,
+        palette_for,
+        widgets::menu_item::{MENU_MIN_WIDTH, MENU_PADDING},
+    };
 
     #[test]
     fn share_dialog_copies_default_and_explicit_modes_on_both_hosts() {
@@ -1024,7 +1027,7 @@ mod tests {
                                 .rev()
                                 .find(|sprite| {
                                     let c = sprite.bounds.center();
-                                    (sprite.bounds.size.width.0 - 18.0).abs() <= 0.5
+                                    (sprite.bounds.size.width.0 - 20.0).abs() <= 0.5
                                         && inside(c.x.0, c.y.0)
                                 })
                                 .expect("trash icon")
@@ -1042,7 +1045,7 @@ mod tests {
             };
 
             let (bounds, rest_icon, rest_soft_quad, rest_img) = inspect();
-            assert_eq!(rest_icon, palette.text_primary, "{theme:?} rest icon");
+            assert_eq!(rest_icon, palette.icon_primary, "{theme:?} rest icon");
             assert!(!rest_soft_quad, "{theme:?} rest soft quad");
             let (x0, y0, x1, y1) = (
                 bounds.x.ceil() as u32 + 1,
@@ -1161,15 +1164,15 @@ mod tests {
                     (menu.y - (header.y + header.height)).abs() < 1.0,
                     "{context}: the menu opens below the header {menu:?} {header:?}"
                 );
-                assert!(menu.width >= MENU_WIDTH, "{context}: {menu:?}");
-                // The submenu opens on the right of the menu, or on its left when the window
-                // has no room on the right.
-                let right = export.x - (menu.x + menu.width + 4.0);
-                let left = menu.x - 4.0 - (export.x + export.width);
+                assert!(menu.width >= 180.0, "{context}: {menu:?}");
+                // The submenu touches the row, which ends at the padding of the menu. It opens on
+                // the right, or on the left when the window has no room on the right.
+                let right_edge = menu.right() - MENU_PADDING;
+                let right = export.x - right_edge;
+                let left = menu.x + MENU_PADDING - export.right();
                 assert!(
                     right.abs() < 0.5 && export.x + export.width <= width - 8.0
-                        || left.abs() < 0.5
-                            && menu.x + menu.width + 4.0 + export.width > width - 8.0,
+                        || left.abs() < 0.5 && right_edge + export.width > width - 8.0,
                     "{context}: the submenu opens beside the menu {export:?} {menu:?}"
                 );
             }
@@ -1273,19 +1276,17 @@ mod tests {
     #[test]
     fn more_menu_and_export_submenu_widen_for_long_labels_and_keep_rows_on_one_line() {
         // A Turkish row of the menu and a Kazakh row of the submenu are wider than the minimum
-        // widths of 228 and 218 px.
-        for (language, panel, rows, min_width) in [
+        // width.
+        for (language, panel, rows) in [
             (
                 "tr",
                 "desktop.header.menu",
                 &["switch_mode", "favorite", "export", "trash"][..],
-                MENU_WIDTH,
             ),
             (
                 "kk",
                 "desktop.header.export",
                 &["markdown", "copy_markdown", "html"][..],
-                218.0,
             ),
         ] {
             let shell = MenuShell::open(language, 1280, 800);
@@ -1294,7 +1295,7 @@ mod tests {
                 shell.click("desktop.header.menu.export");
             }
             let bounds = shell.rect(panel).unwrap_or_else(|| panic!("{panel}"));
-            assert!(bounds.width > min_width, "{language}: {bounds:?}");
+            assert!(bounds.width > MENU_MIN_WIDTH, "{language}: {bounds:?}");
             assert!(bounds.x + bounds.width <= 1272.0, "{language}: {bounds:?}");
             let mut heights = Vec::new();
             for row in rows {
@@ -1336,6 +1337,35 @@ mod tests {
         assert!(shell.rect("desktop.header.export").is_none());
         shell.click("desktop.header.menu.export");
         assert!(shell.rect("desktop.header.export").is_some());
+    }
+
+    #[test]
+    fn more_menu_and_export_submenu_scroll_to_their_last_row_in_a_short_window_and_run_it() {
+        for (height, panel, last) in [
+            (360, "desktop.header.menu", "desktop.header.menu.trash"),
+            (240, "desktop.header.export", "desktop.header.export.print"),
+        ] {
+            let shell = MenuShell::open("en", 1024, height);
+            shell.click("desktop.topbar.more");
+            let scroll_to_end = |panel: &str| {
+                let menu = shell.rect(panel).expect("menu");
+                assert!(menu.y >= 0.0 && menu.bottom() <= height as f32, "{menu:?}");
+                shell.scroll(menu.x + menu.width / 2.0, menu.center_y(), -10_000.0);
+                menu
+            };
+            let mut menu = scroll_to_end("desktop.header.menu");
+            if panel == "desktop.header.export" {
+                shell.click("desktop.header.menu.export");
+                menu = scroll_to_end(panel);
+            }
+            let row = shell.rect(last).expect("last row");
+            assert!(
+                row.y >= menu.y && (menu.bottom() - row.bottom() - MENU_PADDING).abs() < 0.5,
+                "{last}: {row:?} must end at the padding of {menu:?}"
+            );
+            shell.click(last);
+            assert!(shell.rect(panel).is_none(), "{last} closes its menu");
+        }
     }
 
     #[test]

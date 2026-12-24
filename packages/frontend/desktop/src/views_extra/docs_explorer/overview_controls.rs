@@ -10,7 +10,7 @@ use ui_i18n::Locale;
 use ui_tokens::{ThemeMode, icons};
 
 use super::{
-    Controls, Destination, Menu, Popup, collection_create,
+    Controls, Destination, Menu, Popup,
     overview::{OverviewRow, RowAction, dot, glyph, row_action},
     popup_anchor::MenuPlacement,
     text_field::TextField,
@@ -20,7 +20,7 @@ use crate::{
     confirm_modal::dialog_colors,
     doc_store::DesktopDocStore,
     views_extra::{button, button_with_fill, selection_icon},
-    widgets::menu_item::{MenuRowStyle, menu_row, menu_surface},
+    widgets::menu_item::{MenuRowKind, menu_row, menu_surface},
 };
 
 pub(super) use affine_client::domain::tag_color::DEFAULT_TAG_COLORS as COLORS;
@@ -175,49 +175,32 @@ pub(super) fn render_popup(
                     id.as_ref(),
                 ),
             );
-            let (favorite_label, favorite_icon, favorite_color) = if favorite {
+            let (favorite_label, favorite_icon, favorite_kind) = if favorite {
                 (
                     Key::ShellWorkbenchRemoveFromFavourites.t(locale),
                     icons::FAVORITED,
-                    palette.accent,
+                    MenuRowKind::Accent,
                 )
             } else {
                 (
                     Key::ShellWorkbenchAddToFavourites.t(locale),
                     icons::FAVORITE,
-                    palette.text_secondary,
+                    MenuRowKind::Normal,
                 )
             };
             let entry = |(key, snapshot): (&'static str, ui::SnapshotId),
                          label: &'static str,
                          icon: icons::IconDef,
-                         icon_color: ui::Hsla,
-                         enable: bool,
+                         kind: MenuRowKind,
                          action: RowAction| {
-                let mut style = MenuRowStyle::new(28., 8., 4., 8., 13., 16., palette)
-                    .colors(palette.text_primary, icon_color);
-                if !enable {
-                    style = style.colors(palette.text_muted, palette.text_muted);
-                }
-                let danger = matches!(action, RowAction::Delete);
-                menu_row(
-                    key,
-                    key,
-                    label,
-                    icon.svg.as_bytes(),
-                    style,
-                    enable,
-                    danger,
-                    palette,
-                )
-                .snapshot(snapshot, Some(ui::snap_id!("{ROOT}")))
-                .snapshot_text(label)
-                .when(enable, |b| {
-                    b.tab_stop(true).on_click(row_action(controls, id, action))
-                })
+                menu_row(key, label, Some(icon.svg.as_bytes()), kind, palette)
+                    .snapshot(snapshot, Some(ui::snap_id!("{ROOT}")))
+                    .snapshot_text(label)
+                    .when(kind != MenuRowKind::Disabled, |b| {
+                        b.tab_stop(true).on_click(row_action(controls, id, action))
+                    })
             };
             menu = menu
-                .w(px(220.))
                 .when(collection, |menu| {
                     let new = "desktop.explorer.overview.menu.new_page";
                     menu.child(entry(
@@ -227,36 +210,23 @@ pub(super) fn render_popup(
                         ),
                         favorite_label,
                         favorite_icon,
-                        favorite_color,
-                        writable,
+                        favorite_kind.enabled(writable),
                         RowAction::Favorite,
                     ))
                     .when(writable, |menu| {
+                        let label = Key::ShellWorkbenchCollectionNewPage.t(locale);
                         menu.child(
-                            collection_create::add_doc_button(
+                            menu_row(
                                 new,
-                                ui::snap_id!("{new}"),
-                                controls,
-                                id,
+                                label,
+                                Some(icons::PLUS.svg.as_bytes()),
+                                MenuRowKind::Normal,
                                 palette,
                             )
-                            .snapshot_text(Key::ShellWorkbenchCollectionNewPage.t(locale))
-                            .h(px(28.))
-                            .w_full()
-                            .px(px(8.))
-                            .map(|mut item| {
-                                item.style().justify_content = Some(ui::JustifyContent::FlexStart);
-                                item
-                            })
-                            .gap(px(8.))
-                            .text_size(px(13.))
-                            .text_color(palette.text_primary)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(Key::ShellWorkbenchCollectionNewPage.t(locale)),
-                            ),
+                            .snapshot(ui::snap_id!("{new}"), Some(ui::snap_id!("{ROOT}")))
+                            .snapshot_text(label)
+                            .tab_stop(true)
+                            .on_click(controls.create_doc(Some(id.to_string()), None)),
                         )
                     })
                     .child(entry(
@@ -266,8 +236,7 @@ pub(super) fn render_popup(
                         ),
                         Key::ShellWorkbenchOpenInNewTab.t(locale),
                         icons::OPEN_IN_NEW,
-                        palette.text_secondary,
-                        true,
+                        MenuRowKind::Normal,
                         RowAction::Tab,
                     ))
                     .when(split, |menu| {
@@ -278,8 +247,7 @@ pub(super) fn render_popup(
                             ),
                             Key::ShellWorkbenchOpenInSplitView.t(locale),
                             icons::SPLIT_VIEW,
-                            palette.text_secondary,
-                            true,
+                            MenuRowKind::Normal,
                             RowAction::Split,
                         ))
                     })
@@ -291,8 +259,7 @@ pub(super) fn render_popup(
                     ),
                     Key::ShellWorkbenchDelete.t(locale),
                     icons::DELETE,
-                    palette.text_secondary,
-                    writable,
+                    MenuRowKind::Danger.enabled(writable),
                     RowAction::Delete,
                 ));
         }

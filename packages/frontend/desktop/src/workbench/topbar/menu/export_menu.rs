@@ -1,7 +1,7 @@
 use affine_i18n::Key;
 use ui::{
     App, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, StatefulInteractiveElement, Styled, Window, div, px,
+    RenderOnce, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use ui_i18n::Locale;
 use ui_tokens::{ThemeMode, icons};
@@ -10,12 +10,14 @@ use crate::{
     DesktopFlexExt,
     import_export::{ExportFormat, deliver, export},
     motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement, TriggerBounds, trigger_probe},
-    widgets::menu_item::{menu_divider, menu_label, menu_surface},
+    widgets::menu_item::{
+        MENU_GAP, MenuRowKind, menu_divider, menu_label, menu_submenu_arrow, menu_surface,
+    },
 };
 
 use super::{
     ControlId, DesktopPalette, DesktopShellView, DocTarget, OverlayKind, OverlayScroll,
-    ShareOverlayBounds, button, glyph,
+    ShareOverlayBounds, button, glyph, menu_item,
 };
 
 pub(super) struct ExportSubmenu {
@@ -91,45 +93,19 @@ impl RenderOnce for ExportTrigger {
         let locale = self.shell.read(app).state.locale();
         let click_shell = self.shell.downgrade();
         let hover_shell = self.shell.downgrade();
-        let mut row = button(
+        let mut row = menu_item(
             "desktop.header.menu.export",
-            false,
+            Key::DocExportExport.t(locale),
+            icons::EXPORT,
+            MenuRowKind::Normal,
             self.palette,
-            move |_: &ui::ClickEvent, _, app| {
+            move |_, _, app| {
                 let _ = click_shell.update(app, open_submenu);
             },
         )
-        .snapshot_text(Key::DocExportExport.t(locale))
         .relative()
-        .child(trigger_probe(self.bounds))
-        .px(px(8.0))
-        .text_size(px(14.0))
-        .text_color(self.palette.text_primary)
-        .child(
-            div()
-                .flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .flex_grow(1.0)
-                        .flex_shrink(1.0)
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(glyph(
-                            icons::EXPORT.svg.as_bytes(),
-                            self.palette.text_primary,
-                        ))
-                        .child(menu_label(Key::DocExportExport.t(locale))),
-                )
-                .child(div().flex_shrink(0.0).child(glyph(
-                    icons::ARROW_RIGHT_SMALL.svg.as_bytes(),
-                    self.palette.text_secondary,
-                ))),
-        );
+        .child(menu_submenu_arrow(self.palette))
+        .child(trigger_probe(self.bounds));
         row.interactivity().on_hover(move |hovered, _, app| {
             if *hovered {
                 let _ = hover_shell.update(app, open_submenu);
@@ -167,7 +143,6 @@ pub(super) fn submenu(
             ui::snap_id!("desktop.header.export"),
             Some(ui::snap_id!("desktop.shell.root")),
         )
-        .min_w(px(218.0))
         .overflow_hidden()
         .on_scroll(|_, _, cx| cx.stop_propagation())
         .child(scroll_rows(
@@ -403,6 +378,7 @@ impl RenderOnce for ExportRows {
             .flex()
             .flex_col()
             .flex_shrink(0.0)
+            .when(!share_tab, |rows| rows.gap(px(MENU_GAP)))
             .children(
                 available(self.is_page, locale).flat_map(|(format, id, label, icon)| {
                     let target = self.target.clone();
@@ -429,28 +405,30 @@ impl RenderOnce for ExportRows {
                             menu_divider(palette).into_any_element()
                         }
                     });
-                    let row = button(
-                        ControlId::new(id, ui::snap_id!("desktop.header.export.{id}")),
-                        false,
-                        palette,
-                        move |_, window, app| {
-                            let _ = row_shell
-                                .update(app, |shell, cx| run(format, &target, shell, window, cx));
-                        },
-                    )
-                    .snapshot_text(label)
-                    .px(px(8.0))
-                    .text_size(px(14.0))
-                    .text_color(palette.text_primary)
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(glyph(icon.svg.as_bytes(), palette.text_primary))
-                            .child(menu_label(label)),
-                    )
+                    let control = ControlId::new(id, ui::snap_id!("desktop.header.export.{id}"));
+                    let export = move |_: &ui::ClickEvent, window: &mut Window, app: &mut App| {
+                        let _ = row_shell
+                            .update(app, |shell, cx| run(format, &target, shell, window, cx));
+                    };
+                    let row = if share_tab {
+                        // The share card gives its rows a size of their own.
+                        button(control, false, palette, export)
+                            .snapshot_text(label)
+                            .px(px(8.0))
+                            .text_size(px(14.0))
+                            .text_color(palette.text_primary)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(glyph(icon.svg.as_bytes(), palette.text_primary))
+                                    .child(menu_label(label)),
+                            )
+                    } else {
+                        menu_item(control, label, icon, MenuRowKind::Normal, palette, export)
+                    }
                     .into_any_element();
                     separator.into_iter().chain([row])
                 }),

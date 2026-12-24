@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     DesktopFlexExt, DesktopPalette,
-    widgets::menu_item::{apply_menu_row_hover, menu_row_icon},
+    widgets::menu_item::{apply_menu_row_hover, menu_row_icon, menu_surface},
     workbench::DesktopShellView,
 };
 
@@ -38,47 +38,14 @@ pub(in crate::settings_modal) struct MenuEntry {
     pub(in crate::settings_modal) action: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
-struct MenuColors {
-    icon: Hsla,
-    icon_disabled: Hsla,
-}
-
-fn menu_colors(mode: ThemeMode) -> MenuColors {
-    let tokens = crate::theme_tokens_for(mode);
-    let color = |name, fallback| crate::theme_color(tokens, name, fallback);
-    MenuColors {
-        icon: color("--affine-v2-icon-primary", tokens.text_primary),
-        icon_disabled: color("--affine-v2-icon-disable", tokens.text_secondary),
-    }
-}
-
-/// The `0.27.5` `menuContent`: an overlay panel with 8 px padding and a 4 px item gap.
+/// A menu panel of the settings dialog.
 pub(in crate::settings_modal) fn menu_panel(
     id: &'static str,
     mode: ThemeMode,
     palette: DesktopPalette,
 ) -> Stateful<Div> {
-    let tokens = crate::theme_tokens_for(mode);
-    let bg = crate::theme_color(
-        tokens,
-        "--affine-v2-layer-background-overlayPanel",
-        tokens.background_overlay_panel,
-    );
-    div()
-        .id(id)
+    menu_surface(id, mode, palette)
         .snapshot(ui::snap_id!("{id}"), Some(ui::snap_id!("{MODAL_ID}")))
-        .occlude()
-        .min_w(px(180.0))
-        .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .p(px(8.0))
-        .rounded(px(8.0))
-        .bg(bg)
-        .shadow(crate::theme_shadow(mode, "--affine-menu-shadow"))
-        .text_size(px(14.0))
-        .line_height(px(22.0))
-        .text_color(palette.text_primary)
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         // The menu floats inside its trigger, so a click must not reach the trigger.
         .on_click(|_, _, app| app.stop_propagation())
@@ -98,16 +65,6 @@ pub(in crate::settings_modal) fn menu_header(label: &'static str, palette: Deskt
         .child(label.to_uppercase())
 }
 
-/// The `0.27.5` `MenuSeparator`: an 8 px tall gap with a hairline in its middle.
-pub(in crate::settings_modal) fn menu_separator(palette: DesktopPalette) -> Div {
-    div()
-        .w_full()
-        .h(px(8.0))
-        .flex()
-        .items_center()
-        .child(ui_kit::hairline_h(palette.border))
-}
-
 pub(in crate::settings_modal) fn glyph(icon: IconDef, size: f32, color: Hsla) -> ui::Svg {
     svg()
         .data(icon.svg.as_bytes())
@@ -123,16 +80,14 @@ pub(in crate::settings_modal) fn menu_item(
     highlighted: bool,
     page: &Entity<PropertiesPageState>,
     shell: &WeakEntity<DesktopShellView>,
-    mode: ThemeMode,
     palette: DesktopPalette,
 ) -> Stateful<Div> {
-    let colors = menu_colors(mode);
     let icon_color = if !entry.enabled {
-        colors.icon_disabled
+        palette.icon_disable
     } else if entry.selected {
         palette.accent
     } else {
-        colors.icon
+        palette.icon_primary
     };
     let text = entry.suffix.map_or_else(
         || entry.label.clone(),
@@ -208,7 +163,6 @@ mod tests {
     use ui::{MouseMoveEvent, PlatformInput, point, px};
     use ui_tokens::ThemeMode;
 
-    use super::menu_colors;
     use crate::settings_modal::{Page, tests::Session};
 
     #[test]
@@ -219,7 +173,7 @@ mod tests {
         };
         for theme in [ThemeMode::Light, ThemeMode::Dark] {
             let palette = crate::palette_for(theme);
-            let rest_icon_expected = menu_colors(theme).icon;
+            let rest_icon_expected = palette.icon_primary;
             let session = Session::new(1280, 800, theme);
             session.click(Page::Properties.id());
             session.click("desktop.settings.properties.item.tags.more");

@@ -113,7 +113,7 @@ pub(super) fn chips(
     list
 }
 
-pub(super) const HEADER_HEIGHT: f32 = 46.0;
+pub(super) const HEADER_HEIGHT: f32 = 51.0;
 
 pub(super) fn header(
     value: &str,
@@ -131,8 +131,8 @@ pub(super) fn header(
         .flex_col()
         .flex_shrink(0.0)
         .h(px(HEADER_HEIGHT))
-        .px(px(7.0))
-        .pt(px(5.0))
+        .px(px(4.0))
+        .pt(px(10.0))
         .gap(px(5.0))
         .child(
             div()

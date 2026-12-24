@@ -10,8 +10,7 @@ use crate::{
     DesktopPalette,
     motion::anchored_overlay::{OverlayPlacement, TriggerBounds},
     sidebar::popover::{measure_trigger, menu_popover},
-    sidebar_tree::nav_row,
-    widgets::menu_item::{MenuRowStyle, menu_divider, menu_row},
+    widgets::menu_item::{MenuRowKind, menu_divider, menu_row, menu_surface},
     workbench::DesktopShellView,
 };
 
@@ -77,20 +76,13 @@ pub(super) fn conflict_menu(
         .filter(|(_, open_date, open_id)| open_date == date && open_id == id)
         .map(|(focus, conflict_date, _)| {
             let panel_id = "desktop.inspector.journal.conflict.menu";
-            let mut panel = div()
-                .id("journal-conflict-menu")
+            let mut panel = menu_surface("journal-conflict-menu", theme, palette)
                 .snapshot(
                     ui::snap_id!("desktop.inspector.journal.conflict.menu"),
                     None,
                 )
-                .w(px(237.0))
-                .p(px(4.0))
-                .rounded(px(8.0))
-                .bg(palette.bg_elevated)
-                .shadow(crate::theme_shadow(theme, "--affine-popover-shadow"))
-                .flex()
-                .flex_col();
-            for (trash, kind, label, icon, snapshot) in [
+                .w(px(237.0));
+            for (trash, id_key, label, icon, snapshot) in [
                 (
                     false,
                     "remove_mark",
@@ -115,26 +107,16 @@ pub(super) fn conflict_menu(
                 if trash {
                     panel = panel.child(menu_divider(palette));
                 }
-                let row = if trash {
-                    let style = MenuRowStyle::new(30.0, 6.0, 4.0, 8.0, 14.0, 20.0, palette)
-                        .disabled_opacity(1.0);
-                    menu_row(
-                        kind,
-                        "journal-conflict-trash",
-                        label,
-                        icon.svg.as_bytes(),
-                        style,
-                        writable,
-                        true,
-                        palette,
-                    )
+                let kind = if trash {
+                    MenuRowKind::Danger
                 } else {
-                    nav_row(kind, icon.svg.as_bytes(), label, false, palette)
+                    MenuRowKind::Normal
                 };
+                let icon = Some(icon.svg.as_bytes());
+                let row = menu_row(id_key, label, icon, kind.enabled(writable), palette);
                 panel = panel.child(
                     row.snapshot(snapshot, Some(ui::snap_id!("{panel_id}")))
                         .snapshot_text(label)
-                        .when(!writable, |row| row.opacity(0.55))
                         .when(writable, |row| {
                             row.on_click(move |_, window, app| {
                                 app.stop_propagation();

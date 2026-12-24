@@ -58,7 +58,7 @@ pub(super) fn render(
     let max_card_h = (height - top - 8.0).clamp(0.0, SHARE_MENU_MAX_HEIGHT);
     let menu_bounds = share_bounds.clone();
 
-    let mut card = menu_surface_base("desktop.header.share", shell.state.theme, palette)
+    let mut card = menu_surface_base("desktop.header.share", shell.state.theme)
         .snapshot(
             ui::snap_id!("desktop.header.share"),
             Some(ui::snap_id!("desktop.shell.root")),

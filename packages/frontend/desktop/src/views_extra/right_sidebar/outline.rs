@@ -335,40 +335,40 @@ impl RenderOnce for OutlinePanel {
             };
             let show_icons_label = Key::DocPageHeaderShowTypeIcon.t(locale);
             // `OutlineNotePreviewSettingMenu`: a `Settings` caption over the `Show type icon` switch.
-            let panel =
-                menu_surface_base("desktop.inspector.outline.settings_menu", theme, palette)
-                    .w(px(220.0))
-                    .snapshot(
-                        ui::snap_id!("desktop.inspector.outline.settings_menu"),
-                        Some(ui::snap_id!("desktop.inspector")),
-                    )
-                    .p(px(8.0))
-                    .child(menu_row().child(label(
-                        Key::ShellWorkbenchSettings.t(locale),
-                        palette.text_secondary,
-                    )))
-                    .child(
-                        menu_row()
-                            .id("desktop.inspector.outline.setting.show_icons")
-                            .snapshot(
-                                ui::snap_id!("desktop.inspector.outline.setting.show_icons"),
-                                Some(ui::snap_id!("desktop.inspector.outline.settings_menu")),
-                            )
-                            .snapshot_text(show_icons_label)
-                            .gap(px(4.0))
-                            .justify_between()
-                            .rounded(px(4.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(palette.hover_overlay))
-                            .child(label(show_icons_label, palette.text_primary))
-                            .child(switch)
-                            .on_click(move |_, _, app| {
-                                preview_toggle.update(app, |s, cx| {
-                                    s.toggle_show_icons();
-                                    cx.notify();
-                                });
-                            }),
-                    );
+            let panel = menu_surface_base("desktop.inspector.outline.settings_menu", theme)
+                .shadow(crate::theme_shadow(theme, "--affine-shadow-2"))
+                .w(px(220.0))
+                .snapshot(
+                    ui::snap_id!("desktop.inspector.outline.settings_menu"),
+                    Some(ui::snap_id!("desktop.inspector")),
+                )
+                .p(px(8.0))
+                .child(menu_row().child(label(
+                    Key::ShellWorkbenchSettings.t(locale),
+                    palette.text_secondary,
+                )))
+                .child(
+                    menu_row()
+                        .id("desktop.inspector.outline.setting.show_icons")
+                        .snapshot(
+                            ui::snap_id!("desktop.inspector.outline.setting.show_icons"),
+                            Some(ui::snap_id!("desktop.inspector.outline.settings_menu")),
+                        )
+                        .snapshot_text(show_icons_label)
+                        .gap(px(4.0))
+                        .justify_between()
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(palette.hover_overlay))
+                        .child(label(show_icons_label, palette.text_primary))
+                        .child(switch)
+                        .on_click(move |_, _, app| {
+                            preview_toggle.update(app, |s, cx| {
+                                s.toggle_show_icons();
+                                cx.notify();
+                            });
+                        }),
+                );
             body = body.child(menu_popover(
                 bounds,
                 OverlayPlacement::End,

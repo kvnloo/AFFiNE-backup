@@ -141,6 +141,10 @@ pub struct DesktopPalette {
     pub hover_overlay: Hsla,
     /// `--affine-hover-color`: sidebar tree nodes.
     pub hover_color: Hsla,
+    /// `--affine-v2-icon-primary`: menu icons.
+    pub icon_primary: Hsla,
+    /// `--affine-v2-icon-disable`: icons of disabled menu rows.
+    pub icon_disable: Hsla,
     /// `--affine-icon-secondary`: secondary icons and their outlines.
     pub icon_secondary: Hsla,
     /// `--affine-white`: white in the light theme and black in the dark theme.
@@ -275,6 +279,8 @@ pub fn palette_for(mode: ThemeMode) -> DesktopPalette {
         scrim: theme_color(t, "--affine-v2-layer-background-modal", t.background_modal),
         hover_overlay: theme_color(t, "--affine-v2-layer-background-hoverOverlay", t.hover),
         hover_color: rgba_to_hsla(t.hover),
+        icon_primary: theme_color(t, "--affine-v2-icon-primary", t.text_primary),
+        icon_disable: theme_color(t, "--affine-v2-icon-disable", t.text_secondary),
         icon_secondary: rgba_to_hsla(t.icon_secondary),
         white: theme_color(t, "--affine-white", Rgba::new(255, 255, 255, 255)),
     }

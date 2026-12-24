@@ -20,7 +20,7 @@ use crate::{
         input::CloudTextInput,
     },
     split_view::DocViewMode,
-    widgets::menu_item::menu_surface,
+    widgets::menu_item::{MenuRowKind, menu_check, menu_row, menu_surface},
 };
 
 const ROOT: &str = "desktop.comments";
@@ -153,21 +153,12 @@ impl RenderOnce for CommentsPanel {
         ] {
             let filter_state = filter_state.clone();
             menu = menu.child(
-                button(key, label, palette, true)
+                menu_row(key, label, None, MenuRowKind::Normal, palette)
                     .snapshot(ui::snap_id!("{key}"), Some(ui::snap_id!("{ROOT}")))
                     .snapshot_text(label)
                     .snapshot_focused(checked)
-                    .h(px(30.0))
-                    .w_full()
-                    .justify_between()
-                    .when(checked, |item| {
-                        item.child(
-                            svg()
-                                .data(ui_tokens::icons::DONE.svg.as_bytes())
-                                .size(px(16.0))
-                                .text_color(palette.accent),
-                        )
-                    })
+                    .tab_stop(true)
+                    .when(checked, |row| row.child(menu_check(palette)))
                     .on_click(move |_, window, app| {
                         filter_state.update(app, |state, _| {
                             toggle(state);

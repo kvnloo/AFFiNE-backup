@@ -80,12 +80,8 @@ pub(crate) fn trap_template_empty_tab(
 }
 
 /// The scrolling surface of a template menu.
-pub(crate) fn template_menu_surface(
-    id: impl Into<ElementId>,
-    theme: ThemeMode,
-    palette: DesktopPalette,
-) -> Stateful<Div> {
-    let mut menu = menu_surface_base(id, theme, palette)
+pub(crate) fn template_menu_surface(id: impl Into<ElementId>, theme: ThemeMode) -> Stateful<Div> {
+    let mut menu = menu_surface_base(id, theme)
         .w(px(280.0))
         .gap(px(2.0))
         .p(px(6.0));

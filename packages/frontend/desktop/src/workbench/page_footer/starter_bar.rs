@@ -489,7 +489,6 @@ pub(super) fn render_starter_bar(
         let mut menu = template_menu_surface(
             starter_id(pane_idx, "starter-bar-template-menu"),
             snapshot.theme,
-            palette,
         )
         .snapshot(
             starter_snap(pane_idx, ".template_menu"),

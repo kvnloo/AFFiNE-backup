@@ -16,7 +16,7 @@ use crate::{
     cloud::comments::{CommentAction, Composer},
     motion::anchored_overlay::{OverlayPlacement, TriggerBounds, trigger_probe},
     sidebar::popover::menu_popover,
-    widgets::menu_item::{apply_menu_row_hover, menu_label, menu_surface},
+    widgets::menu_item::{MenuRowKind, menu_row, menu_surface},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -272,7 +272,6 @@ impl RenderOnce for Actions {
             .map(|(_, focus)| focus.clone())
             .collect();
         let mut panel = menu_surface(("desktop.comments.action_menu", key), theme, palette)
-            .min_w(px(136.0))
             .snapshot(
                 ui::snap_id!("desktop.comments.action_menu.{}", self.id),
                 Some(ui::snap_id!("{ROOT}")),
@@ -305,36 +304,19 @@ impl RenderOnce for Actions {
             let enabled = enabled && !self.busy;
             let name = action.key();
             let label = action.label(self.locale);
-            let danger = action == Action::Delete;
-            let row = apply_menu_row_hover(
-                div()
-                    .id((name, key))
-                    .snapshot(action.snapshot_id(&self.id), Some(ui::snap_id!("{ROOT}")))
-                    .snapshot_text(label)
-                    .h(px(30.0))
-                    .w_full()
-                    .px(px(8.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.0))
-                    .text_size(px(13.0))
-                    .text_color(if enabled {
-                        palette.text_primary
-                    } else {
-                        palette.text_muted
-                    })
-                    .when(enabled, |row| {
-                        row.track_focus(row_focus)
-                            .tab_stop(true)
-                            .cursor_pointer()
-                            .focus_visible(move |style| style.bg(palette.hover_color))
-                    })
-                    .child(menu_label(label)),
-                name,
-                enabled,
-                danger,
-                palette,
-            );
+            let kind = if action == Action::Delete {
+                MenuRowKind::Danger
+            } else {
+                MenuRowKind::Normal
+            };
+            let row = menu_row((name, key), label, None, kind.enabled(enabled), palette)
+                .snapshot(action.snapshot_id(&self.id), Some(ui::snap_id!("{ROOT}")))
+                .snapshot_text(label)
+                .when(enabled, |row| {
+                    row.track_focus(row_focus)
+                        .tab_stop(true)
+                        .focus_visible(move |style| style.bg(palette.hover_color))
+                });
             panel = panel.child(row.when(enabled, |row| {
                 let shell = self.shell.clone();
                 let menu = menu.clone();

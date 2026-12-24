@@ -631,11 +631,11 @@ fn local_share_popover_geometry_layout_and_zero_cloud_queries() -> Result<()> {
                 assert!(!desktop.has(cloud_only)?, "{cloud_only} on local workspace");
             }
 
-            // Unified Copy link | v split button geometry: full inner width (420 - 2*12 pad - 2*1 border), flush 1px divider.
+            // Unified Copy link | v split button geometry: full inner width (420 - 2*12 pad), flush 1px divider.
             let group = desktop.bounds(COPY_GROUP)?;
             let copy = desktop.bounds(COPY_BTN)?;
             let modes = desktop.bounds(MODES_BTN)?;
-            assert_eq!(group.width, 394.0, "{theme:?} {mode:?} split width");
+            assert_eq!(group.width, 396.0, "{theme:?} {mode:?} split width");
             assert!((copy.y - modes.y).abs() <= 0.5);
             assert!((copy.height - modes.height).abs() <= 0.5);
             assert!(

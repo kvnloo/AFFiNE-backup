@@ -77,7 +77,7 @@ pub(crate) fn overlay_origin(
                     right
                 };
                 let y = if placement == OverlayPlacement::Submenu {
-                    t.top() - px(6.0)
+                    t.top()
                 } else {
                     t.bottom() - h
                 };
@@ -126,7 +126,7 @@ pub(crate) struct AnchoredOverlay {
 impl AnchoredOverlay {
     fn new(anchor: OverlayAnchor, placement: OverlayPlacement, panel: Stateful<Div>) -> Self {
         let gap = if placement == OverlayPlacement::Submenu {
-            px(9.0)
+            px(0.0)
         } else {
             px(4.0)
         };
@@ -667,26 +667,26 @@ mod tests {
     #[test]
     fn submenu_placement_flips_left_clamps_height_and_exempts_parent_dismiss() {
         let submenu_cases = [
-            // Fits on the right with 9px gap and -6px vertical alignment.
+            // Fits on the right. It touches the trigger and starts at its top.
             (
                 size(px(800.0), px(600.0)),
                 Bounds::new(point(px(100.0), px(80.0)), size(px(200.0), px(30.0))),
                 size(px(180.0), px(120.0)),
-                point(px(309.0), px(74.0)),
+                point(px(300.0), px(80.0)),
             ),
-            // Overflows right edge -> flips to the left of trigger with 9px gap.
+            // Overflows right edge -> flips to the left of trigger.
             (
                 size(px(800.0), px(600.0)),
                 Bounds::new(point(px(560.0), px(80.0)), size(px(220.0), px(30.0))),
                 size(px(200.0), px(120.0)),
-                point(px(351.0), px(74.0)),
+                point(px(360.0), px(80.0)),
             ),
             // Near bottom edge -> clamps vertically inside 8px margin.
             (
                 size(px(800.0), px(400.0)),
                 Bounds::new(point(px(100.0), px(340.0)), size(px(200.0), px(30.0))),
                 size(px(180.0), px(160.0)),
-                point(px(309.0), px(232.0)),
+                point(px(300.0), px(232.0)),
             ),
         ];
         for (viewport, trigger, panel, expected) in submenu_cases {
@@ -694,7 +694,7 @@ mod tests {
             let origin = overlay_origin(
                 &anchor,
                 OverlayPlacement::Submenu,
-                (px(9.0), px(8.0)),
+                (px(0.0), px(8.0)),
                 panel,
                 viewport,
             );
@@ -820,7 +820,7 @@ mod tests {
             )
         });
         assert!(
-            sub.x + sub.width < parent.x,
+            sub.right() < parent.right() && sub.x < parent.x,
             "submenu near right edge must flip left: parent={parent:?}, sub={sub:?}"
         );
         assert!(submenu_bounds.get().is_some());

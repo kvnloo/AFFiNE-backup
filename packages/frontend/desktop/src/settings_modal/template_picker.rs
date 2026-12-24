@@ -21,7 +21,7 @@ use super::{
 use crate::{
     DesktopFlexExt, DesktopPalette,
     doc_store::DesktopDocStore,
-    widgets::menu_item::{MenuRowStyle, menu_row},
+    widgets::menu_item::{MENU_ROW_HEIGHT, MenuRowKind, menu_row},
     workbench::DesktopShellView,
 };
 
@@ -443,7 +443,7 @@ pub(super) fn template_selector(
                                 if state.highlight == last {
                                     top += DIVIDER_HEIGHT + 2.0 * DIVIDER_MARGIN + ROW_GAP;
                                 }
-                                key_scroll.reveal(top, ROW_HEIGHT);
+                                key_scroll.reveal(top, MENU_ROW_HEIGHT);
                             }
                             cx.notify();
                         });
@@ -502,12 +502,11 @@ pub(super) fn template_selector(
             .gap(px(ROW_GAP))
             .p(px(LIST_PADDING));
 
-        let visible_rows = template_docs.len().max(1) + 1;
-        let content_h = visible_rows as f32 * ROW_STRIDE
+        let content_h = template_docs.len().max(1) as f32 * ROW_STRIDE
+            + MENU_ROW_HEIGHT
             + 2.0 * LIST_PADDING
             + DIVIDER_HEIGHT
-            + 2.0 * DIVIDER_MARGIN
-            - ROW_GAP;
+            + 2.0 * DIVIDER_MARGIN;
         let viewport_h = content_h.min(MAX_VIEWPORT_HEIGHT);
         let offset = tpl_scroll.offset().min(content_h - viewport_h);
         let rows = row_window(template_docs.len(), offset, viewport_h);
@@ -576,8 +575,6 @@ pub(super) fn template_selector(
         }
         let remove_idx = template_docs.len();
         let remove_pick = apply_choice;
-        let remove_group =
-            ui::SharedString::from(format!("settings-tpl-remove.{}", target as usize));
         items_list = items_list
             .child(
                 div()
@@ -590,12 +587,9 @@ pub(super) fn template_selector(
                 // Matches JS 0.27.5 `com.affine.settings.workspace.template.remove`.
                 menu_row(
                     ("settings-tpl-remove", target as usize),
-                    remove_group,
                     Key::SettingsGeneralRemoveTemplate.t(locale),
-                    icons::DELETE.svg.as_bytes(),
-                    MenuRowStyle::new(ROW_HEIGHT, 8.0, 6.0, 6.0, 12.0, 14.0, palette),
-                    true,
-                    true,
+                    Some(icons::DELETE.svg.as_bytes()),
+                    MenuRowKind::Danger,
                     palette,
                 )
                 .snapshot(remove_snap, Some(ui::snap_id!("{MODAL_ID}")))
@@ -699,7 +693,7 @@ mod tests {
                         .rev()
                         .find(|sprite| {
                             let c = sprite.bounds.center();
-                            (sprite.bounds.size.width.0 - 14.0).abs() <= 0.5 && inside(c.x.0, c.y.0)
+                            (sprite.bounds.size.width.0 - 20.0).abs() <= 0.5 && inside(c.x.0, c.y.0)
                         })
                         .expect("remove delete icon")
                         .color;
@@ -713,7 +707,7 @@ mod tests {
             };
 
             let (bounds, rest_icon, rest_soft, rest_img) = inspect();
-            assert_eq!(rest_icon, palette.text_secondary, "{theme:?} rest icon");
+            assert_eq!(rest_icon, palette.icon_primary, "{theme:?} rest icon");
             assert!(!rest_soft, "{theme:?} rest soft quad");
             let (x0, y0, x1, y1) = (
                 bounds.x.ceil() as u32 + 1,
@@ -741,7 +735,7 @@ mod tests {
             let (_, hover_icon, hover_soft, hover_img) = inspect();
             assert_eq!(hover_icon, palette.danger, "{theme:?} hover icon");
             assert!(hover_soft, "{theme:?} hover soft quad");
-            let icon_split_x = (bounds.x + 24.0).round() as u32;
+            let icon_split_x = (bounds.x + 28.0).round() as u32;
             let (mut icon_red, mut label_red) = (0usize, 0usize);
             for y in y0..y1 {
                 for x in x0..x1 {

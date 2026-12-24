@@ -376,9 +376,9 @@ impl Shell {
 
     fn check_hover(&self, id: &str, sample_x: f32, color: Option<Hsla>) -> Result<()> {
         let bounds = self.bounds(id)?;
-        // Sample the interior away from text, row controls, and rounded edges.
+        // Sample the top interior padding away from text, row controls, and rounded edges.
         let x = (bounds.x + bounds.width * sample_x) as u32;
-        let y = (bounds.y + bounds.height / 2.0) as u32;
+        let y = (bounds.y + 3.0) as u32;
         self.hover(point(px(1278.0), px(798.0)));
         let before = self.pixel(x, y)?;
         self.hover(point(px(x as f32 + 0.5), px(y as f32 + 0.5)));

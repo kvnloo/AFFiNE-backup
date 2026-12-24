@@ -10,20 +10,23 @@ use ui::{
 use ui_tokens::icons;
 
 use crate::{
-    DesktopFlexExt, DesktopPalette, DesktopShellView, peek_view::PeekSelection,
+    DesktopFlexExt, DesktopPalette, DesktopShellView,
+    peek_view::PeekSelection,
     split_view::DocViewMode,
+    widgets::menu_item::{MENU_GAP, MENU_PADDING, MENU_ROW_HEIGHT, MenuRowKind, menu_surface},
 };
 
 pub(super) use crate::motion::anchored_overlay::trigger_probe as bounds_probe;
 
 use super::{
-    DocTarget, OverlayKind, ShareOverlayBounds, button,
+    DocTarget, OverlayKind, ShareOverlayBounds,
     doc_link::{ShareUrlBase, build_share_doc_url},
-    glyph,
+    menu_item,
 };
 
 pub(super) const SHARE_DROPDOWN_WIDTH: f32 = 336.0;
-pub(super) const SHARE_DROPDOWN_HEIGHT: f32 = 104.0;
+pub(super) const SHARE_DROPDOWN_HEIGHT: f32 =
+    3.0 * MENU_ROW_HEIGHT + 2.0 * MENU_GAP + 2.0 * MENU_PADDING;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_split_button(
@@ -203,49 +206,20 @@ pub(super) fn render_dropdown(
                link: Option<String>,
                disabled: bool| {
         let row_target = target.clone();
-        let icon_color = if disabled {
-            palette.text_muted
-        } else {
-            palette.text_secondary
-        };
-        let text_color = if disabled {
-            palette.text_muted
-        } else {
-            palette.text_primary
-        };
-        button(
-            id,
-            disabled,
-            palette,
-            cx.listener(move |shell, _, _, cx| {
-                if let Some(url) = &link {
-                    copy_share_link(url, &row_target, shell, cx);
-                }
-            }),
-        )
-        .snapshot_text(label)
-        .w_full()
-        .h(px(30.0))
-        .px(px(8.0))
-        .rounded(px(4.0))
-        .text_size(px(13.0))
-        .text_color(text_color)
-        .child(
-            div()
-                .flex()
-                .w_full()
-                .items_center()
-                .gap(px(8.0))
-                .child(glyph(icon.svg.as_bytes(), icon_color))
-                .child(label),
-        )
+        let listener = cx.listener(move |shell, _: &ui::ClickEvent, _, cx| {
+            if let Some(url) = &link {
+                copy_share_link(url, &row_target, shell, cx);
+            }
+        });
+        let kind = MenuRowKind::Normal.enabled(!disabled);
+        menu_item(id, label, icon, kind, palette, listener)
     };
 
     let modes_bounds = bounds.modes.clone();
     let card_bounds = bounds.card.clone();
     let dropdown_bounds = bounds.dropdown.clone();
 
-    crate::widgets::menu_item::menu_surface("desktop.header.share.menu", shell.state.theme, palette)
+    menu_surface("desktop.header.share.menu", shell.state.theme, palette)
         .snapshot(
             ui::snap_id!("desktop.header.share.menu"),
             Some(ui::snap_id!("desktop.shell.root")),
@@ -254,7 +228,6 @@ pub(super) fn render_dropdown(
         .left(px(left))
         .top(px(top))
         .w(px(width))
-        .gap(px(2.0))
         .on_mouse_down_out(
             cx.listener(move |shell, event: &ui::MouseDownEvent, _, cx| {
                 let inside_modes = modes_bounds

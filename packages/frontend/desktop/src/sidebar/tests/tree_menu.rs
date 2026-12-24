@@ -147,7 +147,7 @@ fn sidebar_tree_menus_match_navigation_panel_order() {
                         let previous = pair[0].1.bounds;
                         let next = pair[1].1.bounds;
                         let gap = next.y - previous.y - previous.height;
-                        assert_eq!(gap, if index + 2 == rows.len() { 9.0 } else { 0.0 });
+                        assert_eq!(gap, if index + 2 == rows.len() { 16.0 } else { 4.0 });
                     }
                 });
             }
@@ -526,6 +526,59 @@ fn sidebar_tree_menu_flips_up_and_scrolls_in_a_short_viewport() {
             });
         }
     }
+}
+
+#[test]
+fn sidebar_tree_menu_and_add_others_submenu_run_their_last_row_in_a_short_window() {
+    let app = TestShell::at_size(1280, 200, false);
+    let open = |target: TreeTarget| {
+        app.shell(|view, _, cx| {
+            let menu = TreeMenu::new(target, point(px(180.0), px(100.0)), &view.state);
+            view.state.sidebar.popup = Some(Popup::Tree(menu));
+            cx.notify();
+        });
+        app.frame();
+        let position = app.center("desktop.sidebar.tree_menu");
+        app.move_pointer(position);
+        app.window
+            .dispatch_input(PlatformInput::Scroll(ui::ScrollEvent {
+                position,
+                delta: ui::ScrollDelta::Pixels(point(px(0.0), px(-1000.0))),
+                ..Default::default()
+            }));
+        app.frame();
+    };
+    let assert_inside = |row: &str, panel: &str| {
+        app.shell(|_, window, _| {
+            let elements = &window.frame_snapshot().elements;
+            let (row, panel) = (elements[row].bounds, elements[panel].bounds);
+            assert!(
+                panel.y >= 0.0
+                    && row.y >= panel.y
+                    && row.bottom() <= panel.bottom()
+                    && panel.bottom() <= 200.0,
+                "{row:?} {panel:?}"
+            );
+        });
+    };
+
+    open(TreeTarget::Folder("f-eng".into()));
+    let delete = "desktop.sidebar.tree_menu.delete_folder";
+    assert_inside(delete, "desktop.sidebar.tree_menu");
+    app.click("desktop.sidebar.tree_menu.add_others");
+    let last = "desktop.sidebar.tree_menu.add_collections";
+    assert_inside(last, "desktop.sidebar.tree_menu.add_others_menu");
+    app.click(last);
+    app.shell(|view, _, _| assert!(view.state.sidebar.has_link_picker_modal()));
+    app.click("desktop.sidebar.link_picker.cancel");
+
+    open(TreeTarget::Folder("f-eng".into()));
+    app.click(delete);
+    app.shell(|view, _, _| {
+        assert!(
+            !matches!(&view.state.sidebar.popup, Some(Popup::Tree(menu)) if menu.confirm.is_none())
+        );
+    });
 }
 
 #[test]

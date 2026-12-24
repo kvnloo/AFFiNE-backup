@@ -20,7 +20,7 @@ pub(super) use crate::motion::anchored_overlay::trigger_probe;
 use super::{
     MODAL_ID, SettingsModal,
     controls::{FocusStop, FocusStops, focus_stop},
-    property_row::{MenuEntry, menu_header, menu_item, menu_panel, menu_separator},
+    property_row::{MenuEntry, menu_header, menu_item, menu_panel},
     text_input::SettingsTextInput,
 };
 use crate::{
@@ -29,6 +29,7 @@ use crate::{
     doc_store::SYSTEM_PROPERTIES,
     locale_format::PROPERTY_KINDS,
     motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement, TriggerBounds},
+    widgets::menu_item::menu_divider,
     workbench::DesktopShellView,
 };
 
@@ -624,14 +625,13 @@ impl SettingsModal {
                     Key::SettingsWorkspacePropertyType.t(locale),
                     palette,
                 ))
-                .child(menu_separator(palette));
+                .child(menu_divider(palette));
             for (index, entry) in menu_entries.iter().enumerate() {
                 panel = panel.child(menu_item(
                     entry,
                     highlight == Some(index),
                     page,
                     &shell,
-                    mode,
                     palette,
                 ));
             }

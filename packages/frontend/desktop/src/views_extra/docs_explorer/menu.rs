@@ -15,7 +15,7 @@ use crate::{
     STAR_ICON_SVG, TAG_ICON_SVG, TRASH_ICON_SVG,
     doc_store::DocViews,
     split_view::DesktopRoute,
-    widgets::menu_item::{MenuRowStyle, menu_row, menu_surface},
+    widgets::menu_item::{MenuRowKind, menu_row, menu_surface},
 };
 
 const ITEM_HEIGHT: Pixels = px(30.0);
@@ -149,36 +149,22 @@ pub(super) fn render_menu(
 ) -> Stateful<Div> {
     let language = &controls.shell.read(app).state.display_language;
     let locale = Locale::parse(language);
-    let mut menu = menu_surface("explorer-menu", theme, palette)
-        .snapshot(
-            ui::snap_id!("desktop.explorer.menu"),
-            Some(ui::snap_id!("desktop.workbench")),
-        )
-        .w(px(192.0))
-        .text_color(palette.text_primary);
+    let mut menu = menu_surface("explorer-menu", theme, palette).snapshot(
+        ui::snap_id!("desktop.explorer.menu"),
+        Some(ui::snap_id!("desktop.workbench")),
+    );
     menu.style().max_size.height = Some(max_height.into());
-    let tinted = |id: &'static str,
-                  label: &'static str,
-                  (icon, icon_color): (&'static [u8], ui::Hsla),
-                  enabled: bool| {
-        let style = MenuRowStyle::new(30.0, 8.0, 4.0, 8.0, 14.0, 20.0, palette).colors(
-            if enabled {
-                palette.text_primary
-            } else {
-                palette.text_muted
-            },
-            icon_color,
-        );
-        menu_row(id, id, label, icon, style, enabled, id == "trash", palette)
+    let tinted = |id: &'static str, label: &'static str, icon: &'static [u8], kind: MenuRowKind| {
+        menu_row(id, label, Some(icon), kind, palette)
             .snapshot(
                 ui::snap_id!("desktop.explorer.menu.{id}"),
                 Some(ui::snap_id!("desktop.explorer.menu")),
             )
             .snapshot_text(label)
-            .when(enabled, |row| row.tab_stop(true))
+            .when(kind != MenuRowKind::Disabled, |row| row.tab_stop(true))
     };
     let item = |id: &'static str, label: &'static str, icon: &'static [u8], enabled: bool| {
-        tinted(id, label, (icon, palette.text_secondary), enabled)
+        tinted(id, label, icon, MenuRowKind::Normal.enabled(enabled))
     };
     match &popup.menu {
         Menu::Navigation { display, create } => {
@@ -233,24 +219,30 @@ pub(super) fn render_menu(
         Menu::Row(id) => {
             let info_label = Key::ShellWorkbenchViewInfo.t(locale);
             let one = || vec![id.clone()];
-            let (favorite_label, favorite_icon) = if favorite {
+            let (favorite_label, favorite_icon, favorite_kind) = if favorite {
                 (
                     Key::ShellWorkbenchRemoveFromFavourites.t(locale),
-                    (STAR_FILLED_SVG, palette.accent),
+                    STAR_FILLED_SVG,
+                    MenuRowKind::Accent,
                 )
             } else {
                 (
                     Key::ShellWorkbenchAddToFavourites.t(locale),
-                    (STAR_ICON_SVG, palette.text_secondary),
+                    STAR_ICON_SVG,
+                    MenuRowKind::Normal,
                 )
             };
             menu = menu
-                .w(px(240.0))
                 .child(
-                    tinted("favorite", favorite_label, favorite_icon, writable)
-                        .when(writable, |row| {
-                            row.on_click(controls.doc_action(one(), DocAction::Favorite))
-                        }),
+                    tinted(
+                        "favorite",
+                        favorite_label,
+                        favorite_icon,
+                        favorite_kind.enabled(writable),
+                    )
+                    .when(writable, |row| {
+                        row.on_click(controls.doc_action(one(), DocAction::Favorite))
+                    }),
                 )
                 .child(
                     item("info", info_label, icons::INFORMATION.svg.as_bytes(), true)
@@ -300,16 +292,7 @@ pub(super) fn render_menu(
         Menu::NewDoc => {
             menu = menu
                 .w(px(NEW_DOC_MENU_WIDTH))
-                .p(px(8.0))
                 .gap(px(8.0))
-                .bg({
-                    let tokens = crate::theme_tokens_for(theme);
-                    crate::theme_color(
-                        tokens,
-                        "--affine-background-overlay-panel-color",
-                        tokens.background_primary,
-                    )
-                })
                 .children(new_doc_cards(controls, palette, theme, locale, app));
         }
         Menu::TagSwitch(current, search) => {
@@ -318,6 +301,7 @@ pub(super) fn render_menu(
             menu = menu
                 .w(px(240.0))
                 .p(px(0.0))
+                .gap(px(0.0))
                 .child(div().px(px(4.0)).pt(px(4.0)).child(search.clone()))
                 .child(div().h(px(1.0)).mt(px(2.0)).bg(palette.border))
                 .when(empty, |menu| {

@@ -1,64 +1,53 @@
+//! The menu panel, rows, and separator of `0.27.5` `ui/menu/styles.css.ts`.
+
 use ui::{
     Div, ElementId, Hsla, InteractiveElement, Length, ParentElement, SharedString, Stateful,
-    Styled, Svg, div, prelude::FluentBuilder as _, px, svg,
+    Styled, Svg, div, px, svg,
 };
-use ui_tokens::ThemeMode;
+use ui_tokens::{ThemeMode, icons};
 
 use crate::{DesktopFlexExt as _, DesktopPalette};
 
-/// Box-model, resting-color, and hover/disabled settings for a menu row.
-#[derive(Clone, Copy)]
-pub(crate) struct MenuRowStyle {
-    pub height: f32,
-    pub padding_x: f32,
-    pub radius: f32,
-    pub gap: f32,
-    pub text_size: f32,
-    pub icon_size: f32,
-    pub rest_text: Hsla,
-    pub rest_icon: Hsla,
-    pub normal_hover: Hsla,
-    pub disabled_opacity: f32,
+/// The narrowest panel.
+pub(crate) const MENU_MIN_WIDTH: f32 = 180.0;
+/// The height of a row: a 22 px line with 4 px padding.
+pub(crate) const MENU_ROW_HEIGHT: f32 = 30.0;
+/// The space between two children of a menu.
+pub(crate) const MENU_GAP: f32 = 4.0;
+/// The padding of the panel.
+pub(crate) const MENU_PADDING: f32 = 8.0;
+/// The height of a separator, without the gaps around it.
+pub(crate) const MENU_SEPARATOR_HEIGHT: f32 = 8.0;
+
+const MENU_ICON_SIZE: f32 = 20.0;
+const ROW_GROUP: &str = "menu-row";
+
+/// The colors of a menu row and its reaction to the pointer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuRowKind {
+    Normal,
+    /// The icon has the brand color, as a selected or a favorite item shows.
+    Accent,
+    /// The row turns red under the pointer.
+    Danger,
+    Disabled,
 }
 
-impl MenuRowStyle {
-    pub(crate) fn new(
-        height: f32,
-        padding_x: f32,
-        radius: f32,
-        gap: f32,
-        text_size: f32,
-        icon_size: f32,
-        palette: DesktopPalette,
-    ) -> Self {
-        Self {
-            height,
-            padding_x,
-            radius,
-            gap,
-            text_size,
-            icon_size,
-            rest_text: palette.text_primary,
-            rest_icon: palette.text_secondary,
-            normal_hover: palette.hover_color,
-            disabled_opacity: 0.55,
-        }
+impl MenuRowKind {
+    /// `self`, or `Disabled` for a row that takes no action.
+    pub(crate) fn enabled(self, enabled: bool) -> Self {
+        if enabled { self } else { Self::Disabled }
     }
 
-    pub(crate) fn colors(mut self, rest_text: Hsla, rest_icon: Hsla) -> Self {
-        self.rest_text = rest_text;
-        self.rest_icon = rest_icon;
-        self
-    }
-
-    pub(crate) fn normal_hover(mut self, normal_hover: Hsla) -> Self {
-        self.normal_hover = normal_hover;
-        self
-    }
-
-    pub(crate) fn disabled_opacity(mut self, disabled_opacity: f32) -> Self {
-        self.disabled_opacity = disabled_opacity;
-        self
+    /// The icon at the start of a row.
+    pub(crate) fn icon(self, icon: &'static [u8], palette: DesktopPalette) -> Svg {
+        let color = match self {
+            Self::Normal | Self::Danger => palette.icon_primary,
+            Self::Accent => palette.accent,
+            Self::Disabled => palette.icon_disable,
+        };
+        let danger = self == Self::Danger;
+        menu_row_icon(icon, MENU_ICON_SIZE, color, ROW_GROUP, danger, palette)
     }
 }
 
@@ -70,18 +59,6 @@ pub(crate) fn apply_menu_row_hover(
     danger: bool,
     palette: DesktopPalette,
 ) -> Stateful<Div> {
-    apply_menu_row_hover_with_bg(row, group, enabled, danger, palette.hover_color, palette)
-}
-
-/// Applies group registration and danger or custom neutral hover styling to an enabled row.
-pub(crate) fn apply_menu_row_hover_with_bg(
-    row: Stateful<Div>,
-    group: impl Into<SharedString>,
-    enabled: bool,
-    danger: bool,
-    normal_hover: Hsla,
-    palette: DesktopPalette,
-) -> Stateful<Div> {
     if !enabled {
         return row;
     }
@@ -90,7 +67,7 @@ pub(crate) fn apply_menu_row_hover_with_bg(
         if danger {
             style.bg(palette.danger_soft).text_color(palette.danger)
         } else {
-            style.bg(normal_hover)
+            style.bg(palette.hover_color)
         }
     })
 }
@@ -116,50 +93,75 @@ pub(crate) fn menu_row_icon(
     }
 }
 
-/// Builds a menu row without locking height, radius, typography, or resting colors.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn menu_row(
+/// The box of the `0.27.5` `MenuItem`, for a row with content of its own.
+pub(crate) fn menu_row_box(
     id: impl Into<ElementId>,
-    group: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    icon_bytes: &'static [u8],
-    style: MenuRowStyle,
-    enabled: bool,
-    danger: bool,
+    kind: MenuRowKind,
     palette: DesktopPalette,
 ) -> Stateful<Div> {
-    let group: SharedString = group.into();
+    let enabled = kind != MenuRowKind::Disabled;
     let row = div()
         .id(id)
         .flex()
         .flex_shrink(0.0)
         .items_center()
-        .h(px(style.height))
-        .w_full()
-        .px(px(style.padding_x))
-        .gap(px(style.gap))
-        .rounded(px(style.radius))
-        .text_size(px(style.text_size))
-        .text_color(style.rest_text);
-    apply_menu_row_hover_with_bg(
+        .h(px(MENU_ROW_HEIGHT))
+        .px(px(4.0))
+        .gap(px(8.0))
+        .rounded(px(4.0))
+        .text_size(px(14.0))
+        .text_color(if enabled {
+            palette.text_primary
+        } else {
+            palette.text_secondary
+        })
+        .cursor(if enabled {
+            ui::CursorStyle::PointingHand
+        } else {
+            ui::CursorStyle::Arrow
+        });
+    apply_menu_row_hover(
         row,
-        group.clone(),
+        ROW_GROUP,
         enabled,
-        danger,
-        style.normal_hover,
+        kind == MenuRowKind::Danger,
         palette,
     )
-    .when(enabled, |row| row.cursor_pointer())
-    .when(!enabled, |row| row.opacity(style.disabled_opacity))
-    .child(menu_row_icon(
-        icon_bytes,
-        style.icon_size,
-        style.rest_icon,
-        group,
-        danger && enabled,
-        palette,
-    ))
-    .child(menu_label(label))
+}
+
+/// The `0.27.5` `MenuItem`: a row with an optional icon and its label.
+pub(crate) fn menu_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: Option<&'static [u8]>,
+    kind: MenuRowKind,
+    palette: DesktopPalette,
+) -> Stateful<Div> {
+    menu_row_box(id, kind, palette)
+        .children(icon.map(|icon| kind.icon(icon, palette)))
+        .child(menu_label(label))
+}
+
+/// The check mark at the end of a selected row.
+pub(crate) fn menu_check(palette: DesktopPalette) -> Svg {
+    menu_suffix_icon(icons::DONE.svg.as_bytes(), palette.accent)
+}
+
+/// The arrow at the end of a row that opens a submenu.
+pub(crate) fn menu_submenu_arrow(palette: DesktopPalette) -> Svg {
+    menu_suffix_icon(
+        icons::ARROW_RIGHT_SMALL.svg.as_bytes(),
+        palette.icon_primary,
+    )
+    .mirror_in_rtl(true)
+}
+
+fn menu_suffix_icon(icon: &'static [u8], color: Hsla) -> Svg {
+    svg()
+        .data(icon)
+        .size(px(MENU_ICON_SIZE))
+        .flex_shrink(0.0)
+        .text_color(color)
 }
 
 /// The label of a menu row on one line. Its flex basis is its text width, so a menu that sizes to
@@ -175,38 +177,213 @@ pub(crate) fn menu_label(label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
-/// Renders the shared floating menu container without inner padding.
-pub(crate) fn menu_surface_base(
-    id: impl Into<ElementId>,
-    theme: ThemeMode,
-    palette: DesktopPalette,
-) -> Stateful<Div> {
+/// The floating panel of a menu without padding, for a menu with a layout of its own.
+pub(crate) fn menu_surface_base(id: impl Into<ElementId>, theme: ThemeMode) -> Stateful<Div> {
+    let tokens = crate::theme_tokens_for(theme);
     div()
         .id(id)
         .occlude()
         .flex()
         .flex_col()
         .rounded(px(8.0))
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.bg_elevated)
+        .bg(crate::theme_color(
+            tokens,
+            "--affine-v2-layer-background-overlayPanel",
+            tokens.background_overlay_panel,
+        ))
         .shadow(crate::theme_shadow(theme, "--affine-menu-shadow"))
 }
 
-/// Renders the shared floating menu container with border, background, and menu shadow.
+/// The `0.27.5` `menuContent`: the panel of a menu of [`menu_row`]s.
 pub(crate) fn menu_surface(
     id: impl Into<ElementId>,
     theme: ThemeMode,
     palette: DesktopPalette,
 ) -> Stateful<Div> {
-    menu_surface_base(id, theme, palette).p(px(4.0))
+    menu_surface_base(id, theme)
+        .min_w(px(MENU_MIN_WIDTH))
+        .p(px(MENU_PADDING))
+        .gap(px(MENU_GAP))
+        .text_size(px(14.0))
+        .line_height(px(22.0))
+        .text_color(palette.text_primary)
 }
 
-/// Renders a 1px horizontal divider inside a vertical menu.
+/// The `0.27.5` `MenuSeparator`: an 8 px tall space with a hairline in its middle.
 pub(crate) fn menu_divider(palette: DesktopPalette) -> Div {
     div()
-        .h(px(1.0))
-        .my(px(4.0))
+        .h(px(MENU_SEPARATOR_HEIGHT))
+        .flex()
         .flex_shrink(0.0)
-        .bg(palette.border)
+        .items_center()
+        .child(ui_kit::hairline_h(palette.border))
+}
+
+#[cfg(test)]
+mod tests {
+    use ui::{
+        AppContext as _, Application, ApplicationHandle, Context, HeadlessPlatform, HeadlessWindow,
+        IntoElement, MouseMoveEvent, PlatformInput, Render, SnapshotRect, Window, WindowHandle,
+        WindowOptions, point,
+    };
+
+    use super::*;
+    use crate::{palette_for, register_desktop_fonts};
+
+    const ROWS: [(&str, MenuRowKind); 4] = [
+        ("normal", MenuRowKind::Normal),
+        ("accent", MenuRowKind::Accent),
+        ("danger", MenuRowKind::Danger),
+        ("disabled", MenuRowKind::Disabled),
+    ];
+
+    /// A menu with a row of each kind, a separator, and a last row.
+    struct Menu(ThemeMode);
+
+    impl Render for Menu {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let palette = palette_for(self.0);
+            let row = |id: &'static str, kind| {
+                menu_row(id, "Row", Some(icons::DELETE.svg.as_bytes()), kind, palette)
+                    .snapshot(ui::snap_id!("{id}"), None)
+            };
+            div().flex().items_start().p(px(20.0)).child(
+                menu_surface("menu", self.0, palette)
+                    .snapshot(ui::snap_id!("menu"), None)
+                    .children(ROWS.map(|(id, kind)| row(id, kind)))
+                    .child(
+                        menu_divider(palette)
+                            .id("separator")
+                            .snapshot(ui::snap_id!("separator"), None),
+                    )
+                    .child(row("last", MenuRowKind::Danger.enabled(false))),
+            )
+        }
+    }
+
+    struct MenuWindow {
+        app: ApplicationHandle,
+        handle: WindowHandle<Menu>,
+        window: HeadlessWindow,
+        palette: DesktopPalette,
+    }
+
+    impl MenuWindow {
+        fn open(theme: ThemeMode) -> Self {
+            let platform = HeadlessPlatform::new(400, 400, 1.0);
+            let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+            let handle = app.update(|cx| {
+                register_desktop_fonts(cx).expect("desktop fonts");
+                cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Menu(theme)))
+                    .expect("window")
+            });
+            let window = platform.windows().remove(0);
+            window.request_frame();
+            Self {
+                app,
+                handle,
+                window,
+                palette: palette_for(theme),
+            }
+        }
+
+        fn read<T>(&self, f: impl FnOnce(&Window) -> T) -> T {
+            self.app.update(|app| {
+                self.handle
+                    .update(app, |_, window, _| f(window))
+                    .expect("menu")
+            })
+        }
+
+        fn bounds(&self, id: &str) -> SnapshotRect {
+            self.read(|window| window.frame_snapshot().elements[id].bounds)
+        }
+
+        /// The colors of the icon and the label of a row, and its background.
+        fn paint(&self, id: &str) -> (Hsla, Hsla, Option<Hsla>) {
+            let row = self.bounds(id);
+            self.read(|window| {
+                let scene = window.rendered_scene();
+                let inside = |y: f32| y > row.y && y < row.bottom();
+                let mut sprites = scene
+                    .monochrome_sprites
+                    .iter()
+                    .filter(|sprite| inside(sprite.bounds.center().y.0))
+                    .collect::<Vec<_>>();
+                sprites.sort_by(|a, b| a.bounds.origin.x.0.total_cmp(&b.bounds.origin.x.0));
+                let label = sprites[1].color;
+                assert!(sprites[1..].iter().all(|glyph| glyph.color == label));
+                let background = [self.palette.hover_color, self.palette.danger_soft]
+                    .into_iter()
+                    .find(|color| {
+                        scene.quads.iter().any(|quad| {
+                            inside(quad.bounds.center().y.0) && quad.background == (*color).into()
+                        })
+                    });
+                (sprites[0].color, label, background)
+            })
+        }
+
+        fn point_at(&self, id: &str) {
+            let row = self.bounds(id);
+            self.window
+                .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(row.x + row.width / 2.0), px(row.center_y())),
+                    ..Default::default()
+                }));
+            self.window.request_frame();
+        }
+    }
+
+    #[test]
+    fn menu_panel_rows_and_separator_take_the_0_27_5_sizes() {
+        let menu = MenuWindow::open(ThemeMode::Light);
+        let panel = menu.bounds("menu");
+        // Five rows, one separator, and five gaps inside the padding.
+        assert_eq!((panel.width, panel.height), (180.0, 194.0));
+        for (id, top, height) in [
+            ("normal", 8.0, 30.0),
+            ("accent", 42.0, 30.0),
+            ("danger", 76.0, 30.0),
+            ("disabled", 110.0, 30.0),
+            ("separator", 144.0, 8.0),
+            ("last", 156.0, 30.0),
+        ] {
+            let child = menu.bounds(id);
+            assert_eq!(
+                (child.x - panel.x, child.y - panel.y),
+                (8.0, top),
+                "{id}: {child:?}"
+            );
+            assert_eq!((child.width, child.height), (164.0, height), "{id}");
+        }
+    }
+
+    #[test]
+    fn menu_rows_color_their_icon_label_and_background_by_kind_and_pointer() {
+        for theme in [ThemeMode::Light, ThemeMode::Dark] {
+            let palette = palette_for(theme);
+            let menu = MenuWindow::open(theme);
+            let (icon, text) = (palette.icon_primary, palette.text_primary);
+            let disabled = (palette.icon_disable, palette.text_secondary, None);
+            let hover = Some(palette.hover_color);
+            let red = (palette.danger, palette.danger, Some(palette.danger_soft));
+            for (id, rest, pointed) in [
+                ("normal", (icon, text, None), (icon, text, hover)),
+                (
+                    "accent",
+                    (palette.accent, text, None),
+                    (palette.accent, text, hover),
+                ),
+                ("danger", (icon, text, None), red),
+                ("disabled", disabled, disabled),
+                // A danger row that takes no action.
+                ("last", disabled, disabled),
+            ] {
+                assert_eq!(menu.paint(id), rest, "{theme:?} {id} at rest");
+                menu.point_at(id);
+                assert_eq!(menu.paint(id), pointed, "{theme:?} {id} under the pointer");
+            }
+        }
+    }
 }

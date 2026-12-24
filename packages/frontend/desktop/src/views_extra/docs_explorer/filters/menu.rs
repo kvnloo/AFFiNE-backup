@@ -6,9 +6,8 @@ use affine_i18n::Key;
 use blocksuite_editor::scroll::{ScrollAxis, wheel_delta};
 use ui::{
     App, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, prelude::FluentBuilder as _, px, svg,
+    Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use ui_tokens::icons;
 
 use affine_store::workspace_db::CollectionFilter;
 
@@ -18,18 +17,17 @@ use super::{
     has_value,
 };
 use crate::{
-    DesktopFlexExt as _,
     doc_store::{DesktopDocStore, SYSTEM_PROPERTIES, WorkspaceKind},
     motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement},
+    widgets::menu_item::{
+        MENU_GAP, MENU_PADDING, MENU_ROW_HEIGHT, MENU_SEPARATOR_HEIGHT, MenuRowKind, menu_check,
+        menu_divider, menu_label, menu_row_box, menu_surface,
+    },
 };
 
-/// The height of one menu row.
-const ROW_HEIGHT: f32 = 32.0;
-/// The height of the title and its divider: `2px` padding around a 22 px line, and the 1 px
-/// divider with 4 px margins.
-const TITLE_HEIGHT: f32 = 35.0;
-/// The padding and the border of the panel.
-const CHROME_HEIGHT: f32 = 10.0;
+/// The height of the title: `2px` padding around a 22 px line, and the separator with the gaps
+/// around both.
+const TITLE_HEIGHT: f32 = 26.0 + MENU_SEPARATOR_HEIGHT + 2.0 * MENU_GAP;
 /// The space that the menu keeps from the top and the bottom of the window.
 const WINDOW_MARGIN: f32 = 8.0;
 
@@ -249,24 +247,31 @@ fn menu_rows(
     Some((None, rows))
 }
 
-/// The height of the rows area in a window `viewport` pixels high, and the height of all rows.
+/// The height of a member row.
 const PEOPLE_ROW_HEIGHT: f32 = 34.0;
 
+/// The height of a row and the distance from its top to the top of the next row.
+fn row_metrics(people: bool) -> (f32, f32) {
+    if people {
+        (PEOPLE_ROW_HEIGHT, PEOPLE_ROW_HEIGHT)
+    } else {
+        (MENU_ROW_HEIGHT, MENU_ROW_HEIGHT + MENU_GAP)
+    }
+}
+
+/// The height of the rows area in a window `viewport` pixels high, and the height of all rows.
 fn rows_height(count: usize, title: bool, people: bool, viewport: f32) -> (f32, f32) {
-    let row = if people {
-        PEOPLE_ROW_HEIGHT
-    } else {
-        ROW_HEIGHT
-    };
-    let total = count.max(1) as f32 * row;
-    let header = if people {
-        super::people::HEADER_HEIGHT
+    let (row, stride) = row_metrics(people);
+    let total = count.max(1) as f32 * stride - (stride - row);
+    // The member list has no padding above its header.
+    let chrome = if people {
+        super::people::HEADER_HEIGHT + MENU_PADDING
     } else if title {
-        TITLE_HEIGHT
+        TITLE_HEIGHT + 2.0 * MENU_PADDING
     } else {
-        0.0
+        2.0 * MENU_PADDING
     };
-    let room = viewport - 2.0 * WINDOW_MARGIN - CHROME_HEIGHT - header;
+    let room = viewport - 2.0 * WINDOW_MARGIN - chrome;
     let room = if people { room.min(200.0) } else { room };
     (total.min(room.max(row)), total)
 }
@@ -363,11 +368,7 @@ pub(crate) fn move_highlight(fcx: &FilterCx, step: isize, window: &Window, app: 
         people,
         f32::from(window.viewport_size().height),
     );
-    let row_height = if people {
-        PEOPLE_ROW_HEIGHT
-    } else {
-        ROW_HEIGHT
-    };
+    let (row_height, stride) = row_metrics(people);
     fcx.menu.update(app, |state, cx| {
         let rendered = state.rendered_add_rows.get_mut();
         let current = match state.highlighted_property.as_deref() {
@@ -383,7 +384,7 @@ pub(crate) fn move_highlight(fcx: &FilterCx, step: isize, window: &Window, app: 
         };
         state.highlight = Some(row);
         state.highlighted_property = rendered.get(row).cloned().flatten();
-        let top = row as f32 * row_height;
+        let top = row as f32 * stride;
         state.scroll = state.scroll.min(top).max(top + row_height - height);
         cx.notify();
     });
@@ -430,11 +431,7 @@ pub(crate) fn render(
     let (menu, trigger) = state.menu?;
     let search = state.search.clone();
     let people = search.is_some();
-    let row_height = if people {
-        PEOPLE_ROW_HEIGHT
-    } else {
-        ROW_HEIGHT
-    };
+    let (row_height, stride) = row_metrics(people);
     let (title, rows) = menu_rows(menu, filters, store, fcx, &state.query)?;
     if menu == FilterMenu::AddFilter {
         let mut rendered = state.rendered_add_rows.borrow_mut();
@@ -457,7 +454,7 @@ pub(crate) fn render(
         None => state.highlight,
     };
     let close = fcx.clone();
-    let mut panel = crate::widgets::menu_item::menu_surface("filters.menu", fcx.theme, palette)
+    let mut panel = menu_surface("filters.menu", fcx.theme, palette)
         .snapshot(ui::snap_id!("{root}.menu"), Some(ui::snap_id!("{root}")))
         .w(px(if people {
             400.0_f32.min((f32::from(viewport.width) - 16.0).max(0.0))
@@ -465,7 +462,7 @@ pub(crate) fn render(
             230.0
         }))
         .overflow_hidden()
-        .text_color(palette.text_primary)
+        .when(people, |panel| panel.pt(px(0.0)).gap(px(0.0)))
         .on_click(|_, _, app| app.stop_propagation());
     if let Some(title) = title {
         panel = panel
@@ -473,12 +470,10 @@ pub(crate) fn render(
                 div()
                     .px(px(12.0))
                     .py(px(2.0))
-                    .text_size(px(14.0))
                     .font_weight(ui::FontWeight::MEDIUM)
-                    .line_height(px(22.0))
                     .child(title),
             )
-            .child(div().h(px(1.0)).my(px(4.0)).bg(palette.border));
+            .child(menu_divider(palette));
     }
     if let Some(search) = search
         && let FilterMenu::Value(index) = menu
@@ -507,7 +502,12 @@ pub(crate) fn render(
                 fcx,
             ));
     }
-    let mut list = div().relative().top(px(-offset)).flex().flex_col();
+    let mut list = div()
+        .relative()
+        .top(px(-offset))
+        .flex()
+        .flex_col()
+        .gap(px(stride - row_height));
     if rows.is_empty() {
         list = list.child(
             div()
@@ -533,23 +533,18 @@ pub(crate) fn render(
     let menu_parent = fcx.menu_root();
     for (row, item) in rows.into_iter().enumerate() {
         let fcx = fcx.clone();
+        let kind = if item.checked {
+            MenuRowKind::Accent
+        } else {
+            MenuRowKind::Normal
+        };
         list = list.child(
-            div()
-                .id(("filters.menu.item", row))
+            menu_row_box(("filters.menu.item", row), kind, palette)
                 .snapshot(fcx.menu_item_id(row), Some(ui::snap_id!("{menu_parent}")))
                 .snapshot_text(item.label.clone())
                 .snapshot_focused(item.checked)
-                .flex()
-                .flex_shrink(0.0)
-                .items_center()
-                .gap(px(8.0))
-                .h(px(row_height))
-                .px(px(8.0))
-                .rounded(px(4.0))
-                .text_size(px(14.0))
-                .cursor_pointer()
+                .when(people, |row| row.h(px(row_height)).px(px(8.0)))
                 .when(highlight == Some(row), |row| row.bg(palette.hover_color))
-                .hover(move |style| style.bg(palette.hover_color))
                 .children(item.dot.map(|color| {
                     div()
                         .size(px(12.0))
@@ -561,23 +556,9 @@ pub(crate) fn render(
                     item.member_avatar
                         .then(|| super::people::avatar(&item.label, 20.0, palette)),
                 )
-                .children(item.icon.map(|icon| {
-                    svg()
-                        .data(icon)
-                        .size(px(20.0))
-                        .flex_shrink(0.0)
-                        .text_color(palette.text_secondary)
-                }))
-                .child(div().flex_1().min_w_0().truncate().child(item.label))
-                .when(item.checked, |row| {
-                    row.child(
-                        svg()
-                            .data(icons::DONE.svg.as_bytes())
-                            .size(px(20.0))
-                            .flex_shrink(0.0)
-                            .text_color(palette.accent),
-                    )
-                })
+                .children(item.icon.map(|icon| kind.icon(icon, palette)))
+                .child(menu_label(item.label))
+                .when(item.checked, |row| row.child(menu_check(palette)))
                 .on_click(move |_, _, app| {
                     app.stop_propagation();
                     apply(&fcx, menu, item.property.as_deref(), &item.action, app);

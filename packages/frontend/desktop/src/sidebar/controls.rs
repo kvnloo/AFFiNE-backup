@@ -20,6 +20,9 @@ use crate::{
     motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement, TriggerBounds},
     settings_modal::WorkspaceAvatar,
     sidebar_tree::nav_row,
+    widgets::menu_item::{
+        MENU_MIN_WIDTH, MenuRowKind, menu_row, menu_submenu_arrow, menu_surface, menu_surface_base,
+    },
     workbench::DesktopShellView,
 };
 
@@ -229,7 +232,6 @@ pub(super) fn quick_actions(
             .child(command_dropdown(
                 "desktop.sidebar.new_doc_dropdown",
                 bounds,
-                164.0,
                 new_doc_menu(
                     store,
                     (language, today, theme),
@@ -292,7 +294,7 @@ fn new_doc_menu(
     let templates = template_focus.is_some();
     let id = "desktop.sidebar.new_doc_menu";
     let locale = Locale::parse(language);
-    let menu_palette = DesktopPalette {
+    let template_palette = DesktopPalette {
         hover_overlay: palette.hover_color,
         ..palette
     };
@@ -318,7 +320,7 @@ fn new_doc_menu(
             ui::snap_id!("desktop.sidebar.new_doc_templates.empty.link"),
             Some(ui::snap_id!("desktop.sidebar.new_doc_templates")),
             Key::ShellMenuNoTemplates.t(locale).into(),
-            (theme, menu_palette),
+            (theme, template_palette),
             link_focus,
             move |_, app| {
                 let _ = shell.update(app, |view, cx| {
@@ -341,7 +343,7 @@ fn new_doc_menu(
                 ("new-doc-template", ui::hash(&doc_id)).into(),
                 ui::snap_id!("desktop.sidebar.new_doc_template.{doc_id}"),
                 title,
-                menu_palette,
+                template_palette,
                 Some(template_doc_icon(store, doc, today, palette)),
             )
             .on_click(cx.listener(move |shell, _, window, cx| {
@@ -386,7 +388,7 @@ fn new_doc_menu(
             ]
             .into_iter()
             .map(|(action, snapshot, icon, label, mode)| {
-                nav_row(action, icon, label, false, menu_palette)
+                menu_row(action, label, Some(icon), MenuRowKind::Normal, palette)
                     .snapshot(snapshot, Some(ui::snap_id!("{id}")))
                     .snapshot_text(label)
                     .on_click(cx.listener(move |shell, _, window, cx| {
@@ -400,24 +402,20 @@ fn new_doc_menu(
             }),
         )
         .child(
-            nav_row(
+            menu_row(
                 "desktop.sidebar.new_doc_template",
-                icons::TEMPLATE.svg.as_bytes(),
                 Key::DesktopMenuTemplate.t(locale),
-                templates,
-                menu_palette,
+                Some(icons::TEMPLATE.svg.as_bytes()),
+                MenuRowKind::Normal,
+                palette,
             )
+            .when(templates, |row| row.bg(palette.hover_color))
             .snapshot(
                 ui::snap_id!("desktop.sidebar.new_doc_template"),
                 Some(ui::snap_id!("{id}")),
             )
             .relative()
-            .child(
-                svg()
-                    .data(icons::ARROW_RIGHT_SMALL.svg.as_bytes())
-                    .size(px(16.0))
-                    .text_color(palette.text_secondary),
-            )
+            .child(menu_submenu_arrow(palette))
             .child(trigger_hit_area(template_bounds.clone()))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.state.sidebar.popup = Some(if templates {
@@ -494,21 +492,16 @@ fn dropdown_for_trigger(
         .enter_key(key)
 }
 
-/// A dropdown of a command menu at least `width` wide.
+/// A dropdown of a command menu.
 fn command_dropdown(
     key: &'static str,
     bounds: PopupTriggerBounds,
-    width: f32,
     panel: Stateful<ui::Div>,
 ) -> impl IntoElement {
-    AnchoredOverlay::for_trigger(
-        bounds,
-        OverlayPlacement::Start,
-        command_root(key, width, panel),
-    )
-    .gap(px(4.0))
-    .margin(px(8.0))
-    .enter_key(key)
+    AnchoredOverlay::for_trigger(bounds, OverlayPlacement::Start, command_root(key, panel))
+        .gap(px(4.0))
+        .margin(px(8.0))
+        .enter_key(key)
 }
 
 fn button(
@@ -595,36 +588,41 @@ fn popup_surface(
     width: f32,
     palette: DesktopPalette,
 ) -> Stateful<ui::Div> {
-    surface(id, palette).w(px(width))
+    sidebar_panel(menu_surface_base(id.0, theme_of(palette)).p(px(4.0)), id.1).w(px(width))
 }
 
-/// The root of an overlay with a command `panel` at least `width` wide: a long label of a
+/// The root of an overlay with a command `panel`: a long label of a
 /// language widens it up to the room in the window, and the overlay limits the minimum width in a
 /// narrow window. The root is a block, so the panel takes its definite width and rows with a
 /// relative width fill the panel; as the root of the overlay, the panel would leave them at the
 /// width of their content.
-pub(super) fn command_root(
-    key: &'static str,
-    width: f32,
-    panel: impl IntoElement,
-) -> Stateful<ui::Div> {
-    div().id(key).min_w(px(width)).child(panel)
+pub(super) fn command_root(key: &'static str, panel: impl IntoElement) -> Stateful<ui::Div> {
+    div().id(key).min_w(px(MENU_MIN_WIDTH)).child(panel)
 }
 
 fn surface(
     (id, snapshot): (&'static str, ui::SnapshotId),
     palette: DesktopPalette,
 ) -> Stateful<ui::Div> {
-    let mode = if palette.bg_canvas.l < 0.5 {
-        ThemeMode::Dark
-    } else {
-        ThemeMode::Light
-    };
-    let mut panel = crate::widgets::menu_item::menu_surface(id, mode, palette)
+    // The root holds the minimum width, which a narrow window can make smaller.
+    let panel = menu_surface(id, theme_of(palette), palette).min_w(px(0.0));
+    sidebar_panel(panel, snapshot)
+}
+
+fn sidebar_panel(panel: Stateful<ui::Div>, snapshot: ui::SnapshotId) -> Stateful<ui::Div> {
+    let mut panel = panel
         .snapshot(snapshot, Some(ui::snap_id!("desktop.sidebar")))
         .on_click(|_, _, app| app.stop_propagation());
     panel.style().max_size.width = Some(ui::relative(1.0).into());
     panel
+}
+
+fn theme_of(palette: DesktopPalette) -> ThemeMode {
+    if palette.bg_canvas.l < 0.5 {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    }
 }
 
 #[cfg(test)]
@@ -868,7 +866,7 @@ mod tests {
                 if self.command {
                     let panel =
                         surface(("test.popup", ui::snap_id!("test.popup")), palette).child(row);
-                    root.child(command_dropdown("test.dropdown", trigger, 164.0, panel))
+                    root.child(command_dropdown("test.dropdown", trigger, panel))
                 } else {
                     let panel =
                         popup_surface(("test.popup", ui::snap_id!("test.popup")), 240.0, palette)
@@ -883,7 +881,7 @@ mod tests {
         for (command, width, label, expected) in [
             (false, 1280, long, Some(240.0)),
             (false, 150, "Workspace", Some(134.0)),
-            (true, 1280, "Page", Some(164.0)),
+            (true, 1280, "Page", Some(180.0)),
             (true, 1280, long, None),
             (true, 150, "Page", Some(134.0)),
         ] {
@@ -920,7 +918,7 @@ mod tests {
             match expected {
                 Some(expected) => assert_eq!(panel.width, expected, "{context}"),
                 None => assert!(
-                    panel.width > 164.0 && panel.width <= width as f32 - 16.0,
+                    panel.width > 180.0 && panel.width <= width as f32 - 16.0,
                     "{context}"
                 ),
             }
@@ -928,9 +926,9 @@ mod tests {
                 panel.x >= 8.0 && panel.x + panel.width <= width as f32 - 8.0,
                 "{context}"
             );
-            // A command row fills the panel within its 4 px padding and 1 px border.
+            // A command row fills the panel within its 8 px padding.
             if command {
-                assert_eq!(row.width, panel.width - 10.0, "{context}: {row:?}");
+                assert_eq!(row.width, panel.width - 16.0, "{context}: {row:?}");
             }
         }
     }

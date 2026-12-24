@@ -27,11 +27,12 @@ use crate::{
         ConfirmAction, ConfirmIds, ConfirmKey, ConfirmModal, confirm_key, float_confirm,
     },
     motion::anchored_overlay::OverlayPlacement,
+    widgets::menu_item::menu_divider,
     workbench::DesktopShellView,
 };
 
 use super::properties::glyph;
-pub(super) use super::properties::{MenuEntry, menu_header, menu_item, menu_panel, menu_separator};
+pub(super) use super::properties::{MenuEntry, menu_header, menu_item, menu_panel};
 
 const EDIT_MENU_ID: &str = "desktop.settings.properties.menu.edit";
 /// The visibility values of a property with their labels, in the order of the menu.
@@ -377,18 +378,17 @@ impl SettingsModal {
                 highlight == Some(index),
                 page,
                 &shell,
-                mode,
                 palette,
             )
         };
         menu_panel(EDIT_MENU_ID, mode, palette)
             .child(name_row)
             .child(type_row)
-            .child(menu_separator(palette))
+            .child(menu_divider(palette))
             .child(item(0))
             .child(item(1))
             .child(item(2))
-            .child(menu_separator(palette))
+            .child(menu_divider(palette))
             .child(item(3))
     }
 

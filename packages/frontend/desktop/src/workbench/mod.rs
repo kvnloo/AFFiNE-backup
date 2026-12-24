@@ -1037,6 +1037,14 @@ mod tests {
         ui.input(|input| input.replace_text_in_range(None, &long_title));
         ui.key("enter");
         ui.click("desktop.topbar.more");
+        // The menu is taller than the window.
+        ui.window
+            .dispatch_input(ui::PlatformInput::Scroll(ui::ScrollEvent {
+                position: ui.center("desktop.header.menu"),
+                delta: ui::ScrollDelta::Pixels(point(px(0.0), px(-1000.0))),
+                ..Default::default()
+            }));
+        ui.window.request_frame();
         ui.click("desktop.header.menu.trash");
 
         ui.app.update(|cx| {

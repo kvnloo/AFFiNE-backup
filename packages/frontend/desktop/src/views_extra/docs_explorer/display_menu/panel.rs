@@ -182,7 +182,7 @@ pub(super) fn build_menu_panel(
     let m_keys = menu_entity.clone();
     let state_close = controls.state.clone();
     let return_focus = controls.focus.clone();
-    crate::widgets::menu_item::menu_surface_base(panel_id, theme, palette)
+    crate::widgets::menu_item::menu_surface_base(panel_id, theme)
         .snapshot(snapshot, Some(ui::snap_id!("desktop.workbench")))
         .w(px(width))
         .text_color(palette.text_primary)

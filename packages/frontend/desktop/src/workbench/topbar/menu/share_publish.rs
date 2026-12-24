@@ -10,10 +10,11 @@ use crate::{
     DesktopFlexExt, DesktopPalette, DesktopShellView,
     motion::anchored_overlay::{AnchoredOverlay, OverlayPlacement},
     split_view::DocViewMode,
+    widgets::menu_item::{MenuRowKind, menu_check, menu_surface},
 };
 
 use super::{
-    ControlId, DocTarget, OverlayKind, ShareOverlayBounds, button, glyph,
+    ControlId, DocTarget, OverlayKind, ShareOverlayBounds, button, glyph, menu_item,
     share_copy_link::bounds_probe,
 };
 
@@ -117,12 +118,19 @@ pub(super) fn render_publish_to_web_section(
             let open = bounds.access_open.clone();
             let area = bounds.access_panel.clone();
             let target = target.clone();
-            button(
+            let selected = public == is_public;
+            menu_item(
                 ControlId::new(
                     ("share-access-option", usize::from(public)),
                     ui::snap_id!("desktop.header.share.access.{public}"),
                 ),
-                false,
+                label,
+                icon,
+                if selected {
+                    MenuRowKind::Accent
+                } else {
+                    MenuRowKind::Normal
+                },
                 palette,
                 cx.listener(move |shell, _, _, cx| {
                     open.set(false);
@@ -142,18 +150,9 @@ pub(super) fn render_publish_to_web_section(
                     cx.notify();
                 }),
             )
-            .px(px(8.0))
-            .gap(px(8.0))
-            .snapshot_text(label)
-            .child(glyph(icon.svg.as_bytes(), palette.text_secondary))
-            .child(div().flex_1().child(label))
-            .when(public == is_public, |row| {
-                row.child(glyph(icons::DONE.svg.as_bytes(), palette.text_secondary))
-            })
+            .when(selected, |row| row.child(menu_check(palette)))
         });
-        let menu = crate::widgets::menu_item::menu_surface("share-access-menu", theme, palette)
-            .min_w(px(148.0))
-            .children(rows);
+        let menu = menu_surface("share-access-menu", theme, palette).children(rows);
         panel = panel.child(
             AnchoredOverlay::for_trigger(
                 bounds.access_trigger.clone(),
