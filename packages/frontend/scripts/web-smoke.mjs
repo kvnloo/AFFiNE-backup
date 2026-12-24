@@ -623,6 +623,41 @@ async function checkLinkField(cdp) {
   console.log('Link field composition, paste, apply, and dismissal passed');
 }
 
+// The bundled fonts have no Devanagari or Bengali glyphs, so the browser must draw each unit
+// of these words. The check reads the draw calls, because a runner can lack a system font.
+async function checkScriptFallback(cdp) {
+  const { evaluate, click, waitValue, key } = inputProbe(cdp);
+  const units = ['हि', 'न्दी', 'অ্যা', 'প'];
+  await evaluate(`{
+    const drawn = (window.__drawnText = []);
+    const context = OffscreenCanvasRenderingContext2D.prototype;
+    const { fillText } = context;
+    context.fillText = function (text, ...rest) {
+      drawn.push(text);
+      return fillText.call(this, text, ...rest);
+    };
+    window.__restoreFillText = () => { context.fillText = fillText; };
+  }`);
+  const { value, offset } = await click([331, 254]);
+  const text = 'हिन्दी অ্যাপ';
+  await cdp.send('Input.insertText', { text });
+  await waitValue(value.slice(0, offset) + text + value.slice(offset));
+  let drawn = [];
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    drawn = await evaluate('window.__drawnText');
+    if (units.every(unit => drawn.includes(unit))) break;
+    await sleep(50);
+  }
+  await evaluate('window.__restoreFillText()');
+  assert.deepEqual(
+    units.filter(unit => !drawn.includes(unit)),
+    []
+  );
+  await key('z', 'KeyZ', 90, 2);
+  await waitValue(value);
+  console.log('Browser fallback of Devanagari and Bengali text passed');
+}
+
 async function main() {
   const args = parseArgs(process.argv);
   const pkgJs = path.join(WEB_DIR, 'pkg', 'playground.js');
@@ -769,6 +804,7 @@ async function main() {
     if (!args.query) {
       await checkComposition(cdp);
       await checkLinkField(cdp);
+      await checkScriptFallback(cdp);
       const baselines = await measureSurfaceBaselines(inputProbe(cdp).evaluate);
       assert.deepEqual(
         baselines,

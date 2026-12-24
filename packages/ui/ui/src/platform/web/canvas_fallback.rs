@@ -9,7 +9,10 @@
 //! Flags accept two regional indicators, not only assigned country codes. ZWJ
 //! support is limited to person/profession pairs and a small explicit allowlist;
 //! tags are limited to the three subdivision flags. Other sequences stay on Cosmic.
+//! `script_fallback` lists the other scripts that stay readable when each grapheme is
+//! drawn alone.
 
+use super::script_fallback;
 use unicode_properties::{EmojiStatus, GeneralCategory, UnicodeEmoji, UnicodeGeneralCategory};
 use unicode_script::{Script, UnicodeScript};
 use unicode_segmentation::UnicodeSegmentation;
@@ -21,9 +24,9 @@ pub enum CanvasFontFallback {
     Disabled,
     /// Use Canvas for eligible emoji, including missing text-presentation symbols.
     Emoji,
-    /// Also allow approximate independent rendering of eligible horizontal CJK text.
+    /// Also allow approximate independent rendering of eligible horizontal text.
     #[default]
-    EmojiAndCjk,
+    EmojiAndText,
 }
 
 impl CanvasFontFallback {
@@ -32,7 +35,7 @@ impl CanvasFontFallback {
         match self {
             Self::Disabled => false,
             Self::Emoji => is_emoji,
-            Self::EmojiAndCjk => true,
+            Self::EmojiAndText => true,
         }
     }
 }
@@ -57,7 +60,7 @@ pub fn classify_canvas_fallback(grapheme: &str) -> Option<CanvasFallback> {
         return None;
     }
 
-    if is_cjk(grapheme) {
+    if is_cjk(grapheme) || script_fallback::draws_alone(grapheme) {
         Some(CanvasFallback {
             is_emoji: false,
             emoji_presentation: false,

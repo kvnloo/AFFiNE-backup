@@ -1,4 +1,5 @@
-use crate::platform::web::canvas_fallback::classify_canvas_fallback;
+use super::canvas_fallback::classify_canvas_fallback;
+use super::script_fallback::joins_next;
 use crate::{FontId, FontRun, LineLayout, Pixels, Point, ShapedGlyph, ShapedRun};
 use smallvec::SmallVec;
 use std::ops::Range;
@@ -31,7 +32,7 @@ pub(crate) fn collect_candidates(
     let mut font_runs = font_runs.iter().peekable();
     let mut font_run = font_runs.next();
     let mut run_end = font_run.map_or(0, |run| run.len);
-    let mut candidates = Vec::new();
+    let mut candidates: Vec<Candidate> = Vec::new();
     for (start, grapheme) in text.grapheme_indices(true) {
         while start >= run_end {
             font_run = font_runs.next();
@@ -50,6 +51,14 @@ pub(crate) fn collect_candidates(
         let Some(fallback) = classify_canvas_fallback(grapheme) else {
             continue;
         };
+        if let Some(previous) = candidates.last_mut()
+            && previous.source.end == start
+            && previous.font_id == run.font_id
+            && joins_next(&text[previous.source.clone()], grapheme)
+        {
+            previous.source.end = end;
+            continue;
+        }
         candidates.push(Candidate {
             source: start..end,
             font_id: run.font_id,

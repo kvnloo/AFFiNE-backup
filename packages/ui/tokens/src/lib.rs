@@ -71,9 +71,74 @@ pub const fn bundled_script_font_bytes() -> [&'static [u8]; 2] {
     [NOTO_SANS_ARABIC_REGULAR_TTF, NOTO_SANS_HEBREW_REGULAR_TTF]
 }
 
+/// System fonts for scripts without a bundled font, as paths in order of preference.
+/// Each group covers one set of scripts.
+#[cfg(target_os = "linux")]
+const LINUX_SCRIPT_FONTS: [&[&str]; 2] = [
+    // Chinese, Japanese, and Korean
+    &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    ],
+    // Devanagari
+    &[
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+        "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf",
+    ],
+];
+
+/// Reads the installed system fonts for scripts without a bundled font, because the Linux
+/// text system does not scan the fonts of the host.
+#[cfg(target_os = "linux")]
+pub fn linux_script_font_bytes() -> Vec<Vec<u8>> {
+    first_readable_fonts(&LINUX_SCRIPT_FONTS)
+}
+
+/// Reads the first font of each group that is readable and not empty.
+#[cfg(any(target_os = "linux", all(test, not(target_family = "wasm"))))]
+fn first_readable_fonts(groups: &[&[&str]]) -> Vec<Vec<u8>> {
+    groups
+        .iter()
+        .filter_map(|paths| {
+            paths
+                .iter()
+                .filter_map(|path| std::fs::read(path).ok())
+                .find(|bytes| !bytes.is_empty())
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn each_font_group_gives_its_first_readable_font() {
+        const REGULAR: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf"
+        );
+        const HEBREW: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fonts/noto/NotoSansHebrew-Regular.ttf"
+        );
+        const MISSING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/missing.ttf");
+        for (groups, expected) in [
+            (&[&[MISSING, REGULAR, HEBREW][..]][..], &[REGULAR][..]),
+            (&[&[MISSING], &[HEBREW]], &[HEBREW]),
+            (&[&[HEBREW], &[REGULAR]], &[HEBREW, REGULAR]),
+            (&[&[MISSING]], &[]),
+        ] {
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|path| std::fs::read(path).unwrap())
+                .collect();
+            assert!(first_readable_fonts(groups) == expected, "{groups:?}");
+        }
+    }
 
     #[test]
     fn bundled_fonts_are_non_empty_ttf_blobs() {

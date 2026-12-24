@@ -77,42 +77,25 @@ pub use ui_i18n::Locale;
 pub use views::{MobileShellView, NativeSelectionUi};
 pub use workspace_bridge::{MobileWorkspaceBridge, blocks_from_snapshot};
 
-#[cfg(all(target_os = "linux", not(target_arch = "wasm32")))]
-const LINUX_CJK_FONT_CANDIDATES: [&str; 4] = [
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-];
-
 /// Register bundled Inter, IBM Plex Mono, Noto Sans Arabic, and Noto Sans Hebrew fonts.
 ///
 /// On native Linux (where headless `CosmicTextSystem::new_without_system_fonts` skips host font
-/// scanning), also loads the first available system CJK fallback font so `zh-Hans` glyphs render
-/// without bundling a CJK font into mobile binaries.
+/// scanning), also loads the installed system fonts for CJK and Devanagari
+/// (`ui_tokens::linux_script_font_bytes`), so mobile binaries bundle no font for these scripts.
 pub fn register_mobile_fonts(cx: &App) -> anyhow::Result<()> {
-    let base_fonts = bundled_font_bytes()
+    let fonts = bundled_font_bytes()
         .into_iter()
         .chain(bundled_script_font_bytes())
         .map(Cow::Borrowed);
 
-    #[cfg(all(target_os = "linux", not(target_arch = "wasm32")))]
-    let fonts: Vec<Cow<'static, [u8]>> = {
-        let mut list: Vec<Cow<'static, [u8]>> = base_fonts.collect();
-        for path in LINUX_CJK_FONT_CANDIDATES {
-            if let Ok(bytes) = std::fs::read(path)
-                && !bytes.is_empty()
-            {
-                list.push(Cow::Owned(bytes));
-                break;
-            }
-        }
-        list
-    };
-    #[cfg(not(all(target_os = "linux", not(target_arch = "wasm32"))))]
-    let fonts: Vec<Cow<'static, [u8]>> = base_fonts.collect();
+    #[cfg(target_os = "linux")]
+    let fonts = fonts.chain(
+        ui_tokens::linux_script_font_bytes()
+            .into_iter()
+            .map(Cow::Owned),
+    );
 
-    cx.text_system().add_fonts(fonts)
+    cx.text_system().add_fonts(fonts.collect())
 }
 
 struct PageSerifFont(LazyCell<&'static str, Box<dyn FnOnce() -> &'static str>>);

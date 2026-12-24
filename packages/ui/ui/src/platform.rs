@@ -19,6 +19,8 @@ mod path_tests;
 #[cfg(target_family = "wasm")]
 pub mod web;
 #[cfg(all(test, not(target_family = "wasm")))]
+mod web_font_fallback_tests;
+#[cfg(all(test, not(target_family = "wasm")))]
 #[path = "platform/web/fast/ime_edit.rs"]
 mod web_ime_edit_unit_tests;
 #[cfg(all(test, not(target_family = "wasm")))]

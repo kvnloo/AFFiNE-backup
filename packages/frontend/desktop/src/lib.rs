@@ -324,39 +324,22 @@ pub(crate) trait DesktopFlexExt: Styled {
 
 impl<T: Styled> DesktopFlexExt for T {}
 
-#[cfg(all(target_os = "linux", not(target_arch = "wasm32")))]
-const LINUX_CJK_FONT_CANDIDATES: [&str; 4] = [
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-];
-
 /// Register bundled Inter, IBM Plex Mono, and script fallback fonts.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn register_desktop_fonts(cx: &App) -> anyhow::Result<()> {
-    let base_fonts = bundled_font_bytes()
+    let fonts = bundled_font_bytes()
         .into_iter()
         .chain(bundled_script_font_bytes())
         .map(Cow::Borrowed);
 
     #[cfg(target_os = "linux")]
-    let fonts: Vec<Cow<'static, [u8]>> = {
-        let mut list: Vec<Cow<'static, [u8]>> = base_fonts.collect();
-        for path in LINUX_CJK_FONT_CANDIDATES {
-            if let Ok(bytes) = std::fs::read(path)
-                && !bytes.is_empty()
-            {
-                list.push(Cow::Owned(bytes));
-                break;
-            }
-        }
-        list
-    };
-    #[cfg(not(target_os = "linux"))]
-    let fonts: Vec<Cow<'static, [u8]>> = base_fonts.collect();
+    let fonts = fonts.chain(
+        ui_tokens::linux_script_font_bytes()
+            .into_iter()
+            .map(Cow::Owned),
+    );
 
-    cx.text_system().add_fonts(fonts)
+    cx.text_system().add_fonts(fonts.collect())
 }
 
 /// Register web-fetched fonts queued via `register_web_desktop_font`.

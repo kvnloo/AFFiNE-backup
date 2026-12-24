@@ -58,6 +58,14 @@ else
       die "missing Lavapipe ICD or NotoSansCJK-Regular.ttc; run: sudo apt-get install -y mesa-vulkan-drivers libvulkan1 fonts-noto-cjk fonts-noto-color-emoji"
     fi
   fi
+  # Devanagari text, such as the Hindi row of the language menu, shows boxes without one of
+  # these fonts. `ui_tokens::linux_script_font_bytes` reads the same paths.
+  if [ ! -f /usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf ] \
+    && [ ! -f /usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf ]; then
+    log "installing the missing Lohit Devanagari font"
+    { sudo -n apt-get update -qq && sudo -n apt-get install -y -qq fonts-lohit-deva; } >&2 \
+      || log "Devanagari text will show boxes; run: sudo apt-get install -y fonts-lohit-deva"
+  fi
   [ "$CHECK_ENV" -eq 1 ] && { log "env ok: Linux/x86_64 glibc=$glibc_ver tier1=$GLIBC_OK"; exit 0; }
 fi
 [ -n "$BIN" ] || die "--bin is required"
