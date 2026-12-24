@@ -591,6 +591,7 @@ impl IosEditorRuntime {
 mod tests {
     use std::time::Duration;
 
+    use affine_client::{DirectKind, Origin};
     use affine_mobile::MobileSheet;
 
     use super::*;
@@ -722,27 +723,87 @@ mod tests {
     }
 
     #[test]
-    fn covered_page_editor_reports_its_menu_request_without_a_selection() {
-        let mut rt = IosEditorRuntime::new_shell(390.0, 844.0, 3.0, FormFactor::Phone, &launch())
-            .expect("shell runtime");
-        let _ = rt.render_frame(0.1);
-        assert_eq!(rt.document_selection_geometry().menu_request_seq, 0);
-        show_test_pages(&mut rt);
-        tap(&mut rt, 1, "mobile.home.doc.");
-        focus_page_text(&mut rt);
-        rt.app
-            .update(|cx| {
-                rt.view()
-                    .update(cx, |view, _, _| view.bump_selection_menu_request_seq())
-            })
-            .expect("page editor");
-        let shown = rt.document_selection_geometry();
-        assert_eq!((shown.has_selection, shown.menu_request_seq), (true, 1));
+    fn page_editor_without_input_reports_its_menu_request_without_a_selection() {
+        type Leave = fn(&mut IosEditorRuntime);
+        type Return = fn(&mut IosEditorRuntime, &str);
+        fn show_page(rt: &mut IosEditorRuntime, doc_id: &str) {
+            with_shell(rt, |shell| {
+                shell
+                    .state
+                    .open_doc(doc_id, Origin::Direct(DirectKind::Home));
+            });
+            let _ = rt.render_frame(0.7);
+        }
+        let cases: [(&str, Leave, Return); 2] = [
+            (
+                "under a sheet",
+                |rt| open_sheet(rt, MobileSheet::DocActions),
+                |rt, _| {
+                    assert!(rt.handle_back());
+                    let _ = rt.render_frame(0.7);
+                },
+            ),
+            (
+                "without page content",
+                |rt| {
+                    let missing = with_shell(rt, |shell| {
+                        let shown = shell.state.page_doc_id().map(str::to_owned);
+                        let ws = shell.state.active_workspace_mut();
+                        ws.store_backed = true;
+                        ws.docs()
+                            .iter()
+                            .map(|doc| doc.id.clone())
+                            .find(|id| {
+                                Some(id) != shown.as_ref() && ws.doc_crdt_revision(id).is_none()
+                            })
+                            .expect("a page without stored content")
+                    });
+                    show_page(rt, &missing);
+                },
+                show_page,
+            ),
+        ];
+        for (label, leave, come_back) in cases {
+            let mut rt =
+                IosEditorRuntime::new_shell(390.0, 844.0, 3.0, FormFactor::Phone, &launch())
+                    .expect("shell runtime");
+            let _ = rt.render_frame(0.1);
+            assert_eq!(rt.document_selection_geometry().menu_request_seq, 0);
+            show_test_pages(&mut rt);
+            tap(&mut rt, 1, "mobile.home.doc.");
+            focus_page_text(&mut rt);
+            rt.app
+                .update(|cx| {
+                    rt.view()
+                        .update(cx, |view, _, _| view.bump_selection_menu_request_seq())
+                })
+                .expect("page editor");
+            let doc_id = with_shell(&mut rt, |shell| {
+                shell.state.page_doc_id().expect("page").to_owned()
+            });
+            let shown = rt.document_selection_geometry();
+            assert_eq!(
+                (shown.has_selection, shown.menu_request_seq),
+                (true, 1),
+                "{label}"
+            );
 
-        open_sheet(&mut rt, MobileSheet::DocActions);
-        let covered = rt.document_selection_geometry();
-        assert_eq!((covered.has_selection, covered.action_mask), (false, 0));
-        assert_eq!(covered.menu_request_seq, 1);
+            leave(&mut rt);
+            let away = rt.document_selection_geometry();
+            assert_eq!(
+                (away.has_selection, away.action_mask, away.menu_request_seq),
+                (false, 0, 1),
+                "{label}"
+            );
+
+            come_back(&mut rt, &doc_id);
+            let back = rt.document_selection_geometry();
+            assert_eq!(
+                (back.has_selection, back.menu_request_seq),
+                (true, 1),
+                "{label}"
+            );
+        }
     }
 
     fn open_sheet(rt: &mut IosEditorRuntime, sheet: MobileSheet) {
@@ -1046,7 +1107,6 @@ mod tests {
 
     #[test]
     fn first_workspace_is_read_only_until_mount_and_keeps_two_documents_on_reopen() {
-        use affine_client::{DirectKind, Origin};
         use affine_mobile::host_sync_bridge::FIRST_WORKSPACE_NAME;
         let base = std::env::temp_dir().join(format!("affine-ios-first-{}", uuid::Uuid::new_v4()));
         let id = "67e35dd7-ee96-4c93-b844-0ba9da349d7e";

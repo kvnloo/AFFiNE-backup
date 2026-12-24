@@ -35,6 +35,11 @@ impl MobileShellView {
         self.page_editor.entity()
     }
 
+    /// The embedded editor, also while the page of the route has no content to show.
+    pub fn mounted_page_editor(&self) -> Option<&ui::Entity<playground::PlaygroundView>> {
+        self.page_editor.mounted()
+    }
+
     /// Let the native host draw the selection UI of the embedded editor (see
     /// [`NativeSelectionUi`]).
     pub fn set_native_selection_ui(&mut self, selection_ui: NativeSelectionUi) {

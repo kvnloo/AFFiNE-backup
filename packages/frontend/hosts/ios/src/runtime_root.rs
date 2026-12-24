@@ -37,25 +37,23 @@ impl RuntimeRoot {
     /// The root editor, or the shell's embedded editor while the `Page` route shows
     /// without a sheet that captures input.
     pub(crate) fn editor(self, cx: &App) -> Option<Entity<PlaygroundView>> {
-        match self {
-            Self::Editor(handle) => handle.entity(cx).ok(),
-            Self::Shell(handle) => {
-                let shell = handle.read(cx).ok()?;
-                if !matches!(shell.state.route, MobileRoute::Page(_))
-                    || shell.state.active_sheet_captures_input()
-                {
-                    return None;
-                }
-                shell.page_editor().cloned()
+        if let Self::Shell(handle) = self {
+            let shell = handle.read(cx).ok()?;
+            if !matches!(shell.state.route, MobileRoute::Page(_))
+                || shell.state.active_sheet_captures_input()
+                || shell.page_editor().is_none()
+            {
+                return None;
             }
         }
+        self.mounted_editor(cx)
     }
 
     /// The root editor, or the embedded editor of the shell also while it takes no input.
     pub(crate) fn mounted_editor(self, cx: &App) -> Option<Entity<PlaygroundView>> {
         match self {
             Self::Editor(handle) => handle.entity(cx).ok(),
-            Self::Shell(handle) => handle.read(cx).ok()?.page_editor().cloned(),
+            Self::Shell(handle) => handle.read(cx).ok()?.mounted_page_editor().cloned(),
         }
     }
 }

@@ -155,6 +155,10 @@ impl EmbeddedPageEditor {
         self.entity.as_ref().filter(|_| !self.waiting)
     }
 
+    pub(super) fn mounted(&self) -> Option<&Entity<PlaygroundView>> {
+        self.entity.as_ref()
+    }
+
     /// Use `selection_ui` from the next sync on. The options of an editor are fixed when it is
     /// made, so a change drops the current editor.
     pub(super) fn set_selection_ui(&mut self, selection_ui: NativeSelectionUi) {

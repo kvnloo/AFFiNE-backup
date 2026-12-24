@@ -1338,6 +1338,18 @@ struct IosHostS3SmokeTest {
     await waitForPageBlocks(host) { controller.renderFrameNow() }
     guard let block = shellNodeCenter(host, "mobile.page.block.") else { return }
 
+    func scroll(by dy: CGFloat, _ label: String) async {
+      let end = CGPoint(x: block.x, y: block.y + dy)
+      touchID += 1
+      touch(0, block)
+      touch(1, end)
+      await settle()
+      requireS3(selection().menu_suppressed_for_motion, "\(label): a scroll must hide the menu")
+      touch(3, end)
+      await settle()
+      requireS3(!selection().menu_suppressed_for_motion, "\(label): the scroll must end")
+    }
+
     try await countingEditMenus { menus in
       for pending in [false, true] {
         let label = pending ? "pending request" : "shown request"
@@ -1368,19 +1380,15 @@ struct IosHostS3SmokeTest {
         requireS3(canvas.isFirstResponder, "\(label): the canvas must be first responder")
         requireS3(menus() == shown, "\(label): a closed sheet must show no menu, got \(menus() - shown)")
 
+        await scroll(by: -24, label)
+        requireS3(menus() == shown, "\(label): a scroll must not bring back an expired menu")
+
         // UIKit reports a finished gesture on the same selection.
         affine_ios_host_bump_selection_menu_request_seq(host)
         await settle()
         requireS3(menus() == shown + 1, "\(label): a new request must show the menu")
 
-        touchID += 1
-        touch(0, block)
-        touch(1, CGPoint(x: block.x, y: block.y - 24))
-        await settle()
-        requireS3(selection().menu_suppressed_for_motion, "\(label): a scroll must hide the menu")
-        touch(3, CGPoint(x: block.x, y: block.y - 24))
-        await settle()
-        requireS3(!selection().menu_suppressed_for_motion, "\(label): the scroll must end")
+        await scroll(by: 24, label)
         requireS3(menus() == shown + 2, "\(label): the menu must return after the scroll")
       }
     }
