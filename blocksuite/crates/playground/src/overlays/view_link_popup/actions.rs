@@ -3,9 +3,9 @@
 //! matching BlockSuite `0.27.5` `link/configs/toolbar.ts` and `reference/configs/toolbar.ts`.
 
 use blocksuite_editor::i18n::Key;
-use blocksuite_playground_doc::{schema::BlockSpec, session::FormatWrite};
+use blocksuite_playground_doc::{read::RichText, schema::BlockSpec, session::FormatWrite};
 use ui::{ClipboardItem, Context, Window};
-use y_octo::{Any, SessionValue, TextAttributes, TextDeltaOp};
+use y_octo::{AHashMap, Any, SessionValue, TextAttributes, TextDeltaOp};
 
 use crate::{
     PlaygroundView,
@@ -28,6 +28,45 @@ fn slice_utf16_range(text: &str, start: usize, end: usize) -> String {
     } else {
         String::from_utf16_lossy(&units[s..e])
     }
+}
+
+/// Every inline reference to `page_id` in `rich`, in text order.
+fn references_to<'a>(
+    rich: &'a RichText,
+    page_id: &'a str,
+) -> impl Iterator<Item = &'a AHashMap<String, Any>> {
+    rich.delta.iter().filter_map(move |op| {
+        let TextDeltaOp::Insert {
+            format: Some(attrs),
+            ..
+        } = op
+        else {
+            return None;
+        };
+        let Some(Any::Object(reference)) = attrs.get("reference") else {
+            return None;
+        };
+        (matches!(reference.get("type"), Some(Any::String(kind)) if super::is_reference_kind(kind))
+            && matches!(reference.get("pageId"), Some(Any::String(id)) if id == page_id))
+        .then_some(&**reference)
+    })
+}
+
+/// The reference that a read-only action follows: the one at `offset`, or, after the text
+/// moved, any reference to the page when all of them have the same `params`. References with
+/// different `params` give `None`, so the action takes the document without a wrong block.
+fn live_reference_object(
+    rich: &RichText,
+    offset: usize,
+    page_id: &str,
+) -> Option<AHashMap<String, Any>> {
+    reference_object_at(rich, offset, page_id).or_else(|| {
+        let mut references = references_to(rich, page_id);
+        let first = references.next()?;
+        references
+            .all(|other| other.get("params") == first.get("params"))
+            .then(|| first.clone())
+    })
 }
 
 impl PlaygroundView {
@@ -59,10 +98,19 @@ impl PlaygroundView {
                 | LinkPopupAction::OpenInCenterPeek
                 | LinkPopupAction::Copy
         );
-        let live_text = self
-            .page()
-            .and_then(|page| page.read_editable_text(target.block_id()).ok());
-        let Some((doc_text, live_spans)) = live_text.and_then(|(doc_text, _)| {
+        // A hover target counts its offsets in the painted text, which holds an uncommitted
+        // composition. A read-only action reads that text. A write needs an offset that names
+        // the same place in the document, or it could change another link or reference.
+        let live_text = if from_hover && read_only_action {
+            self.popup_layout_text(target.block_id())
+        } else if !from_hover || self.popup_target_matches_doc_offsets(&target) {
+            self.page()
+                .and_then(|page| page.read_editable_text(target.block_id()).ok())
+                .map(|(text, _)| text)
+        } else {
+            None
+        };
+        let Some((doc_text, live_spans)) = live_text.and_then(|doc_text| {
             let spans = match &target {
                 LinkPopupTarget::Link {
                     start_utf16,
@@ -91,24 +139,9 @@ impl PlaygroundView {
                 } => {
                     let at_offset = reference_at(&doc_text, *utf16_offset)
                         .is_some_and(|(offset, id)| offset == *utf16_offset && id == *page_id);
-                    // IME preedit can shift the layout offset without changing the destination.
-                    let still_in_block = || {
-                        doc_text.delta.iter().any(|op| {
-                            let TextDeltaOp::Insert {
-                                format: Some(attrs), ..
-                            } = op
-                            else {
-                                return false;
-                            };
-                            matches!(
-                                attrs.get("reference"),
-                                Some(Any::Object(reference))
-                                    if matches!(reference.get("type"), Some(Any::String(kind)) if super::is_reference_kind(kind))
-                                        && matches!(reference.get("pageId"), Some(Any::String(id)) if id == page_id)
-                            )
-                        })
-                    };
-                    if !at_offset && !(read_only_action && !from_hover && still_in_block()) {
+                    // Text before the reference can change without changing the destination.
+                    let still_in_block = || references_to(&doc_text, page_id).next().is_some();
+                    if !at_offset && !(read_only_action && still_in_block()) {
                         return None;
                     }
                     Vec::new()
@@ -146,7 +179,7 @@ impl PlaygroundView {
                     ..
                 },
             ) => {
-                let ref_obj = reference_object_at(&doc_text, utf16_offset, &page_id);
+                let ref_obj = live_reference_object(&doc_text, utf16_offset, &page_id);
                 self.overlays.close_link_popup(now_ms);
                 let req = open_doc_request_from_reference(
                     page_id,
@@ -181,7 +214,7 @@ impl PlaygroundView {
                     }
                     _ => return true,
                 };
-                let ref_obj = reference_object_at(&doc_text, utf16_offset, &page_id);
+                let ref_obj = live_reference_object(&doc_text, utf16_offset, &page_id);
                 let req = open_doc_request_from_reference(page_id, open_mode, ref_obj.as_ref());
                 self.dispatch_open_doc_request(req, window, cx);
             }
@@ -274,8 +307,22 @@ impl PlaygroundView {
                 self.show_timed_context_toast(Key::EditorCommonLinkCopied.t(self.locale), cx);
                 cx.notify();
             }
-            (LinkPopupAction::Copy, LinkPopupTarget::Reference { page_id, .. }) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(format!("affine://doc/{page_id}")));
+            (
+                LinkPopupAction::Copy,
+                LinkPopupTarget::Reference {
+                    utf16_offset,
+                    page_id,
+                    ..
+                },
+            ) => {
+                let ref_obj = live_reference_object(&doc_text, utf16_offset, &page_id);
+                let request = open_doc_request_from_reference(
+                    page_id,
+                    ReferenceOpenMode::ActiveView,
+                    ref_obj.as_ref(),
+                );
+                let url = self.doc_request_url(&request);
+                cx.write_to_clipboard(ClipboardItem::new_string(url));
                 self.show_timed_context_toast(Key::EditorCommonLinkCopied.t(self.locale), cx);
                 cx.notify();
             }
