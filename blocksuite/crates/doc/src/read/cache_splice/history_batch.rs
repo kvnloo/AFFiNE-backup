@@ -63,7 +63,8 @@ fn verify_batch_commit_paths(
 
 impl SnapshotReadCache {
     /// Validate a history step that removes `removed_ids` from `parent_id`, returning the
-    /// splice slot (`edited_id`'s slot when `edited_id` is `Some`, else the first removed slot).
+    /// splice slot (`edited_id`'s slot when `edited_id` is `Some` and `!edited_after`, else the
+    /// first removed slot).
     pub(crate) fn matches_history_delete_range(
         &self,
         page: &PageDocSession,
@@ -71,14 +72,17 @@ impl SnapshotReadCache {
         parent_id: &str,
         edited_id: Option<&str>,
         removed_ids: &[String],
+        edited_after: bool,
     ) -> Option<usize> {
-        if !self.is_clean_warm_for_topology_splice() {
+        if !self.is_clean_warm_for_topology_splice() || (edited_after && edited_id.is_none()) {
             return None;
         }
         let expected = distinct_nonempty_ids(parent_id, edited_id, removed_ids)?;
         if removed_ids
             .iter()
             .any(|id| self.page_block_ids.contains(id) || self.surface_ids.contains(id))
+            || edited_id
+                .is_some_and(|id| self.page_block_ids.contains(id) || self.surface_ids.contains(id))
             || !verify_batch_commit_paths(commit, parent_id, edited_id, &expected)
         {
             return None;
@@ -101,16 +105,26 @@ impl SnapshotReadCache {
         {
             return None;
         }
-        let patch_slot = if let Some(eid) = edited_id {
-            let slot = first_slot.checked_sub(1)?;
-            if parent_leaf.children.get(slot).map(String::as_str) != Some(eid)
-                || !self.leaf_is_childless(eid)
-            {
-                return None;
+        let patch_slot = match (edited_id, edited_after) {
+            (Some(eid), false) => {
+                let slot = first_slot.checked_sub(1)?;
+                if parent_leaf.children.get(slot).map(String::as_str) != Some(eid)
+                    || !self.leaf_is_childless(eid)
+                {
+                    return None;
+                }
+                slot
             }
-            slot
-        } else {
-            first_slot
+            (Some(eid), true) => {
+                if parent_leaf.children.get(end_slot).map(String::as_str) != Some(eid)
+                    || !self.leaf_is_childless(eid)
+                {
+                    return None;
+                }
+                first_slot
+            }
+            (None, false) => first_slot,
+            (None, true) => return None,
         };
 
         let new_len = parent_leaf.children.len().checked_sub(removed_ids.len())?;
@@ -576,10 +590,10 @@ mod tests {
     }
 
     #[test]
-    fn batch_history_falls_back_on_md_divider_remote_interleave_and_unsafe_neighbors() -> DocResult
-    {
-        // 1. slash_divider (before=false, anchor_changed=true) splices four-way;
-        //    md_divider (before=true, anchor_changed=true) clears origins and falls back.
+    fn batch_history_splices_dividers_and_falls_back_on_drift_remote_and_unsafe_neighbors()
+    -> DocResult {
+        // 1. slash_divider (before=false, anchor_changed=true) and
+        //    md_divider (before=true, anchor_changed=true) both splice four-way.
         let mut slash_page = seed_replica(10, 44)?;
         slash_page.insert_text("p3", "prop:text", 0, "/divider", 10)?;
         let slash_ptr = Arc::as_ptr(&slash_page.read_page_snapshot_arc()?);
@@ -622,18 +636,123 @@ mod tests {
             );
         }
 
-        let mut page = seed_replica(10, 44)?;
-        page.insert_text("p3", "prop:text", 0, "--- ", 10)?;
-        drop(page.read_page_snapshot_arc()?);
-        let md_commit = page.insert_markdown_divider("p3", "note", 3, 4, "div-md", 20)?;
-        assert!(md_commit.is_some());
-        drop(cold_parity(&page, "md_divider")?);
-        assert!(page.undo()?.is_some());
-        assert!(page.take_last_history_topology_patch().is_none());
-        drop(cold_parity(&page, "md_divider undo")?);
-        assert!(page.redo()?.is_some());
-        assert!(page.take_last_history_topology_patch().is_none());
-        drop(cold_parity(&page, "md_divider redo")?);
+        // 1b. md_divider (before=true, anchor_changed=true) splices four-way at slot 0 and mid.
+        for (target_id, slot) in [("p0", 0usize), ("p3", 3usize)] {
+            let mut page = seed_replica(10, 44)?;
+            page.insert_text(target_id, "prop:text", 0, "--- ", 10)?;
+            let ptr = Arc::as_ptr(&page.read_page_snapshot_arc()?);
+            let before_json = page.export_doc_json()?;
+            let md_commit =
+                page.insert_markdown_divider(target_id, "note", slot, 4, "div-md", 20)?;
+            assert!(md_commit.is_some());
+            drop(cold_parity(&page, &format!("md_divider slot={slot}"))?);
+            let after_json = page.export_doc_json()?;
+            let mut del_hits = 0usize;
+            let mut ins_hits = 1usize;
+            for (step, redo) in [false, true, false, true].into_iter().enumerate() {
+                let label = format!("md_divider slot={slot} step={step} redo={redo}");
+                assert!(if redo { page.redo()? } else { page.undo()? }.is_some());
+                let patch = page.take_last_history_topology_patch();
+                if redo {
+                    assert!(
+                        matches!(
+                            patch,
+                            Some(DirectTopologyPatch::InsertBatch {
+                                slot: s,
+                                before: true,
+                                anchor_changed: true,
+                                ..
+                            }) if s == slot
+                        ),
+                        "{label}: {patch:?}"
+                    );
+                    ins_hits += 1;
+                } else {
+                    assert!(
+                        matches!(
+                            patch,
+                            Some(DirectTopologyPatch::DeleteRange {
+                                slot: s,
+                                edited_id: Some(_),
+                                edited_after: true,
+                                ..
+                            }) if s == slot
+                        ),
+                        "{label}: {patch:?}"
+                    );
+                    del_hits += 1;
+                }
+                let snap = cold_parity(&page, &label)?;
+                assert_eq!(Arc::as_ptr(&snap), ptr, "{label}");
+                drop(snap);
+                assert_eq!(
+                    page.snapshot_cache_mut().delete_range_splice_hits,
+                    del_hits,
+                    "{label}"
+                );
+                assert_eq!(
+                    page.snapshot_cache_mut().insert_batch_splice_hits,
+                    ins_hits,
+                    "{label}"
+                );
+                assert_eq!(
+                    page.export_doc_json()?,
+                    if redo {
+                        after_json.clone()
+                    } else {
+                        before_json.clone()
+                    },
+                    "{label}"
+                );
+            }
+        }
+
+        // 1c. edited_after == true fails closed when edited_id drifts from end_slot or
+        //     affine:page / affine:surface is mixed in.
+        for bad_case in ["drifted_edited_id", "hijack_page", "hijack_surface"] {
+            let mut page = seed_replica(8, 44)?;
+            page.insert_text("p3", "prop:text", 0, "--- ", 10)?;
+            drop(page.read_page_snapshot_arc()?);
+            let md_commit = page.insert_markdown_divider("p3", "note", 3, 4, "div-md", 20)?;
+            assert!(md_commit.is_some());
+            drop(cold_parity(&page, bad_case)?);
+            let mut peer = PageDocSession::new(page.guid(), 55)?;
+            peer.apply_remote_update_v1(&page.encode_update_v1()?)?;
+            let remote = match bad_case {
+                "drifted_edited_id" => peer
+                    .add_block("spacer", para("between"), Some("note"), Some(4), 30)?
+                    .unwrap(),
+                "hijack_page" => peer
+                    .add_block(
+                        "bad_page",
+                        BlockSpec::Page {
+                            title: "Sub".into(),
+                        },
+                        Some("note"),
+                        Some(4),
+                        30,
+                    )?
+                    .unwrap(),
+                "hijack_surface" => peer
+                    .add_block("bad_surface", BlockSpec::Surface, Some("note"), Some(4), 30)?
+                    .unwrap(),
+                _ => unreachable!(),
+            };
+            page.apply_remote_update_v1(&remote.update)?;
+            drop(cold_parity(&page, &format!("{bad_case} after peer"))?);
+            let del_before = page.snapshot_cache_mut().delete_range_splice_hits;
+            assert!(page.undo()?.is_some());
+            assert!(
+                page.take_last_history_topology_patch().is_none(),
+                "{bad_case}"
+            );
+            drop(cold_parity(&page, &format!("{bad_case} undo"))?);
+            assert_eq!(
+                page.snapshot_cache_mut().delete_range_splice_hits,
+                del_before,
+                "{bad_case}"
+            );
+        }
 
         // 2. Remote peer edit interleaved between delete and undo clears history_splice_origins.
         let mut page = seed_replica(15, 44)?;

@@ -41,7 +41,6 @@ pub(in crate::session) enum HistorySpliceOrigin {
         after_slot: usize,
     },
     /// The first edit inserted `inserted_ids` beside `anchor_id` in `parent_id`.
-    /// Never recorded when `before && anchor_changed` holds.
     BatchInsert {
         parent_id: String,
         anchor_id: String,
@@ -79,9 +78,6 @@ impl HistorySpliceOrigin {
                 anchor_changed,
                 before,
             } => {
-                if *before && *anchor_changed {
-                    return None;
-                }
                 if redo {
                     let slot = cache.matches_history_insert_batch(
                         page,
@@ -102,18 +98,21 @@ impl HistorySpliceOrigin {
                     })
                 } else {
                     let edited_id = anchor_changed.then(|| anchor_id.clone());
+                    let edited_after = *before && *anchor_changed;
                     let slot = cache.matches_history_delete_range(
                         page,
                         commit,
                         parent_id,
                         edited_id.as_deref(),
                         inserted_ids,
+                        edited_after,
                     )?;
                     Some(DirectTopologyPatch::DeleteRange {
                         parent_id: parent_id.clone(),
                         slot,
                         edited_id,
                         removed_ids: inserted_ids.clone(),
+                        edited_after,
                     })
                 }
             }
@@ -131,12 +130,14 @@ impl HistorySpliceOrigin {
                         parent_id,
                         edited_id.as_deref(),
                         removed_ids,
+                        false,
                     )?;
                     Some(DirectTopologyPatch::DeleteRange {
                         parent_id: parent_id.clone(),
                         slot,
                         edited_id: edited_id.clone(),
                         removed_ids: removed_ids.clone(),
+                        edited_after: false,
                     })
                 } else {
                     let anchor_changed = edited_id.is_some();

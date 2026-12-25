@@ -23,13 +23,17 @@ pub enum DirectTopologyPatch {
         new_slot: usize,
     },
     /// A contiguous range of leaves removed from one parent.
-    /// When `edited_id` is `Some`, it sits at `slot` and `removed_ids` followed it.
+    /// When `edited_id` is `Some` and `edited_after` is `false`, `edited_id` sits at `slot`
+    /// and `removed_ids` followed it.
+    /// When `edited_id` is `Some` and `edited_after` is `true`, `removed_ids` started at `slot`
+    /// and `edited_id` immediately followed `removed_ids` (shifting to `slot` after removal).
     /// When `edited_id` is `None`, `removed_ids` started at `slot`.
     DeleteRange {
         parent_id: String,
         slot: usize,
         edited_id: Option<String>,
         removed_ids: Vec<String>,
+        edited_after: bool,
     },
     /// A batch of leaves inserted before or after `anchor_id`, which sat at `slot` before the edit.
     InsertBatch {
@@ -50,6 +54,7 @@ pub(crate) enum DirectTopologyHint {
         parent_id: String,
         edited_id: Option<String>,
         removed_ids: Vec<String>,
+        edited_after: bool,
     },
     Reparent {
         old_parent_id: String,

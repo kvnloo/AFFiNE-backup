@@ -259,6 +259,7 @@ impl SnapshotReadCache {
                 parent_id,
                 edited_id,
                 removed_ids,
+                ..
             } => {
                 self.invalidate_delete_range(&parent_id, edited_id.as_deref(), &removed_ids);
             }

@@ -114,8 +114,9 @@ impl PageDocSession {
                 slot,
                 edited_id,
                 removed_ids,
+                edited_after,
             } => {
-                let first_remove = *slot + usize::from(edited_id.is_some());
+                let first_remove = *slot + usize::from(edited_id.is_some() && !*edited_after);
                 graph.remove_contiguous_leaves(parent_id, first_remove, removed_ids)
             }
             DirectTopologyPatch::InsertBatch {
@@ -200,17 +201,13 @@ impl PageDocSession {
         let preserve_history_origins = commit.is_some()
             && match &topology_hint {
                 Some(DirectTopologyHint::History(_))
-                | Some(DirectTopologyHint::DeleteRange { .. }) => true,
+                | Some(DirectTopologyHint::DeleteRange { .. })
+                | Some(DirectTopologyHint::InsertBatch { .. }) => true,
                 Some(DirectTopologyHint::Reparent {
                     old_parent_id,
                     new_parent_id,
                     ..
                 }) => old_parent_id == new_parent_id,
-                Some(DirectTopologyHint::InsertBatch {
-                    before,
-                    anchor_changed,
-                    ..
-                }) => !(*before && *anchor_changed),
                 _ => false,
             };
         if commit.is_some()

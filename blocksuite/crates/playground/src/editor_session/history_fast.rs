@@ -89,12 +89,14 @@ impl PlaygroundView {
                 slot,
                 edited_id,
                 removed_ids,
+                edited_after,
             } => Some((
                 parent_id,
                 slot,
                 crate::layout_splice::FlowSpliceOp::DeleteRange {
                     edited_id,
                     removed_ids,
+                    edited_after,
                 },
             )),
             DirectTopologyPatch::InsertBatch {
@@ -1398,35 +1400,112 @@ mod tests {
                     assert_full_cold_parity(view, &layout, width, w, &label);
                 }
 
-                // 5. md_divider (before && anchor_changed) falls back cleanly with 0 splice hits.
+                // 5. md_divider (before && anchor_changed) -> undo -> redo -> undo -> undo
+                //    at slot 0 and mid-page, plus 16.6px fractional-height cold fallback.
+                for (target_id, label_prefix) in
+                    [("p0", "md_divider_slot0"), ("p10", "md_divider_mid")]
+                {
+                    view.set_document(seed_history_page(30), cx);
+                    drop(view.ensure_layout(width, w).unwrap());
+                    let before_ptr = Arc::as_ptr(view.snapshot.as_ref().unwrap());
+                    view.editor.selection =
+                        Some(DocumentSelection::caret(DocPoint::new(target_id, 0)));
+                    for ch in ["-", "-", "-", " "] {
+                        ui::EntityInputHandler::replace_text_in_range(view, None, ch, w, cx);
+                    }
+                    let selection_before_divider =
+                        Some(DocumentSelection::caret(DocPoint::new(target_id, 4)));
+                    let selection_after = view.editor.selection.clone();
+                    let fwd_layout = view.ensure_layout(width, w).unwrap();
+                    assert_full_cold_parity(
+                        view,
+                        &fwd_layout,
+                        width,
+                        w,
+                        &format!("{label_prefix} forward"),
+                    );
+                    drop(fwd_layout);
+
+                    for (step, redo) in [false, true, false].into_iter().enumerate() {
+                        let label = format!("{label_prefix} step={step} redo={redo}");
+                        let d0 = del_hits();
+                        let i0 = ins_hits();
+                        view.history(redo, w, cx).unwrap();
+                        assert_eq!(
+                            view.editor.selection.as_ref(),
+                            if redo {
+                                selection_after.as_ref()
+                            } else {
+                                selection_before_divider.as_ref()
+                            },
+                            "{label}: selection"
+                        );
+                        assert_eq!(
+                            Arc::as_ptr(view.snapshot.as_ref().unwrap()),
+                            before_ptr,
+                            "{label}: snapshot Arc reused"
+                        );
+                        let layout = view.ensure_layout(width, w).unwrap();
+                        if redo {
+                            assert_eq!(ins_hits(), i0 + 1, "{label}");
+                            assert!(
+                                layout.stats.laid_out <= 2,
+                                "{label}: laid_out={}",
+                                layout.stats.laid_out
+                            );
+                        } else {
+                            assert_eq!(del_hits(), d0 + 1, "{label}");
+                            assert!(
+                                layout.stats.laid_out <= 1,
+                                "{label}: laid_out={}",
+                                layout.stats.laid_out
+                            );
+                        }
+                        assert_full_cold_parity(view, &layout, width, w, &label);
+                    }
+                    // Second undo removes the typed "--- " prefix and matches cold parity.
+                    view.history(false, w, cx).unwrap();
+                    let undone_prefix = view.ensure_layout(width, w).unwrap();
+                    assert_full_cold_parity(
+                        view,
+                        &undone_prefix,
+                        width,
+                        w,
+                        &format!("{label_prefix} second undo"),
+                    );
+                }
+
+                // 5b. md_divider undo under 16.6px fractional line-height falls back to cold layout.
                 view.set_document(seed_history_page(30), cx);
+                view.set_editor_font_size(16.6, cx);
                 drop(view.ensure_layout(width, w).unwrap());
                 view.editor.selection = Some(DocumentSelection::caret(DocPoint::new("p10", 0)));
                 for ch in ["-", "-", "-", " "] {
                     ui::EntityInputHandler::replace_text_in_range(view, None, ch, w, cx);
                 }
-                let selection_before = Some(DocumentSelection::caret(DocPoint::new("p10", 4)));
-                let selection_after = view.editor.selection.clone();
-                drop(view.ensure_layout(width, w).unwrap());
+                let prev_frac = view.ensure_layout(width, w).unwrap();
+                assert!(!prev_frac.lookup.exact_int_y(), "md_divider fractional");
+                drop(prev_frac);
                 let d0 = del_hits();
-                let i0 = ins_hits();
-                for redo in [false, true] {
-                    view.history(redo, w, cx).unwrap();
-                    assert_eq!(
-                        view.editor.selection.as_ref(),
-                        if redo {
-                            selection_after.as_ref()
-                        } else {
-                            selection_before.as_ref()
-                        },
-                        "selection after history redo={redo}"
-                    );
-                    assert!(view.pending_flow_splice.is_none(), "md_divider redo={redo}");
-                    let layout = view.ensure_layout(width, w).unwrap();
-                    assert_full_cold_parity(view, &layout, width, w, "md_divider");
-                }
-                assert_eq!(del_hits(), d0);
-                assert_eq!(ins_hits(), i0);
+                view.history(false, w, cx).unwrap();
+                assert!(
+                    matches!(
+                        view.pending_flow_splice.as_ref().map(|h| &h.op),
+                        Some(FlowSpliceOp::DeleteRange {
+                            edited_id: Some(_),
+                            edited_after: true,
+                            ..
+                        })
+                    ),
+                    "md_divider fractional pending splice"
+                );
+                let frac_layout = view.ensure_layout(width, w).unwrap();
+                assert_eq!(
+                    del_hits(),
+                    d0,
+                    "md_divider fractional must fall back to cold layout"
+                );
+                assert_full_cold_parity(view, &frac_layout, width, w, "md_divider fractional undo");
 
                 // 6. EmbedLinkedDoc suppresses FlowSpliceHint on paste undo/redo.
                 let mut embed_state = seed_history_page(15);

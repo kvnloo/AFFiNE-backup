@@ -24,7 +24,10 @@ impl BlockFlow {
     /// Incrementally splice one contiguous same-parent range deletion into `previous` without
     /// walking untouched blocks.
     ///
-    /// When `edited_id` is `Some(id)`, `id` stays at `slot` and `removed_ids` followed it.
+    /// When `edited_id` is `Some(id)` and `edited_after` is `false`, `id` stays at `slot` and
+    /// `removed_ids` followed it.
+    /// When `edited_id` is `Some(id)` and `edited_after` is `true`, `removed_ids` started at
+    /// `slot` and `id` immediately followed `removed_ids`, shifting to `slot` after removal.
     /// When `edited_id` is `None`, `removed_ids` started at `slot` and were removed without an
     /// edited anchor block.
     ///
@@ -41,10 +44,12 @@ impl BlockFlow {
         slot: usize,
         edited_id: Option<&str>,
         removed_ids: &[String],
+        edited_after: bool,
         calendar_can_add: bool,
         text_preedit: Option<&TextPreedit>,
     ) -> Result<Rc<FlowLayout>, (Rc<FlowLayout>, usize)> {
         if removed_ids.is_empty()
+            || (edited_after && edited_id.is_none())
             || self.has_embedded_doc
             || text_preedit.is_some()
             || input.equation_draft.is_some()
@@ -82,21 +87,36 @@ impl BlockFlow {
             return Err((previous, 0));
         };
 
-        let Some(flow_idx) = previous.position(edited_id) else {
-            return Err((previous, 0));
-        };
-        let Some(after_flow_idx) = flow_idx
-            .checked_add(1)
-            .and_then(|idx| idx.checked_add(removed_ids.len()))
-        else {
-            return Err((previous, 0));
+        let (first_removed_flow_idx, edited_flow_idx, after_flow_idx) = if edited_after {
+            let Some(first_removed) = previous.position(&removed_ids[0]) else {
+                return Err((previous, 0));
+            };
+            let Some(edited_idx) = first_removed.checked_add(removed_ids.len()) else {
+                return Err((previous, 0));
+            };
+            let Some(after_idx) = edited_idx.checked_add(1) else {
+                return Err((previous, 0));
+            };
+            (first_removed, edited_idx, after_idx)
+        } else {
+            let Some(edited_idx) = previous.position(edited_id) else {
+                return Err((previous, 0));
+            };
+            let Some(first_removed) = edited_idx.checked_add(1) else {
+                return Err((previous, 0));
+            };
+            let Some(after_idx) = first_removed.checked_add(removed_ids.len()) else {
+                return Err((previous, 0));
+            };
+            (first_removed, edited_idx, after_idx)
         };
         if after_flow_idx > previous.blocks.len() {
             return Err((previous, 0));
         }
 
-        let old_b0 = &previous.blocks[flow_idx];
-        let old_b0_valid = !previous.lookup.is_folded(edited_id)
+        let old_b0 = &previous.blocks[edited_flow_idx];
+        let old_b0_valid = old_b0.block_id == edited_id
+            && !previous.lookup.is_folded(edited_id)
             && !old_b0.is_title_block
             && old_b0.x == 0.0
             && old_b0.args.list_depth == 0
@@ -110,9 +130,10 @@ impl BlockFlow {
             return Err((previous, 0));
         }
 
+        let removed_end_flow_idx = first_removed_flow_idx + removed_ids.len();
         for (removed_id, old_removed) in removed_ids
             .iter()
-            .zip(&previous.blocks[flow_idx + 1..after_flow_idx])
+            .zip(&previous.blocks[first_removed_flow_idx..removed_end_flow_idx])
         {
             let valid = old_removed.block_id == *removed_id
                 && !previous.lookup.is_folded(removed_id)
@@ -133,6 +154,10 @@ impl BlockFlow {
             }
         }
 
+        let prev_visible = note.children[..slot]
+            .iter()
+            .rev()
+            .find(|n| !n.is_edgeless_only());
         let next_visible = note
             .children
             .get(slot + 1..)
@@ -159,9 +184,46 @@ impl BlockFlow {
             }
         }
 
+        let top_anchor = if edited_after {
+            if self.under_collapsed_heading(&note.children[..slot])
+                || prev_visible.is_some_and(is_numbered_list)
+                || next_visible.is_some_and(is_numbered_list)
+            {
+                return Err((previous, 0));
+            }
+            let prev_blk = first_removed_flow_idx
+                .checked_sub(1)
+                .and_then(|i| previous.blocks.get(i));
+            match (prev_visible, prev_blk) {
+                (Some(prev_node), Some(blk))
+                    if prev_node.children.is_empty()
+                        && blk.block_id == prev_node.id
+                        && !blk.is_title_block
+                        && blk.x == 0.0
+                        && blk.args.list_depth == 0
+                        && blk.args.width == input.width
+                        && is_exact_f32_int(blk.y) =>
+                {
+                    Some((blk.y + blk.body.height, Some(blk.body.margin_bottom)))
+                }
+                (None, blk)
+                    if blk.is_none_or(|b| b.is_title_block)
+                        && !is_empty_paragraph(b0_node)
+                        && is_exact_f32_int(previous.blocks[first_removed_flow_idx].y) =>
+                {
+                    let old_first = &previous.blocks[first_removed_flow_idx];
+                    Some((old_first.y - old_first.body.margin_top, None))
+                }
+                _ => return Err((previous, 0)),
+            }
+        } else {
+            None
+        };
+
         if !previous.lookup.exact_int_y()
             || !is_exact_f32_int(old_b0.y)
             || !is_exact_f32_int(previous.height)
+            || top_anchor.is_some_and(|(start_y, _)| !is_exact_f32_int(start_y))
         {
             return Err((previous, 0));
         }
@@ -183,7 +245,7 @@ impl BlockFlow {
         let mut dirty = BTreeSet::new();
         dirty.insert(b0_node.id.clone());
         let phone_calendar_can_add = calendar_can_add && input.form_factor == FormFactor::Phone;
-        let old_b0 = &layout.blocks[flow_idx];
+        let old_b0 = &layout.blocks[edited_flow_idx];
         let old_last = &layout.blocks[after_flow_idx - 1];
         let next_block = layout.blocks.get(after_flow_idx);
         let (placed, stats) = self.with_pass(
@@ -198,7 +260,14 @@ impl BlockFlow {
                 let old_mention = pass.mention_blocks.contains(edited_id);
                 let body = pass.body_for(b0_node, args0, env);
                 let bottom = body.margin_bottom;
-                let end_y = old_b0.y + body.height;
+                let new_b0_y = match top_anchor {
+                    Some((start_y, Some(prev_bottom))) => {
+                        start_y + prev_bottom.max(body.margin_top)
+                    }
+                    Some((section_start_y, None)) => section_start_y + body.margin_top,
+                    None => old_b0.y,
+                };
+                let end_y = new_b0_y + body.height;
                 let (seam, old_seam) = match next_block {
                     Some(next) => (end_y + bottom.max(next.body.margin_top), next.y),
                     None => (
@@ -208,10 +277,18 @@ impl BlockFlow {
                 };
                 let dy = seam - old_seam;
                 let height = layout.height + dy;
-                if body.margin_top != old_b0.body.margin_top
-                    || ![body.margin_top, body.height, bottom, seam, dy.abs(), height]
-                        .into_iter()
-                        .all(is_exact_f32_int)
+                if (!edited_after && body.margin_top != old_b0.body.margin_top)
+                    || ![
+                        body.margin_top,
+                        body.height,
+                        bottom,
+                        new_b0_y,
+                        seam,
+                        dy.abs(),
+                        height,
+                    ]
+                    .into_iter()
+                    .all(is_exact_f32_int)
                 {
                     match old_body {
                         Some(entry) => pass.previous.insert(edited_id.to_owned(), entry),
@@ -224,38 +301,43 @@ impl BlockFlow {
                     }
                     return (None, pass.stats);
                 }
-                (Some((body, dy, height)), pass.stats)
+                (Some((body, new_b0_y, dy, height)), pass.stats)
             },
         );
-        let Some((new_b0_body, dy, height)) = placed else {
+        let Some((new_b0_body, new_b0_y, dy, height)) = placed else {
             return Err((Rc::new(layout), stats.laid_out));
         };
         let b0_chevron = node_has_gutter_chevron(new_b0_body.kind, b0_node, next_visible);
-        let blk0 = &mut layout.blocks[flow_idx];
+        let blk0 = &mut layout.blocks[edited_flow_idx];
+        blk0.y = new_b0_y;
         blk0.body = new_b0_body;
         blk0.args = args0;
         blk0.has_gutter_chevron = b0_chevron;
 
-        layout.blocks.drain(flow_idx + 1..after_flow_idx);
+        layout
+            .blocks
+            .drain(first_removed_flow_idx..removed_end_flow_idx);
         for removed_id in removed_ids {
             self.bodies.remove(removed_id);
             self.mention_blocks.remove(removed_id);
             self.local_expanded.remove(removed_id);
         }
 
-        let tail_start = flow_idx + 1;
+        let final_b0_idx = if edited_after {
+            first_removed_flow_idx
+        } else {
+            edited_flow_idx
+        };
+        let tail_start = final_b0_idx + 1;
         if dy != 0.0 {
             for block in &mut layout.blocks[tail_start..] {
                 block.y += dy;
             }
         }
         layout.height = height;
-        if flow_idx > 0
-            && let Some(prev_node) = note.children[..slot]
-                .iter()
-                .rev()
-                .find(|n| !n.is_edgeless_only())
-            && let Some(prev_blk) = layout.blocks.get_mut(flow_idx - 1)
+        if final_b0_idx > 0
+            && let Some(prev_node) = prev_visible
+            && let Some(prev_blk) = layout.blocks.get_mut(final_b0_idx - 1)
             && prev_blk.block_id == prev_node.id
         {
             prev_blk.has_gutter_chevron =
@@ -676,6 +758,7 @@ pub(super) mod tests {
                                 slot,
                                 edited_id: Some(&edited_id),
                                 removed_ids: &removed_ids,
+                                edited_after: false,
                             },
                             true,
                             None,
@@ -800,6 +883,7 @@ pub(super) mod tests {
                             slot: 1,
                             edited_id: Some(&p1),
                             removed_ids: &removed,
+                            edited_after: false,
                         },
                         true,
                         None,
@@ -823,6 +907,7 @@ pub(super) mod tests {
                             slot: 1,
                             edited_id: Some(&p1),
                             removed_ids: &removed,
+                            edited_after: false,
                         },
                         true,
                         None,
@@ -877,6 +962,7 @@ pub(super) mod tests {
                             slot: 1,
                             edited_id: Some(&p1_id),
                             removed_ids: &[h_id],
+                            edited_after: false,
                         },
                         true,
                         None,
@@ -923,6 +1009,7 @@ pub(super) mod tests {
                             slot: 3,
                             edited_id: Some(&p3_id),
                             removed_ids: &[num_id],
+                            edited_after: false,
                         },
                         true,
                         None,
@@ -950,6 +1037,7 @@ pub(super) mod tests {
                             slot: 5,
                             edited_id: Some(&p5_id),
                             removed_ids: std::slice::from_ref(&p6_id),
+                            edited_after: false,
                         },
                         true,
                         Some(&preedit),
@@ -973,6 +1061,7 @@ pub(super) mod tests {
                             slot: 5,
                             edited_id: Some(&p5_id),
                             removed_ids: std::slice::from_ref(&p6_id),
+                            edited_after: false,
                         },
                         true,
                         None,
@@ -1054,6 +1143,7 @@ pub(super) mod tests {
                                 slot: 0,
                                 edited_id: Some(&sr_p0),
                                 removed_ids: &[sr_p1],
+                                edited_after: false,
                             },
                             true,
                             None,
@@ -1102,6 +1192,7 @@ pub(super) mod tests {
                             slot: 0,
                             edited_id: Some(&em_p0),
                             removed_ids: &[em_p1],
+                            edited_after: false,
                         },
                         true,
                         None,
@@ -1168,6 +1259,7 @@ pub(super) mod tests {
                                 slot,
                                 edited_id: None,
                                 removed_ids: &removed,
+                                edited_after: false,
                             },
                             true,
                             None,
@@ -1238,6 +1330,7 @@ pub(super) mod tests {
                             slot: 2,
                             edited_id: None,
                             removed_ids: &removed,
+                            edited_after: false,
                         },
                         true,
                         None,
@@ -1316,6 +1409,7 @@ pub(super) mod tests {
                                 slot: 2,
                                 edited_id: None,
                                 removed_ids: &removed,
+                                edited_after: false,
                             },
                             true,
                             None,
@@ -1353,6 +1447,7 @@ pub(super) mod tests {
                             slot: 0,
                             edited_id: None,
                             removed_ids: &removed,
+                            edited_after: false,
                         },
                         true,
                         None,
@@ -1388,6 +1483,7 @@ pub(super) mod tests {
                             slot: 3,
                             edited_id: None,
                             removed_ids: &removed,
+                            edited_after: false,
                         },
                         true,
                         None,
@@ -1401,6 +1497,69 @@ pub(super) mod tests {
                 assert_eq!(recovered.height.to_bits(), cold.height.to_bits());
                 for (g, w) in recovered.blocks.iter().zip(&cold.blocks) {
                     assert_eq!(g.y.to_bits(), w.y.to_bits(), "to_bits {}", g.block_id);
+                }
+
+                // edited_after == true (e.g. md_divider undo): slot 0, mid, last, plus 16.6px fallback.
+                for (name, slot) in [("slot0", 0usize), ("mid", 5usize), ("last", 11usize)] {
+                    let mut base = page_of(12);
+                    base.root.as_mut().unwrap().children[0].children.insert(
+                        slot,
+                        node("div0", "affine:divider", BlockContent::Divider, Vec::new()),
+                    );
+                    let mut flow = BlockFlow::new();
+                    let prev_rc = Rc::new(flow.layout_with_title_slot(
+                        &input(&base, &titles, &images, ui::Direction::Ltr),
+                        window,
+                        None,
+                        None,
+                        true,
+                        None,
+                    ));
+                    let old_ptr = prev_rc.blocks.as_ptr();
+                    let mut edited = base.clone();
+                    let children = &mut edited.root.as_mut().unwrap().children[0].children;
+                    let removed = vec![children.remove(slot).id];
+                    let edited_id = children[slot].id.clone();
+                    children[slot].content = paragraph("--- ");
+                    let hits_before = DELETE_RANGE_SPLICE_HITS.with(std::cell::Cell::get);
+                    let spliced = flow
+                        .relayout_structural_splice(
+                            prev_rc,
+                            &input(&edited, &titles, &images, ui::Direction::Ltr),
+                            window,
+                            FlowStructuralSplice::DeleteRange {
+                                parent_id: "note",
+                                slot,
+                                edited_id: Some(&edited_id),
+                                removed_ids: &removed,
+                                edited_after: true,
+                            },
+                            true,
+                            None,
+                        )
+                        .unwrap_or_else(|_| panic!("edited_after {name}: expected splice hit"));
+                    assert_eq!(
+                        DELETE_RANGE_SPLICE_HITS.with(std::cell::Cell::get),
+                        hits_before + 1,
+                        "edited_after {name}"
+                    );
+                    assert_eq!(spliced.blocks.as_ptr(), old_ptr, "edited_after {name}");
+                    assert!(spliced.stats.laid_out <= 1, "edited_after {name}");
+                    let cold = BlockFlow::new().layout_with_title_slot(
+                        &input(&edited, &titles, &images, ui::Direction::Ltr),
+                        window,
+                        None,
+                        None,
+                        true,
+                        None,
+                    );
+                    assert_eq!(spliced.height.to_bits(), cold.height.to_bits(), "{name}");
+                    assert_eq!(spliced.blocks.len(), cold.blocks.len(), "{name}");
+                    for (g, w) in spliced.blocks.iter().zip(&cold.blocks) {
+                        assert_eq!(g.block_id, w.block_id, "{name}");
+                        assert_eq!(g.x.to_bits(), w.x.to_bits(), "{name}: {}", g.block_id);
+                        assert_eq!(g.y.to_bits(), w.y.to_bits(), "{name}: {}", g.block_id);
+                    }
                 }
             })
             .unwrap();

@@ -244,6 +244,7 @@ impl PageDocSession {
             parent_id: plan.parent_id.clone(),
             edited_id,
             removed_ids: removed.clone(),
+            edited_after: false,
         };
         let commit = self.run_direct_undo_step(now_ms, Some(hint), |session, blocks_target| {
             if !plan.delta.is_empty() {
@@ -439,6 +440,7 @@ impl PageDocSession {
             parent_id: parent_id.clone(),
             edited_id: None,
             removed_ids: removed.clone(),
+            edited_after: false,
         };
         let commit = self.run_direct_undo_step(now_ms, Some(hint), |session, blocks_target| {
             session.array_remove(&parent_children, first_slot as u64, removed.len() as u64)?;

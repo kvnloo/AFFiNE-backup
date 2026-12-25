@@ -36,6 +36,7 @@ pub(crate) enum FlowSpliceOp {
     DeleteRange {
         edited_id: Option<String>,
         removed_ids: Vec<String>,
+        edited_after: bool,
     },
     Reparent {
         inner_id: String,
@@ -89,11 +90,13 @@ impl FlowSpliceHint {
             FlowSpliceOp::DeleteRange {
                 edited_id,
                 removed_ids,
+                edited_after,
             } => FlowStructuralSplice::DeleteRange {
                 parent_id: &self.parent_id,
                 slot: self.slot,
                 edited_id: edited_id.as_deref(),
                 removed_ids,
+                edited_after: *edited_after,
             },
             FlowSpliceOp::Reparent {
                 inner_id,
@@ -222,6 +225,7 @@ pub(crate) fn delete_range_splice_candidate(
             FlowSpliceOp::DeleteRange {
                 edited_id: Some(start_id.to_owned()),
                 removed_ids,
+                edited_after: false,
             },
         ));
     }
@@ -441,6 +445,7 @@ impl PlaygroundView {
                 FlowSpliceOp::DeleteRange {
                     edited_id: None,
                     removed_ids: c.removed_ids,
+                    edited_after: false,
                 },
             )),
         );

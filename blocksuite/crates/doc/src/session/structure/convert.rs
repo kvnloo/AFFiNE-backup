@@ -381,15 +381,15 @@ impl PageDocSession {
             .flatten()
             .map(str::to_owned)
             .collect();
-        let origin =
-            (single_parents && !(before && anchor_changed) && self.open_history_group.is_none())
-                .then(|| super::HistorySpliceOrigin::BatchInsert {
-                    parent_id: parent.to_owned(),
-                    anchor_id: id.to_owned(),
-                    inserted_ids: inserted_ids.clone(),
-                    anchor_changed,
-                    before,
-                });
+        let origin = (single_parents && self.open_history_group.is_none()).then(|| {
+            super::HistorySpliceOrigin::BatchInsert {
+                parent_id: parent.to_owned(),
+                anchor_id: id.to_owned(),
+                inserted_ids: inserted_ids.clone(),
+                anchor_changed,
+                before,
+            }
+        });
         let hint = single_parents.then(|| DirectTopologyHint::InsertBatch {
             parent_id: parent.to_owned(),
             anchor_id: id.to_owned(),

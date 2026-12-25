@@ -96,13 +96,17 @@ pub enum FlowStructuralSplice<'a> {
         removed_id: &'a str,
     },
     /// Contiguous `removed_ids` were deleted under `parent_id`.
-    /// When `edited_id` is `Some(id)`, `id` stays at `slot` and `removed_ids` followed it.
+    /// When `edited_id` is `Some(id)` and `edited_after` is `false`, `id` stays at `slot` and
+    /// `removed_ids` followed it.
+    /// When `edited_id` is `Some(id)` and `edited_after` is `true`, `removed_ids` started at
+    /// `slot` and `id` followed `removed_ids` (shifting to `slot` after removal).
     /// When `edited_id` is `None`, `removed_ids` started at `slot`.
     DeleteRange {
         parent_id: &'a str,
         slot: usize,
         edited_id: Option<&'a str>,
         removed_ids: &'a [String],
+        edited_after: bool,
     },
     /// Move `block_id` between the end of `inner_id` and the slot after it in the note.
     Reparent {

@@ -795,6 +795,7 @@ pub(super) mod tests {
                     slot: 0,
                     edited_id: Some("p0"),
                     removed_ids: &removed_ids,
+                    edited_after: false,
                 }),
             ),
             (

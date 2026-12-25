@@ -116,10 +116,14 @@ impl SnapshotReadCache {
             parent_id,
             edited_id,
             removed_ids,
+            edited_after,
         } = &hint
         else {
             return false;
         };
+        if *edited_after && edited_id.is_none() {
+            return false;
+        }
         // A title read can use the old cache while a body deletion is pending.
         if removed_ids
             .iter()
@@ -171,11 +175,18 @@ impl SnapshotReadCache {
             parent_id,
             edited_id,
             removed_ids,
+            edited_after,
         }) = self.pending_topology_patch.take()
         else {
             return Ok(());
         };
-        if !self.splice_delete_range(page, &parent_id, edited_id.as_deref(), &removed_ids)? {
+        if !self.splice_delete_range(
+            page,
+            &parent_id,
+            edited_id.as_deref(),
+            &removed_ids,
+            edited_after,
+        )? {
             self.invalidate_delete_range(&parent_id, edited_id.as_deref(), &removed_ids);
             page.refresh_block_leaves(self)?;
         }
@@ -189,7 +200,11 @@ impl SnapshotReadCache {
         parent_id: &str,
         edited_id: Option<&str>,
         removed_ids: &[String],
+        edited_after: bool,
     ) -> Option<Range<usize>> {
+        if edited_after && edited_id.is_none() {
+            return None;
+        }
         let NodePath::Root(steps) = parent_path else {
             return None;
         };
@@ -216,18 +231,33 @@ impl SnapshotReadCache {
             .get(first_id)?
             .child_slot_of(parent_path)?;
         let end = first.checked_add(removed_ids.len())?;
-        // Without an edited block, the block before the range takes no part in the deletion.
-        let start = first.checked_sub(usize::from(edited_id.is_some()))?;
-        let preceding = parent.children.get(..start)?;
-        let start_node = parent.children.get(start)?;
-        if edited_id.is_some_and(|id| start_node.id != id)
-            || parent_leaf.children.get(first..end)? != removed_ids
+        // Without an edited block, the block beside the range takes no part in the deletion.
+        let (span_start, span_end, edited_slot) = match (edited_id, edited_after) {
+            (Some(_), false) => {
+                let start = first.checked_sub(1)?;
+                (start, end, Some(start))
+            }
+            (Some(_), true) => (first, end.checked_add(1)?, Some(end)),
+            (None, false) => (first, end, None),
+            (None, true) => return None,
+        };
+        if span_end > parent.children.len() {
+            return None;
+        }
+        let preceding = parent.children.get(..span_start)?;
+        if let (Some(eid), Some(eslot)) = (edited_id, edited_slot)
+            && (parent.children.get(eslot).map(|n| n.id.as_str()) != Some(eid)
+                || parent_leaf.children.get(eslot).map(String::as_str) != Some(eid))
+        {
+            return None;
+        }
+        if parent_leaf.children.get(first..end)? != removed_ids
             || preceding
                 .last()
                 .is_some_and(|node| is_numbered_list(&node.content))
             || parent
                 .children
-                .get(end)
+                .get(span_end)
                 .is_some_and(|node| is_numbered_list(&node.content))
             || under_collapsed_heading(preceding)
         {
@@ -235,14 +265,18 @@ impl SnapshotReadCache {
         }
         // The direct write proves unique membership in the CRDT graph. Check that the
         // cached children and paths describe the same consecutive leaves.
-        let edited = edited_id.map(|_| &start_node.id);
-        for (slot, id) in (start..end).zip(edited.into_iter().chain(removed_ids)) {
+        for slot in span_start..span_end {
+            let id = if Some(slot) == edited_slot {
+                edited_id?
+            } else {
+                removed_ids.get(slot - first)?.as_str()
+            };
             let node = parent.children.get(slot)?;
             let leaf = self.leaves.get(id)?;
             let removable_divider =
-                edited_id != Some(id.as_str()) && matches!(node.content, BlockContent::Divider);
-            if node.id != *id
-                || parent_leaf.children.get(slot)? != id
+                Some(slot) != edited_slot && matches!(node.content, BlockContent::Divider);
+            if node.id != id
+                || parent_leaf.children.get(slot).map(String::as_str) != Some(id)
                 || !(is_body_leaf(node) || (removable_divider && node.children.is_empty()))
                 || !leaf.children.is_empty()
                 || leaf.flavour != node.flavour
@@ -260,6 +294,7 @@ impl SnapshotReadCache {
         parent_id: &str,
         edited_id: Option<&str>,
         removed_ids: &[String],
+        edited_after: bool,
     ) -> DocResult<bool> {
         if !self.is_clean_warm_for_topology_splice() {
             return Ok(false);
@@ -280,9 +315,14 @@ impl SnapshotReadCache {
         else {
             return Ok(false);
         };
-        let Some(range) =
-            self.validate_delete_range(snap, parent_path, parent_id, edited_id, removed_ids)
-        else {
+        let Some(range) = self.validate_delete_range(
+            snap,
+            parent_path,
+            parent_id,
+            edited_id,
+            removed_ids,
+            edited_after,
+        ) else {
             return Ok(false);
         };
         let mut edited = if let Some(id) = edited_id {
@@ -305,7 +345,14 @@ impl SnapshotReadCache {
             return Ok(false);
         };
         if let Some((id, leaf)) = &mut edited {
-            let Some(node) = parent.children.get_mut(range.start - 1) else {
+            let Some(edited_slot) = (if edited_after {
+                Some(range.end)
+            } else {
+                range.start.checked_sub(1)
+            }) else {
+                return Ok(false);
+            };
+            let Some(node) = parent.children.get_mut(edited_slot) else {
                 return Ok(false);
             };
             if !can_patch_node_from_leaf(node, id, leaf) {

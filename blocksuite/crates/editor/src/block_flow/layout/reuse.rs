@@ -323,6 +323,7 @@ impl BlockFlow {
             slot,
             edited_id,
             removed_ids,
+            edited_after,
         } = splice
         {
             return self.relayout_delete_range_splice(
@@ -333,6 +334,7 @@ impl BlockFlow {
                 slot,
                 edited_id,
                 removed_ids,
+                edited_after,
                 calendar_can_add,
                 text_preedit,
             );

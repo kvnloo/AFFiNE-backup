@@ -405,6 +405,7 @@ impl PageDocSession {
                         parent_id,
                         edited_id,
                         removed_ids,
+                        edited_after,
                         ..
                     },
                     _,
@@ -412,6 +413,7 @@ impl PageDocSession {
                     parent_id: parent_id.clone(),
                     edited_id: edited_id.clone(),
                     removed_ids: removed_ids.clone(),
+                    edited_after: *edited_after,
                 },
                 (
                     DirectTopologyPatch::InsertBatch {
