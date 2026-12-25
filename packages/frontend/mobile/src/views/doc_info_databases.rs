@@ -434,7 +434,11 @@ fn progress_bar(
                     .w(px((inner * percent as f32 / 100.0).max(4.0)))
                     .flex_shrink(0.0)
                     .rounded(px(4.0))
-                    .bg(palette.accent),
+                    .bg(if percent >= 100 {
+                        palette.progress_complete
+                    } else {
+                        palette.progress_fill
+                    }),
             )
         });
     let mut hit_target = div()
@@ -514,7 +518,7 @@ fn cell_value(
             },
             20.0,
             if checked {
-                palette.accent
+                palette.checkbox_checked
             } else {
                 palette.text_secondary
             },

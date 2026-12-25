@@ -138,9 +138,9 @@ impl DesktopShellView {
                 let favorite = self.state.store.toggle_favorite(&doc_id);
                 self.show_line_toast(
                     if favorite {
-                        Key::DesktopSidebarAddToFavourites
+                        Key::ShellWorkbenchAddToFavourites
                     } else {
-                        Key::DesktopSidebarRemoveFromFavourites
+                        Key::ShellWorkbenchRemoveFromFavourites
                     }
                     .t(self.state.locale()),
                     cx,

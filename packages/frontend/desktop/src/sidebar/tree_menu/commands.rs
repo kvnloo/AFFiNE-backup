@@ -211,7 +211,7 @@ impl Command {
                 icons::SPLIT_VIEW.svg.as_bytes(),
             ),
             Self::ToggleFavorite if favorite => (
-                Key::DesktopSidebarRemoveFromFavourites,
+                Key::ShellWorkbenchRemoveFromFavourites,
                 icons::FAVORITED.svg.as_bytes(),
             ),
             Self::FavoriteFolder if favorite => (
@@ -219,7 +219,7 @@ impl Command {
                 icons::FAVORITED.svg.as_bytes(),
             ),
             Self::ToggleFavorite => (
-                Key::DesktopSidebarAddToFavourites,
+                Key::ShellWorkbenchAddToFavourites,
                 icons::FAVORITE.svg.as_bytes(),
             ),
             Self::FavoriteFolder => (

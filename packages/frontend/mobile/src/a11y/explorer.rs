@@ -313,9 +313,9 @@ pub(super) fn insert_explorer_a11y_nodes(
                         id: star_id.clone(),
                         role: AccessibilityRole::Button,
                         name: if is_favorite {
-                            Key::MobileShellRemoveFromFavorites.t(locale)
+                            Key::ShellWorkbenchRemoveFromFavourites.t(locale)
                         } else {
-                            Key::MobileShellAddToFavorites.t(locale)
+                            Key::ShellWorkbenchAddToFavourites.t(locale)
                         }
                         .to_string(),
                         value: None,

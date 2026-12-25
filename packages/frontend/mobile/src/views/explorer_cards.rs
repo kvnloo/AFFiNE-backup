@@ -388,9 +388,9 @@ pub(crate) fn menu_actions(state: &MobileAppState) -> [MenuItem; 3] {
         (
             MENU_FAVORITE,
             if starred {
-                Key::MobileShellRemoveFromFavorites.t(locale)
+                Key::ShellWorkbenchRemoveFromFavourites.t(locale)
             } else {
-                Key::MobileShellAddToFavorites.t(locale)
+                Key::ShellWorkbenchAddToFavourites.t(locale)
             },
             if starred {
                 icons::FAVORITED

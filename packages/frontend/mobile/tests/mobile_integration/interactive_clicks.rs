@@ -4890,7 +4890,7 @@ fn explorer_collection_and_tag_favorite_buttons_toggle_without_navigating_and_sy
     );
     assert!(star_bounds.width >= 36.0 && star_bounds.height >= 36.0);
     assert!(!star_selected);
-    assert_eq!(star_name, Key::MobileShellAddToFavorites.t(Locale::En));
+    assert_eq!(star_name, Key::ShellWorkbenchAddToFavourites.t(Locale::En));
     assert!(
         prefix_ink >= 35,
         "expected 24px ViewLayersIcon pixels on collection row; ink={prefix_ink}"
@@ -4928,7 +4928,7 @@ fn explorer_collection_and_tag_favorite_buttons_toggle_without_navigating_and_sy
     assert!(star_selected_after);
     assert_eq!(
         star_name_after,
-        Key::MobileShellRemoveFromFavorites.t(Locale::En)
+        Key::ShellWorkbenchRemoveFromFavourites.t(Locale::En)
     );
     assert!(
         star_blue_after >= 40,

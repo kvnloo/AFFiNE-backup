@@ -2,8 +2,8 @@
 //! description, and a switch, as the `0.27.5` `ExperimentalFeatureList` lists them.
 
 use ui::{
-    Context, Direction, Hsla, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    Context, Direction, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, px,
 };
 use ui_i18n::Locale;
 use ui_kit::LogicalStyled;
@@ -14,29 +14,26 @@ use super::{
     A11yBoundsMap, MobileFlexExt, MobilePalette, MobileShellView, a11y_bounds_probe, row_dir,
 };
 
-/// A 44 × 26 pt switch whose knob sits at the inline end when `on`.
+/// A 46 × 26 pt switch matching `0.27.5` `Switch` (`padding: 3px`, `20px` knob).
 pub(super) fn switch(on: bool, palette: MobilePalette, dir: Direction) -> impl IntoElement {
     let track = row_dir(dir)
-        .w(px(44.0))
+        .w(px(46.0))
         .h(px(26.0))
         .flex_shrink(0.0)
-        .p(px(2.0))
+        .p(px(3.0))
         .rounded(px(13.0))
-        .bg(if on { palette.primary } else { palette.bg_pill })
-        .border_1()
-        .border_color(if on { palette.primary } else { palette.border });
+        .bg(if on {
+            palette.primary
+        } else {
+            palette.toggle_off
+        });
     let track = if on { track.justify_end() } else { track };
     track.child(
         div()
             .w(px(20.0))
             .h(px(20.0))
             .rounded(px(10.0))
-            .bg(ui::white())
-            .border_1()
-            .border_color(Hsla {
-                a: 0.08,
-                ..palette.text_primary
-            }),
+            .bg(palette.toggle_knob),
     )
 }
 
@@ -121,12 +118,12 @@ mod tests {
     use crate::{seed_showcase_state, state::MobileSheet};
 
     #[test]
-    fn experimental_switch_track_paints_the_primary_color_when_on() {
+    fn experimental_switch_track_paints_the_primary_and_disable_colors() {
         for (theme, on, track) in [
-            (ThemeMode::Light, true, Some([0x1e, 0x96, 0xeb])),
-            (ThemeMode::Dark, true, Some([0x1c, 0x9e, 0xe4])),
-            (ThemeMode::Light, false, None),
-            (ThemeMode::Dark, false, None),
+            (ThemeMode::Light, true, [0x1e, 0x96, 0xeb]),
+            (ThemeMode::Dark, true, [0x1c, 0x9e, 0xe4]),
+            (ThemeMode::Light, false, [0x77, 0x75, 0x7d]),
+            (ThemeMode::Dark, false, [0x77, 0x75, 0x7d]),
         ] {
             let flag = ExperimentalFlag::MobileEdgelessEditing;
             let mut state = seed_showcase_state(Locale::En, theme, "2026-11-25");
@@ -148,19 +145,18 @@ mod tests {
                 shell
                     .update(cx, |_, window, _| {
                         let row = window.frame_snapshot().elements[&flag.a11y_id()].bounds;
-                        // The knob covers the inline end of the track when the switch is on.
-                        let x = row.x + row.width - 14.0 - if on { 34.0 } else { 10.0 };
+                        // The knob covers the inline end of the 46 pt track when the switch is on.
+                        let x = row.x + row.width - 14.0 - if on { 36.0 } else { 10.0 };
                         let image = window.render_to_image().unwrap();
                         image.get_pixel(x as u32, row.center_y() as u32).0
                     })
                     .unwrap()
             });
-            let primary = track.unwrap_or([0x1e, 0x96, 0xeb]);
             let near = pixel[..3]
                 .iter()
-                .zip(primary)
+                .zip(track)
                 .all(|(a, b)| a.abs_diff(b) <= 1);
-            assert_eq!(near, track.is_some(), "{theme:?} on={on}: {pixel:?}");
+            assert!(near, "{theme:?} on={on}: expected {track:?}, got {pixel:?}");
         }
     }
 }

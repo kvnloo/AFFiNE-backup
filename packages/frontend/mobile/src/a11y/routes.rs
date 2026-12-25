@@ -913,9 +913,9 @@ pub(super) fn insert_home_a11y_nodes(
             let clipped_h = (star_y + 32.0).min(height) - clipped_y;
             if clipped_w > 0.0 && clipped_h > 0.0 {
                 let name = if doc.is_favorite {
-                    Key::MobileShellRemoveFromFavorites.t(locale)
+                    Key::ShellWorkbenchRemoveFromFavourites.t(locale)
                 } else {
-                    Key::MobileShellAddToFavorites.t(locale)
+                    Key::ShellWorkbenchAddToFavourites.t(locale)
                 };
                 add(
                     &format!("mobile.home.star.{}", doc.id),

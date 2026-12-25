@@ -335,7 +335,7 @@ pub(in crate::workbench) fn render_header_overlay(
             ),
         };
         let (favorite_label, favorite_icon) = if entry.meta.is_favorite {
-            (ShellWorkbenchRemoveFromFavorites, icons::FAVORITED)
+            (ShellWorkbenchRemoveFromFavourites, icons::FAVORITED)
         } else {
             (ShellWorkbenchFavoriteAction, icons::FAVORITE)
         };

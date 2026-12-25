@@ -26,8 +26,18 @@ pub(crate) struct MobilePalette {
     pub tab_default: Hsla,
     pub tab_indicator: Hsla,
     pub accent: Hsla,
+    /// `--affine-blue-600`, the color of a checked checkbox icon.
+    pub checkbox_checked: Hsla,
+    /// `--affine-v2-toast-iconState-regular`, the fill of an incomplete progress bar.
+    pub progress_fill: Hsla,
+    /// `--affine-v2-status-success`, the fill of a completed (100%) progress bar.
+    pub progress_complete: Hsla,
     /// `--affine-primary-color`, the color of a switch that is on.
     pub primary: Hsla,
+    /// `--affine-toggle-disable-background-color`, the track of a switch that is off.
+    pub toggle_off: Hsla,
+    /// `--affine-toggle-circle-background-color`, the knob of a switch.
+    pub toggle_knob: Hsla,
     pub button_primary: Hsla,
     pub accent_soft: Hsla,
     pub danger: Hsla,
@@ -104,7 +114,18 @@ pub(crate) fn palette_for(mode: ThemeMode) -> MobilePalette {
         tab_default,
         tab_indicator,
         accent,
+        checkbox_checked: color("--affine-blue-600", tokens.link),
+        progress_fill: color("--affine-v2-toast-iconState-regular", tokens.link),
+        progress_complete: color("--affine-v2-status-success", Rgba::new(68, 185, 49, 255)),
         primary: color("--affine-primary-color", tokens.link),
+        toggle_off: color(
+            "--affine-toggle-disable-background-color",
+            Rgba::new(119, 117, 125, 255),
+        ),
+        toggle_knob: color(
+            "--affine-toggle-circle-background-color",
+            Rgba::new(255, 255, 255, 255),
+        ),
         button_primary,
         accent_soft: accent.opacity(soft_alpha),
         danger,
@@ -219,6 +240,24 @@ mod tests {
                 bits(rgba_to_hsla(tokens.text_primary))
             );
             assert_eq!(bits(palette.border), bits(rgba_to_hsla(tokens.border)));
+            for (field, var) in [
+                (palette.checkbox_checked, "--affine-blue-600"),
+                (palette.progress_fill, "--affine-v2-toast-iconState-regular"),
+                (palette.progress_complete, "--affine-v2-status-success"),
+                (
+                    palette.toggle_off,
+                    "--affine-toggle-disable-background-color",
+                ),
+                (
+                    palette.toggle_knob,
+                    "--affine-toggle-circle-background-color",
+                ),
+            ] {
+                let css = tokens
+                    .color(var)
+                    .unwrap_or_else(|| panic!("{mode:?} theme lacks {var}"));
+                assert_eq!(bits(field), bits(rgba_to_hsla(css)), "{mode:?} {var}");
+            }
         }
         assert_eq!(
             bits(palette_for(ThemeMode::Light).bg_surface),

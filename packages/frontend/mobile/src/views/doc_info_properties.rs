@@ -265,7 +265,7 @@ pub(super) fn render_doc_properties(
                         .h(px(20.0))
                         .flex_shrink(0.0)
                         .text_color(if value == "true" {
-                            palette.accent
+                            palette.checkbox_checked
                         } else {
                             palette.text_secondary
                         }),

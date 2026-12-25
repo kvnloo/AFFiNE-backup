@@ -170,7 +170,7 @@ fn explorer_favorite_star_and_row_menu_toggle_the_favorite() {
     app.right_click(&row);
     assert_eq!(
         app.text("desktop.explorer.menu.favorite").as_deref(),
-        Some("Remove from favorites")
+        Some("Remove from favourites")
     );
     app.click("desktop.explorer.menu.favorite");
     assert!(!app.doc(&docs[0], |doc| doc.is_favorite));
@@ -178,7 +178,7 @@ fn explorer_favorite_star_and_row_menu_toggle_the_favorite() {
     app.right_click(&row);
     assert_eq!(
         app.text("desktop.explorer.menu.favorite").as_deref(),
-        Some("Add to favorites")
+        Some("Add to favourites")
     );
 }
 
