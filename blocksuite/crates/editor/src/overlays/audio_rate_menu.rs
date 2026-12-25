@@ -113,6 +113,18 @@ impl Overlays {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .snapshot(ui::snap_id!("overlay.audio_rate_menu"), None)
             .children(rows);
-        vec![dismiss_submenu_outside(body, anchor, cx).into_any_element()]
+        let dismiss_anchor = if scene.is_touch || scene.form_factor.is_touch_form_factor() {
+            let pad_x = ((44.0 - anchor.w).max(0.0) * 0.5).round();
+            let pad_y = ((44.0 - anchor.h).max(0.0) * 0.5).round();
+            crate::block_flow::FlowRect::new(
+                anchor.x - pad_x,
+                anchor.y - pad_y,
+                anchor.w + 2.0 * pad_x,
+                anchor.h + 2.0 * pad_y,
+            )
+        } else {
+            anchor
+        };
+        vec![dismiss_submenu_outside(body, dismiss_anchor, cx).into_any_element()]
     }
 }

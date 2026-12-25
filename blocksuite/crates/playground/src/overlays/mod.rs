@@ -80,6 +80,10 @@ mod tests_scroll_and_picker;
 #[cfg(test)]
 mod tests_slash_linked_table;
 #[cfg(test)]
+mod tests_touch_between_frames;
+#[cfg(test)]
+mod tests_touch_through;
+#[cfg(test)]
 mod tests_tree_dnd_and_marquee;
 mod view_scrollbar;
 mod view_share_ingest;

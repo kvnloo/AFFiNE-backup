@@ -7,8 +7,8 @@ use std::{
 use ui::{
     Application, Bounds, Context, HeadlessPlatform, IntoElement, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent,
-    ScrollSource, TouchEvent, TouchGesture, TouchId, TouchPhase, Window, WindowBounds,
-    WindowHandle, WindowOptions, div, point, prelude::*, px, rgb, size,
+    ScrollSource, TouchEvent, TouchGesture, TouchId, TouchPhase, TouchStrokeId, Window,
+    WindowBounds, WindowHandle, WindowOptions, div, point, prelude::*, px, rgb, size,
 };
 
 struct TouchProbeView {
@@ -449,5 +449,258 @@ fn touch_event_timestamp_keeps_tap_across_scheduler_stall_and_anchors_long_press
     assert!(
         matches!(jitter_ticked.as_slice(), [ui::TouchGesture::LongPress { position }] if *position == jitter_pos),
         "sub-slop Moved lag must not swallow LongPress, got {jitter_ticked:?}"
+    );
+}
+
+#[derive(Default)]
+struct StartProbe {
+    /// For each dispatched touch event: its contact, its phase, and whether the lower and the
+    /// upper box were the topmost one.
+    events: RefCell<Vec<(u64, TouchPhase, [bool; 2])>>,
+}
+
+struct StartView(Rc<StartProbe>);
+
+const HOVER_COLOR: u32 = 0x00ff00;
+
+impl Render for StartView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let events = self.0.clone();
+        let target = div()
+            .id("hover-target")
+            .size_full()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(HOVER_COLOR)));
+        div().size_full().child(target).child(
+            ui::canvas(
+                |bounds, window, _| {
+                    let upper = Bounds::new(bounds.origin, size(px(100.0), px(100.0)));
+                    [bounds, upper]
+                        .map(|bounds| window.insert_hitbox(bounds, ui::HitboxBehavior::Normal).id)
+                },
+                move |_, boxes, window, _| {
+                    window.on_mouse_event(move |event: &TouchEvent, phase, window, _| {
+                        if phase == ui::DispatchPhase::Capture {
+                            events.events.borrow_mut().push((
+                                event.id.0,
+                                event.phase,
+                                boxes.map(|id| id.is_topmost(window)),
+                            ));
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+    }
+}
+
+#[test]
+fn listeners_get_only_the_first_touch_start_and_no_hover_style() {
+    let platform = HeadlessPlatform::new(390, 844, 1.0);
+    let probe = Rc::new(StartProbe::default());
+    let handle = Rc::new(Cell::new(None));
+    let app = Application::with_platform(platform.clone()).run_embedded({
+        let (handle, probe) = (handle.clone(), probe.clone());
+        move |cx| {
+            let window = cx.open_window(WindowOptions::default(), |window, cx| {
+                window.set_touch_gestures_enabled(true);
+                cx.new(|_| StartView(probe))
+            });
+            handle.set(Some(window.expect("open headless window")));
+        }
+    });
+    let window: WindowHandle<StartView> = handle.take().expect("window handle");
+    let headless = platform.windows().pop().expect("headless window");
+    headless.request_frame();
+    let touch = |id, phase, x, y| {
+        headless.dispatch_input(PlatformInput::Touch(TouchEvent {
+            id: TouchId(id),
+            phase,
+            position: point(px(x), px(y)),
+            ..TouchEvent::default()
+        }));
+        headless.request_frame();
+    };
+    for (id, x, topmost) in [(1, 50.0, [false, true]), (3, 200.0, [true, false])] {
+        touch(id, TouchPhase::Started, x, 50.0);
+        touch(id + 1, TouchPhase::Started, 300.0, 300.0);
+        touch(id, TouchPhase::Moved, x + 60.0, 50.0);
+        touch(id + 1, TouchPhase::Ended, 300.0, 300.0);
+        touch(id, TouchPhase::Ended, x + 60.0, 50.0);
+        assert_eq!(
+            probe.events.take(),
+            [(id, TouchPhase::Started, topmost)],
+            "touch at {x}"
+        );
+    }
+    touch(5, TouchPhase::Started, 200.0, 50.0);
+    let hover_color = app
+        .update(|cx| {
+            window.update(cx, |_, window, _| {
+                let quads = &window.rendered_scene().quads;
+                (quads.iter()).any(|q| q.background == rgb(HOVER_COLOR).into())
+            })
+        })
+        .expect("read window");
+    assert!(!hover_color, "a finger gives no hover style");
+}
+
+#[derive(Default)]
+struct SplitStrokeProbe {
+    left_taken: RefCell<Vec<TouchGesture>>,
+    right_taken: RefCell<Vec<TouchGesture>>,
+    renders: Cell<usize>,
+}
+
+struct SplitStrokePane {
+    side: usize,
+    owned: Vec<TouchStrokeId>,
+    probe: Rc<SplitStrokeProbe>,
+}
+
+impl Render for SplitStrokePane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let gestures = window.take_touch_gestures_where(|id| self.owned.contains(&id));
+        if self.side == 0 {
+            self.probe.left_taken.borrow_mut().extend(gestures);
+        } else {
+            self.probe.right_taken.borrow_mut().extend(gestures);
+        }
+        let view = cx.entity();
+        ui::canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, ui::HitboxBehavior::Normal).id,
+            move |_, box_id, window, _| {
+                let view = view.clone();
+                window.on_mouse_event(move |_: &TouchEvent, phase, window, cx| {
+                    if phase == ui::DispatchPhase::Capture && box_id.is_topmost(window) {
+                        let stroke = window.touch_stroke();
+                        view.update(cx, |this, _| this.owned.push(stroke));
+                    }
+                });
+            },
+        )
+        .size_full()
+    }
+}
+
+struct SplitStrokeRoot {
+    left: ui::Entity<SplitStrokePane>,
+    right: ui::Entity<SplitStrokePane>,
+    probe: Rc<SplitStrokeProbe>,
+}
+
+impl Render for SplitStrokeRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.probe.renders.set(self.probe.renders.get() + 1);
+        div()
+            .flex()
+            .flex_row()
+            .size_full()
+            .child(div().w(px(200.0)).h(px(400.0)).child(self.left.clone()))
+            .child(div().w(px(200.0)).h(px(400.0)).child(self.right.clone()))
+    }
+}
+
+#[test]
+fn touch_stroke_routing_preserves_second_view_and_raf_outside_render_refreshes_window() {
+    let platform = HeadlessPlatform::new(400, 400, 1.0);
+    let probe = Rc::new(SplitStrokeProbe::default());
+    let handle = Rc::new(Cell::new(None));
+    let app = Application::with_platform(platform.clone()).run_embedded({
+        let (handle, probe) = (handle.clone(), probe.clone());
+        move |cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.0), px(0.0)),
+                    size(px(400.0), px(400.0)),
+                ))),
+                ..WindowOptions::default()
+            };
+            let window = cx.open_window(options, |window, cx| {
+                window.set_touch_gestures_enabled(true);
+                let left = cx.new(|_| SplitStrokePane {
+                    side: 0,
+                    owned: Vec::new(),
+                    probe: probe.clone(),
+                });
+                let right = cx.new(|_| SplitStrokePane {
+                    side: 1,
+                    owned: Vec::new(),
+                    probe: probe.clone(),
+                });
+                cx.new(|_| SplitStrokeRoot { left, right, probe })
+            });
+            handle.set(Some(window.expect("open headless window")));
+        }
+    });
+    let window: WindowHandle<SplitStrokeRoot> = handle.take().expect("window handle");
+    let headless = platform.windows().pop().expect("headless window");
+    headless.request_frame();
+
+    let touch = |id, phase, x, y| {
+        headless.dispatch_input(PlatformInput::Touch(TouchEvent {
+            id: TouchId(id),
+            phase,
+            position: point(px(x), px(y)),
+            ..TouchEvent::default()
+        }));
+    };
+    // Tap right pane (x=300) while left pane renders first: right must receive the full stroke.
+    touch(1, TouchPhase::Started, 300.0, 120.0);
+    touch(1, TouchPhase::Ended, 300.0, 120.0);
+    // Two strokes before a frame: stroke 1 on left, stroke 2 on right.
+    touch(2, TouchPhase::Started, 80.0, 120.0);
+    touch(2, TouchPhase::Ended, 80.0, 120.0);
+    touch(3, TouchPhase::Started, 310.0, 140.0);
+    touch(3, TouchPhase::Ended, 310.0, 140.0);
+    headless.request_frame();
+
+    assert_eq!(probe.left_taken.borrow().len(), 1, "left owns only its tap");
+    assert_eq!(
+        probe.right_taken.borrow().len(),
+        2,
+        "right owns both of its taps even though left rendered first"
+    );
+
+    // An unclaimed stroke (outside both panes) is discarded at the end of the frame.
+    touch(4, TouchPhase::Started, 500.0, 120.0);
+    touch(4, TouchPhase::Ended, 500.0, 120.0);
+    headless.request_frame();
+    let leftover = app
+        .update(|cx| window.update(cx, |_, window, _| window.take_touch_gestures()))
+        .expect("read leftover gestures");
+    assert!(
+        leftover.is_empty(),
+        "unclaimed touch gestures must be cleared at the end of draw, got {leftover:?}"
+    );
+
+    // Idle frame must not re-render; calling request_animation_frame outside render must refresh.
+    let idle_before = probe.renders.get();
+    headless.request_frame();
+    assert_eq!(
+        probe.renders.get(),
+        idle_before,
+        "idle request_frame must not re-render root"
+    );
+    app.update(|cx| {
+        window
+            .update(cx, |_, window, _| window.request_animation_frame())
+            .expect("update window");
+    });
+    headless.request_frame();
+    assert_eq!(
+        probe.renders.get(),
+        idle_before + 1,
+        "request_animation_frame outside render must schedule a window refresh"
+    );
+    headless.request_frame();
+    assert_eq!(
+        probe.renders.get(),
+        idle_before + 1,
+        "window must settle after the scheduled refresh"
     );
 }

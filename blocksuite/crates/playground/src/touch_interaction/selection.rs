@@ -113,6 +113,7 @@ impl PlaygroundView {
             .flex()
             .items_center()
             .gap(px(4.0))
+            .occlude()
             .snapshot(
                 ui::snap_id!("overlay.touch_selection_menu"),
                 Some(ui::snap_id!("{PAGE_SURFACE_ID}")),

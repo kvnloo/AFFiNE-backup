@@ -798,7 +798,8 @@ mod tests {
             finger(id + 6, TouchPhase::Ended, 96.0, 155.0);
             let closed = !frame.elements.contains_key(PANEL);
             let moved = surface() != before;
-            if !closed || !moved {
+            // The stroke starts on the toolbar, which lets the page scroll and holds the canvas.
+            if !closed || moved != (mode == Page) {
                 exit_failures.push((mode, column, exit_button, closed, moved));
             }
         }
@@ -810,6 +811,108 @@ mod tests {
             switch_failures.is_empty(),
             "axis switch failed (width, mode, scrolled, target, actual, offset): {switch_failures:?}"
         );
+    }
+
+    #[test]
+    fn a_press_on_the_content_while_the_docked_axis_menu_still_glides_does_not_panic() {
+        use crate::PlaygroundMode::{Edgeless, Page};
+        use std::time::Duration;
+        use ui::{PlatformInput, TouchEvent, TouchId, TouchPhase, point, px};
+
+        const PANEL: &str = "overlay.table_toolbar.axis_menu.viewport";
+        const MORE: &str = "overlay.table_toolbar.more";
+        for mode in [Page, Edgeless] {
+            let session = open_at(
+                360,
+                640,
+                PlaygroundOptions {
+                    form_factor: FormFactor::Phone,
+                    mode,
+                    ..Default::default()
+                },
+                |state| {
+                    let page = home(state);
+                    add(page, "t", table(&[["A1", "B1"], ["A2", "B2"]]));
+                    for i in 0..24 {
+                        add(page, &format!("line-{i}"), paragraph("Document line"));
+                    }
+                },
+            );
+            let data = table_data(&session);
+            let finger = |id, phase, x, y| {
+                session.platform.advance_clock(Duration::from_millis(16));
+                session
+                    .headless
+                    .dispatch_input(PlatformInput::Touch(TouchEvent {
+                        id: TouchId(id),
+                        phase,
+                        position: point(px(x), px(y)),
+                        predicted_position: None,
+                        force: None,
+                        timestamp_ms: None,
+                    }));
+            };
+            if mode == Edgeless {
+                session.app.update(|cx| {
+                    session
+                        .window
+                        .update(cx, |v, w, cx| {
+                            v.set_edgeless_camera(8.0, 8.0, 0.5, cx);
+                            assert!(v.edgeless_begin_inline_edit("n", w, cx));
+                        })
+                        .unwrap();
+                });
+                session.settle();
+            }
+            session.app.update(|cx| {
+                session
+                    .window
+                    .update(cx, |v, w, cx| {
+                        v.focus_table_cell(
+                            "t".into(),
+                            data.rows[1].row_id.clone(),
+                            data.columns[0].column_id.clone(),
+                            None,
+                            w,
+                            cx,
+                        );
+                        v.set_host_ime_bottom(360.0);
+                        cx.notify();
+                    })
+                    .unwrap();
+            });
+            // 1. Tap More to open the row menu above the keyboard.
+            let more = element(&session.settle(), MORE).bounds;
+            let (x, y) = (more.x + more.width * 0.5, more.y + more.height * 0.5);
+            finger(100, TouchPhase::Started, x, y);
+            finger(100, TouchPhase::Ended, x, y);
+            let frame = session.settle();
+            let panel = element(&frame, PANEL).bounds;
+            let toolbar = element(&frame, "overlay.table_toolbar").bounds;
+
+            // 2. Flick the menu. Each input gets its frame.
+            let x = panel.x + panel.width * 0.5;
+            let from = panel.bottom() - 18.0;
+            finger(101, TouchPhase::Started, x, from);
+            session.frame();
+            for i in 1..=4 {
+                finger(101, TouchPhase::Moved, x, from - 10.0 * i as f32);
+                session.frame();
+            }
+            finger(101, TouchPhase::Ended, x, from - 40.0);
+            session.frame();
+            let offset = || session.view(|v, _| v.overlays.table_axis_scroll.get());
+            let released = offset();
+            session.platform.advance_clock(Duration::from_millis(16));
+            session.frame();
+            assert!(offset() > released, "{mode:?}: the menu does not glide");
+
+            // 3. Press the content next to the menu while the menu glides.
+            finger(102, TouchPhase::Started, 96.0, toolbar.y - 40.0);
+            session.frame();
+            finger(102, TouchPhase::Ended, 96.0, toolbar.y - 40.0);
+            session.settle();
+        }
     }
 
     #[test]

@@ -240,6 +240,7 @@ impl PlaygroundView {
             .children(slots)
             .children(controls)
             .children(calc_hover)
+            .child(self.content_marker(cx))
             .children(table_toolbar)
             .children(scrollbar)
             .children(find_bar)
@@ -560,10 +561,7 @@ impl PlaygroundView {
             window,
             note_headers,
             toolbar.is_none(),
-            caption_elements
-                .into_iter()
-                .chain([canvas_controls])
-                .chain(toolbar),
+            caption_elements,
         );
         let needs_text_input = !presenting
             && !self.has_non_text_modal_open()
@@ -584,6 +582,8 @@ impl PlaygroundView {
         });
         let active_note_controls =
             self.render_active_note_controls(palette, viewport_width, viewport_height, window, cx);
+        let table_toolbar =
+            self.active_note_touch_table_toolbar(viewport_width, viewport_height, palette, cx);
         let calc_hover = self.database_calc_hover_labels(palette, window);
         div()
             .relative()
@@ -635,6 +635,9 @@ impl PlaygroundView {
                     .into_iter()
                     .flatten(),
             )
+            .child(self.content_marker(cx))
+            .child(canvas_controls)
+            .children(table_toolbar.or(toolbar))
             .children(
                 (!presenting)
                     .then(|| self.render_page_find(viewport_width, palette, window, cx))
@@ -654,6 +657,7 @@ impl ui::Render for PlaygroundView {
         self.sync_keyboard_toolbar_state();
         window.set_touch_gestures_enabled(true);
         self.handle_touch_gestures(window, cx);
+        self.step_table_axis_fling(self.now_ms(cx), window);
         self.release_ended_selection_caches();
         self.sync_ime_insets(window);
 

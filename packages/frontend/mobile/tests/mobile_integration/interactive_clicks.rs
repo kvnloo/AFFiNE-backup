@@ -5601,3 +5601,82 @@ fn collapsed_home_toggles_mirror_in_right_to_left_layouts() {
         assert!(mirrored > 0.6 && mirrored > same, "{id} {mirrored} {same}");
     }
 }
+
+#[test]
+fn touch_strokes_reach_the_embedded_editor_and_not_through_its_menus_or_the_shell_sheet() {
+    use blocksuite_playground_doc::schema::ParagraphType;
+    use playground::overlays::OverlayEvent;
+    use ui::TouchPhase;
+
+    // The slash menu and the sheet of the shell lie over the page.
+    for (cover, scrolls) in [("", true), ("menu", false), ("sheet", false)] {
+        let t = TestApp::launch(390, 844, Locale::En);
+        t.click_id("mobile.home.doc.doc-arch");
+        add_headings(
+            &t,
+            (1..=32).map(|i| (format!("h-{i}"), ParagraphType::H2, format!("Section {i}"))),
+        );
+        t.headless_win.request_frame();
+        if cover == "sheet" {
+            t.click_id("mobile.page.more_btn");
+        }
+        let id = match cover {
+            "menu" => "overlay.slash_menu",
+            "sheet" => "mobile.sheet.panel",
+            _ => "page.block.h-3",
+        };
+        if cover == "menu" {
+            t.app
+                .update(|cx| {
+                    t.window_handle.update(cx, |v, window, cx| {
+                        let editor = v.page_editor().expect("editor").clone();
+                        editor.update(cx, |pv, cx| {
+                            let event = OverlayEvent::OpenSlashMenu {
+                                block_id: "h-3".into(),
+                                utf16_offset: 2,
+                            };
+                            pv.dispatch_overlay(event, window, cx);
+                        });
+                    })
+                })
+                .unwrap();
+        }
+        t.platform.advance_clock(Duration::from_millis(500));
+        t.platform.run_until_parked();
+        assert!(t.has_element(id), "{id}");
+        let bounds = t
+            .app
+            .update(|cx| {
+                t.window_handle.update(cx, |_, window, _| {
+                    window.frame_snapshot().elements[id].bounds
+                })
+            })
+            .unwrap();
+        let (x, y) = (bounds.x + 60.0, bounds.y + bounds.height * 0.8);
+        let scroll = || t.read(|v, cx| v.page_editor().unwrap().read(cx).scroll_offset());
+        let before = scroll();
+        for (phase, dy) in [
+            (TouchPhase::Started, 0.0),
+            (TouchPhase::Moved, -40.0),
+            (TouchPhase::Moved, -120.0),
+            (TouchPhase::Moved, -200.0),
+            (TouchPhase::Ended, -200.0),
+        ] {
+            t.platform.advance_clock(Duration::from_millis(16));
+            t.headless_win
+                .dispatch_input(PlatformInput::Touch(ui::TouchEvent {
+                    id: ui::TouchId(1),
+                    phase,
+                    position: point(px(x), px(y + dy)),
+                    ..Default::default()
+                }));
+            t.headless_win.request_frame();
+        }
+        assert_eq!(
+            scroll() > before,
+            scrolls,
+            "{cover}: {before} -> {}",
+            scroll()
+        );
+    }
+}

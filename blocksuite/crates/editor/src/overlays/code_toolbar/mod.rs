@@ -22,7 +22,7 @@ use super::{
     COPY_BUTTON_SIZE, EaseOut, MeasuredOverlayRect, OverlayEvent, OverlayHost, OverlayScene,
     Overlays, POPOVER_BORDER, POPOVER_EDGE_MARGIN, POPOVER_GAP, Placement, Presence,
     TOOLBAR_CHROME_RADIUS, TOOLBAR_PADDING, TOOLBAR_RADIUS, TriggerKey, display_code_language,
-    effective_min_width, emit, icon, measured_popover, place, place_popover,
+    effective_min_width, emit_bar_scroll, icon, measured_popover, place, place_popover,
     place_touch_docked_toolbar, rect_intersects,
 };
 

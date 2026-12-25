@@ -719,6 +719,12 @@ pub enum WindowControlArea {
     Min,
 }
 
+/// Identifies one touch stroke, from the first finger down until the next stroke starts.
+///
+/// The gesture of a double tap (`Tap { count: 2 }` and `DoubleTap`) belongs to the second stroke.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TouchStrokeId(u64);
+
 /// An identifier for a [Hitbox] which also includes [HitboxBehavior].
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct HitboxId(u64);
@@ -780,6 +786,15 @@ impl HitboxId {
     /// this distinction.
     pub fn should_handle_scroll(self, window: &Window) -> bool {
         window.mouse_hit_test.ids.contains(&self)
+    }
+
+    /// Checks if no other hitbox lies over the hitbox with this ID at the pointer.
+    ///
+    /// Call this only while an event is handled. Unlike `is_hovered`, it records no hover read, so
+    /// a retained subtree that calls it during paint does not update when the pointer moves. It
+    /// also ignores `captured_hitbox`.
+    pub fn is_topmost(self, window: &Window) -> bool {
+        window.mouse_hit_test.ids.first() == Some(&self)
     }
 
     fn next(self) -> HitboxId {
@@ -1239,7 +1254,8 @@ pub struct Window {
     pub(crate) touch_gestures: crate::TouchGestureRecognizer,
     pub(crate) touch_gesture_epoch: Option<crate::scheduler::Instant>,
     pub(crate) touch_clock_anchor: Option<(u64, crate::scheduler::Instant)>,
-    pub(crate) last_touch_gestures: SmallVec<[crate::TouchGesture; 2]>,
+    pub(crate) touch_stroke: TouchStrokeId,
+    pub(crate) last_touch_gestures: SmallVec<[(TouchStrokeId, crate::TouchGesture); 2]>,
     pub(crate) fast_pointer_outside: bool,
     modifiers: Modifiers,
     capslock: Capslock,
@@ -2211,6 +2227,7 @@ impl Window {
             touch_gestures: crate::TouchGestureRecognizer::default(),
             touch_gesture_epoch: None,
             touch_clock_anchor: None,
+            touch_stroke: TouchStrokeId(0),
             last_touch_gestures: SmallVec::new(),
             fast_pointer_outside: false,
             modifiers,
@@ -2752,8 +2769,11 @@ impl Window {
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
     pub fn request_animation_frame(&self) {
-        let entity = self.current_view();
-        self.on_next_frame(move |_, cx| cx.notify(entity));
+        if let Some(entity) = self.rendered_entity_stack.last().copied() {
+            self.on_next_frame(move |_, cx| cx.notify(entity));
+        } else {
+            self.on_next_frame(move |window, _| window.refresh());
+        }
     }
 
     /// Spawn the future returned by the given closure on the application thread pool.
@@ -5804,8 +5824,18 @@ impl Window {
         };
         let (dir, vw) = (self.root_layout_direction, self.viewport_size.width);
         let contacts = self.active_touch_count();
+        if contacts == 0 && event.phase == crate::TouchPhase::Started {
+            self.touch_stroke = TouchStrokeId(self.touch_stroke.0.wrapping_add(1));
+            cx.propagate_event = true;
+            self.dispatch_mouse_event(event, cx);
+            if !self.touch_gestures_enabled {
+                return;
+            }
+        }
+        let stroke = self.touch_stroke;
         let gestures = self.touch_gestures.feed(event, now_ms, dir, vw);
-        self.last_touch_gestures.extend(gestures.iter().copied());
+        self.last_touch_gestures
+            .extend(gestures.iter().copied().map(|gesture| (stroke, gesture)));
         for gesture in &gestures {
             match *gesture {
                 crate::TouchGesture::Tap { position, count } => {
@@ -5846,7 +5876,10 @@ impl Window {
                     }
                     let ticked = window.tick_touch_gestures(cx);
                     if !ticked.is_empty() {
-                        window.last_touch_gestures.extend(ticked);
+                        let stroke = window.touch_stroke;
+                        window
+                            .last_touch_gestures
+                            .extend(ticked.into_iter().map(|gesture| (stroke, gesture)));
                         window.refresh();
                     }
                 });
@@ -5876,9 +5909,40 @@ impl Window {
         self.dispatch_mouse_event(&up, cx);
     }
 
+    /// Returns the identifier of the current touch stroke.
+    ///
+    /// The window advances this before dispatching the first-contact [`TouchEvent`]. A gesture
+    /// recognized from a double tap (`Tap { count: 2 }` and `DoubleTap`) carries the identifier of
+    /// the second stroke.
+    pub fn touch_stroke(&self) -> TouchStrokeId {
+        self.touch_stroke
+    }
+
     /// Returns and clears touch gestures recognized during recent touch dispatch.
     pub fn take_touch_gestures(&mut self) -> SmallVec<[crate::TouchGesture; 2]> {
-        std::mem::take(&mut self.last_touch_gestures)
+        self.last_touch_gestures
+            .drain(..)
+            .map(|(_, gesture)| gesture)
+            .collect()
+    }
+
+    /// Takes queued touch gestures whose [`TouchStrokeId`] matches `mine`, leaving all others in
+    /// order for other views rendered in the same frame. Any gesture left unclaimed at the end of
+    /// `Window::draw` is discarded.
+    pub fn take_touch_gestures_where(
+        &mut self,
+        mut mine: impl FnMut(TouchStrokeId) -> bool,
+    ) -> SmallVec<[crate::TouchGesture; 2]> {
+        let mut taken = SmallVec::new();
+        let mut i = 0;
+        while i < self.last_touch_gestures.len() {
+            if mine(self.last_touch_gestures[i].0) {
+                taken.push(self.last_touch_gestures.remove(i).1);
+            } else {
+                i += 1;
+            }
+        }
+        taken
     }
 
     /// Number of active touch points currently tracked by the gesture recognizer.

@@ -12,8 +12,8 @@ pub use geometry::{
     bounding_rect, find_parent, selection_geometry_work, text_selection_rects,
 };
 pub(super) use geometry::{
-    add_block_button_rect, caret_world_rect, drag_handle_rect, emit, emit_val, hover_block, icon,
-    place, text_len,
+    add_block_button_rect, caret_world_rect, drag_handle_rect, emit, emit_bar_scroll, emit_val,
+    hover_block, icon, place, text_len,
 };
 pub(super) use handle::drag_handle_hit_rect;
 

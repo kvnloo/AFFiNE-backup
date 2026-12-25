@@ -34,6 +34,16 @@ pub fn dominant_axis_delta(dx: f32, dy: f32) -> f32 {
     if dx.abs() >= dy.abs() { dx } else { dy }
 }
 
+/// The delta for a horizontal strip. A wheel turns it with either axis. A vertical finger drag
+/// leaves it alone, because that drag scrolls the page under the strip.
+pub fn strip_delta(event: &ScrollEvent) -> f32 {
+    let (dx, dy) = wheel_delta(event, 0.0);
+    if event.source == ScrollSource::Touch && dy.abs() > dx.abs() {
+        return 0.0;
+    }
+    dominant_axis_delta(dx, dy)
+}
+
 /// Snap a logical coordinate to the nearest physical device pixel at paint time.
 #[inline]
 pub fn snap_device_pixel(value: f32, scale_factor: f32) -> f32 {
@@ -313,6 +323,19 @@ mod tests {
         ];
         for (dx, dy, expected) in cases {
             assert_eq!(dominant_axis_delta(dx, dy), expected);
+        }
+    }
+
+    #[test]
+    fn a_vertical_finger_drag_does_not_move_a_strip() {
+        for (source, dx, dy, expected) in [
+            (ScrollSource::Touch, 1.0, -8.0, 0.0),
+            (ScrollSource::Touch, -6.0, 2.0, -6.0),
+            (ScrollSource::Pointer, 1.0, -8.0, -8.0),
+            (ScrollSource::Pointer, -6.0, 2.0, -6.0),
+        ] {
+            let event = precise_event(dx, dy, source, TouchPhase::Moved);
+            assert_eq!(strip_delta(&event), expected, "{source:?} {dx} {dy}");
         }
     }
 }

@@ -75,30 +75,43 @@ impl PlaygroundView {
         window.last_input_was_touch() && self.capture_table_axis_touch_scroll(window, cx)
     }
 
+    pub(crate) fn step_table_axis_fling(&mut self, now_ms: f64, window: &mut Window) {
+        let axis = self.touch_table_axis_menu();
+        let own_touch_active =
+            window.active_touch_count() > 0 && self.touch_strokes.owns(window.touch_stroke());
+        let scroll = &mut self.touch_table_axis_scroll;
+        if let Some((target, fling)) = scroll.fling.take()
+            && axis == Some(target)
+            && !own_touch_active
+        {
+            let next = fling.value_at(now_ms) as f32;
+            let limit = scroll.limit.get();
+            self.overlays.table_axis_scroll.set(next.clamp(0.0, limit));
+            let vel = fling.velocity_at(now_ms);
+            if vel.abs() > fling.stop_velocity
+                && !(next <= 0.0 && vel <= 0.0)
+                && !(next >= limit && vel >= 0.0)
+            {
+                scroll.fling = Some((target, fling));
+                window.request_animation_frame();
+            }
+        }
+    }
+
     pub(crate) fn handle_touch_table_axis_menu(
         &mut self,
+        gestures: &[(crate::TouchStart, TouchGesture)],
         now_ms: f64,
+        own_touch_active: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let mut axis = self.touch_table_axis_menu();
         let scroll = &mut self.touch_table_axis_scroll;
-        if let Some((target, fling)) = scroll.fling.take()
-            && axis == Some(target)
-            && window.active_touch_count() == 0
-        {
-            let next = fling.value_at(now_ms) as f32;
-            let limit = scroll.limit.get();
-            self.overlays.table_axis_scroll.set(next.clamp(0.0, limit));
-            if next > 0.0 && next < limit && fling.velocity_at(now_ms).abs() > fling.stop_velocity {
-                scroll.fling = Some((target, fling));
-                window.request_animation_frame();
-            }
-        }
         if axis.is_none() && self.active_touch_owner != TouchStrokeOwner::TableAxisMenu {
             return false;
         }
-        if window.active_touch_count() > 0 {
+        if own_touch_active {
             self.active_touch_owner = TouchStrokeOwner::TableAxisMenu;
         }
 
@@ -106,7 +119,7 @@ impl PlaygroundView {
         self.code_scroll_fling = None;
         self.edgeless_pan_fling = None;
         let offset = &self.overlays.table_axis_scroll;
-        for gesture in window.take_touch_gestures() {
+        for &(_, gesture) in gestures {
             match gesture {
                 TouchGesture::PanStart { origin, .. }
                 | TouchGesture::LongPress { position: origin }
@@ -161,11 +174,28 @@ impl PlaygroundView {
                 _ => {}
             }
         }
-        if window.active_touch_count() == 0 {
+        if !own_touch_active {
             scroll.drag_axis = None;
             self.active_touch_owner = TouchStrokeOwner::None;
         }
         true
+    }
+
+    /// The docked bar for the focused table cell of an Active Note.
+    pub(crate) fn active_note_touch_table_toolbar(
+        &self,
+        width: f32,
+        height: f32,
+        palette: &Palette,
+        cx: &mut ui::Context<Self>,
+    ) -> Option<AnyElement> {
+        let viewport = PageViewport {
+            column_x: 0.0,
+            height,
+            scroll_y: 0.0,
+        };
+        self.active_note_touch_table_bar(width)
+            .then(|| self.build_touch_table_toolbar(viewport, width, palette, cx))
     }
 
     pub(super) fn build_touch_table_toolbar(
@@ -349,7 +379,12 @@ impl PlaygroundView {
             .bg(palette.panel)
             .border_1()
             .border_color(palette.border)
-            .occlude()
+            .block_mouse_except_scroll()
+            .on_scroll(|ev, _, cx| {
+                if ev.source != ui::ScrollSource::Touch {
+                    cx.stop_propagation();
+                }
+            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .snapshot(
                 ui::snap_id!("overlay.table_toolbar"),

@@ -5,7 +5,7 @@ use ui::{AnyElement, ClickEvent, Context, FontWeight, Hsla, ScrollEvent, div, pr
 use super::{
     HostAction, KEYBOARD_TOOLBAR_BUTTON, KEYBOARD_TOOLBAR_HEIGHT, KeyboardToolbarAction,
     KeyboardToolbarLevel, KeyboardToolbarPanel, MarkState, OverlayEvent, OverlayHost, OverlayScene,
-    Overlays, ToolbarItemSpec, emit, icon, place,
+    Overlays, ToolbarItemSpec, emit, emit_bar_scroll, icon, place,
 };
 use super::{STRIP_GAP, STRIP_PADDING};
 use crate::{
@@ -296,10 +296,9 @@ impl Overlays {
             .border_1()
             .border_color(palette.border)
             .shadow(palette.theme.shadows("--affine-toolbar-shadow").into())
-            .occlude()
-            .on_scroll(emit(cx, move |event: &ScrollEvent| {
-                let (dx, dy) = crate::scroll::wheel_delta(event, rect.h);
-                OverlayEvent::KeyboardToolbarScroll(crate::scroll::dominant_axis_delta(dx, dy))
+            .block_mouse_except_scroll()
+            .on_scroll(emit_bar_scroll(cx, |event: &ScrollEvent| {
+                OverlayEvent::KeyboardToolbarScroll(crate::scroll::strip_delta(event))
             }))
             .snapshot(
                 ui::snap_id!("overlay.keyboard_toolbar"),

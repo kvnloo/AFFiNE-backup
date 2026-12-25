@@ -152,6 +152,20 @@ pub(crate) fn emit<V: OverlayHost, E: 'static>(
     })
 }
 
+/// Forwards scroll deltas to a docked touch bar and stops non-touch wheel events from scrolling
+/// the page or canvas behind the bar.
+pub(crate) fn emit_bar_scroll<V: OverlayHost>(
+    cx: &Context<V>,
+    event: impl Fn(&ui::ScrollEvent) -> OverlayEvent + 'static,
+) -> impl Fn(&ui::ScrollEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |view: &mut V, input: &ui::ScrollEvent, window, cx| {
+        if input.source != ui::ScrollSource::Touch {
+            cx.stop_propagation();
+        }
+        view.dispatch_overlay(event(input), window, cx);
+    })
+}
+
 /// A listener that dispatches a fixed [`OverlayEvent`] value for the view.
 pub(crate) fn emit_val<V: OverlayHost, E: 'static>(
     cx: &Context<V>,

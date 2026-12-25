@@ -110,11 +110,11 @@ pub struct TouchId(pub u64);
 
 /// A raw touch event from the platform.
 ///
-///
-/// Dispatch contract (core implementation pending): a touch is hit-tested
-/// once, at [`TouchPhase::Started`], occlusion-aware; all subsequent events
-/// for the same [`TouchId`] are delivered to the elements under the starting
-/// position, even after the touch moves outside them.
+/// The window gives listeners only the [`TouchPhase::Started`] event of the
+/// first contact of a stroke. The hit test of the window is current for that
+/// event. A listener that must know where the stroke started keeps the answer
+/// until the next one. All later events reach listeners only as the clicks and
+/// scrolls that the gesture recognizer makes from them.
 #[derive(Clone, Debug, Default)]
 pub struct TouchEvent {
     /// Which touch this event belongs to.
@@ -144,6 +144,7 @@ impl InputEvent for TouchEvent {
         PlatformInput::Touch(self)
     }
 }
+impl MouseEvent for TouchEvent {}
 
 /// A mouse down event from the platform
 #[derive(Clone, Debug, Default)]

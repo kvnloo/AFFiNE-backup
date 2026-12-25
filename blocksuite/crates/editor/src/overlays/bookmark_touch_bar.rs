@@ -16,7 +16,8 @@ use crate::{
 use super::{
     BookmarkCardStyle, BookmarkToolbarAction, ChromeIcon, OverlayEvent, OverlayHost, OverlayScene,
     Overlays, POPOVER_BORDER, POPOVER_EDGE_MARGIN, POPOVER_GAP, Placement, TOOLBAR_BUTTON,
-    TOOLBAR_PADDING, TOOLBAR_RADIUS, chrome_icon, emit, emit_val, icon, place, place_popover,
+    TOOLBAR_PADDING, TOOLBAR_RADIUS, chrome_icon, emit_bar_scroll, emit_val, icon, place,
+    place_popover,
 };
 
 impl Overlays {
@@ -287,12 +288,11 @@ impl Overlays {
 
         let root = place(rect)
             .id("bookmark-toolbar")
-            .occlude()
+            .block_mouse_except_scroll()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(|_: &MouseDownEvent, _, _| {})
-            .on_scroll(emit(cx, move |event: &ScrollEvent| {
-                let (dx, dy) = crate::scroll::wheel_delta(event, rect.h);
-                OverlayEvent::TouchContextBarScroll(crate::scroll::dominant_axis_delta(dx, dy))
+            .on_scroll(emit_bar_scroll(cx, |event: &ScrollEvent| {
+                OverlayEvent::TouchContextBarScroll(crate::scroll::strip_delta(event))
             }))
             .p(px(pad))
             .rounded(px(TOOLBAR_RADIUS))

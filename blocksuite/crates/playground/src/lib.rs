@@ -191,7 +191,9 @@ pub(crate) struct MindmapDrag {
 pub use overlays::{
     ImportDocCompletion, ImportDocHandler, MentionInsertedEvent, MentionInsertedHandler,
 };
-pub(crate) use touch_interaction::{ModalTouchTarget, PopoverFlingTarget, TouchStrokeOwner};
+pub(crate) use touch_interaction::{
+    ModalTouchTarget, PopoverFlingTarget, TouchStart, TouchStrokeOwner, TouchStrokes,
+};
 
 type InviteMembersHandler = Box<dyn Fn(InviteMembersRequest, &mut Window, &mut ui::App)>;
 
@@ -316,6 +318,7 @@ pub struct PlaygroundView {
     pub(crate) scroll_axis_latch: blocksuite_editor::scroll::AxisLatch,
     pub(crate) last_scale_factor: f32,
     pub(crate) active_touch_owner: TouchStrokeOwner,
+    pub(crate) touch_strokes: TouchStrokes,
     pub(crate) modal_touch_target: ModalTouchTarget,
     pub(crate) keep_keyboard_on_block_selection: bool,
     pub(crate) block_selection_return_caret: Option<String>,
@@ -505,6 +508,7 @@ impl PlaygroundView {
             scroll_axis_latch: blocksuite_editor::scroll::AxisLatch::default(),
             last_scale_factor: 1.0,
             active_touch_owner: TouchStrokeOwner::None,
+            touch_strokes: TouchStrokes::default(),
             modal_touch_target: ModalTouchTarget::None,
             keep_keyboard_on_block_selection: false,
             block_selection_return_caret: None,

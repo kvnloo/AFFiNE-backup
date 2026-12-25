@@ -30,7 +30,7 @@ pub use types::{
 use super::{
     HostAction, HostActionRequest, HostActionSurface, MarkState, OverlayEvent, OverlayHost,
     OverlayScene, Overlays, SlashCommand,
-    paint_page::{emit, icon, place},
+    paint_page::{emit, emit_bar_scroll, icon, place},
     slash::{SurfaceRefFrameOrder, registered_surface_refs, surface_ref_key},
     slash_item_const,
 };

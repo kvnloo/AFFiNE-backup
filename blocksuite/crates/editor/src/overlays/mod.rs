@@ -161,7 +161,9 @@ pub(crate) fn text_align_icon(
     };
     icon(def.name, TOOLBAR_CHROME_ICON, color)
 }
-use paint_page::{caret_world_rect, emit, emit_val, hover_block, icon, place, text_len};
+use paint_page::{
+    caret_world_rect, emit, emit_bar_scroll, emit_val, hover_block, icon, place, text_len,
+};
 use toolbar::{FormatToolbar, utf16_to_byte};
 
 use std::{
@@ -577,6 +579,11 @@ impl Overlays {
     /// Drop any unconsumed frame-scoped trigger bounds slots when popover rendering is skipped.
     pub fn clear_trigger_bounds(&self) {
         self.trigger_bounds.clear();
+    }
+
+    /// Whether the menu of a block toolbar or of an audio player is open.
+    pub fn has_block_submenu(&self) -> bool {
+        self.block_submenu.is_some()
     }
 
     /// Active block toolbar submenu rect measured during the current frame's `prepaint`.

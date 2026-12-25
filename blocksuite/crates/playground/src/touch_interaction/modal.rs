@@ -14,7 +14,8 @@ use crate::{
 };
 
 use super::{
-    FLING_FRICTION, FLING_MIN_VELOCITY, ModalTouchTarget, PopoverFlingTarget, TouchStrokeOwner,
+    FLING_FRICTION, FLING_MIN_VELOCITY, ModalTouchTarget, PopoverFlingTarget, TouchStart,
+    TouchStrokeOwner,
 };
 
 impl PlaygroundView {
@@ -62,15 +63,17 @@ impl PlaygroundView {
 
     pub(super) fn handle_modal_touch_gestures(
         &mut self,
+        gestures: Vec<(TouchStart, TouchGesture)>,
         sheet_geom: Option<(f32, f32, f32, f32, f32)>,
         now_ms: f64,
+        own_touch_active: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.page_scroll_fling = None;
         self.code_scroll_fling = None;
         self.edgeless_pan_fling = None;
-        for gesture in window.take_touch_gestures() {
+        for (_, gesture) in gestures {
             if self.pdf_viewer.is_open() {
                 self.handle_pdf_viewer_touch_gesture(gesture, now_ms, window, cx);
                 continue;
@@ -218,7 +221,7 @@ impl PlaygroundView {
                 _ => {}
             }
         }
-        if window.active_touch_count() == 0 {
+        if !own_touch_active {
             if self.active_touch_owner == TouchStrokeOwner::ImageResize
                 && self.image_resize_drag.is_some()
             {

@@ -194,6 +194,7 @@ pub fn build_zoom_controls<V: 'static>(
         .flex()
         .items_center()
         .gap(px(4.0))
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .snapshot(
             ui::snap_id!("chrome.edgeless_zoom"),

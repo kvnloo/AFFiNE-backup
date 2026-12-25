@@ -141,7 +141,9 @@ impl PlaygroundView {
                     let d = event.delta.pixel_delta(px(SCROLL_LINE));
                     let x0 = f32::from(event.position.x) - f32::from(d.x);
                     let y0 = f32::from(event.position.y) - f32::from(d.y);
-                    if self
+                    if self.touch_strokes.current() != crate::TouchStart::Content {
+                        self.active_touch_owner = crate::TouchStrokeOwner::Page;
+                    } else if self
                         .hits_touch_image_resize_handle(x0, y0, window)
                         .is_some()
                     {
@@ -230,7 +232,10 @@ impl PlaygroundView {
         {
             return;
         }
-        if self.has_scroll_blocking_input_popover() {
+        let from_touch = event.source == ui::ScrollSource::Touch;
+        if self.has_scroll_blocking_input_popover()
+            || (from_touch && self.touch_strokes.current() == crate::TouchStart::Blocked)
+        {
             return;
         }
         if self.touch_selection_menu_open {
@@ -253,7 +258,8 @@ impl PlaygroundView {
         // (scheduler-clocked, 160 ms idle reset). Discrete wheel notches bypass latching.
         let now_ms = self.now_ms(cx);
         let (latched_dx, latched_dy) = self.scroll_axis_latch.filter(event, dx, dy, now_ms);
-        dx = latched_dx;
+        let covered = from_touch && self.touch_strokes.current() == crate::TouchStart::Covered;
+        dx = if covered { 0.0 } else { latched_dx };
         dy = latched_dy;
         // Horizontal scroll over a touch database view tab strip scrolls the tab strip.
         let mut changed = false;

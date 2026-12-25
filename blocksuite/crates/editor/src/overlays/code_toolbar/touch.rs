@@ -14,8 +14,8 @@ use crate::{
 
 use super::{
     CodeMoreActionKind, OverlayEvent, OverlayHost, OverlayScene, Overlays, POPOVER_BORDER,
-    POPOVER_EDGE_MARGIN, TOOLBAR_PADDING, TOOLBAR_RADIUS, display_code_language, emit, icon, place,
-    place_touch_docked_toolbar,
+    POPOVER_EDGE_MARGIN, TOOLBAR_PADDING, TOOLBAR_RADIUS, display_code_language, emit_bar_scroll,
+    icon, place, place_touch_docked_toolbar,
 };
 
 use super::CodeToolbarTarget;
@@ -404,13 +404,11 @@ impl Overlays {
         let strip = Self::build_touch_scroll_strip(avail_w, btn, gap, scroll_x, palette, items);
         let mut root = place(rect)
             .id(target.element_id("code-touch-toolbar"))
-            .occlude()
+            .block_mouse_except_scroll()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(|_: &MouseDownEvent, _, _| {})
-            .on_scroll(emit(cx, |event: &ScrollEvent| {
-                let d = event.delta.pixel_delta(px(20.0));
-                let dx = f32::from(d.x);
-                OverlayEvent::TouchContextBarScroll(if dx != 0.0 { dx } else { f32::from(d.y) })
+            .on_scroll(emit_bar_scroll(cx, |event: &ScrollEvent| {
+                OverlayEvent::TouchContextBarScroll(crate::scroll::strip_delta(event))
             }))
             .p(px(TOOLBAR_PADDING))
             .rounded(px(TOOLBAR_RADIUS))

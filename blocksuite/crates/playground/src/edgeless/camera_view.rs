@@ -89,6 +89,7 @@ impl PlaygroundView {
     ) {
         if event.source == ui::ScrollSource::Touch {
             if self.capture_table_axis_touch_scroll(window, cx)
+                || self.touch_strokes.current() != crate::TouchStart::Content
                 || self.active_touch_owner == crate::TouchStrokeOwner::AudioScrub
             {
                 return;

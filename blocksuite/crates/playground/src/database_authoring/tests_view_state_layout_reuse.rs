@@ -142,8 +142,11 @@ fn open_rtl_phone_window(
 
 #[test]
 fn view_state_change_of_one_block_lays_out_only_that_block_among_10k_paragraphs() {
-    // A preview revision that another test changes starts a layout pass of its own.
+    // A preview revision or an audio host that another test changes starts a layout pass of its own.
     let _global_lock = crate::GLOBAL_PREVIEW_PROVIDER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _audio_lock = crate::overlays::tests_audio_block::AUDIO_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let (mut state, db_id) = build_roadmap_doc();
@@ -355,8 +358,11 @@ fn view_state_change_of_one_block_lays_out_only_that_block_among_10k_paragraphs(
 
 #[test]
 fn touch_swipe_on_rtl_view_tabs_lays_out_only_the_database_among_10k_paragraphs() {
-    // A preview revision that another test changes starts a layout pass of its own.
+    // A preview revision or an audio host that another test changes starts a layout pass of its own.
     let _global_lock = crate::GLOBAL_PREVIEW_PROVIDER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _audio_lock = crate::overlays::tests_audio_block::AUDIO_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let mut state = page_with_ten_view_database();

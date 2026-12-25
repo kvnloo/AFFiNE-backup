@@ -244,9 +244,8 @@ impl Overlays {
             .overflow_hidden();
         if max > 0.0 {
             clip = clip.on_scroll(cx.listener(move |_, ev, _, cx| {
-                let (dx, dy) = crate::scroll::wheel_delta(ev, height);
                 let current = offset.get().unwrap_or(x).clamp(0.0, max);
-                let next = (current - crate::scroll::dominant_axis_delta(dx, dy)).clamp(0.0, max);
+                let next = (current - crate::scroll::strip_delta(ev)).clamp(0.0, max);
                 if next != current {
                     offset.set(Some(next));
                     cx.notify();

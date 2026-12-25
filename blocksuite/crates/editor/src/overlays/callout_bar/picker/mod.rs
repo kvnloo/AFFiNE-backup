@@ -469,7 +469,7 @@ impl<V: OverlayHost> PickerPanel<V> {
         let root = place(panel)
             .id(format!("{picker_id}:{generation}:{open_seq}"))
             .track_focus(&focus)
-            .block_mouse_except_scroll()
+            .occlude()
             .on_scroll(move |event, window, cx| {
                 let delta = f32::from(event.delta.pixel_delta(px(step)).y);
                 dispatch_scroll_state.update(cx, |state, cx| {

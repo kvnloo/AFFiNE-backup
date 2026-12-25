@@ -191,12 +191,6 @@ impl PlaygroundView {
             return out;
         }
         if self.active_note_touch_table_bar(width) {
-            let v = PageViewport {
-                column_x: 0.0,
-                height,
-                scroll_y: 0.0,
-            };
-            out.push(self.build_touch_table_toolbar(v, width, palette, cx));
             return out;
         }
         let scroll_x = self.overlays.code_scroll_x(block_id);

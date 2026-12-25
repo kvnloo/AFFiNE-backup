@@ -414,6 +414,7 @@ pub fn build_edgeless_toolbar<V: EdgelessToolbarHost>(
         .flex_col()
         .items_center()
         .gap(px(BTN_GAP))
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .snapshot(
             ui::snap_id!("chrome.edgeless_toolbar"),

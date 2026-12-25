@@ -1,11 +1,15 @@
 //! Touch gesture handling: inertial flings, long-press drag selection & action capsule,
 //! expanded 44pt control hit targets, touch link/reference tap, and read-only Edgeless tap/selection.
 
+mod content_marker;
+mod fling;
 mod modal;
 mod selection;
 
 use blocksuite_playground_doc::schema::ListType;
 use ui::{Context, InertialDecay, Pixels, TouchGesture, Window, point, px};
+
+pub(crate) use content_marker::{TouchStart, TouchStrokes};
 
 use crate::{
     PlaygroundMode, PlaygroundView,
@@ -59,12 +63,15 @@ impl PlaygroundView {
     }
 
     pub(crate) fn handle_touch_gestures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.active_touch_count() > 0 {
+        let active_touches = window.active_touch_count();
+        let own_touch_active = active_touches > 0 && self.touch_strokes.owns(window.touch_stroke());
+        if own_touch_active {
             self.cancel_flings();
-        } else {
+        } else if active_touches == 0 {
             self.scroll_axis_latch.reset_touch();
         }
         let now_ms = self.now_ms(cx);
+        let gestures = self.touch_strokes.take_gestures(active_touches, window);
         let sheet_geom = if self.database_record_sheet.is_some() {
             let g = self.record_sheet_geometry(window);
             if g.is_none() {
@@ -77,13 +84,27 @@ impl PlaygroundView {
         };
         let modal_open = self.has_live_modal_touch_overlay(window, cx);
         if self.active_touch_owner == TouchStrokeOwner::ModalOverlay || modal_open {
-            self.handle_modal_touch_gestures(sheet_geom, now_ms, window, cx);
+            self.handle_modal_touch_gestures(
+                gestures,
+                sheet_geom,
+                now_ms,
+                own_touch_active,
+                window,
+                cx,
+            );
             return;
         }
-        if self.handle_touch_table_axis_menu(now_ms, window, cx) {
+        if self.handle_touch_table_axis_menu(&gestures, now_ms, own_touch_active, window, cx) {
             return;
         }
-        for gesture in window.take_touch_gestures() {
+        for (start, gesture) in gestures {
+            // A bar over the page lets the page scroll, so it also lets the page fling.
+            let scrolls_page = self.mode == PlaygroundMode::Page
+                && start == TouchStart::Covered
+                && matches!(gesture, TouchGesture::PanEnd { .. });
+            if start != TouchStart::Content && !scrolls_page {
+                continue;
+            }
             if self.mode == PlaygroundMode::Edgeless {
                 let position = match gesture {
                     TouchGesture::Tap { position, .. }
@@ -352,7 +373,8 @@ impl PlaygroundView {
                         continue;
                     }
                     let (vx, vy) = (f32::from(velocity.x), f32::from(velocity.y));
-                    if vx.abs() > vy.abs()
+                    if start == TouchStart::Content
+                        && vx.abs() > vy.abs()
                         && vx.abs() >= FLING_MIN_VELOCITY
                         && let Some(code_id) = self.hit_scrollable_code_block_at(position, window)
                     {
@@ -361,7 +383,6 @@ impl PlaygroundView {
                             code_id,
                             InertialDecay::new(cur, -f64::from(vx), FLING_FRICTION, now_ms),
                         ));
-                        window.request_animation_frame();
                     } else if vy.abs() >= FLING_MIN_VELOCITY && self.max_scroll > 0.0 {
                         self.page_scroll_fling = Some(InertialDecay::new(
                             f64::from(self.scroll_y),
@@ -369,7 +390,6 @@ impl PlaygroundView {
                             FLING_FRICTION,
                             now_ms,
                         ));
-                        window.request_animation_frame();
                     }
                 }
                 (
@@ -402,7 +422,6 @@ impl PlaygroundView {
                                 now_ms,
                             ),
                         ));
-                        window.request_animation_frame();
                     }
                 }
                 (
@@ -433,7 +452,7 @@ impl PlaygroundView {
                 _ => {}
             }
         }
-        if window.active_touch_count() == 0 {
+        if !own_touch_active {
             if self.active_touch_owner == TouchStrokeOwner::ImageResize
                 && self.image_resize_drag.is_some()
             {
@@ -448,136 +467,6 @@ impl PlaygroundView {
             self.scroll_axis_latch.reset_touch();
             self.active_touch_owner = TouchStrokeOwner::None;
             self.modal_touch_target = ModalTouchTarget::None;
-        }
-    }
-
-    pub(crate) fn step_page_flings(&mut self, now_ms: f64, window: &mut Window) {
-        if self.pdf_viewer.is_open() {
-            self.page_scroll_fling = None;
-            self.code_scroll_fling = None;
-            self.popover_scroll_fling = None;
-            self.step_pdf_viewer_flings(now_ms, window);
-            return;
-        }
-        if let Some((target, fling)) = self.popover_scroll_fling.clone() {
-            let next = fling.value_at(now_ms) as f32;
-            let (max_scroll, alive) = match &target {
-                PopoverFlingTarget::CodeLangPicker => {
-                    if let Some(picker) = self.overlays.code_lang_picker_mut() {
-                        let max_s = picker.max_scroll;
-                        picker.scroll_offset = next.clamp(0.0, max_s);
-                        (max_s, true)
-                    } else {
-                        (0.0, false)
-                    }
-                }
-                PopoverFlingTarget::SelectPopover(block_id) => {
-                    if let Some(max_scroll) =
-                        self.database_select_popover_scroll_limit(block_id, window)
-                    {
-                        self.flow
-                            .database_state
-                            .authoring_mut(block_id)
-                            .select_scroll_y = next.clamp(0.0, max_scroll);
-                        (max_scroll, true)
-                    } else {
-                        (0.0, false)
-                    }
-                }
-            };
-            if !alive
-                || fling.velocity_at(now_ms).abs() <= fling.stop_velocity
-                || next <= 0.0
-                || next >= max_scroll
-            {
-                self.popover_scroll_fling = None;
-            } else {
-                window.request_animation_frame();
-            }
-            return;
-        }
-        if self.database_record_sheet.is_some() {
-            if let Some((_, _, _, _, max_scroll)) = self.record_sheet_geometry(window) {
-                self.page_scroll_fling = None;
-                self.code_scroll_fling = None;
-                if let Some(s) = self.database_record_sheet.as_mut()
-                    && let Some(fling) = s.scroll_fling
-                {
-                    let next = fling.value_at(now_ms) as f32;
-                    let clamped = next.clamp(0.0, max_scroll);
-                    s.scroll_y = clamped;
-                    if fling.velocity_at(now_ms).abs() <= fling.stop_velocity
-                        || next <= 0.0
-                        || next >= max_scroll
-                    {
-                        s.scroll_fling = None;
-                    } else {
-                        window.request_animation_frame();
-                    }
-                }
-                return;
-            }
-            self.database_record_sheet = None;
-        }
-        if let Some(fling) = self.page_scroll_fling {
-            let next = fling.value_at(now_ms) as f32;
-            let clamped = next.clamp(0.0, self.max_scroll);
-            self.scroll_y = clamped;
-            if fling.velocity_at(now_ms).abs() <= fling.stop_velocity
-                || next <= 0.0
-                || next >= self.max_scroll
-            {
-                self.page_scroll_fling = None;
-            } else {
-                window.request_animation_frame();
-            }
-        }
-        if let Some((block_id, fling)) = self.code_scroll_fling.clone() {
-            let next = fling.value_at(now_ms) as f32;
-            let cur = self.overlays.code_scroll_x(&block_id);
-            let delta = next - cur;
-            let moved =
-                self.snapshot
-                    .clone()
-                    .zip(self.flow_layout())
-                    .is_some_and(|(snap, layout)| {
-                        let Some(block) = layout.block(&block_id) else {
-                            return false;
-                        };
-                        let geom = self.current_page_geometry(self.window_size.0);
-                        let sx = geom.column_x + block.x + block.body.width * 0.5;
-                        let sy = self.topbar_height() + block.y + block.body.height * 0.5
-                            - self.scroll_y;
-                        let scene = self.overlay_scene(
-                            &snap,
-                            &layout,
-                            window.layout_direction(),
-                            None,
-                            &self.flow.local_collapsed,
-                        );
-                        self.overlays.scroll_code(&scene, sx, sy, -delta, 0.0)
-                    });
-            if !moved || fling.velocity_at(now_ms).abs() <= fling.stop_velocity {
-                self.code_scroll_fling = None;
-            } else {
-                window.request_animation_frame();
-            }
-        }
-    }
-
-    pub(crate) fn step_edgeless_fling(&mut self, now_ms: f64, window: &mut Window) {
-        if let Some((fx, fy)) = self.edgeless_pan_fling {
-            self.edgeless.camera.pan_x = fx.value_at(now_ms) as f32;
-            self.edgeless.camera.pan_y = fy.value_at(now_ms) as f32;
-            self.edgeless.camera_initialized = true;
-            self.clear_database_hover_fields();
-            if fx.velocity_at(now_ms).abs() <= fx.stop_velocity
-                && fy.velocity_at(now_ms).abs() <= fy.stop_velocity
-            {
-                self.edgeless_pan_fling = None;
-            } else {
-                window.request_animation_frame();
-            }
         }
     }
 

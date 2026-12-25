@@ -13,7 +13,7 @@ use super::{
 };
 
 impl PlaygroundView {
-    pub(in crate::overlays) fn has_desktop_link_hover_watch(&self) -> bool {
+    pub(crate) fn has_desktop_link_hover_watch(&self) -> bool {
         self.form_factor == FormFactor::Desktop
             && (self
                 .overlays

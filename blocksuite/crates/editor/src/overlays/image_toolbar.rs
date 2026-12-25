@@ -14,7 +14,7 @@ use super::{
     OverlayEvent, OverlayHost, OverlayScene, Overlays, POPOVER_BORDER, POPOVER_EDGE_MARGIN,
     TOOLBAR_CHROME_BTN, TOOLBAR_CHROME_BTN_RADIUS, TOOLBAR_MENU_ICON, TOOLBAR_MENU_MIN_W,
     TOOLBAR_PADDING, TOOLBAR_RADIUS, ToolbarTooltip, TriggerKey, block_copy_rows, chrome_icon,
-    chrome_panel_bg, dismiss_submenu_outside, emit, emit_val, icon, intersect_flow_rect,
+    chrome_panel_bg, dismiss_submenu_outside, emit_bar_scroll, emit_val, icon, intersect_flow_rect,
     measured_toolbar_dropdown_body, menu_horizontal_separator, mount_measured_dropdown, place,
     text_align_icon, toolbar_menu_row,
 };
@@ -397,12 +397,11 @@ impl Overlays {
 
             let root = place(rect)
                 .id("image-toolbar")
-                .occlude()
+                .block_mouse_except_scroll()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(|_: &MouseDownEvent, _, _| {})
-                .on_scroll(emit(cx, move |event: &ScrollEvent| {
-                    let (dx, dy) = crate::scroll::wheel_delta(event, rect.h);
-                    OverlayEvent::TouchContextBarScroll(crate::scroll::dominant_axis_delta(dx, dy))
+                .on_scroll(emit_bar_scroll(cx, |event: &ScrollEvent| {
+                    OverlayEvent::TouchContextBarScroll(crate::scroll::strip_delta(event))
                 }))
                 .p(px(TOOLBAR_PADDING))
                 .rounded(px(TOOLBAR_RADIUS))

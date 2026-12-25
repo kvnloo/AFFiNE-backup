@@ -103,6 +103,7 @@ pub fn build_mobile_zoom_ruler<V: 'static>(
         .border_color(palette.border)
         .cursor_default()
         .font_family(FONT_SANS)
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .snapshot(
             ui::snap_id!("chrome.edgeless_zoom"),
