@@ -5,6 +5,7 @@
 mod actions;
 mod anchor;
 mod hover;
+mod lookup;
 mod memo;
 
 #[cfg(test)]
@@ -12,9 +13,7 @@ mod active_note_tests;
 #[cfg(test)]
 mod desktop_hover_tests;
 
-use blocksuite_editor::clipboard::sanitize::sanitize_url;
 use ui::{Bounds, Context, Window, point, px};
-use y_octo::{Any, TextDeltaOp, TextInsert};
 
 use crate::{
     FormFactor, PlaygroundMode, PlaygroundView,
@@ -29,210 +28,18 @@ use super::{
 };
 
 pub(super) use anchor::find_characters;
+#[cfg(test)]
+pub(super) use lookup::reference_at;
+use lookup::{
+    has_block_or_element_params, link_range_at, reference_container_flags, reference_entry_at,
+    sanitize_external_url,
+};
+pub(super) use lookup::{matching_link_subranges, reference_object_at};
 pub(crate) use memo::LinkHoverPending;
 use memo::{LinkHoverTransition, kept, target_names_decoration};
 
 thread_local! {
     static LINK_HIT_TEXT_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-fn sanitize_external_url(raw: &str) -> Option<String> {
-    let clean = sanitize_url(raw)?;
-    if clean.starts_with('#') {
-        return None;
-    }
-    Some(clean)
-}
-
-/// Find the contiguous UTF-16 range `[start, end)` and URL of an inline `link` mark at `offset`.
-fn link_range_at(
-    rich: &blocksuite_playground_doc::read::RichText,
-    offset: usize,
-) -> Option<(usize, usize, String)> {
-    let mut pos = 0usize;
-    let mut active_url: Option<String> = None;
-    let mut run_start = 0usize;
-    let mut run_end = 0usize;
-    let mut found: Option<(usize, usize, String)> = None;
-
-    for op in &rich.delta {
-        let TextDeltaOp::Insert { insert, format } = op else {
-            continue;
-        };
-        let len = match insert {
-            TextInsert::Text(s) => s.encode_utf16().count(),
-            TextInsert::Embed(_) => 1,
-        };
-        let op_url = format.as_ref().and_then(|attrs| match attrs.get("link") {
-            Some(Any::String(u)) if !u.is_empty() => Some(u.clone()),
-            _ => None,
-        });
-        if op_url == active_url && active_url.is_some() {
-            run_end = pos + len;
-        } else {
-            if let Some(url) = active_url.take()
-                && offset >= run_start
-                && offset < run_end
-            {
-                found = Some((run_start, run_end, url));
-                break;
-            }
-            if let Some(url) = op_url {
-                active_url = Some(url);
-                run_start = pos;
-                run_end = pos + len;
-            }
-        }
-        pos += len;
-    }
-    if found.is_none()
-        && let Some(url) = active_url
-        && offset >= run_start
-        && offset < run_end
-    {
-        found = Some((run_start, run_end, url));
-    }
-    found
-}
-
-/// Collect all live UTF-16 sub-ranges inside `[clamp_start, clamp_end)` whose `link`
-/// attribute equals `expected_url`.
-pub(super) fn matching_link_subranges(
-    rich: &blocksuite_playground_doc::read::RichText,
-    clamp_start: usize,
-    clamp_end: usize,
-    expected_url: &str,
-) -> Vec<(usize, usize)> {
-    let mut out: Vec<(usize, usize)> = Vec::new();
-    let mut pos = 0usize;
-    for op in &rich.delta {
-        let TextDeltaOp::Insert { insert, format } = op else {
-            continue;
-        };
-        let len = match insert {
-            TextInsert::Text(s) => s.encode_utf16().count(),
-            TextInsert::Embed(_) => 1,
-        };
-        let next = pos + len;
-        let matches_url = format.as_ref().is_some_and(
-            |attrs| matches!(attrs.get("link"), Some(Any::String(u)) if u == expected_url),
-        );
-        if matches_url {
-            let s = pos.max(clamp_start);
-            let e = next.min(clamp_end);
-            if s < e {
-                if let Some(last) = out.last_mut()
-                    && last.1 == s
-                {
-                    last.1 = e;
-                } else {
-                    out.push((s, e));
-                }
-            }
-        }
-        pos = next;
-    }
-    out
-}
-
-/// Whether `kind` is the `type` of a document reference: `LinkedPage`, or the `Subpage` of
-/// older documents, which `0.27.5` `affine-reference` also opens.
-pub(super) fn is_reference_kind(kind: &str) -> bool {
-    matches!(kind, "LinkedPage" | "Subpage")
-}
-
-/// Find an inline document reference chip at UTF-16 `offset` (or immediately before caret).
-pub(super) fn reference_at(
-    rich: &blocksuite_playground_doc::read::RichText,
-    offset: usize,
-) -> Option<(usize, String)> {
-    let mut pos = 0usize;
-    for op in &rich.delta {
-        let TextDeltaOp::Insert { insert, format } = op else {
-            continue;
-        };
-        let len = match insert {
-            TextInsert::Text(s) => s.encode_utf16().count(),
-            TextInsert::Embed(_) => 1,
-        };
-        if let Some(Any::Object(obj)) = format.as_ref().and_then(|a| a.get("reference"))
-            && matches!(obj.get("type"), Some(Any::String(t)) if is_reference_kind(t))
-            && let Some(Any::String(pid)) = obj.get("pageId")
-            && !pid.is_empty()
-            && offset >= pos
-            && offset < pos + len
-        {
-            return Some((pos, pid.clone()));
-        }
-        pos += len;
-    }
-    None
-}
-
-/// Read and clone the live `reference` `Any::Object` at `utf16_offset` if its `pageId` matches.
-/// Equal references side by side are one run of the text.
-pub(super) fn reference_object_at(
-    rich: &blocksuite_playground_doc::read::RichText,
-    utf16_offset: usize,
-    expected_page_id: &str,
-) -> Option<y_octo::AHashMap<String, Any>> {
-    let mut pos = 0usize;
-    for op in &rich.delta {
-        let TextDeltaOp::Insert { insert, format } = op else {
-            continue;
-        };
-        let len = match insert {
-            TextInsert::Text(s) => s.encode_utf16().count(),
-            TextInsert::Embed(_) => 1,
-        };
-        if (pos..pos + len).contains(&utf16_offset)
-            && let Some(Any::Object(obj)) = format.as_ref().and_then(|a| a.get("reference"))
-            && matches!(obj.get("type"), Some(Any::String(t)) if is_reference_kind(t))
-            && matches!(obj.get("pageId"), Some(Any::String(pid)) if pid == expected_page_id)
-        {
-            return Some((**obj).clone());
-        }
-        pos += len;
-    }
-    None
-}
-
-fn has_block_or_element_params(ref_obj: &y_octo::AHashMap<String, Any>) -> bool {
-    let Some(Any::Object(params)) = ref_obj.get("params") else {
-        return false;
-    };
-    let non_empty = |key: &str| match params.get(key) {
-        Some(Any::Array(a)) => !a.is_empty(),
-        Some(Any::String(s)) => !s.is_empty(),
-        _ => false,
-    };
-    non_empty("blockIds") || non_empty("elementIds")
-}
-
-/// Whether `target_id` or one of its ancestors is a table or a database, and whether it or one
-/// of its ancestors is an edgeless text or a synced doc, in one walk of the tree.
-fn reference_container_flags(
-    node: &blocksuite_playground_doc::read::BlockNode,
-    target_id: &str,
-) -> (bool, bool) {
-    fn walk(
-        cur: &blocksuite_playground_doc::read::BlockNode,
-        target_id: &str,
-        (in_table, in_edgeless): (bool, bool),
-    ) -> Option<(bool, bool)> {
-        let flavour = cur.flavour.as_str();
-        let flags = (
-            in_table || matches!(flavour, "affine:table" | "affine:database"),
-            in_edgeless || matches!(flavour, "affine:edgeless-text" | "affine:embed-synced-doc"),
-        );
-        if cur.id == target_id {
-            return Some(flags);
-        }
-        cur.children
-            .iter()
-            .find_map(|child| walk(child, target_id, flags))
-    }
-    walk(node, target_id, (false, false)).unwrap_or((false, false))
 }
 
 impl PlaygroundView {
@@ -328,8 +135,7 @@ impl PlaygroundView {
         &self,
         block_id: &str,
         page_id: &str,
-        doc_text: &blocksuite_playground_doc::read::RichText,
-        utf16_offset: usize,
+        ref_obj: &y_octo::AHashMap<String, y_octo::Any>,
     ) -> (bool, bool) {
         let (in_table_or_db, in_edgeless_or_synced) = self
             .snapshot
@@ -337,8 +143,7 @@ impl PlaygroundView {
             .and_then(|s| s.root.as_ref())
             .map_or((false, false), |r| reference_container_flags(r, block_id));
         let can_convert = !in_table_or_db;
-        let links_to_node = reference_object_at(doc_text, utf16_offset, page_id)
-            .is_some_and(|obj| has_block_or_element_params(&obj));
+        let links_to_node = has_block_or_element_params(ref_obj);
         let can_embed = can_convert
             && Some(page_id) != self.page_id.as_deref()
             && !in_edgeless_or_synced
@@ -377,8 +182,8 @@ impl PlaygroundView {
         let to = selection.anchor.offset().max(selection.focus.offset()) as usize;
         let marks = self
             .page()
-            .and_then(|p| p.read_editable_text(block_id).ok())
-            .map(|(text, _)| super::marks_in_range(&text, from, to))
+            .and_then(|p| p.read_editable_rich_text(block_id).ok())
+            .map(|text| super::marks_in_range(&text, from, to))
             .unwrap_or_default();
         Some(super::SelectionFormat {
             kind: SelectionFormatKind::Text,
@@ -735,25 +540,24 @@ impl PlaygroundView {
         let Some(page) = self.page() else {
             return;
         };
-        let Ok((doc_text, _)) = page.read_editable_text(block_id) else {
+        let Ok(doc_text) = page.read_editable_rich_text(block_id) else {
             return;
         };
         if block.caret_rect(sel.focus.caret).is_none() {
             return;
         }
         let auto_open = !self.is_touch_host();
-        if let Some((ref_off, page_id)) = reference_at(&doc_text, offset).or_else(|| {
-            offset
-                .checked_sub(1)
-                .and_then(|o| reference_at(&doc_text, o))
-        }) {
+        if let Some((ref_off, page_id, ref_obj)) = reference_entry_at(&doc_text, offset, None)
+            .or_else(|| {
+                offset
+                    .checked_sub(1)
+                    .and_then(|o| reference_entry_at(&doc_text, o, None))
+            })
+        {
             if auto_open {
-                let title = self.resolve_ref_title(
-                    &page_id,
-                    &memo::reference_override(&doc_text, ref_off, &page_id),
-                );
+                let title = self.resolve_ref_title(&page_id, &memo::reference_override(&ref_obj));
                 let (can_convert, can_embed) =
-                    self.reference_conversion_flags(block_id, &page_id, &doc_text, ref_off);
+                    self.reference_conversion_flags(block_id, &page_id, &ref_obj);
                 self.open_link_popup(
                     LinkPopupTarget::Reference {
                         block_id: block_id.clone(),

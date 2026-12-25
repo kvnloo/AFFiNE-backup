@@ -294,6 +294,7 @@ impl Overlays {
     pub fn open_link_popup(
         &mut self,
         target: LinkPopupTarget,
+        anchor: Option<InlineAnchor>,
         anchor_utf16: Option<usize>,
         from_hover: bool,
         now_ms: f64,
@@ -302,6 +303,7 @@ impl Overlays {
             && existing.target == target
             && !existing.presence.closing
         {
+            existing.anchor = anchor;
             existing.anchor_utf16 = anchor_utf16;
             if !from_hover {
                 existing.from_hover = false;
@@ -322,7 +324,7 @@ impl Overlays {
         open_menu::clear_link_target_mode(self);
         self.link_popup = Some(LinkPopupState {
             target,
-            anchor: None,
+            anchor,
             anchor_utf16,
             from_hover,
             presence,

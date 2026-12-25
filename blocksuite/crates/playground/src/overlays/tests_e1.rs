@@ -1060,6 +1060,7 @@ mod tests {
                             url: "https://affine.pro".into(),
                         },
                         None,
+                        None,
                         false,
                         102.0,
                     );

@@ -20,7 +20,7 @@ use crate::{
     rich_text::{DecorationKind, TextBiIndex},
 };
 
-use super::{LinkPopupTarget, matching_link_subranges, reference_at, reference_object_at};
+use super::{LinkPopupTarget, matching_link_subranges, reference_object_at};
 
 /// Desktop hover transition of the link popup that waits for its delay.
 pub(super) enum LinkHoverTransition {
@@ -140,10 +140,7 @@ pub(super) fn target_names_decoration(
         }
 }
 
-pub(super) fn reference_override(rich: &RichText, offset: usize, page_id: &str) -> String {
-    let Some(reference) = reference_object_at(rich, offset, page_id) else {
-        return String::new();
-    };
+pub(super) fn reference_override(reference: &y_octo::AHashMap<String, Any>) -> String {
     match reference.get("title") {
         Some(Any::String(title)) => title.clone(),
         _ => match reference.get("params") {
@@ -256,11 +253,11 @@ impl PlaygroundView {
         let page = self.page()?;
         if let Some(PopupPreedit { start, end, text }) = composition {
             if block_id == start.block_id {
-                let left = page.read_editable_text(&start.block_id).ok()?.0;
+                let left = page.read_editable_rich_text(&start.block_id).ok()?;
                 let right = if end.block_id == start.block_id {
                     None
                 } else {
-                    Some(page.read_editable_text(&end.block_id).ok()?.0)
+                    Some(page.read_editable_rich_text(&end.block_id).ok()?)
                 };
                 let right = right.as_ref().unwrap_or(&left);
                 let (mut delta, _) = split_delta(&left.delta, start.offset()).ok()?;
@@ -279,7 +276,7 @@ impl PlaygroundView {
                 return None;
             }
         }
-        Some(page.read_editable_text(block_id).ok()?.0)
+        page.read_editable_rich_text(block_id).ok()
     }
 
     /// The block and the range of a document range in the text painted with `composition`,
@@ -355,17 +352,13 @@ impl PlaygroundView {
         offset: usize,
         page_id: &str,
     ) -> Option<LinkPopupTarget> {
-        let (at, id) = reference_at(text, offset)?;
-        if at != offset || id != page_id {
-            return None;
-        }
-        let title = self.resolve_ref_title(page_id, &reference_override(text, offset, page_id));
-        let (can_convert, can_embed) =
-            self.reference_conversion_flags(block_id, page_id, text, offset);
+        let ref_obj = reference_object_at(text, offset, page_id)?;
+        let title = self.resolve_ref_title(page_id, &reference_override(&ref_obj));
+        let (can_convert, can_embed) = self.reference_conversion_flags(block_id, page_id, &ref_obj);
         Some(LinkPopupTarget::Reference {
             block_id: block_id.to_owned(),
             utf16_offset: offset,
-            page_id: id,
+            page_id: page_id.to_owned(),
             title,
             can_convert,
             can_embed,

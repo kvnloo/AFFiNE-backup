@@ -646,7 +646,7 @@ mod tests {
             };
             let palette = PlaygroundTheme::Light.palette();
             let mut overlays = Overlays::new();
-            overlays.open_link_popup(self.target.clone(), None, false, 0.0);
+            overlays.open_link_popup(self.target.clone(), None, None, false, 0.0);
             overlays.block_submenu = Some(self.submenu.clone());
             let expected_rect = overlays
                 .link_popup

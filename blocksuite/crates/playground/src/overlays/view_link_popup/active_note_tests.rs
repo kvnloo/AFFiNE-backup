@@ -220,8 +220,11 @@ fn active_note_link_hover_actions_and_exit_at_camera_zooms() {
                 .as_deref(),
             Some(URL)
         );
+        assert!(session.view(|view, _| view.overlays.link_popup().is_none()));
 
-        session.click(&session.settle(), "overlay.link_popup.edit");
+        session.pointer(1100.0, 700.0, false);
+        let frame = hover(&session, link);
+        session.click(&frame, "overlay.link_popup.edit");
         let editor = session.settle();
         assert!(
             editor

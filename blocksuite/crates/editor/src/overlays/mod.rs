@@ -936,6 +936,7 @@ mod pane_dismissal_tests {
                             url: "https://example.test/".into(),
                         },
                         None,
+                        None,
                         false,
                         0.0,
                     );

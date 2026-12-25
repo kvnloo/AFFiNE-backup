@@ -123,8 +123,8 @@ fn act_after_drift(drift: Drift, blocks: [&str; 2], action: LinkPopupAction) -> 
 fn drifted_reference_hover_acts_on_its_reference_and_refuses_writes_without_it() {
     use LinkPopupAction as Action;
     let blocks = ["b-1", "b-2"];
-    // The block that a read-only action takes from the hovered reference to `b-1`. Without that
-    // reference, the other one still names the document, so only the document opens.
+    // When the hovered reference to `b-1` is gone, every action closes the popup and does
+    // nothing even when another reference to the same document stays in the block.
     for (drift, block) in [
         (Drift::Insert, Some("b-1")),
         // The painted offset of the first reference is the document offset of the second.
@@ -142,24 +142,36 @@ fn drifted_reference_hover_acts_on_its_reference_and_refuses_writes_without_it()
             (Action::OpenInCenterPeek, ReferenceOpenMode::CenterPeek),
         ] {
             let result = act_after_drift(drift, blocks, action);
-            let request = OpenDocRequest {
-                doc_id: SYNC.into(),
-                mode: block.map(|_| EditorDocMode::Page),
-                block_ids: block.iter().map(|id| (*id).to_owned()).collect(),
-                element_ids: Vec::new(),
-                open_mode,
-            };
-            assert_eq!(result.opened, [request], "{case} {action:?}");
+            let expected_opened = block
+                .map(|id| OpenDocRequest {
+                    doc_id: SYNC.into(),
+                    mode: Some(EditorDocMode::Page),
+                    block_ids: vec![id.to_owned()],
+                    element_ids: Vec::new(),
+                    open_mode,
+                })
+                .into_iter()
+                .collect::<Vec<_>>();
+            assert_eq!(result.opened, expected_opened, "{case} {action:?}");
             assert!(!result.popup && result.kept == present, "{case} {action:?}");
         }
-        let copied = act_after_drift(drift, blocks, Action::Copy).copied.unwrap();
-        let query = block.map_or(String::new(), |id| format!("?mode=page&blockIds={id}"));
-        assert!(
-            copied.starts_with("https://") && copied.ends_with(&format!("/{SYNC}{query}")),
-            "{case}: {copied}"
-        );
+        let copied = act_after_drift(drift, blocks, Action::Copy);
+        assert!(!copied.popup && copied.kept == present, "{case} Copy");
+        let copied_text = copied.copied.unwrap();
+        if let Some(id) = block {
+            let query = format!("?mode=page&blockIds={id}");
+            assert!(
+                copied_text.starts_with("https://")
+                    && copied_text.ends_with(&format!("/{SYNC}{query}")),
+                "{case}: {copied_text}"
+            );
+        } else {
+            assert_eq!(copied_text, "before", "{case}: {copied_text}");
+        }
         let menu = act_after_drift(drift, blocks, Action::ToggleOpenMenu);
-        assert!(menu.menu && menu.popup && menu.kept == present, "{case}");
+        assert_eq!(menu.menu, block.is_some(), "{case}");
+        assert_eq!(menu.popup, block.is_some(), "{case}");
+        assert_eq!(menu.kept, present, "{case}");
         let alias = act_after_drift(drift, blocks, Action::EditAlias);
         assert!(!alias.popup && alias.kept == present, "{case}");
         assert_eq!(alias.prompt, block.is_some(), "{case}");

@@ -120,7 +120,14 @@ impl PlaygroundView {
         if readonly {
             if self.mode == PlaygroundMode::Edgeless {
                 self.cancel_media_pick();
-                if self.overlays.card_alias_prompt().is_some() {
+                if self.overlays.card_alias_prompt().is_some()
+                    || matches!(
+                        self.overlays.bookmark_prompt().map(|p| &p.kind),
+                        Some(
+                            blocksuite_editor::overlays::BookmarkPromptKind::ReferenceAlias { .. }
+                        )
+                    )
+                {
                     let input = self.link_input_state();
                     self.overlays.close_bookmark_prompt();
                     if let Some(window) = window.as_deref_mut() {

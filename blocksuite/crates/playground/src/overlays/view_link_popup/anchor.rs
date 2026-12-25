@@ -14,8 +14,9 @@ use crate::PlaygroundView;
 
 use super::{LinkPopupTarget, link_range_at, matching_link_subranges, reference_object_at};
 
-/// The first and the last character of `characters` in their block now, and whether each one
-/// is still there. The position of a deleted character gives its neighbor.
+/// The current offsets of the first and the last characters of `characters` in their block, and
+/// whether each character is still present. For a deleted character, the offset is where the next
+/// character now starts (or the end of the text).
 pub(in crate::overlays) fn find_characters(
     page: &PageDocSession,
     characters: &SelectionSnapshot,
@@ -58,10 +59,7 @@ impl PlaygroundView {
     ) {
         let anchor = self.anchor_popup_target(&target, from_hover);
         self.overlays
-            .open_link_popup(target, anchor_utf16, from_hover, now_ms);
-        if let Some(popup) = self.overlays.link_popup_mut() {
-            popup.anchor = anchor;
-        }
+            .open_link_popup(target, anchor, anchor_utf16, from_hover, now_ms);
     }
 
     fn anchor_popup_target(
@@ -78,7 +76,7 @@ impl PlaygroundView {
         let content = match target {
             LinkPopupTarget::Link { url, .. } => InlineContent::Link { url: url.clone() },
             LinkPopupTarget::Reference { page_id, .. } => {
-                let (text, _) = page.read_editable_text(&block_id).ok()?;
+                let text = page.read_editable_rich_text(&block_id).ok()?;
                 InlineContent::Reference(reference_object_at(&text, range.start, page_id)?)
             }
         };
@@ -99,18 +97,20 @@ impl PlaygroundView {
         let [(first, has_first), (last, has_last)] = find_characters(page, &anchor.characters)?;
         let (first, last) = (first as usize, last as usize);
         let block_id = anchor.characters.anchor_block_id.clone();
-        let (text, _) = page.read_editable_text(&block_id).ok()?;
+        let (text, _) = (page.read_editable_rich_text(&block_id).ok()?, ());
         let (spans, reference) = match &anchor.content {
             InlineContent::Link { url } => {
-                if !has_first && !has_last {
+                // A peer can type over or re-link the endpoints. At least one surviving endpoint
+                // must still carry the same URL.
+                let run = |at| link_range_at(&text, at).filter(|(_, _, found)| found == url);
+                let first_run = has_first.then(|| run(first)).flatten();
+                let last_run = has_last.then(|| run(last)).flatten();
+                if first_run.is_none() && last_run.is_none() {
                     return None;
                 }
-                // A peer can type over the first or the last character. The run of the link
-                // around the characters that stay holds the new ones too.
-                let run = |at| link_range_at(&text, at).filter(|(_, _, found)| found == url);
-                let last = if has_last { last } else { last.checked_sub(1)? };
-                let start = run(first).map_or(first, |(start, ..)| start);
-                let end = run(last).map_or(last + 1, |(_, end, _)| end);
+                let end_at = if has_last { last } else { last.checked_sub(1)? };
+                let start = first_run.map_or(first, |(start, ..)| start);
+                let end = run(end_at).map_or(end_at + 1, |(_, end, _)| end);
                 (matching_link_subranges(&text, start, end, url), None)
             }
             InlineContent::Reference(expected) => {

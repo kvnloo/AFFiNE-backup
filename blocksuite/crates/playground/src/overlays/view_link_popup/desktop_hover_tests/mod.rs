@@ -22,6 +22,7 @@ use crate::{
 
 use super::{LinkPopupTarget, reference_at};
 
+mod cleanup_tests;
 mod composition;
 mod drift;
 

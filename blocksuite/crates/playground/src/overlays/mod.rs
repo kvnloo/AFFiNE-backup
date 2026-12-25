@@ -367,8 +367,8 @@ impl crate::PlaygroundView {
         {
             let ref_obj = self
                 .page()
-                .and_then(|page| page.read_editable_text(&block_id).ok())
-                .and_then(|(rich, _)| {
+                .and_then(|page| page.read_editable_rich_text(&block_id).ok())
+                .and_then(|rich| {
                     view_link_popup::reference_object_at(&rich, utf16_offset, &page_id)
                 });
             return Some(ReferenceHit {

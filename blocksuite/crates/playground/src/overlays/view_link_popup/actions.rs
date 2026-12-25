@@ -3,12 +3,12 @@
 //! matching BlockSuite `0.27.5` `link/configs/toolbar.ts` and `reference/configs/toolbar.ts`.
 
 use blocksuite_editor::i18n::Key;
-use blocksuite_playground_doc::{read::RichText, schema::BlockSpec, session::FormatWrite};
+use blocksuite_playground_doc::{schema::BlockSpec, session::FormatWrite};
 use ui::{ClipboardItem, Context, Window};
-use y_octo::{Any, SessionValue, TextAttributes, TextDeltaOp};
+use y_octo::{Any, SessionValue, TextAttributes};
 
 use crate::{
-    PlaygroundView,
+    PlaygroundMode, PlaygroundView,
     editor_session::{DocPoint, DocumentSelection},
 };
 
@@ -27,24 +27,6 @@ fn slice_utf16_range(text: &str, start: usize, end: usize) -> String {
     } else {
         String::from_utf16_lossy(&units[s..e])
     }
-}
-
-/// Whether `rich` holds an inline reference to `page_id`.
-fn has_reference_to(rich: &RichText, page_id: &str) -> bool {
-    rich.delta.iter().any(|op| {
-        let TextDeltaOp::Insert {
-            format: Some(attrs),
-            ..
-        } = op
-        else {
-            return false;
-        };
-        let Some(Any::Object(reference)) = attrs.get("reference") else {
-            return false;
-        };
-        matches!(reference.get("type"), Some(Any::String(kind)) if super::is_reference_kind(kind))
-            && matches!(reference.get("pageId"), Some(Any::String(id)) if id == page_id)
-    })
 }
 
 impl PlaygroundView {
@@ -76,39 +58,26 @@ impl PlaygroundView {
                 | LinkPopupAction::OpenInCenterPeek
                 | LinkPopupAction::Copy
         );
-        // Every write but `Unlink` moves the caret or the input focus away from a composition.
-        // Its text goes into the document first, so the write cannot drop it.
-        if !read_only_action && *action != LinkPopupAction::Unlink && !self.page_readonly {
+        let readonly =
+            self.page_readonly || (self.mode == PlaygroundMode::Edgeless && self.edgeless_readonly);
+        // Writes that move focus or replace the selection with another target commit an active
+        // composition first so its text stays in the document. `Unlink` keeps it open.
+        if !read_only_action && *action != LinkPopupAction::Unlink && !readonly {
             self.commit_active_preedit(window, cx);
         }
-        let (doc_text, live_spans, live_reference) =
-            match anchor.as_ref().and_then(|anchor| self.find_inline(anchor)) {
-                Some(found) => {
-                    let range = found.range();
-                    target.move_to(found.block_id, range);
-                    (found.text, found.spans, found.reference)
-                }
-                // A read-only action needs only the document of a reference, which another
-                // reference in the block can still name. It then uses no target block.
-                None => {
-                    let text = match &target {
-                        LinkPopupTarget::Reference {
-                            block_id, page_id, ..
-                        } if read_only_action => self
-                            .page()
-                            .and_then(|page| page.read_editable_text(block_id).ok())
-                            .map(|(text, _)| text)
-                            .filter(|text| has_reference_to(text, page_id)),
-                        _ => None,
-                    };
-                    let Some(text) = text else {
-                        self.overlays.close_link_popup(now_ms);
-                        cx.notify();
-                        return true;
-                    };
-                    (text, Vec::new(), None)
-                }
-            };
+        let Some(anchor) = anchor else {
+            self.overlays.close_link_popup(now_ms);
+            cx.notify();
+            return true;
+        };
+        let Some(found) = self.find_inline(&anchor) else {
+            self.overlays.close_link_popup(now_ms);
+            cx.notify();
+            return true;
+        };
+        let range = found.range();
+        target.move_to(found.block_id, range);
+        let (doc_text, live_spans, live_reference) = (found.text, found.spans, found.reference);
         match (action, target) {
             (LinkPopupAction::Open, LinkPopupTarget::Link { url, .. }) => {
                 self.overlays.close_link_popup(now_ms);
@@ -172,7 +141,7 @@ impl PlaygroundView {
             ) => {}
             (LinkPopupAction::Edit, LinkPopupTarget::Link { block_id, url, .. }) => {
                 self.overlays.close_link_popup(now_ms);
-                if self.page_readonly {
+                if readonly {
                     return true;
                 }
                 let caret_off = self
@@ -230,21 +199,21 @@ impl PlaygroundView {
                 },
             ) => {
                 self.overlays.close_link_popup(now_ms);
-                if self.page_readonly {
+                if readonly {
                     return true;
                 }
-                if let Some(anchor) = anchor {
-                    self.overlays
-                        .open_reference_alias_prompt(block_id, anchor, title, now_ms);
-                }
+                self.overlays
+                    .open_reference_alias_prompt(block_id, anchor, title, now_ms);
                 cx.notify();
             }
             (LinkPopupAction::Copy, LinkPopupTarget::Link { url, .. }) => {
+                self.overlays.close_link_popup(now_ms);
                 cx.write_to_clipboard(ClipboardItem::new_string(url));
                 self.show_timed_context_toast(Key::EditorCommonLinkCopied.t(self.locale), cx);
                 cx.notify();
             }
             (LinkPopupAction::Copy, LinkPopupTarget::Reference { page_id, .. }) => {
+                self.overlays.close_link_popup(now_ms);
                 let request = open_doc_request_from_reference(
                     page_id,
                     ReferenceOpenMode::ActiveView,
@@ -260,7 +229,7 @@ impl PlaygroundView {
                 LinkPopupTarget::Link { block_id, url, .. },
             ) => {
                 self.overlays.close_link_popup(now_ms);
-                if self.page_readonly {
+                if readonly {
                     return true;
                 }
                 let Some(clean_url) = sanitize_external_url(&url) else {
@@ -372,7 +341,7 @@ impl PlaygroundView {
                 },
             ) => {
                 self.overlays.close_link_popup(now_ms);
-                if self.page_readonly {
+                if readonly {
                     return true;
                 }
                 let Some(ref_obj) = live_reference else {
@@ -380,7 +349,7 @@ impl PlaygroundView {
                     return true;
                 };
                 let (can_convert, can_embed) =
-                    self.reference_conversion_flags(&block_id, &page_id, &doc_text, utf16_offset);
+                    self.reference_conversion_flags(&block_id, &page_id, &ref_obj);
                 let is_embed = *action == LinkPopupAction::ConvertToEmbed;
                 if !can_convert || (is_embed && !can_embed) {
                     cx.notify();
@@ -499,7 +468,7 @@ impl PlaygroundView {
             }
             (LinkPopupAction::Unlink, LinkPopupTarget::Link { block_id, .. }) => {
                 self.overlays.close_link_popup(now_ms);
-                if self.page_readonly {
+                if readonly {
                     return true;
                 }
                 let prop_key = self.editable_prop_for_block(&block_id);
@@ -539,7 +508,7 @@ impl PlaygroundView {
                 },
             ) => {
                 self.overlays.close_link_popup(now_ms);
-                if self.page_readonly {
+                if readonly {
                     return true;
                 }
                 let prop_key = self.editable_prop_for_block(&block_id);
@@ -556,10 +525,12 @@ impl PlaygroundView {
                     {
                         let _ = page.set_undo_selection_snapshot(before);
                     }
-                    self.editor.selection = Some(DocumentSelection::caret(DocPoint::new(
-                        &block_id,
-                        utf16_offset as u64,
-                    )));
+                    if !self.editor.composing() {
+                        self.editor.selection = Some(DocumentSelection::caret(DocPoint::new(
+                            &block_id,
+                            utf16_offset as u64,
+                        )));
+                    }
                     self.editor.last_typing = None;
                     self.did_edit(commit, Some(&block_id), window, cx);
                 }

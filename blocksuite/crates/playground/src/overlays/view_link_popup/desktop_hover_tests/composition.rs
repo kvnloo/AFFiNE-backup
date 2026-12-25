@@ -45,12 +45,14 @@ fn unlink_keeps_a_composition_and_its_commit_lands_in_place() {
             }
             let case = format!("{mode:?} {composition:?} at {painted}");
             let desktop = open_composed("   here", &marks, Some(composition), mode);
+            let selection_before = desktop.editor(|v, _, _| v.editor.selection.clone());
             assert!(
                 hover_and_act(&desktop, painted, LinkPopupAction::Unlink),
                 "{case}"
             );
             desktop.editor(|v, w, cx| {
                 assert!(v.editor.composing(), "{case}");
+                assert_eq!(v.editor.selection, selection_before, "{case}");
                 v.replace_and_mark_text_in_range(None, "nih", None, w, cx);
             });
             desktop.frame();
@@ -132,7 +134,8 @@ fn link_hover_reads_and_writes_with_any_composition() {
 
         let desktop = open();
         assert!(!hover_and_act(&desktop, painted, Action::Copy));
-        desktop.editor(|_, _, cx| {
+        desktop.editor(|v, _, cx| {
+            assert!(v.overlays.link_popup().is_none(), "{composition:?}");
             let copied = cx.read_from_clipboard().and_then(|item| item.text());
             assert_eq!(copied.as_deref(), Some(URL), "{composition:?}");
         });

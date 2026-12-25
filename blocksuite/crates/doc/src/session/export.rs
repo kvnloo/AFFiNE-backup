@@ -75,11 +75,10 @@ impl PageDocSession {
         })
     }
 
-    /// Read only the edited Y.Text for incremental layout, together with its snapshot property.
-    pub fn read_editable_text(&self, id: &str) -> DocResult<(crate::read::RichText, JsonValue)> {
+    /// Read only the edited Y.Text delta and plain text without exporting JSON.
+    pub fn read_editable_rich_text(&self, id: &str) -> DocResult<crate::read::RichText> {
         let target = self.editable_text_target(id)?;
         let delta = self.session.read_text_delta(&target)?;
-        let value = Self::export_delta_ops_to_json(&delta, false);
         let mut plain = String::new();
         for op in &delta {
             if let TextDeltaOp::Insert {
@@ -90,7 +89,14 @@ impl PageDocSession {
                 plain.push_str(text);
             }
         }
-        Ok((crate::read::RichText { plain, delta }, value))
+        Ok(crate::read::RichText { plain, delta })
+    }
+
+    /// Read only the edited Y.Text for incremental layout, together with its snapshot property.
+    pub fn read_editable_text(&self, id: &str) -> DocResult<(crate::read::RichText, JsonValue)> {
+        let rich = self.read_editable_rich_text(id)?;
+        let value = Self::export_delta_ops_to_json(&rich.delta, false);
+        Ok((rich, value))
     }
 
     pub(super) fn editable_text_key_and_target(
