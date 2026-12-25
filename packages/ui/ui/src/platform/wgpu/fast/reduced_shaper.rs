@@ -1,11 +1,15 @@
 use cosmic_text::{Font, FontSystem, ShapeGlyph, ShapeLine};
+use smallvec::SmallVec;
 use std::collections::BTreeMap;
-use swash::text::{Category, Codepoint as _};
+use unicode_normalization::char::{compose, decompose_canonical};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
 use crate::SharedString;
 
 /// The text, family, and font of a part of a line.
 pub(crate) type Run<'a> = (&'a str, &'a SharedString, &'a Font);
+
+const MAX_SYSTEMS: usize = 8;
 
 /// Shapes text that no loaded font has without a try of each loaded font.
 ///
@@ -54,6 +58,9 @@ impl ReducedShaper {
             }
         }
         families.sort_unstable();
+        if !self.systems.contains_key(&families) && self.systems.len() >= MAX_SYSTEMS {
+            return None;
+        }
         Some(self.systems.entry(families).or_insert_with_key(|families| {
             let mut db = full.db().clone();
             let others: Vec<_> = db
@@ -82,14 +89,19 @@ impl ReducedShaper {
             });
             run.next().is_some_and(|run| run.2.id() == glyph.font_id)
         };
-        (line.spans.iter())
-            .flat_map(|span| &span.words)
-            .flat_map(|word| &word.glyphs)
-            .all(|glyph| {
-                is_own_font(glyph)
-                    && (glyph.glyph_id != 0
-                        || is_missing_in_all(&self.covered, &text[glyph.start..]))
-            })
+        line.spans.iter().all(|span| {
+            span.words
+                .iter()
+                .flat_map(|word| &word.glyphs)
+                .all(|glyph| {
+                    is_own_font(glyph)
+                        && (glyph.glyph_id != 0
+                        // In right-to-left text, the shaper can use the mirror character of another
+                        // font.
+                        || !span.level.is_rtl()
+                            && is_missing_in_all(&self.covered, &text[glyph.start..]))
+                })
+        })
     }
 }
 
@@ -124,8 +136,10 @@ fn is_covered(covered: &[u64], ch: char) -> bool {
 
 fn is_mark(ch: char) -> bool {
     matches!(
-        ch.category(),
-        Category::NonspacingMark | Category::SpacingMark | Category::EnclosingMark
+        ch.general_category(),
+        GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark
     )
 }
 
@@ -134,7 +148,10 @@ fn is_mark(ch: char) -> bool {
 fn is_replaced(ch: char) -> bool {
     is_mark(ch)
         || ch.is_whitespace()
-        || matches!(ch.category(), Category::Format | Category::Control)
+        || matches!(
+            ch.general_category(),
+            GeneralCategory::Format | GeneralCategory::Control
+        )
         // The non-breaking hyphen and the Hangul fillers.
         || matches!(ch, '\u{2011}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')
 }
@@ -148,10 +165,8 @@ fn is_missing_in_all(covered: &[u64], text: &str) -> bool {
     };
     if is_covered(covered, ch)
         || is_replaced(ch)
-        // `swash` has Unicode 13. All later characters are `Other`, and it has no data for them.
-        || ch.category() == Category::Other
-        // In right-to-left text, the shaper uses the mirror character if the font has it.
-        || (ch.mirror()).is_some_and(|mirror| is_covered(covered, mirror))
+        // `unicode-properties` has Unicode 16. Newer characters are `Unassigned`.
+        || ch.general_category() == GeneralCategory::Unassigned
         // Symbol fonts show their own glyphs for Latin-1. Right-to-left shapers have presentation
         // forms as a fallback.
         || matches!(ch, '\0'..='\u{ff}' | '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}'
@@ -160,41 +175,52 @@ fn is_missing_in_all(covered: &[u64], text: &str) -> bool {
         return false;
     }
     // The shaper composes the character with a mark after it if the font has the result. It also
-    // composes jamos, for which `char::compose` is not safe.
+    // composes jamos, and can map a variation sequence in a font that does not map the base alone.
     for next in chars {
-        if matches!(next, '\u{1160}'..='\u{11ff}') || next.category() == Category::Other {
+        if matches!(
+            next,
+            '\u{1160}'..='\u{11ff}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'
+        ) || next.general_category() == GeneralCategory::Unassigned
+        {
             return false;
         }
         if !is_mark(next) {
             break;
         }
-        let composes = |part| match (ch, part) {
-            // The Indic shaper composes this pair, but Unicode does not.
-            ('\u{9af}', '\u{9bc}') => Some('\u{9df}'),
-            _ => char::compose(ch, part),
-        };
-        if (next.decompose().filter_map(composes)).any(|whole| is_covered(covered, whole)) {
+        let mut composed = false;
+        decompose_canonical(next, |part| {
+            let whole = match (ch, part) {
+                // The Indic shaper composes this pair, but Unicode does not.
+                ('\u{9af}', '\u{9bc}') => Some('\u{9df}'),
+                _ => compose(ch, part),
+            };
+            if whole.is_some_and(|w| is_covered(covered, w)) {
+                composed = true;
+            }
+        });
+        if composed {
             return false;
         }
     }
     // The shaper splits a character into a first part and one mark or jamo, then splits the first
     // part again, until the font has the parts. Without any of the first parts it cannot.
-    let parts = match ch {
+    let mut parts: SmallVec<[char; 4]> = SmallVec::new();
+    match ch {
         // The Thai shaper splits the Thai and Lao AM, but Unicode does not.
-        '\u{e33}' => '\u{e4d}'.decompose(),
-        '\u{eb3}' => '\u{ecd}'.decompose(),
-        _ => ch.decompose(),
-    };
-    let mut parts = parts.peekable();
-    let mut first = parts.next().unwrap_or(ch);
+        '\u{e33}' => parts.push('\u{e4d}'),
+        '\u{eb3}' => parts.push('\u{ecd}'),
+        _ => decompose_canonical(ch, |c| parts.push(c)),
+    }
+    let mut iter = parts.into_iter().peekable();
+    let mut first = iter.next().unwrap_or(ch);
     while !is_covered(covered, first) {
-        let Some(part) = parts.next() else {
+        let Some(part) = iter.next() else {
             return true;
         };
-        match char::compose(first, part) {
+        match compose(first, part) {
             Some(whole) => first = whole,
             // Unicode does not compose some pairs. `ch` itself can be such a pair.
-            None => return parts.peek().is_none(),
+            None => return iter.peek().is_none(),
         }
     }
     false
@@ -238,24 +264,30 @@ mod tests {
             // No character is missing in all fonts, or another font shows one.
             ("English é", Some((false, false))),
             ("中文 שלום", Some((false, false))),
-            // `swash` does not have these characters, so it does not know the mirror character.
-            ("\u{2e56}中", Some((false, false))),
+            // U+2E56 is in Unicode 16. Unicode 17 characters stay on the full path.
+            ("\u{2e56}中", Some((true, true))),
+            ("\u{323b0}中", Some((false, false))),
             ("中\u{1acf}", Some((false, false))),
+            // Variation selectors stay on the full font system.
+            ("中\u{fe00}", Some((false, false))),
+            ("中\u{e0100}", Some((false, false))),
             // The shaper composes, replaces, or hides these, so only the glyphs count.
             ("中\u{2011}文", None),
             ("中\u{200d}文", None),
             ("\u{1112}\u{1161}\u{11ab}", None),
-            // Another font has the mirror character.
-            ("\u{202e}中\u{29f5}", None),
+            // Right-to-left spans with missing glyphs stay on the full font system.
+            ("\u{202e}中\u{29f5}", Some((false, false))),
             ("中\u{301}", None),
         ];
         let mut full = FontSystem::new_with_locale_and_db("en-US".into(), fontdb::Database::new());
         for path in [INTER, MONO, SERIF, HEBREW] {
             load(&mut full, path);
         }
+        let covered = covered_code_points(&mut full);
+        assert!(!is_missing_in_all(&covered, "中\u{1acf}"));
+        assert!(!is_missing_in_all(&covered, "中\u{fe00}"));
+        assert!(!is_missing_in_all(&covered, "中\u{e0100}"));
         let mut reduced = ReducedShaper::default();
-        // The font of the first run does not have all of its text. Another run has a font that does,
-        // but for the first text, the first loaded font that has it is in no run.
         let borrowed = [
             ("A中b", Some((false, false))),
             ("e\u{331}中", Some((false, false))),
@@ -281,7 +313,6 @@ mod tests {
                     full.get_font(id, Weight::NORMAL).unwrap()
                 });
                 for &(text, expected) in texts {
-                    // One run, and two runs of different families that meet inside the text.
                     let middle = text.char_indices().nth(1).unwrap().0;
                     for split in [text.len(), middle] {
                         let mut attrs = AttrsList::new(&Attrs::new());
@@ -309,5 +340,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn systems_cache_stays_within_limit() {
+        let mut full = FontSystem::new_with_locale_and_db("en-US".into(), fontdb::Database::new());
+        for path in [INTER, MONO, SERIF, HEBREW] {
+            load(&mut full, path);
+        }
+        let query = fontdb::Query {
+            families: &[Family::Name("Inter")],
+            ..Default::default()
+        };
+        let id = full.db().query(&query).unwrap();
+        let font = full.get_font(id, Weight::NORMAL).unwrap();
+        let mut reduced = ReducedShaper::default();
+        let families: Vec<SharedString> = (0..=MAX_SYSTEMS)
+            .map(|i| SharedString::from(format!("Family-{i}")))
+            .collect();
+        for family in &families[..MAX_SYSTEMS] {
+            let runs = [("中文", family, &*font)];
+            assert!(reduced.font_system(&mut full, &runs).is_some());
+        }
+        assert_eq!(reduced.systems.len(), MAX_SYSTEMS);
+        // Existing family sets still hit the cache when full.
+        assert!(
+            reduced
+                .font_system(&mut full, &[("中文", &families[0], &*font)])
+                .is_some()
+        );
+        // A new family set above the limit falls back to the full font system.
+        assert!(
+            reduced
+                .font_system(&mut full, &[("中文", &families[MAX_SYSTEMS], &*font)])
+                .is_none()
+        );
+        assert_eq!(reduced.systems.len(), MAX_SYSTEMS);
     }
 }

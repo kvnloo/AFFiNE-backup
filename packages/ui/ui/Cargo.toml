@@ -79,6 +79,7 @@ js-sys.workspace = true
 swash.workspace = true
 unicode-bidi.workspace = true
 unicode-linebreak = "0.1"
+unicode-normalization.workspace = true
 unicode-properties.workspace = true
 unicode-script.workspace = true
 uuid = { workspace = true, features = ["js"] }
@@ -148,6 +149,8 @@ cosmic-text.workspace = true
 libc.workspace = true
 swash.workspace = true
 unicode-bidi.workspace = true
+unicode-normalization.workspace = true
+unicode-properties.workspace = true
 wgpu = { workspace = true, features = ["std", "vulkan", "gles", "wgsl"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
