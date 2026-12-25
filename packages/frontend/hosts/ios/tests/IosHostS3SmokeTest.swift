@@ -1379,6 +1379,21 @@ struct IosHostS3SmokeTest {
         requireS3(restored.has_selection && !restored.is_collapsed, "\(label): the word must stay selected")
         requireS3(canvas.isFirstResponder, "\(label): the canvas must be first responder")
         requireS3(menus() == shown, "\(label): a closed sheet must show no menu, got \(menus() - shown)")
+        if #available(iOS 17, *) {
+          let displays = canvas.interactions.compactMap { $0 as? UITextSelectionDisplayInteraction }
+          requireS3(!displays.isEmpty, "\(label): iOS 17+ must install UITextSelectionDisplayInteraction")
+          requireS3(
+            displays.allSatisfy(\.isActivated),
+            "\(label): a closed sheet must activate the selection display once"
+          )
+          displays.forEach { $0.isActivated = false }
+          await settle()
+          requireS3(
+            displays.allSatisfy { !$0.isActivated },
+            "\(label): a later sync must not activate the selection display again"
+          )
+          displays.forEach { $0.isActivated = true }
+        }
 
         await scroll(by: -24, label)
         requireS3(menus() == shown, "\(label): a scroll must not bring back an expired menu")

@@ -168,7 +168,7 @@ impl PlaygroundView {
         let vis_top = f32::from(origin.y);
         let vh = vis_top + f32::from(canvas_size.height).max(1.0);
         let bottom_inset = self
-            .effective_ime_bottom(window)
+            .canvas_bottom_overlap(self.effective_ime_bottom(window), window)
             .max(self.ime_insets.last_bottom);
         let is_touch_or_mobile = self.is_touch_host()
             || matches!(
@@ -1213,5 +1213,211 @@ mod tests {
             })
             .unwrap();
         });
+    }
+
+    #[test]
+    fn embedded_canvas_ime_overlap_bounds_selection_visibility_and_touch_forwarding() {
+        let (_platform, app, win, hw) = open_touch_view(true, false, false);
+        app.update(|cx| {
+            win.update(cx, |v, w, cx| {
+                v.hide_chrome = true;
+                let mut state = crate::DocState::new("overlap", 1).unwrap();
+                state
+                    .workspace
+                    .create_page(crate::HOME_PAGE_ID, "Overlap", 1)
+                    .unwrap();
+                {
+                    let page = state.workspace.page_mut(crate::HOME_PAGE_ID).unwrap();
+                    page.add_block(
+                        "root",
+                        blocksuite_playground_doc::schema::BlockSpec::Page {
+                            title: "Overlap".into(),
+                        },
+                        None,
+                        None,
+                        1,
+                    )
+                    .unwrap();
+                    page.add_block(
+                        "surf",
+                        blocksuite_playground_doc::schema::BlockSpec::Surface,
+                        Some("root"),
+                        None,
+                        2,
+                    )
+                    .unwrap();
+                    page.add_block(
+                        "note-1",
+                        blocksuite_playground_doc::schema::BlockSpec::Note {
+                            xywh: Some("[40,240,300,140]".into()),
+                        },
+                        Some("root"),
+                        None,
+                        3,
+                    )
+                    .unwrap();
+                    // Enough spacer paragraphs so `p-mid` lands around y=420..450 in Page mode.
+                    for i in 0..10 {
+                        let id = if i == 9 {
+                            "p-mid".to_string()
+                        } else {
+                            format!("p-pad-{i}")
+                        };
+                        let text = if i == 9 {
+                            "SpatialWord SecondWord"
+                        } else {
+                            "Spacer line"
+                        };
+                        page.add_block(
+                            &id,
+                            blocksuite_playground_doc::schema::BlockSpec::Paragraph {
+                                paragraph_type:
+                                    blocksuite_playground_doc::schema::ParagraphType::Text,
+                                text: text.into(),
+                            },
+                            Some("note-1"),
+                            None,
+                            (4 + i) as u64,
+                        )
+                        .unwrap();
+                    }
+                }
+                v.set_document(state, cx);
+                v.set_edgeless_camera(0.0, 0.0, 1.0, cx);
+                v.refresh_embedded_ime_overlap(w);
+            })
+            .unwrap();
+        });
+        hw.request_frame();
+
+        // Window is 390x844, embedded canvas origin.y = 52.
+        // With ime = 328, keyboard covers window y=[516, 844].
+        let cases = [
+            (
+                "canvas reaches window bottom",
+                792.0_f32,
+                328.0_f32,
+                516.0_f32,
+            ),
+            ("canvas shrunk to keyboard top", 464.0, 328.0, 516.0),
+            ("canvas partially overlaps keyboard", 592.0, 328.0, 516.0),
+            ("no keyboard", 792.0, 0.0, 844.0),
+        ];
+
+        for mode in [PlaygroundMode::Page, PlaygroundMode::Edgeless] {
+            app.update(|cx| {
+                win.update(cx, |v, w, cx| {
+                    v.set_mode(mode, w, cx);
+                    if mode == PlaygroundMode::Edgeless {
+                        v.set_edgeless_camera(0.0, 0.0, 1.0, cx);
+                        v.edgeless_readonly_selection_target = Some(("note-1".into(), true));
+                    } else {
+                        v.edgeless_readonly_selection_target = None;
+                    }
+                })
+                .unwrap();
+            });
+            hw.request_frame();
+
+            let target_block = if mode == PlaygroundMode::Page {
+                "p-mid"
+            } else {
+                "p-pad-0"
+            };
+            app.update(|cx| {
+                win.update(cx, |v, w, cx| {
+                    v.select_document_range(
+                        DocumentSelection {
+                            anchor: DocPoint::new(target_block, 0),
+                            focus: DocPoint::new(target_block, 6),
+                        },
+                        w,
+                        cx,
+                    );
+                })
+                .unwrap();
+            });
+            hw.request_frame();
+
+            for (label, canvas_h, ime_h, expected_raw_bottom) in cases {
+                hw.set_insets(ui::WindowInsets {
+                    ime: ui::Edges {
+                        bottom: px(ime_h),
+                        ..ui::Edges::default()
+                    },
+                    ..ui::WindowInsets::default()
+                });
+                app.update(|cx| {
+                    win.update(cx, |v, w, cx| {
+                        v.set_embedded_rect(0.0, 52.0, 390.0, canvas_h);
+                        v.sync_host_keyboard(ime_h, 390.0, w, cx);
+                        v.refresh_embedded_ime_overlap(w);
+
+                        let g = v.document_selection_geometry(w);
+                        assert!(
+                            g.has_selection && !g.is_collapsed,
+                            "{mode:?} / {label}: expected active range selection"
+                        );
+                        let toolbar_extra = v.overlays.keyboard_toolbar_extra_inset(
+                            52.0 + canvas_h,
+                            52.0,
+                            v.ime_insets.last_bottom,
+                        );
+                        let expected_vis_bottom = expected_raw_bottom - toolbar_extra;
+                        assert!(
+                            (g.visible_bottom - expected_vis_bottom).abs() <= 1.0,
+                            "{mode:?} / {label}: expected visible_bottom={expected_vis_bottom}, got {} (caret y={})",
+                            g.visible_bottom,
+                            g.start_caret.y
+                        );
+                        // Caret sits inside [52, expected_vis_bottom], so all visibility flags must be true.
+                        assert!(
+                            g.start_caret.y > g.visible_top
+                                && g.start_caret.bottom() < g.visible_bottom,
+                            "{mode:?} / {label}: test fixture caret {:?} must lie inside [{}, {}]",
+                            g.start_caret,
+                            g.visible_top,
+                            g.visible_bottom
+                        );
+                        assert!(
+                            g.start_visible && g.end_visible && g.menu_anchor_visible,
+                            "{mode:?} / {label}: expected start/end/menu_anchor visible, got ({}, {}, {}), vis=[{}, {}], caret={:?}",
+                            g.start_visible,
+                            g.end_visible,
+                            g.menu_anchor_visible,
+                            g.visible_top,
+                            g.visible_bottom,
+                            g.start_caret
+                        );
+                        assert!(
+                            g.menu_anchor_rect.y >= g.visible_top
+                                && g.menu_anchor_rect.bottom() <= g.visible_bottom + 0.5,
+                            "{mode:?} / {label}: menu_anchor_rect {:?} must lie within visible band [{}, {}]",
+                            g.menu_anchor_rect,
+                            g.visible_top,
+                            g.visible_bottom
+                        );
+                        if mode == PlaygroundMode::Page {
+                            let sx = g.start_caret.x + 2.0;
+                            let sy = g.start_caret.y + g.start_caret.height * 0.5;
+                            assert!(
+                                !v.should_forward_ios_touch_immediately(sx, sy, w),
+                                "Page / {label}: touch on visible selection ({sx}, {sy}) must not forward immediately"
+                            );
+                            assert!(
+                                v.should_forward_ios_touch_immediately(
+                                    sx,
+                                    g.visible_bottom + 4.0,
+                                    w
+                                ),
+                                "Page / {label}: touch below visible_bottom ({}) must forward immediately",
+                                g.visible_bottom
+                            );
+                        }
+                    })
+                    .unwrap();
+                });
+            }
+        }
     }
 }

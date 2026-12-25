@@ -2683,6 +2683,7 @@ final class MetalHostViewController:
     if selectionDisplayNeedsActivation
       && hasVisibleRange
       && !isSystemSelectionGestureActive
+      && hostView.window != nil
     {
       selectionDisplayNeedsActivation = false
       if #available(iOS 17, *) {
@@ -2692,6 +2693,9 @@ final class MetalHostViewController:
       }
     }
     if !snap.has_selection || snap.action_mask == 0 {
+      if !snap.has_selection {
+        selectionDisplayNeedsActivation = true
+      }
       // A menu request belongs to the selection that made it. UIKit shows its own menu after a
       // double tap and can leave that request pending. A sheet that takes the input ends it, so
       // the selection that returns with the focus shows no menu until a new request.

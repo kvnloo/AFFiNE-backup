@@ -119,7 +119,9 @@ impl PlaygroundView {
         );
         let creation_top = creation_bar.map_or(viewport_height, |rect| rect.y);
         let bottom_bounds = if is_touch {
-            let ime_top = (viewport_height - self.effective_ime_bottom(window)).max(0.0);
+            let ime_top = (viewport_height
+                - self.canvas_bottom_overlap(self.effective_ime_bottom(window), window))
+            .max(0.0);
             let host_bottom_top = (viewport_height - self.ime_insets.host_bottom_inset).max(0.0);
             (creation_top.min(ime_top).min(host_bottom_top), zoom_bar)
         } else {
