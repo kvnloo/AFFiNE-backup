@@ -103,3 +103,118 @@ fn preedit_switches_between_single_block_range_and_page_copy() {
         assert_eq!(incremental, cold, "{steps:?}");
     }
 }
+
+#[test]
+fn formatted_line_typing_ime_undo_redo_updates_selection() {
+    let mut doc = DocState::new("formatted-line-ime", 84).expect("doc");
+    doc.workspace
+        .create_page(HOME_PAGE_ID, "Formatted Line", 0)
+        .expect("page");
+    let page = doc.workspace.page_mut(HOME_PAGE_ID).expect("page");
+    page.add_block(
+        "root",
+        BlockSpec::Page {
+            title: "Formatted Line".into(),
+        },
+        None,
+        None,
+        0,
+    )
+    .expect("root");
+    page.add_block(
+        "note",
+        BlockSpec::Note { xywh: None },
+        Some("root"),
+        None,
+        0,
+    )
+    .expect("note");
+    page.add_block("p", paragraph("alpha"), Some("note"), None, 0)
+        .expect("p");
+    page.apply_text_delta(
+        "p",
+        "prop:text",
+        &[TextDeltaOp::Retain {
+            retain: 5,
+            format: Some([("bold".to_string(), Any::True)].into_iter().collect()),
+        }],
+        0,
+    )
+    .expect("bold");
+    page.stop_capturing().expect("stop");
+
+    let view = Headless::open(doc);
+    apply(&view, &Step::Caret("p", 2));
+    view.frame();
+
+    // Continuous typing inside one 500 ms capture window.
+    view.run(|v, w, cx| {
+        v.replace_text_in_range(None, "X", w, cx);
+        v.replace_text_in_range(None, "Y", w, cx);
+    });
+    view.frame();
+    view.run(|v, _, _| {
+        assert_eq!(v.block_text("p"), Some("alXYpha"));
+        assert_eq!(
+            v.editor.selection,
+            Some(DocumentSelection::caret(DocPoint::new("p", 4)))
+        );
+    });
+
+    // Advance the test clock past the 500 ms capture window for a separate IME undo step.
+    view.platform
+        .advance_clock(std::time::Duration::from_millis(600));
+    apply(&view, &Step::Mark("n", None, None));
+    view.frame();
+    apply(&view, &Step::Mark("ni", None, None));
+    view.frame();
+    view.run(|v, w, cx| v.unmark_text(w, cx));
+    view.frame();
+    view.run(|v, _, _| {
+        assert_eq!(v.block_text("p"), Some("alXYnipha"));
+        assert_eq!(
+            v.editor.selection,
+            Some(DocumentSelection::caret(DocPoint::new("p", 6)))
+        );
+    });
+
+    // Undo IME commit, then undo continuous typing.
+    apply(&view, &Step::Undo);
+    view.frame();
+    view.run(|v, _, _| {
+        assert_eq!(v.block_text("p"), Some("alXYpha"));
+        assert_eq!(
+            v.editor.selection,
+            Some(DocumentSelection::caret(DocPoint::new("p", 4)))
+        );
+    });
+    apply(&view, &Step::Undo);
+    view.frame();
+    view.run(|v, _, _| {
+        assert_eq!(v.block_text("p"), Some("alpha"));
+        assert_eq!(
+            v.editor.selection,
+            Some(DocumentSelection::caret(DocPoint::new("p", 2)))
+        );
+    });
+
+    // Redo both steps and verify selection advances at each step.
+    view.run(|v, w, cx| v.history(true, w, cx).expect("redo 1"));
+    view.frame();
+    view.run(|v, _, _| {
+        assert_eq!(v.block_text("p"), Some("alXYpha"));
+        assert_eq!(
+            v.editor.selection,
+            Some(DocumentSelection::caret(DocPoint::new("p", 4)))
+        );
+    });
+    view.run(|v, w, cx| v.history(true, w, cx).expect("redo 2"));
+    view.frame();
+    view.run(|v, _, _| {
+        assert_eq!(v.block_text("p"), Some("alXYnipha"));
+        assert_eq!(
+            v.editor.selection,
+            Some(DocumentSelection::caret(DocPoint::new("p", 6)))
+        );
+    });
+}

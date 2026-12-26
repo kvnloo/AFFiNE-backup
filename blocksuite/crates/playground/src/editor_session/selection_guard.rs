@@ -65,8 +65,17 @@ impl PlaygroundView {
             {
                 return None;
             }
-            if self.editor.preedit.is_some() {
-                sel.in_document(snap, &self.active_content_scope())?;
+            if let Some(pre) = self.editor.preedit.as_ref() {
+                let rep = self.composition_selection()?;
+                if !self.is_block_addressable_in_current_mode(snap, &rep.anchor.block_id)
+                    || !self.is_block_addressable_in_current_mode(snap, &rep.focus.block_id)
+                {
+                    return None;
+                }
+                let (_, _, _, backward) = rep.in_document(snap, &self.active_content_scope())?;
+                if rep.anchor.block_id != rep.focus.block_id && backward != pre.backward {
+                    return None;
+                }
             }
             let a_max = self
                 .block_text(&sel.anchor.block_id)?
