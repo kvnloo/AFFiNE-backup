@@ -785,3 +785,103 @@ fn title_rename_rejection_aborts_paste_and_backspace_merge() {
         assert_eq!(doc.text(), "alpha|omega|last", "{act}");
     }
 }
+
+#[cfg(test)]
+mod boundary_delete {
+    use super::*;
+
+    #[test]
+    fn boundary_backspace_and_delete_merge_and_select_without_visible_vec() {
+        for (name, action, start, want_text, want_focus) in [
+            (
+                "backspace merge",
+                "backspace",
+                ("q", 0),
+                "alphaomega|last",
+                ("p", 5),
+            ),
+            (
+                "delete merge",
+                "delete",
+                ("p", 5),
+                "alphaomega|last",
+                ("p", 5),
+            ),
+        ] {
+            let doc = Doc::open("", PAGE, "note");
+            doc.select(start, start);
+            doc.act(action);
+            assert_eq!(doc.text(), want_text, "{name}");
+            doc.edit(|v, _, _| {
+                let focus = &v.editor.selection.as_ref().unwrap().focus;
+                assert_eq!(
+                    (focus.block_id.as_str(), focus.offset()),
+                    want_focus,
+                    "{name}"
+                );
+            });
+        }
+
+        // Backspace at first visible block (show_title == false) and Delete at last visible block are no-ops.
+        for (name, action, start) in [
+            ("backspace at first block", "backspace", ("p", 0)),
+            ("delete at last block", "delete", ("z", 4)),
+        ] {
+            let doc = Doc::open("", EDGELESS, "et");
+            doc.select(start, start);
+            doc.act(action);
+            assert_eq!(doc.text(), "alpha|omega|last", "{name}");
+            doc.edit(|v, _, _| {
+                let focus = &v.editor.selection.as_ref().unwrap().focus;
+                assert_eq!((focus.block_id.as_str(), focus.offset()), start, "{name}");
+            });
+        }
+
+        // Empty paragraph after an unmergeable divider: both with prev_editable (Page) and
+        // with show_title == false + only next_editable (EdgelessText) remove the empty
+        // paragraph and select the adjacent divider.
+        for (name, mode, container, remove_p) in [
+            ("unmergeable with prev_editable", PAGE, "note", false),
+            (
+                "unmergeable with show_title=false and only next_editable",
+                EDGELESS,
+                "et",
+                true,
+            ),
+        ] {
+            let doc = Doc::open("", mode, container);
+            doc.edit(|v, _, cx| {
+                v.edit_document(cx, |state| {
+                    let page = state.workspace.page_mut(HOME_PAGE_ID).unwrap();
+                    let div_slot = if remove_p {
+                        page.delete_block_subtree(container, "p", 5).unwrap();
+                        0
+                    } else {
+                        1
+                    };
+                    page.add_block(
+                        "div",
+                        BlockSpec::Divider,
+                        Some(container),
+                        Some(div_slot),
+                        5,
+                    )
+                    .unwrap();
+                    page.add_block("empty-p", para(""), Some(container), Some(div_slot + 1), 5)
+                        .unwrap();
+                });
+            });
+            doc.frame();
+            doc.select(("empty-p", 0), ("empty-p", 0));
+            doc.act("backspace");
+            doc.edit(|v, _, _| {
+                assert!(
+                    v.page_snapshot().unwrap().block("empty-p").is_none(),
+                    "{name}"
+                );
+                assert_eq!(v.editor.block_selection, vec!["div".to_string()], "{name}");
+                assert!(v.editor.selection.is_none(), "{name}");
+            });
+        }
+    }
+}

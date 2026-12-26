@@ -2,6 +2,7 @@
 //! local-only sets of [`BlockFlow`].
 
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 
 use blocksuite_playground_doc::{
     read::{BlockContent, BlockNode, PageSnapshot, active_transcription_child},
@@ -121,22 +122,23 @@ impl BlockFlow {
         changed
     }
 
-    /// Return the visible blocks of `scope` in live document order using the same fold and
+    /// Visit the visible blocks of `scope` in live document order using the same fold and
     /// visibility rules as layout: `local_collapsed`, `local_expanded`, per-note heading
     /// fold scopes, `is_edgeless_only`, `Transcription` pass-through, `Attachment` children,
     /// and stopping at `Database`/`Unknown` children.
-    pub fn visible_nodes<'a>(
+    pub fn visit_visible_nodes<'a>(
         &self,
         snapshot: &'a PageSnapshot,
         scope: &crate::editor_session::ContentScope<'_>,
         show_title: bool,
-    ) -> Vec<&'a BlockNode> {
+        mut visit: impl FnMut(&'a BlockNode) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         fn collect<'a>(
             nodes: &'a [BlockNode],
             local_collapsed: &BTreeSet<String>,
             local_expanded: &BTreeSet<String>,
-            out: &mut Vec<&'a BlockNode>,
-        ) {
+            visit: &mut impl FnMut(&'a BlockNode) -> ControlFlow<()>,
+        ) -> ControlFlow<()> {
             let mut folded_heading: Option<u8> = None;
             for node in nodes {
                 if let Some(level) = folded_heading {
@@ -154,12 +156,12 @@ impl BlockFlow {
                             std::slice::from_ref(child),
                             local_collapsed,
                             local_expanded,
-                            out,
-                        );
+                            visit,
+                        )?;
                     }
                     continue;
                 }
-                out.push(node);
+                visit(node)?;
                 let folded = is_folded(node, local_collapsed, local_expanded);
                 if folded && let Some(level) = node.heading_level() {
                     folded_heading = Some(level);
@@ -172,8 +174,8 @@ impl BlockFlow {
                             std::slice::from_ref(tr),
                             local_collapsed,
                             local_expanded,
-                            out,
-                        );
+                            visit,
+                        )?;
                     }
                 } else {
                     let shows_children = match &node.content {
@@ -181,18 +183,18 @@ impl BlockFlow {
                         _ => !folded,
                     };
                     if shows_children && !node.children.is_empty() {
-                        collect(&node.children, local_collapsed, local_expanded, out);
+                        collect(&node.children, local_collapsed, local_expanded, visit)?;
                     }
                 }
             }
+            ControlFlow::Continue(())
         }
 
         let Some(root) = snapshot.root.as_ref() else {
-            return Vec::new();
+            return ControlFlow::Continue(());
         };
-        let mut out = Vec::new();
         if show_title {
-            out.push(root);
+            visit(root)?;
         }
         match scope {
             crate::editor_session::ContentScope::Page => {
@@ -201,8 +203,8 @@ impl BlockFlow {
                         section,
                         &self.local_collapsed,
                         &self.local_expanded,
-                        &mut out,
-                    );
+                        &mut visit,
+                    )?;
                 }
             }
             crate::editor_session::ContentScope::SpatialBlock(id) => {
@@ -211,11 +213,27 @@ impl BlockFlow {
                         &node.children,
                         &self.local_collapsed,
                         &self.local_expanded,
-                        &mut out,
-                    );
+                        &mut visit,
+                    )?;
                 }
             }
         }
+        ControlFlow::Continue(())
+    }
+
+    /// Return the visible blocks of `scope` in live document order using the same fold and
+    /// visibility rules as layout.
+    pub fn visible_nodes<'a>(
+        &self,
+        snapshot: &'a PageSnapshot,
+        scope: &crate::editor_session::ContentScope<'_>,
+        show_title: bool,
+    ) -> Vec<&'a BlockNode> {
+        let mut out = Vec::new();
+        let _ = self.visit_visible_nodes(snapshot, scope, show_title, |node| {
+            out.push(node);
+            ControlFlow::Continue(())
+        });
         out
     }
 
@@ -404,5 +422,236 @@ mod tests {
         // A different document keeps no override.
         flow.prune_local_expanded(&page(vec![]));
         assert!(flow.local_expanded.is_empty());
+    }
+
+    fn visibility_fixture() -> PageSnapshot {
+        use blocksuite_playground_doc::{
+            read::{DatabaseData, TranscriptionData},
+            schema::UnknownBlock,
+        };
+
+        let note = |id: &str, display_mode: NoteDisplayMode, hidden: bool, children| {
+            node(
+                id,
+                BlockContent::Note {
+                    display_mode,
+                    xywh: String::new(),
+                    background: Default::default(),
+                    hidden,
+                },
+                children,
+            )
+        };
+        let attachment = |id: &str, mime_type: &str, embed: bool, children| {
+            node(
+                id,
+                BlockContent::Attachment {
+                    name: id.into(),
+                    size: 16,
+                    mime_type: mime_type.into(),
+                    source_id: "blob".into(),
+                    caption: String::new(),
+                    embed,
+                },
+                children,
+            )
+        };
+        let transcription = |id: &str, children| {
+            node(
+                id,
+                BlockContent::Transcription(TranscriptionData::default()),
+                children,
+            )
+        };
+        page(vec![
+            note(
+                "note1",
+                NoteDisplayMode::Both,
+                false,
+                vec![
+                    para("h1", ParagraphType::H1, true, vec![text("h1-kid", vec![])]),
+                    text("under-h1", vec![]),
+                    para("h1-open", ParagraphType::H1, false, vec![]),
+                    para(
+                        "quote",
+                        ParagraphType::Quote,
+                        false,
+                        vec![text("quote-kid", vec![])],
+                    ),
+                    transcription("tr-direct", vec![text("tr-direct-kid", vec![])]),
+                    attachment(
+                        "att-audio",
+                        "audio/mpeg",
+                        true,
+                        vec![
+                            transcription("tr-old", vec![text("tr-old-kid", vec![])]),
+                            transcription("tr-active", vec![text("tr-active-kid", vec![])]),
+                        ],
+                    ),
+                    attachment(
+                        "att-card",
+                        "audio/mpeg",
+                        false,
+                        vec![transcription("tr-card", vec![text("tr-card-kid", vec![])])],
+                    ),
+                    node(
+                        "db",
+                        BlockContent::Database(DatabaseData::default()),
+                        vec![text("db-row", vec![])],
+                    ),
+                    node(
+                        "unk",
+                        BlockContent::Unknown(UnknownBlock {
+                            id: "unk".into(),
+                            flavour: "custom:block".into(),
+                            version: None,
+                            children: vec![],
+                            prop_keys: vec![],
+                        }),
+                        vec![text("unk-kid", vec![])],
+                    ),
+                ],
+            ),
+            note(
+                "edgeless-only",
+                NoteDisplayMode::EdgelessOnly,
+                false,
+                vec![text("edgeless-kid", vec![])],
+            ),
+            note(
+                "note2",
+                NoteDisplayMode::Both,
+                false,
+                vec![text("n2-text", vec![])],
+            ),
+        ])
+    }
+
+    #[test]
+    fn visit_visible_nodes_matches_visible_nodes_across_fold_and_visibility_rules() {
+        use crate::editor_session::ContentScope;
+
+        let snapshot = visibility_fixture();
+        for (name, scope, show_title, collapsed, expanded, want) in [
+            (
+                "page default",
+                ContentScope::Page,
+                true,
+                &["quote"][..],
+                &[][..],
+                &[
+                    "page",
+                    "h1",
+                    "h1-open",
+                    "quote",
+                    "tr-direct-kid",
+                    "att-audio",
+                    "tr-active-kid",
+                    "att-card",
+                    "db",
+                    "unk",
+                    "n2-text",
+                ][..],
+            ),
+            (
+                "page no title and local_expanded",
+                ContentScope::Page,
+                false,
+                &[][..],
+                &["h1"][..],
+                &[
+                    "h1",
+                    "h1-kid",
+                    "under-h1",
+                    "h1-open",
+                    "quote",
+                    "quote-kid",
+                    "tr-direct-kid",
+                    "att-audio",
+                    "tr-active-kid",
+                    "att-card",
+                    "db",
+                    "unk",
+                    "n2-text",
+                ][..],
+            ),
+            (
+                "spatial note1 with title",
+                ContentScope::SpatialBlock("note1"),
+                true,
+                &["quote"][..],
+                &[][..],
+                &[
+                    "page",
+                    "h1",
+                    "h1-open",
+                    "quote",
+                    "tr-direct-kid",
+                    "att-audio",
+                    "tr-active-kid",
+                    "att-card",
+                    "db",
+                    "unk",
+                ][..],
+            ),
+            (
+                "spatial note2 without title",
+                ContentScope::SpatialBlock("note2"),
+                false,
+                &[][..],
+                &[][..],
+                &["n2-text"][..],
+            ),
+        ] {
+            let mut flow = BlockFlow::new();
+            flow.local_collapsed = collapsed.iter().map(|s| (*s).into()).collect();
+            flow.local_expanded = expanded.iter().map(|s| (*s).into()).collect();
+            let collected: Vec<&str> = flow
+                .visible_nodes(&snapshot, &scope, show_title)
+                .into_iter()
+                .map(|n| n.id.as_str())
+                .collect();
+            let mut visited = Vec::new();
+            let status = flow.visit_visible_nodes(&snapshot, &scope, show_title, |n| {
+                visited.push(n.id.as_str());
+                ControlFlow::Continue(())
+            });
+            assert_eq!(status, ControlFlow::Continue(()), "{name}");
+            assert_eq!(visited, want, "{name}");
+            assert_eq!(collected, want, "{name}");
+        }
+    }
+
+    #[test]
+    fn visit_visible_nodes_stops_immediately_on_break() {
+        use crate::editor_session::ContentScope;
+
+        let snapshot = visibility_fixture();
+        let mut flow = BlockFlow::new();
+        flow.local_expanded.insert("h1".into());
+        for (name, scope, show_title) in [
+            ("page", ContentScope::Page, true),
+            ("spatial", ContentScope::SpatialBlock("note1"), false),
+        ] {
+            let full: Vec<&str> = flow
+                .visible_nodes(&snapshot, &scope, show_title)
+                .into_iter()
+                .map(|n| n.id.as_str())
+                .collect();
+            assert!(full.len() >= 10, "{name}: {full:?}");
+            for stop_at in 0..full.len() {
+                let mut seen = Vec::new();
+                let status = flow.visit_visible_nodes(&snapshot, &scope, show_title, |n| {
+                    seen.push(n.id.as_str());
+                    if seen.len() == stop_at + 1 {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                });
+                assert_eq!(status, ControlFlow::Break(()), "{name} stop_at={stop_at}");
+                assert_eq!(seen, &full[..=stop_at], "{name} stop_at={stop_at}");
+            }
+        }
     }
 }

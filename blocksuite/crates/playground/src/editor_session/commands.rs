@@ -1,6 +1,8 @@
+use std::ops::ControlFlow;
+
 use blocksuite_playground_doc::{
     DocResult,
-    read::TextAlign,
+    read::{BlockNode, TextAlign},
     schema::{BlockSpec, ParagraphType},
 };
 use ui::{EntityInputHandler, KeyDownEvent};
@@ -484,68 +486,72 @@ impl PlaygroundView {
                         && scope.holds(snap_ref, &root.id)
                 }
             };
-            let visible = self.flow.visible_nodes(snap_ref, &scope, show_title);
-            let Some(i) = visible.iter().position(|b| b.id == id) else {
-                return Ok(());
-            };
-            let adjacent = if backwards {
-                i.checked_sub(1).map(|idx| visible[idx])
-            } else {
-                visible.get(i + 1).copied()
-            };
-            let Some(adjacent) = adjacent else {
-                return Ok(());
-            };
-            let is_editable = |content: &BlockContent| {
+            use BlockContent::{Code, List, Page, Paragraph};
+            let is_editable = |c: &BlockContent| {
                 matches!(
-                    content,
-                    BlockContent::Page { .. }
-                        | BlockContent::Paragraph { .. }
-                        | BlockContent::List { .. }
-                        | BlockContent::Code { .. }
+                    c,
+                    Page { .. } | Paragraph { .. } | List { .. } | Code { .. }
                 )
             };
-            let nesting = parent_of(snap_ref, &id).filter(|(p, _)| {
-                matches!(
-                    p.content,
-                    BlockContent::Paragraph { .. } | BlockContent::List { .. }
-                )
-            });
-            let mergeable = !code
-                && is_editable(&adjacent.content)
-                && !matches!(adjacent.content, BlockContent::Code { .. });
-            if backwards && !mergeable && nesting.is_some() {
+            let is_mergeable = |n: &BlockNode| {
+                !code && matches!(n.content, Page { .. } | Paragraph { .. } | List { .. })
+            };
+            let (mut found, mut prev, mut next, mut prev_ed, mut next_ed) =
+                (false, None, None, None, None);
+            let _ = self
+                .flow
+                .visit_visible_nodes(snap_ref, &scope, show_title, |node| {
+                    if !found {
+                        if node.id == id {
+                            found = true;
+                            if backwards
+                                && (prev.is_none()
+                                    || prev.is_some_and(is_mergeable)
+                                    || prev_ed.is_some())
+                            {
+                                return ControlFlow::Break(());
+                            }
+                        } else {
+                            prev = Some(node);
+                            if is_editable(&node.content) {
+                                prev_ed = Some(node);
+                            }
+                        }
+                    } else if !backwards && next.is_none() {
+                        next = Some(node);
+                        if is_editable(&node.content) {
+                            next_ed = Some(node);
+                        }
+                        if is_mergeable(node) || prev_ed.is_some() || next_ed.is_some() {
+                            return ControlFlow::Break(());
+                        }
+                    } else if is_editable(&node.content) {
+                        next_ed = Some(node);
+                        return ControlFlow::Break(());
+                    }
+                    ControlFlow::Continue(())
+                });
+            let Some(adjacent) = (if backwards { prev } else { next }).filter(|_| found) else {
+                return Ok(());
+            };
+            let nesting = parent_of(snap_ref, &id)
+                .is_some_and(|(p, _)| matches!(p.content, Paragraph { .. } | List { .. }));
+            let mergeable = is_mergeable(adjacent);
+            if backwards && !mergeable && nesting {
                 self.page_mut()?.dedent_block(&id, now)?
             } else if !mergeable {
                 let can_remove_empty = backwards
                     && text.is_empty()
                     && parent_of(snap_ref, &id).is_some_and(|(p, _)| p.children.len() > 1);
                 let adjacent_id = adjacent.id.clone();
-                let adjacent_selectable = !matches!(
-                    adjacent.content,
-                    BlockContent::Paragraph { .. } | BlockContent::List { .. }
-                );
-                let next_focus = visible[..i]
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .chain(
-                        visible[i + 1..]
-                            .iter()
-                            .enumerate()
-                            .map(|(k, n)| (i + 1 + k, n)),
-                    )
-                    .find(|(_, b)| is_editable(&b.content))
-                    .map(|(next_i, next)| {
-                        DocPoint::new(
-                            &next.id,
-                            if next_i < i {
-                                text_content(next).unwrap_or("").encode_utf16().count() as u64
-                            } else {
-                                0
-                            },
-                        )
-                    });
+                let adjacent_selectable =
+                    !matches!(adjacent.content, Paragraph { .. } | List { .. });
+                let next_focus = prev_ed
+                    .map(|n| {
+                        let end = text_content(n).unwrap_or("").encode_utf16().count() as u64;
+                        DocPoint::new(&n.id, end)
+                    })
+                    .or_else(|| next_ed.map(|n| DocPoint::new(&n.id, 0)));
                 snapshot.take();
                 let remove_empty = can_remove_empty.then_some(id.as_str());
                 if !code
@@ -559,10 +565,7 @@ impl PlaygroundView {
                 {
                     return Ok(());
                 }
-                if !can_remove_empty {
-                    return Ok(());
-                }
-                let Some(next_focus) = next_focus else {
+                let Some(next_focus) = can_remove_empty.then_some(next_focus).flatten() else {
                     return Ok(());
                 };
                 focus = next_focus;
