@@ -2585,10 +2585,7 @@ where
     .configure_metrics_listener(bind_addr.ip(), cli.metrics_port, true);
   let metrics_addr = match built.state.reconcile_metrics_listener().await {
     Ok(a) => a,
-    Err(e) if cli.skip_schema_check => {
-      tracing::warn!(error = %e, "metrics reconcile skipped");
-      None
-    }
+    Err(_) if cli.skip_schema_check && built.state.app_config.app_configs_table_missing().await? => None,
     Err(e) => return Err(e.into()),
   };
 
