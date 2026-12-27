@@ -350,6 +350,7 @@ pub fn handle_authoring_hit(
                 ed.select_filter = opt.value.clone();
                 auth.option_menu = Some(option_id.clone());
                 auth.option_menu_name = opt.value;
+                auth.option_menu_active_index = None;
                 auth.select_scroll_y = 0.0;
             }
             Ok(AuthoringActionResult {

@@ -7,9 +7,9 @@ mod option_menu;
 pub use layout::keep_select_active_row_visible;
 pub(super) use layout::select_filtered_and_create;
 use layout::{compute_select_popover_layout, layout_input_area, tag_display_label};
-pub(super) use option_menu::close_option_menu;
 use option_menu::layout_option_menu;
 pub use option_menu::save_option;
+pub(super) use option_menu::{close_option_menu, option_menu_color_at, option_menu_color_count};
 
 use blocksuite_playground_doc::read::DatabaseCellValue;
 use ui::Hsla;

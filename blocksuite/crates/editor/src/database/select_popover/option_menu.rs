@@ -13,7 +13,7 @@ use crate::{
 use super::{
     ActiveCellEditor, AuthoringActionResult, DatabaseAuthoringHit, DatabaseAuthoringHitKind,
     DatabaseFlowState, DatabasePopoverSnapshotNode, DatabasePrim, DbRenderCtx, OPTION_MENU_INPUT_H,
-    OPTION_MENU_PAD, SelectPopoverOutput, resolve_tag_color, token_color,
+    OPTION_MENU_PAD, SELECT_ROW_MIN_VISIBLE_H, SelectPopoverOutput, resolve_tag_color, token_color,
 };
 
 const OPTION_MENU_WIDTH: f32 = 260.0;
@@ -79,6 +79,14 @@ pub(super) const OPTION_MENU_COLORS: [(&str, &str, Key); 10] = [
         Key::EditorEdgelessColorWhite,
     ),
 ];
+
+pub(crate) fn option_menu_color_count() -> usize {
+    OPTION_MENU_COLORS.len()
+}
+
+pub(crate) fn option_menu_color_at(index: usize) -> Option<&'static str> {
+    OPTION_MENU_COLORS.get(index).map(|(color, _, _)| *color)
+}
 
 fn option_color_matches(stored: &str, v2: &str, legacy: &str) -> bool {
     let trimmed = stored.trim();
@@ -167,6 +175,7 @@ pub(super) fn layout_option_menu(
             InlineAlign::Left,
         ));
     }
+    let active_index = ctx.ui_state.authoring.option_menu_active_index;
     snapshots.push(DatabasePopoverSnapshotNode {
         suffix: "select.option_menu".into(),
         rect: pop_rect,
@@ -178,7 +187,7 @@ pub(super) fn layout_option_menu(
         suffix: "select.option_menu.input".into(),
         rect: input_rect,
         text: Some(editor.select_filter.clone()),
-        focused: true,
+        focused: active_index.is_none(),
         ..Default::default()
     });
 
@@ -193,7 +202,21 @@ pub(super) fn layout_option_menu(
         OPTION_MENU_ROW_H,
     );
     if fits(delete_rect) && delete_rect.bottom() <= inner_bottom + 0.5 {
-        let (bg, icon_color, ink) = ctx.menu_item_colors(delete_rect, true);
+        let delete_active = active_index == Some(0);
+        let (mut bg, mut icon_color, mut ink) = ctx.menu_item_colors(delete_rect, true);
+        if delete_active && bg.is_none() {
+            let error_ink = ctx
+                .theme
+                .css_var("--affine-v2-status-error")
+                .unwrap_or(ctx.palette.error);
+            let error_bg = ctx
+                .theme
+                .css_var("--affine-background-error-color")
+                .unwrap_or(ctx.palette.error_background);
+            bg = Some(error_bg);
+            icon_color = error_ink;
+            ink = error_ink;
+        }
         if let Some(fill) = bg {
             prims.push(DatabasePrim::Quad {
                 rect: delete_rect,
@@ -235,7 +258,7 @@ pub(super) fn layout_option_menu(
             suffix: "select.option_menu.delete".into(),
             rect: delete_rect,
             text: Some(delete_label.to_string()),
-            focused: false,
+            focused: delete_active,
             ..Default::default()
         });
     } else {
@@ -269,6 +292,7 @@ pub(super) fn layout_option_menu(
         border,
     ));
 
+    let list_bottom = inner_bottom;
     let total_list_h = OPTION_MENU_COLORS.len() as f32 * OPTION_MENU_ROW_H
         + (OPTION_MENU_COLORS.len().saturating_sub(1)) as f32 * OPTION_MENU_ROW_GAP;
     let max_scroll = (total_list_h - visible_list_h).max(0.0);
@@ -277,6 +301,8 @@ pub(super) fn layout_option_menu(
         .authoring
         .select_scroll_y
         .clamp(0.0, max_scroll);
+    let scrollbar_gutter = if max_scroll > 0.0 { 6.0 } else { 0.0 };
+    let row_w = (content_w - scrollbar_gutter).max(1.0);
     let current_color = col
         .select_options()
         .into_iter()
@@ -290,17 +316,34 @@ pub(super) fn layout_option_menu(
             list_top + i as f32 * OPTION_MENU_ROW_STRIDE - scroll_y,
             ctx.window.scale_factor(),
         );
-        let row_rect = FlowRect::new(input_rect.x, row_y, content_w, OPTION_MENU_ROW_H);
-        if row_rect.y < list_top - 0.5 || row_rect.bottom() > inner_bottom + 0.5 {
+        let row_rect = FlowRect::new(input_rect.x, row_y, row_w, OPTION_MENU_ROW_H);
+        if row_rect.bottom() <= list_top || row_rect.y >= list_bottom {
             continue;
         }
+        let vis_top = row_rect.y.max(list_top);
+        let vis_bot = row_rect.bottom().min(list_bottom);
+        let vis_h = (vis_bot - vis_top).max(0.0);
+        let swatch_rect = FlowRect::new(
+            row_rect.x + 4.0,
+            row_rect.y + (OPTION_MENU_ROW_H - OPTION_MENU_SWATCH_SIZE) * 0.5,
+            OPTION_MENU_SWATCH_SIZE,
+            OPTION_MENU_SWATCH_SIZE,
+        );
+        if vis_h < SELECT_ROW_MIN_VISIBLE_H
+            || swatch_rect.y < list_top
+            || swatch_rect.bottom() > list_bottom
+        {
+            continue;
+        }
+        let vis_row = FlowRect::new(row_rect.x, vis_top, row_w, vis_h);
+        let kb_active = active_index == Some(i + 1);
         let hovered = !is_touch
             && ctx
                 .pointer_in_view
-                .is_some_and(|p| row_rect.contains(p.x.into(), p.y.into()));
-        if hovered {
+                .is_some_and(|p| vis_row.contains(p.x.into(), p.y.into()));
+        if hovered || kb_active {
             prims.push(DatabasePrim::Quad {
-                rect: row_rect,
+                rect: vis_row,
                 fill: Some(ctx.palette.hover),
                 border: None,
                 radius: 4.0,
@@ -308,12 +351,6 @@ pub(super) fn layout_option_menu(
             });
         }
         let (fill, _) = resolve_tag_color(color, ctx.theme);
-        let swatch_rect = FlowRect::new(
-            row_rect.x + 4.0,
-            row_rect.y + (OPTION_MENU_ROW_H - OPTION_MENU_SWATCH_SIZE) * 0.5,
-            OPTION_MENU_SWATCH_SIZE,
-            OPTION_MENU_SWATCH_SIZE,
-        );
         prims.push(DatabasePrim::Quad {
             rect: swatch_rect,
             fill: Some(fill),
@@ -324,7 +361,8 @@ pub(super) fn layout_option_menu(
         let selected = option_color_matches(&current_color, color, old_color);
         let name = label_key.t(ctx.locale);
         let trailing_reserve = if selected { 28.0 } else { 8.0 };
-        prims.push(ctx.single_line_clipped(
+        let text_w = (row_w - 32.0 - trailing_reserve).max(1.0);
+        let (_, text_layout) = ctx.truncate_text(
             name,
             InlineStyle::new(
                 FONT_SANS,
@@ -332,26 +370,32 @@ pub(super) fn layout_option_menu(
                 400.0,
                 ctx.palette.text_primary,
             ),
-            row_rect.x + 32.0,
-            row_rect.y,
-            (row_rect.w - 32.0 - trailing_reserve).max(1.0),
+            text_w,
             row_rect.h,
-            InlineAlign::Left,
-        ));
+        );
+        prims.push(DatabasePrim::Text {
+            x: row_rect.x + 32.0,
+            y: row_rect.y,
+            layout: text_layout,
+            clip: Some(FlowRect::new(row_rect.x + 32.0, vis_top, text_w, vis_h)),
+        });
         if selected {
-            prims.push(DatabasePrim::Icon {
-                rect: FlowRect::new(
-                    row_rect.right() - OPTION_MENU_ICON_SIZE - 6.0,
-                    row_rect.y + (OPTION_MENU_ROW_H - OPTION_MENU_ICON_SIZE) * 0.5,
-                    OPTION_MENU_ICON_SIZE,
-                    OPTION_MENU_ICON_SIZE,
-                ),
-                icon: IconPaint::from_def(&ui_tokens::icons::DONE),
-                color: ctx.palette.icon,
-            });
+            let icon_rect = FlowRect::new(
+                row_rect.right() - OPTION_MENU_ICON_SIZE - 6.0,
+                row_rect.y + (OPTION_MENU_ROW_H - OPTION_MENU_ICON_SIZE) * 0.5,
+                OPTION_MENU_ICON_SIZE,
+                OPTION_MENU_ICON_SIZE,
+            );
+            if icon_rect.y >= list_top - 0.5 && icon_rect.bottom() <= list_bottom + 0.5 {
+                prims.push(DatabasePrim::Icon {
+                    rect: icon_rect,
+                    icon: IconPaint::from_def(&ui_tokens::icons::DONE),
+                    color: ctx.palette.icon,
+                });
+            }
         }
         authoring_hits.push(DatabaseAuthoringHit {
-            rect: row_rect,
+            rect: vis_row,
             kind: DatabaseAuthoringHitKind::SelectSaveOption {
                 color: Some(color.into()),
             },
@@ -359,14 +403,35 @@ pub(super) fn layout_option_menu(
         });
         snapshots.push(DatabasePopoverSnapshotNode {
             suffix: format!("select.option_menu.color.{i}"),
-            rect: row_rect,
+            rect: vis_row,
             text: Some(name.to_string()),
-            focused: false,
+            focused: kb_active,
             states: if selected {
                 vec![("selected", ui_kit::SnapshotState::Flag(true))]
             } else {
                 Vec::new()
             },
+        });
+    }
+
+    if max_scroll > 0.0 {
+        let thumb_w = 4.0_f32;
+        let thumb_h = ((visible_list_h / total_list_h) * visible_list_h)
+            .clamp(24.0_f32.min(visible_list_h), visible_list_h);
+        let travel = (visible_list_h - thumb_h).max(0.0);
+        let thumb_top = list_top
+            + snap_device_pixel((scroll_y / max_scroll) * travel, ctx.window.scale_factor());
+        prims.push(DatabasePrim::Quad {
+            rect: FlowRect::new(
+                pop_rect.right() - pad - thumb_w,
+                thumb_top,
+                thumb_w,
+                thumb_h,
+            ),
+            fill: Some(ctx.palette.text_secondary.opacity(0.45)),
+            border: None,
+            radius: thumb_w * 0.5,
+            dashed: false,
         });
     }
 
@@ -383,6 +448,7 @@ pub(super) fn layout_option_menu(
 pub(crate) fn close_option_menu(flow: &mut DatabaseFlowState, block: &str) {
     let auth = flow.authoring_mut(block);
     auth.option_menu = None;
+    auth.option_menu_active_index = None;
     auth.select_scroll_y = 0.0;
     if let Some(ed) = auth.active_cell.as_mut() {
         ed.select_filter.clear();

@@ -129,16 +129,16 @@ impl PlaygroundView {
             "backspace" | "delete" | "left" | "right" | "home" | "end" | "up" | "down"
         ) {
             if let Some(session) = self.database_input.as_ref() {
-                let is_select_picker =
-                    matches!(session.target, DatabaseInlineTarget::SelectFilter { .. })
-                        && self
-                            .flow
-                            .database_state
-                            .state_for(&block_id)
-                            .authoring
-                            .option_menu
-                            .is_none();
-                if is_select_picker && !cmd && !m.alt && !m.shift && !m.control {
+                let is_select_target =
+                    matches!(session.target, DatabaseInlineTarget::SelectFilter { .. });
+                let option_menu_open = self
+                    .flow
+                    .database_state
+                    .state_for(&block_id)
+                    .authoring
+                    .option_menu
+                    .is_some();
+                if is_select_target && !cmd && !m.alt && !m.shift && !m.control {
                     if matches!(key, "up" | "down") {
                         let nav_key = if key == "up" {
                             DatabaseAuthoringKey::Up
@@ -152,7 +152,10 @@ impl PlaygroundView {
                         }
                         return handled;
                     }
-                    if key == "backspace" && session.anchored.input.text().is_empty() {
+                    if !option_menu_open
+                        && key == "backspace"
+                        && session.anchored.input.text().is_empty()
+                    {
                         let handled = self.dispatch_database_authoring_key(
                             &block_id,
                             DatabaseAuthoringKey::Backspace,
@@ -333,15 +336,27 @@ impl PlaygroundView {
             return;
         }
         let state = self.flow.database_state.state_for(block_id);
-        let active_index = state.authoring.select_active_index;
         let scroll_y = state.authoring.select_scroll_y;
-        let next = database::keep_select_active_row_visible(
-            active_index,
-            ov.select_filtered_len,
-            ov.select_list_h,
-            ov.select_scroll_limit,
-            scroll_y,
-        );
+        let next = if state.authoring.option_menu.is_some() {
+            match state.authoring.option_menu_active_index {
+                Some(idx) if idx >= 1 => database::keep_select_active_row_visible(
+                    idx - 1,
+                    ov.select_filtered_len,
+                    ov.select_list_h,
+                    ov.select_scroll_limit,
+                    scroll_y,
+                ),
+                _ => scroll_y.clamp(0.0, ov.select_scroll_limit),
+            }
+        } else {
+            database::keep_select_active_row_visible(
+                state.authoring.select_active_index,
+                ov.select_filtered_len,
+                ov.select_list_h,
+                ov.select_scroll_limit,
+                scroll_y,
+            )
+        };
         self.flow
             .database_state
             .authoring_mut(block_id)

@@ -454,6 +454,8 @@ impl PlaygroundView {
                     if auth.option_menu.is_none() {
                         auth.select_scroll_y = 0.0;
                         auth.select_active_index = 0;
+                    } else {
+                        auth.option_menu_active_index = None;
                     }
                 }
             }
@@ -611,13 +613,6 @@ impl PlaygroundView {
         true
     }
 
-    /// Exit any active database inline editing target cleanly (called from
-    /// `PlaygroundView::finish_inline_targets`).
-    ///
-    /// - `CommitPreedit`: commits any in-flight IME preedit (splicing `LiveRichCell` if present).
-    /// - `DiscardPreedit`: cancels any uncommitted IME preedit without splicing `LiveRichCell`.
-    /// - Both modes persist already-committed `ScalarCell` / `ColumnRename` draft text when dirty
-    ///   and writable, then close `active_cell` and popover fields.
     fn finish_database_mutation(
         &mut self,
         mutated: bool,
@@ -631,6 +626,13 @@ impl PlaygroundView {
         }
     }
 
+    /// Exit any active database inline editing target cleanly (called from
+    /// `PlaygroundView::finish_inline_targets`).
+    ///
+    /// - `CommitPreedit`: commits any in-flight IME preedit (splicing `LiveRichCell` if present).
+    /// - `DiscardPreedit`: cancels any uncommitted IME preedit without splicing `LiveRichCell`.
+    /// - Both modes persist already-committed `ScalarCell` / `ColumnRename` draft text when dirty
+    ///   and writable, then close `active_cell` and popover fields.
     pub(crate) fn finish_database_inline_session(
         &mut self,
         end: InlineTargetEnd,

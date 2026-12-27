@@ -126,6 +126,9 @@ pub struct DatabaseAuthoringState {
     pub option_menu: Option<String>,
     /// Name of the option when its menu opened: a typed name differs from it.
     pub option_menu_name: String,
+    /// Keyboard-focused item in an open option `...` menu (`None` = rename input, `Some(0)` =
+    /// `Delete`, `Some(1..=10)` = color rows).
+    pub option_menu_active_index: Option<usize>,
     pub select_scroll_y: f32,
     pub select_active_index: usize,
     pub toolbar_scroll_y: f32,
@@ -154,6 +157,7 @@ impl DatabaseAuthoringState {
         self.kanban_cell_origin = None;
         self.option_menu = None;
         self.option_menu_name.clear();
+        self.option_menu_active_index = None;
         self.select_active_index = 0;
     }
 
@@ -232,17 +236,47 @@ pub fn handle_authoring_key(
         });
     }
 
-    if flow_state
-        .state_for(block_id)
-        .authoring
-        .option_menu
-        .is_some()
-    {
+    if let Some(option_id) = flow_state.state_for(block_id).authoring.option_menu.clone() {
         match key {
             DatabaseAuthoringKey::Enter => {
-                return super::select_popover::save_option(
-                    page, flow_state, block_id, data, None, now_ms,
-                );
+                let active_idx = flow_state
+                    .state_for(block_id)
+                    .authoring
+                    .option_menu_active_index;
+                match active_idx {
+                    None => {
+                        return super::select_popover::save_option(
+                            page, flow_state, block_id, data, None, now_ms,
+                        );
+                    }
+                    Some(0) => {
+                        let column_id = flow_state
+                            .state_for(block_id)
+                            .authoring
+                            .active_cell
+                            .as_ref()
+                            .map(|ed| ed.column_id.clone());
+                        let mutated = if let Some(col_id) = column_id {
+                            page.delete_database_select_option(
+                                block_id, &col_id, &option_id, now_ms,
+                            )?
+                            .is_some()
+                        } else {
+                            false
+                        };
+                        super::select_popover::close_option_menu(flow_state, block_id);
+                        return Ok(AuthoringActionResult {
+                            handled: true,
+                            doc_mutated: mutated,
+                        });
+                    }
+                    Some(idx) => {
+                        let color = super::select_popover::option_menu_color_at(idx - 1);
+                        return super::select_popover::save_option(
+                            page, flow_state, block_id, data, color, now_ms,
+                        );
+                    }
+                }
             }
             DatabaseAuthoringKey::Escape => {
                 super::select_popover::close_option_menu(flow_state, block_id);
@@ -251,10 +285,30 @@ pub fn handle_authoring_key(
                     doc_mutated: false,
                 });
             }
-            DatabaseAuthoringKey::Tab
-            | DatabaseAuthoringKey::ShiftTab
-            | DatabaseAuthoringKey::Up
-            | DatabaseAuthoringKey::Down => {
+            DatabaseAuthoringKey::Down => {
+                let max_idx = super::select_popover::option_menu_color_count();
+                let auth = flow_state.authoring_mut(block_id);
+                auth.option_menu_active_index = Some(match auth.option_menu_active_index {
+                    None => 0,
+                    Some(cur) => (cur + 1).min(max_idx),
+                });
+                return Ok(AuthoringActionResult {
+                    handled: true,
+                    doc_mutated: false,
+                });
+            }
+            DatabaseAuthoringKey::Up => {
+                let auth = flow_state.authoring_mut(block_id);
+                auth.option_menu_active_index = match auth.option_menu_active_index {
+                    None | Some(0) => None,
+                    Some(cur) => Some(cur - 1),
+                };
+                return Ok(AuthoringActionResult {
+                    handled: true,
+                    doc_mutated: false,
+                });
+            }
+            DatabaseAuthoringKey::Tab | DatabaseAuthoringKey::ShiftTab => {
                 return Ok(AuthoringActionResult {
                     handled: true,
                     doc_mutated: false,

@@ -773,3 +773,285 @@ fn select_option_menu_ime_preedit_color_escape_delete_and_multiselect_undo() {
         (false, Some(DatabaseCellValue::MultiSelect(vec![])))
     );
 }
+
+#[cfg(test)]
+mod nav_and_scroll {
+    use super::*;
+
+    #[test]
+    fn select_option_menu_keyboard_nav_ime_and_short_viewport_scroll_clipping() {
+        use DatabaseAuthoringHitKind as Hit;
+
+        let (state, db_id) = seed_tag_picker_doc(vec!["t-ui"]);
+        let (platform, app, win, headless) = open_authoring_window(
+            800,
+            320,
+            PlaygroundOptions {
+                hide_chrome: true,
+                ..PlaygroundOptions::default()
+            },
+            state,
+        );
+        let tick = || {
+            platform.run_until_parked();
+            headless.request_frame();
+            platform.run_until_parked();
+        };
+        tick();
+
+        let read_options = || {
+            app.update(|cx| {
+                read_db(win.read(cx).unwrap(), &db_id)
+                    .columns
+                    .into_iter()
+                    .find(|c| c.id == "col-status")
+                    .unwrap()
+                    .select_options()
+            })
+        };
+
+        // 1. Short-viewport (800x320) scroll clipping, scrollbar thumb, wheel bounds, and keyboard snap.
+        open_option_menu(
+            &platform,
+            &app,
+            win,
+            &headless,
+            &db_id,
+            "col-status",
+            "s-todo",
+        );
+        let check_bounds_contained = |label: &str| {
+            app.update(|cx| {
+                win.update(cx, |v, w, _| {
+                    let (_, ov) = v
+                        .database_popover_overlay(&v.flow_layout().unwrap(), w)
+                        .unwrap();
+                    assert!(
+                        ov.select_scroll_limit > 0.0,
+                        "{label}: expected short-viewport scroll overflow"
+                    );
+                    for hit in &ov.hits {
+                        assert!(
+                            hit.rect.y >= ov.bounds.y - 0.5
+                                && hit.rect.bottom() <= ov.bounds.bottom() + 0.5
+                                && hit.rect.x >= ov.bounds.x - 0.5
+                                && hit.rect.right() <= ov.bounds.right() + 0.5,
+                            "{label}: hit {:?} overflowed popover bounds {:?}",
+                            hit.rect,
+                            ov.bounds
+                        );
+                    }
+                    for prim in &ov.prims {
+                        let rect = match prim {
+                            DatabasePrim::Quad { rect, .. } | DatabasePrim::Icon { rect, .. } => {
+                                Some(*rect)
+                            }
+                            DatabasePrim::Text { clip, .. } => *clip,
+                            _ => None,
+                        };
+                        if let Some(r) = rect {
+                            assert!(
+                                r.y >= ov.bounds.y - 0.5 && r.bottom() <= ov.bounds.bottom() + 0.5,
+                                "{label}: prim rect {:?} overflowed popover bounds {:?}",
+                                r,
+                                ov.bounds
+                            );
+                        }
+                    }
+                    let has_thumb = ov.prims.iter().any(|p| {
+                        matches!(
+                            p,
+                            DatabasePrim::Quad { rect, radius, .. }
+                                if (rect.w - 4.0).abs() < 0.5 && (*radius - 2.0).abs() < 0.5
+                        )
+                    });
+                    assert!(has_thumb, "{label}: expected 4px scrollbar thumb");
+                    (ov.bounds, ov.select_scroll_limit)
+                })
+                .unwrap()
+            })
+        };
+
+        let (bounds, limit) = check_bounds_contained("initial-short");
+
+        // Table-driven wheel clamping: negative dy scrolls down to `limit`, positive returns to `0.0`.
+        for (dy, expected_min, expected_max) in [
+            (-15.0_f32, 14.0, 16.0),
+            (-999.0_f32, limit - 0.5, limit + 0.5),
+            (999.0_f32, 0.0, 0.5),
+        ] {
+            app.update(|cx| {
+                win.update(cx, |v, w, cx| {
+                    let _ = v.scroll_open_select_popover(dy, w, cx);
+                })
+                .unwrap();
+            });
+            tick();
+            let scroll_y = app.update(|cx| {
+                win.read(cx)
+                    .unwrap()
+                    .flow
+                    .database_state
+                    .state_for(&db_id)
+                    .authoring
+                    .select_scroll_y
+            });
+            assert!(
+                scroll_y >= expected_min && scroll_y <= expected_max,
+                "wheel dy={dy} -> scroll_y={scroll_y} outside [{expected_min}, {expected_max}]"
+            );
+            check_bounds_contained("wheel-scroll");
+        }
+
+        // Clicking outside below the popover bottom edge must NOT hit any color row.
+        let below_y = (bounds.bottom() + 6.0).min(318.0);
+        app.update(|cx| {
+            win.update(cx, |v, w, _| {
+                let (_, ov) = v
+                    .database_popover_overlay(&v.flow_layout().unwrap(), w)
+                    .unwrap();
+                assert!(
+                    ov.target_at(bounds.x + bounds.w * 0.5, below_y).is_none(),
+                    "outside point below popover must not match any option menu target"
+                );
+            })
+            .unwrap();
+        });
+
+        // 2. Table-driven keyboard traversal (Down/Up clamping + auto-scroll snap + typing reset).
+        let nav_cases: &[(&str, usize, Option<usize>, bool)] = &[
+            ("down", 1, Some(0), false),  // Delete
+            ("down", 10, Some(10), true), // White (scrolled into view)
+            ("down", 2, Some(10), true),  // Clamped at White, never wraps to Delete
+            ("up", 10, Some(0), false),   // Back to Delete
+            ("up", 2, None, false),       // Back to input, stays None
+        ];
+        for &(key, count, expected_active, expect_scrolled) in nav_cases {
+            app.update(|cx| {
+                win.update(cx, |v, w, cx| {
+                    for _ in 0..count {
+                        assert!(v.database_authoring_key_down(&key_event(key), w, cx));
+                    }
+                })
+                .unwrap();
+            });
+            tick();
+            let (active, scroll_y) = app.update(|cx| {
+                let auth = &win
+                    .read(cx)
+                    .unwrap()
+                    .flow
+                    .database_state
+                    .state_for(&db_id)
+                    .authoring;
+                (auth.option_menu_active_index, auth.select_scroll_y)
+            });
+            assert_eq!(active, expected_active, "after {count}x {key}");
+            if expect_scrolled {
+                assert!(
+                    scroll_y > 0.0,
+                    "expected keyboard nav to scroll White into view"
+                );
+                check_bounds_contained("keyboard-scrolled");
+            }
+        }
+
+        // 3. IME composing must block Down/Up/Enter from moving active index or firing menu action.
+        app.update(|cx| {
+            win.update(cx, |v, w, cx| {
+                v.replace_and_mark_text_in_range(None, "zh", None, w, cx);
+                assert!(!v.database_authoring_key_down(&key_event("down"), w, cx));
+                assert!(!v.database_authoring_key_down(&key_event("enter"), w, cx));
+                let auth = &v.flow.database_state.state_for(&db_id).authoring;
+                assert_eq!(auth.option_menu.as_deref(), Some("s-todo"));
+                assert_eq!(auth.option_menu_active_index, None);
+                v.unmark_text(w, cx);
+            })
+            .unwrap();
+        });
+        tick();
+
+        // 4. Typing while Delete is focused resets active index to None, so Enter renames instead of deleting.
+        app.update(|cx| {
+            win.update(cx, |v, w, cx| {
+                assert!(v.database_authoring_key_down(&key_event("down"), w, cx));
+                assert_eq!(
+                    v.flow
+                        .database_state
+                        .state_for(&db_id)
+                        .authoring
+                        .option_menu_active_index,
+                    Some(0)
+                );
+                v.replace_text_in_range(Some(0..6), "Renamed", w, cx);
+                assert_eq!(
+                    v.flow
+                        .database_state
+                        .state_for(&db_id)
+                        .authoring
+                        .option_menu_active_index,
+                    None
+                );
+                assert!(v.database_authoring_key_down(&key_event("enter"), w, cx));
+            })
+            .unwrap();
+        });
+        tick();
+        assert_eq!(read_options()[0].value, "Renamed");
+
+        // 5. Keyboard Down to Red (Some(1)) + Enter saves color and returns to tag picker.
+        headless.simulate_click(popover_hit_pt(
+            &app,
+            win,
+            |k| matches!(k, Hit::SelectOptionMenu { option_id } if option_id == "s-todo"),
+        ));
+        tick();
+        app.update(|cx| {
+            win.update(cx, |v, w, cx| {
+                assert!(v.database_authoring_key_down(&key_event("down"), w, cx));
+                assert!(v.database_authoring_key_down(&key_event("down"), w, cx));
+                assert!(v.database_authoring_key_down(&key_event("enter"), w, cx));
+            })
+            .unwrap();
+        });
+        tick();
+        assert_eq!(read_options()[0].color, "var(--affine-v2-chip-label-red)");
+
+        // 6. Keyboard Down to Delete (Some(0)) + Enter deletes option and returns to tag picker.
+        headless.simulate_click(popover_hit_pt(
+            &app,
+            win,
+            |k| matches!(k, Hit::SelectOptionMenu { option_id } if option_id == "s-todo"),
+        ));
+        tick();
+        app.update(|cx| {
+            win.update(cx, |v, w, cx| {
+                assert!(v.database_authoring_key_down(&key_event("down"), w, cx));
+                assert!(v.database_authoring_key_down(&key_event("enter"), w, cx));
+            })
+            .unwrap();
+        });
+        tick();
+        assert_eq!(read_options().len(), 2);
+
+        // 7. Escape closes option_menu and keeps parent tag picker input open.
+        headless.simulate_click(popover_hit_pt(
+            &app,
+            win,
+            |k| matches!(k, Hit::SelectOptionMenu { option_id } if option_id == "s-doing"),
+        ));
+        tick();
+        app.update(|cx| {
+            win.update(cx, |v, w, cx| {
+                assert!(v.database_authoring_key_down(&key_event("down"), w, cx));
+                assert!(v.dismiss_database_transient_on_escape(w, cx));
+                let auth = &v.flow.database_state.state_for(&db_id).authoring;
+                assert!(auth.option_menu.is_none());
+                assert_eq!(auth.option_menu_active_index, None);
+                assert!(auth.active_cell.is_some());
+                assert!(v.database_input.is_some());
+            })
+            .unwrap();
+        });
+    }
+}
