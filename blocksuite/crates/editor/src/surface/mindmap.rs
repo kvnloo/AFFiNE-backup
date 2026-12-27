@@ -446,7 +446,7 @@ pub(super) fn resolve_bounds_with_flag(
         .collect::<BTreeSet<_>>();
     let mut ordered: Vec<&SurfaceElement> = elements
         .iter()
-        .filter(|e| !e.hidden && !collapsed_hidden.contains(&e.id))
+        .filter(|e| super::is_surface_element_visible(e, &collapsed_hidden))
         .collect();
     ordered.sort_by(|a, b| a.index.cmp(&b.index));
 

@@ -22,8 +22,9 @@ pub const WEEKDAY_SHORT: [Key; 7] = [
 /// no dayjs locale, so `dayjs().startOf('week')` starts each week on Sunday in every language.
 pub const WEEK_START_DAY: i64 = 0;
 
-/// Weekday labels of the journal date picker from [`WEEK_START_DAY`] on, as `0.27.5`
-/// splits `com.affine.calendar-date-picker.week-days` at `,` or Arabic `،` and trims spaces.
+/// Weekday labels of the journal date picker from [`WEEK_START_DAY`] on. Splits
+/// `mobile.journal.week_days` (`com.affine.calendar-date-picker.week-days`) at `,` or Arabic `،`
+/// and trims spaces (while `0.27.5` splits only at `,`).
 pub fn journal_week_days(locale: Locale) -> impl Iterator<Item = &'static str> {
     Key::MobileJournalWeekDays
         .t(locale)

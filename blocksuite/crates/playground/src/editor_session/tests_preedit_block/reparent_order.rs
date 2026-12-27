@@ -231,6 +231,7 @@ fn explicit_composing_region_under_backward_cross_block_selection_survives_remot
 
         // Backward cross-block selection (`q:2 -> p:2`), then Android `setComposingRegion`
         // marks an explicit range inside the focus block `p`.
+        let expected_range = mark_range.start as u64..mark_range.end as u64;
         apply(&view, &Step::Select(("q", 2), ("p", 2)));
         apply(&view, &Step::Mark(mark_text, Some(mark_range), Some(2..2)));
         view.frame();
@@ -243,6 +244,12 @@ fn explicit_composing_region_under_backward_cross_block_selection_survives_remot
             apply(&view, &Step::RemoteInsert("z", 0, "!"));
         }
         view.frame();
+
+        assert_eq!(
+            view.run(|v, _, _| v.composed_range()),
+            Some(("p".into(), expected_range)),
+            "{name}: composed_range must remain on the explicit range in p"
+        );
 
         match commit_text {
             None => view.run(|v, w, cx| v.unmark_text(w, cx)),
@@ -369,6 +376,90 @@ fn drag_handle_start_commits_active_preedit() {
             texts,
             vec![("p".into(), "alnega".into()), ("z".into(), "last".into())],
             "{name}: committed cross-block text"
+        );
+    }
+}
+
+#[test]
+fn add_block_below_commits_active_preedit() {
+    use crate::overlays::OverlayEvent;
+
+    // Single-block active preedit commits before inserting the new paragraph below.
+    {
+        let (doc, parent_id) = reparent_doc(Container::Page);
+        let view = Headless::open(doc);
+
+        apply(&view, &Step::Caret("p", 2));
+        apply(&view, &Step::Mark("n", None, None));
+        view.frame();
+
+        view.run(|v, w, cx| v.dispatch_overlay(OverlayEvent::AddBlockBelow("p".into()), w, cx));
+        view.frame();
+
+        let (preedit_active, sel, (ids, texts)) = view.run(|v, _, _| {
+            (
+                v.editor.preedit.is_some(),
+                v.editor.selection.clone(),
+                child_order_and_texts(v, parent_id),
+            )
+        });
+        assert!(
+            !preedit_active,
+            "single-block: active preedit must commit on AddBlockBelow"
+        );
+        assert_eq!(ids.len(), 4, "single-block: new paragraph inserted");
+        assert_eq!(ids[0], "p");
+        assert_eq!(ids[2], "q");
+        assert_eq!(ids[3], "z");
+        let new_id = ids[1].clone();
+        assert_eq!(
+            texts,
+            vec![
+                ("p".into(), "alnpha".into()),
+                (new_id.clone(), String::new()),
+                ("q".into(), "omega".into()),
+                ("z".into(), "last".into()),
+            ],
+            "single-block: committed text and inserted empty paragraph"
+        );
+        assert_eq!(
+            sel,
+            Some(DocumentSelection::caret(DocPoint::new(&new_id, 0))),
+            "single-block: caret moves into the new paragraph"
+        );
+    }
+
+    // Cross-block active preedit merges away `q`; AddBlockBelow("q") commits and aborts insert.
+    {
+        let (doc, parent_id) = reparent_doc(Container::Page);
+        let view = Headless::open(doc);
+
+        apply(&view, &Step::Select(("p", 2), ("q", 2)));
+        apply(&view, &Step::Mark("n", None, None));
+        view.frame();
+
+        view.run(|v, w, cx| v.dispatch_overlay(OverlayEvent::AddBlockBelow("q".into()), w, cx));
+        view.frame();
+
+        let (preedit_active, (ids, texts)) = view.run(|v, _, _| {
+            (
+                v.editor.preedit.is_some(),
+                child_order_and_texts(v, parent_id),
+            )
+        });
+        assert!(
+            !preedit_active,
+            "cross-block: active preedit must commit on AddBlockBelow"
+        );
+        assert_eq!(
+            ids,
+            vec!["p", "z"],
+            "cross-block: merged-away target must not insert a ghost block"
+        );
+        assert_eq!(
+            texts,
+            vec![("p".into(), "alnega".into()), ("z".into(), "last".into())],
+            "cross-block: committed text preserved"
         );
     }
 }

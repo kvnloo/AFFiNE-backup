@@ -214,6 +214,14 @@ impl PlaygroundView {
                 cx.notify();
                 return;
             }
+            OverlayEvent::AddBlockBelow(block_id) => {
+                if self.mode == PlaygroundMode::Page && self.page_readonly {
+                    return;
+                }
+                if !self.commit_preedit_before_drag(block_id, window, cx) {
+                    return;
+                }
+            }
             OverlayEvent::TableCellMouseDown {
                 block_id,
                 row_id,
