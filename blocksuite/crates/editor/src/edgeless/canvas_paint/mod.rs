@@ -1,5 +1,6 @@
 //! GPU painting and screen-space snapshot markers for the Edgeless spatial canvas.
 
+mod note_body;
 mod spatial_items;
 
 use ui::{
@@ -571,7 +572,20 @@ pub fn build_edgeless_layer_prepared(
                                                 .filter(|id| *id == note.id)
                                                 .and(active_note_hover.as_ref())
                                                 .filter(|(h_note, _, _, _)| h_note == &note.id);
-                                            for block in &note.layout.blocks {
+                                            let blocks = if capturing
+                                                || !(note.scale > 0.0 && camera.zoom > 0.0)
+                                            {
+                                                &note.layout.blocks[..]
+                                            } else {
+                                                note_body::visible_blocks(
+                                                    &note.layout,
+                                                    bounds,
+                                                    inner_bounds,
+                                                    cam_matrix.compose(scale_transform),
+                                                    window.scale_factor(),
+                                                )
+                                            };
+                                            for block in blocks {
                                                 let origin = point(
                                                     px(note.rect.x + NOTE_CARD_PADDING + block.x),
                                                     px(note.rect.y + NOTE_CARD_PADDING + block.y),
