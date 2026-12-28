@@ -487,8 +487,20 @@ impl PlaygroundView {
             }
             EdgelessGesture::DrawStroke {
                 highlighter,
-                points_world,
+                mut points_world,
             } => {
+                let (vp_origin, _) = self.canvas_rect(window);
+                let end_world = self
+                    .edgeless
+                    .camera
+                    .screen_to_world(event.position, vp_origin);
+                let (wx, wy) = (f32::from(end_world.x) as f64, f32::from(end_world.y) as f64);
+                if points_world
+                    .last()
+                    .is_some_and(|&(lx, ly)| (wx - lx).hypot(wy - ly) > 1e-3)
+                {
+                    points_world.push((wx, wy));
+                }
                 if points_world.len() < 2 {
                     cx.notify();
                     return;

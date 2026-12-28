@@ -400,6 +400,14 @@ void affine_ios_host_touch_event(
     float y,
     uint64_t timestamp_ms);
 
+void affine_ios_host_touch_moved_batch(
+    AffineIosHost *host,
+    uint64_t touch_id,
+    const float *xs,
+    const float *ys,
+    const uint64_t *timestamps_ms,
+    size_t count);
+
 void affine_ios_host_key_down(
     AffineIosHost *host,
     const char *key,

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use ui::{Bounds, Context, MouseMoveEvent, Window};
+use ui::{Bounds, Context, MouseButton, MouseMoveEvent, Window};
 
 use blocksuite_editor::surface::snap_connector_endpoint;
 
@@ -27,7 +27,11 @@ impl PlaygroundView {
         {
             cx.notify();
         }
-        // Middle-button pan continues to work as before.
+        // Middle-button pan continues to work as before; release if pointer press was lost.
+        if self.edgeless.drag_pan_anchor.is_some() && event.pressed_button.is_none() {
+            self.edgeless.drag_pan_anchor = None;
+            cx.notify();
+        }
         if let Some(prev) = self.edgeless.drag_pan_anchor {
             let dx = f32::from(event.position.x) - f32::from(prev.x);
             let dy = f32::from(event.position.y) - f32::from(prev.y);
@@ -38,6 +42,14 @@ impl PlaygroundView {
             self.clear_database_hover_fields();
             cx.notify();
             return;
+        }
+
+        // If the primary button was cancelled/released outside the canvas without a MouseUp,
+        // unwind any active left-button gesture without committing partial CRDT state.
+        if event.pressed_button != Some(MouseButton::Left)
+            && self.edgeless.authoring.gesture.take().is_some()
+        {
+            cx.notify();
         }
 
         // Drag-selecting text inside an inline-edited Edgeless Note or EdgelessText block.
@@ -505,6 +517,232 @@ mod tests {
                 assert_eq!(endpoints(view), (target.clone(), source.clone()));
                 view.history(false, window, cx).unwrap();
                 assert_eq!(endpoints(view), (source, target));
+            })
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn draw_stroke_mouseup_commits_short_tail_at_high_zoom_and_skips_zero_delta_click() {
+        use blocksuite_playground_doc::read::{BlockContent, SurfaceElementKind};
+        use ui::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point, px};
+
+        use crate::edgeless::{EdgelessTool, edgeless_toolbar_tests::start_edgeless_toolbar_view};
+
+        let (_, app, win, _) = start_edgeless_toolbar_view();
+        app.update(|cx| {
+            win.update(cx, |view, window, cx| {
+                view.edgeless.authoring.tool = EdgelessTool::Brush;
+                view.edgeless.camera.zoom = 4.0;
+                let brush_count = |view: &crate::PlaygroundView| -> usize {
+                    view.page_snapshot()
+                        .unwrap()
+                        .root
+                        .as_ref()
+                        .unwrap()
+                        .children
+                        .iter()
+                        .filter_map(|c| match &c.content {
+                            BlockContent::Surface { elements, .. } => Some(
+                                elements
+                                    .iter()
+                                    .filter(|e| matches!(e.kind, SurfaceElementKind::Brush(_)))
+                                    .count(),
+                            ),
+                            _ => None,
+                        })
+                        .sum()
+                };
+                let before = brush_count(view);
+
+                // (a) Zero-delta in-place click must not commit a brush dot.
+                let start = point(px(300.0), px(300.0));
+                view.on_edgeless_left_down(
+                    &MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: start,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    },
+                    window,
+                    cx,
+                );
+                view.on_edgeless_left_up(
+                    &MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: start,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    },
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    brush_count(view),
+                    before,
+                    "zero-delta click must not create a Brush element"
+                );
+
+                // (b) At zoom=4.0, a 6px screen move (1.5 world units < 2.0 threshold)
+                // followed by MouseUp must push the release endpoint and commit the stroke.
+                let end = point(px(306.0), px(300.0));
+                let (vp_origin, _) = view.canvas_rect(window);
+                let expected_end = view.edgeless.camera.screen_to_world(end, vp_origin);
+                view.on_edgeless_left_down(
+                    &MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: start,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    },
+                    window,
+                    cx,
+                );
+                view.on_edgeless_pointer_move(
+                    &MouseMoveEvent {
+                        position: end,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::none(),
+                    },
+                    window,
+                    cx,
+                );
+                view.on_edgeless_left_up(
+                    &MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: end,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    },
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    brush_count(view),
+                    before + 1,
+                    "short sub-2.0-world-unit stroke must commit on MouseUp"
+                );
+                let snap = view.page_snapshot().unwrap();
+                let brush = snap
+                    .root
+                    .as_ref()
+                    .unwrap()
+                    .children
+                    .iter()
+                    .find_map(|c| match &c.content {
+                        BlockContent::Surface { elements, .. } => elements
+                            .iter()
+                            .rev()
+                            .find(|e| matches!(e.kind, SurfaceElementKind::Brush(_))),
+                        _ => None,
+                    })
+                    .expect("committed brush");
+                let SurfaceElementKind::Brush(data) = &brush.kind else {
+                    unreachable!();
+                };
+                let last_pt = data.points.last().expect("last point");
+                let actual_end_x = data.xywh[0] + last_pt[0];
+                let actual_end_y = data.xywh[1] + last_pt[1];
+                assert!(
+                    (actual_end_x - f32::from(expected_end.x) as f64).abs() < 1e-3
+                        && (actual_end_y - f32::from(expected_end.y) as f64).abs() < 1e-3,
+                    "committed brush tail ({actual_end_x}, {actual_end_y}) must match MouseUp world ({}, {})",
+                    f32::from(expected_end.x),
+                    f32::from(expected_end.y)
+                );
+            })
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn draw_stroke_lost_pressed_button_aborts_gesture_without_committing_or_trailing() {
+        use blocksuite_playground_doc::read::{BlockContent, SurfaceElementKind};
+        use ui::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, point, px};
+
+        use crate::edgeless::{EdgelessTool, edgeless_toolbar_tests::start_edgeless_toolbar_view};
+
+        let (_, app, win, _) = start_edgeless_toolbar_view();
+        app.update(|cx| {
+            win.update(cx, |view, window, cx| {
+                view.edgeless.authoring.tool = EdgelessTool::Brush;
+                let brush_count = |view: &crate::PlaygroundView| -> usize {
+                    view.page_snapshot()
+                        .unwrap()
+                        .root
+                        .as_ref()
+                        .unwrap()
+                        .children
+                        .iter()
+                        .filter_map(|c| match &c.content {
+                            BlockContent::Surface { elements, .. } => Some(
+                                elements
+                                    .iter()
+                                    .filter(|e| matches!(e.kind, SurfaceElementKind::Brush(_)))
+                                    .count(),
+                            ),
+                            _ => None,
+                        })
+                        .sum()
+                };
+                let before = brush_count(view);
+
+                view.on_edgeless_left_down(
+                    &MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: point(px(260.0), px(260.0)),
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    },
+                    window,
+                    cx,
+                );
+                view.on_edgeless_pointer_move(
+                    &MouseMoveEvent {
+                        position: point(px(300.0), px(260.0)),
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::none(),
+                    },
+                    window,
+                    cx,
+                );
+                assert!(view.edgeless.authoring.gesture.is_some());
+
+                // Simulated pointercancel / lost button: pressed_button == None.
+                view.on_edgeless_pointer_move(
+                    &MouseMoveEvent {
+                        position: point(px(320.0), px(260.0)),
+                        pressed_button: None,
+                        modifiers: Modifiers::none(),
+                    },
+                    window,
+                    cx,
+                );
+                assert!(
+                    view.edgeless.authoring.gesture.is_none(),
+                    "lost pressed_button must immediately abort active DrawStroke gesture"
+                );
+                assert_eq!(
+                    brush_count(view),
+                    before,
+                    "aborted gesture must not commit any Brush element"
+                );
+
+                // Subsequent unpressed hover must not start or extend any stroke.
+                view.on_edgeless_pointer_move(
+                    &MouseMoveEvent {
+                        position: point(px(380.0), px(280.0)),
+                        pressed_button: None,
+                        modifiers: Modifiers::none(),
+                    },
+                    window,
+                    cx,
+                );
+                assert!(view.edgeless.authoring.gesture.is_none());
+                assert_eq!(brush_count(view), before);
             })
         })
         .unwrap();

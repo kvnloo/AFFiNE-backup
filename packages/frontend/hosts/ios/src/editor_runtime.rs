@@ -450,6 +450,32 @@ impl IosEditorRuntime {
         }
     }
 
+    pub(crate) fn dispatch_touch_moved_batch(
+        &mut self,
+        touch_id: u64,
+        xs: &[f32],
+        ys: &[f32],
+        timestamps_ms: &[u64],
+    ) {
+        let count = xs.len().min(ys.len()).min(timestamps_ms.len());
+        if count == 0 {
+            return;
+        }
+        for i in 0..count {
+            let event = TouchEvent {
+                id: TouchId(touch_id),
+                phase: TouchPhase::Moved,
+                position: point(px(xs[i]), px(ys[i])),
+                predicted_position: None,
+                force: None,
+                timestamp_ms: Some(timestamps_ms[i]),
+            };
+            let _ = self.window.dispatch_input(PlatformInput::Touch(event));
+        }
+        self.sync_shell_workspace();
+        self.window.request_frame_now();
+    }
+
     pub(crate) fn dispatch_key_down(
         &mut self,
         key: &str,
@@ -1261,5 +1287,47 @@ mod tests {
         assert!(toolbar_visible(&mut rt));
         assert!(has_docked_toolbar_quad(&mut rt));
         assert!(!rt.is_dirty());
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    #[test]
+    fn ios_editor_runtime_coalesced_move_samples_do_not_amplify_frame_requests() {
+        let mut rt =
+            IosEditorRuntime::new(390.0, 844.0, 3.0, FormFactor::Phone, false).expect("runtime");
+        let _ = rt.render_frame(0.1);
+        let frame_count = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let counter = std::rc::Rc::clone(&frame_count);
+        let orig_cb = rt
+            .window
+            .state
+            .borrow_mut()
+            .request_frame
+            .take()
+            .expect("request_frame callback");
+        let wrapped: Box<dyn FnMut(ui::RequestFrameOptions)> = Box::new({
+            let mut cb = orig_cb;
+            move |opts| {
+                counter.set(counter.get() + 1);
+                cb(opts);
+            }
+        });
+        rt.window.state.borrow_mut().request_frame = Some(wrapped);
+
+        rt.dispatch_touch_at(1, 0, 120.0, 300.0, Some(100));
+        frame_count.set(0);
+
+        // A 4-sample coalesced Moved batch must request exactly one frame at the tail.
+        rt.dispatch_touch_moved_batch(
+            1,
+            &[120.0, 120.0, 120.0, 120.0],
+            &[290.0, 275.0, 255.0, 230.0],
+            &[104, 108, 112, 116],
+        );
+        assert_eq!(
+            frame_count.get(),
+            1,
+            "4-sample coalesced Moved batch must trigger exactly one request_frame_now"
+        );
+        rt.dispatch_touch_at(1, 2, 120.0, 230.0, Some(120));
     }
 }

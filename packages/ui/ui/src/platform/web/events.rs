@@ -106,6 +106,10 @@ impl TouchIds {
         self.active.get(&pointer_id).copied()
     }
 
+    fn len(&self) -> usize {
+        self.active.len()
+    }
+
     fn end(&mut self, pointer_id: i32) -> Option<TouchId> {
         self.active.remove(&pointer_id)
     }
@@ -262,7 +266,7 @@ impl WebWindowInner {
                     position,
                     predicted_position: None,
                     force: None,
-                    timestamp_ms: None,
+                    timestamp_ms: event_timestamp_ms(&event),
                 }));
                 // Keyboard and IME focus intentionally do not change here:
                 // whether this touch is a tap or a pan is only known at
@@ -336,7 +340,7 @@ impl WebWindowInner {
                     position,
                     predicted_position: None,
                     force: None,
-                    timestamp_ms: None,
+                    timestamp_ms: event_timestamp_ms(&event),
                 }));
 
                 // A keyboard opening or closing mid-gesture reflows the
@@ -449,9 +453,22 @@ impl WebWindowInner {
                     position: pointer_position_in_element(&event),
                     predicted_position: None,
                     force: None,
-                    timestamp_ms: None,
+                    timestamp_ms: event_timestamp_ms(&event),
                 }));
-            } else if this.pressed_button.replace(None).is_none() {
+            } else if this.pressed_button.replace(None).is_some() {
+                let position = pointer_position_in_element(&event);
+                let modifiers = modifiers_from_mouse_event(&event, this.is_mac);
+                {
+                    let mut state = this.state.borrow_mut();
+                    state.mouse_position = position;
+                    state.modifiers = modifiers;
+                }
+                this.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers,
+                }));
+            } else {
                 return;
             }
             if !this.pointer_or_touch_active() {
@@ -563,37 +580,73 @@ impl WebWindowInner {
             let position = pointer_position_in_element(&event);
 
             if event.pointer_type() == "touch" {
-                let Some(touch_id) = this.touch_ids.borrow().active(event.pointer_id()) else {
-                    return;
+                let pointer_id = event.pointer_id();
+                let expand_coalesced = {
+                    let ids = this.touch_ids.borrow();
+                    if ids.active(pointer_id).is_none() {
+                        return;
+                    }
+                    ids.len() <= 1
                 };
-                this.state.borrow_mut().mouse_position = position;
-                // Mirror the slop rule of gpui's tap recognizer: once the
-                // touch travels beyond it, its release must not affect the
-                // keyboard. Only gpui knows what the gesture truly resolved
-                // to; this platform-side shadow exists because the keyboard
-                // decision must be made synchronously inside the browser's
-                // pointerup handler.
-                if let Some((pointer_id, start_position)) = this.touch_tap_candidate.get()
-                    && pointer_id == event.pointer_id()
-                    && (position - start_position).magnitude() > 10.0_f64
-                {
-                    this.touch_tap_candidate.set(None);
+                let samples = if expand_coalesced {
+                    coalesced_pointer_samples(&event, position)
+                } else {
+                    vec![(position, event_timestamp_ms(&event))]
+                };
+                let last_idx = samples.len().saturating_sub(1);
+                for (idx, (sample_position, sample_ts)) in samples.into_iter().enumerate() {
+                    let Some(touch_id) = this.touch_ids.borrow().active(pointer_id) else {
+                        break;
+                    };
+                    this.state.borrow_mut().mouse_position = sample_position;
+                    // Mirror the slop rule of gpui's tap recognizer: once the
+                    // touch travels beyond it, its release must not affect the
+                    // keyboard. Only gpui knows what the gesture truly resolved
+                    // to; this platform-side shadow exists because the keyboard
+                    // decision must be made synchronously inside the browser's
+                    // pointerup handler.
+                    if let Some((cand_id, start_position)) = this.touch_tap_candidate.get()
+                        && cand_id == pointer_id
+                        && (sample_position - start_position).magnitude() > 10.0_f64
+                    {
+                        this.touch_tap_candidate.set(None);
+                    }
+                    let predicted_position = if idx == last_idx {
+                        predicted_pointer_position(&event, position)
+                    } else {
+                        None
+                    };
+                    this.dispatch_input(PlatformInput::Touch(TouchEvent {
+                        id: touch_id,
+                        phase: TouchPhase::Moved,
+                        position: sample_position,
+                        predicted_position,
+                        force: None,
+                        timestamp_ms: sample_ts,
+                    }));
                 }
-                this.dispatch_input(PlatformInput::Touch(TouchEvent {
-                    id: touch_id,
-                    phase: TouchPhase::Moved,
-                    position,
-                    predicted_position: predicted_pointer_position(&event, position),
-                    force: None,
-                    timestamp_ms: None,
-                }));
                 return;
             }
 
             let modifiers = modifiers_from_mouse_event(&event, this.is_mac);
-            let current_pressed = this.pressed_button.get();
-            if current_pressed.is_some() {
-                this.click_state.borrow_mut().drag_to(position);
+            if this.pressed_button.get().is_some() {
+                for (sample_position, _) in coalesced_pointer_samples(&event, position) {
+                    let Some(current_pressed) = this.pressed_button.get() else {
+                        break;
+                    };
+                    this.click_state.borrow_mut().drag_to(sample_position);
+                    {
+                        let mut current_state = this.state.borrow_mut();
+                        current_state.mouse_position = sample_position;
+                        current_state.modifiers = modifiers;
+                    }
+                    this.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                        position: sample_position,
+                        pressed_button: Some(current_pressed),
+                        modifiers,
+                    }));
+                }
+                return;
             }
 
             {
@@ -604,7 +657,7 @@ impl WebWindowInner {
 
             this.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
                 position,
-                pressed_button: current_pressed,
+                pressed_button: None,
                 modifiers,
             }));
         })
@@ -1394,7 +1447,22 @@ fn compute_key_char(
 
 fn pointer_position_in_element(event: &web_sys::PointerEvent) -> Point<Pixels> {
     let mouse_event: &web_sys::MouseEvent = event.as_ref();
-    mouse_position_in_element(mouse_event)
+    let x = js_sys::Reflect::get(event, &JsValue::from_str("offsetX"))
+        .ok()
+        .and_then(|value| value.as_f64())
+        .filter(|value| value.is_finite())
+        .unwrap_or(mouse_event.offset_x() as f64);
+    let y = js_sys::Reflect::get(event, &JsValue::from_str("offsetY"))
+        .ok()
+        .and_then(|value| value.as_f64())
+        .filter(|value| value.is_finite())
+        .unwrap_or(mouse_event.offset_y() as f64);
+    point(px(x as f32), px(y as f32))
+}
+
+fn event_timestamp_ms(event: &web_sys::PointerEvent) -> Option<u64> {
+    let ts = event.time_stamp();
+    (ts.is_finite() && ts > 0.0).then_some(ts.round() as u64)
 }
 
 /// How far ahead of the raw pointer position predictions may reach.
@@ -1452,6 +1520,72 @@ fn predicted_pointer_position(
         position.x + px((predicted.client_x() - event.client_x()) as f32 * scale),
         position.y + px((predicted.client_y() - event.client_y()) as f32 * scale),
     ))
+}
+
+/// Element-relative pointer positions and DOM timestamps for all coalesced
+/// samples batched into `event`, in chronological order, falling back to
+/// `[(position, event_timestamp_ms(event))]` when `getCoalescedEvents()` is
+/// unavailable or returns an empty array.
+fn coalesced_pointer_samples(
+    event: &web_sys::PointerEvent,
+    position: Point<Pixels>,
+) -> Vec<(Point<Pixels>, Option<u64>)> {
+    let parent_ts = event_timestamp_ms(event);
+    let Some(method) = js_sys::Reflect::get(event, &JsValue::from_str("getCoalescedEvents"))
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
+    else {
+        return vec![(position, parent_ts)];
+    };
+    let Ok(coalesced) = method
+        .call0(event)
+        .and_then(|value| value.dyn_into::<js_sys::Array>())
+    else {
+        return vec![(position, parent_ts)];
+    };
+    if coalesced.length() == 0 {
+        return vec![(position, parent_ts)];
+    }
+    let client_x_key = JsValue::from_str("clientX");
+    let client_y_key = JsValue::from_str("clientY");
+    let event_mouse: &web_sys::MouseEvent = event.as_ref();
+    let base_x = js_sys::Reflect::get(event, &client_x_key)
+        .ok()
+        .and_then(|value| value.as_f64())
+        .unwrap_or(event_mouse.client_x() as f64);
+    let base_y = js_sys::Reflect::get(event, &client_y_key)
+        .ok()
+        .and_then(|value| value.as_f64())
+        .unwrap_or(event_mouse.client_y() as f64);
+    let mut out = Vec::with_capacity(coalesced.length() as usize);
+    for sample in coalesced.iter() {
+        let Ok(sample) = sample.dyn_into::<web_sys::PointerEvent>() else {
+            continue;
+        };
+        let sample_mouse: &web_sys::MouseEvent = sample.as_ref();
+        let sx = js_sys::Reflect::get(&sample, &client_x_key)
+            .ok()
+            .and_then(|value| value.as_f64())
+            .unwrap_or(sample_mouse.client_x() as f64);
+        let sy = js_sys::Reflect::get(&sample, &client_y_key)
+            .ok()
+            .and_then(|value| value.as_f64())
+            .unwrap_or(sample_mouse.client_y() as f64);
+        if sx.is_finite() && sy.is_finite() {
+            let sample_ts = event_timestamp_ms(&sample).or(parent_ts);
+            out.push((
+                point(
+                    position.x + px((sx - base_x) as f32),
+                    position.y + px((sy - base_y) as f32),
+                ),
+                sample_ts,
+            ));
+        }
+    }
+    if out.is_empty() {
+        out.push((position, parent_ts));
+    }
+    out
 }
 
 fn mouse_position_in_element(event: &web_sys::MouseEvent) -> Point<Pixels> {

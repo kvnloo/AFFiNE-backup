@@ -1740,15 +1740,54 @@ final class MetalHostView: UIView, UITextInput {
     onInteractionWake?()
   }
 
+  private func forwardMovedSamples(
+    handle: OpaquePointer,
+    id: UInt64,
+    touch: UITouch,
+    event: UIEvent?,
+    expandCoalesced: Bool
+  ) {
+    let coalesced = expandCoalesced ? event?.coalescedTouches(for: touch) : nil
+    let samples = (coalesced?.isEmpty == false) ? coalesced! : [touch]
+    if samples.count == 1 {
+      let sample = samples[0]
+      let sampleLoc = sample.location(in: self)
+      affine_ios_host_touch_event(
+        handle, id, 1, Float(sampleLoc.x), Float(sampleLoc.y),
+        Self.touchTimestampMs(sample.timestamp)
+      )
+      return
+    }
+    var xs = [Float]()
+    var ys = [Float]()
+    var timestamps = [UInt64]()
+    xs.reserveCapacity(samples.count)
+    ys.reserveCapacity(samples.count)
+    timestamps.reserveCapacity(samples.count)
+    for sample in samples {
+      let sampleLoc = sample.location(in: self)
+      xs.append(Float(sampleLoc.x))
+      ys.append(Float(sampleLoc.y))
+      timestamps.append(Self.touchTimestampMs(sample.timestamp))
+    }
+    affine_ios_host_touch_moved_batch(handle, id, xs, ys, timestamps, samples.count)
+  }
+
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
     guard let handle = hostHandle else { return }
     let systemGestureActive = onQuerySystemGestureActive?() ?? false
+    let activeEventTouches =
+      event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count
+      ?? touches.count
+    let expandCoalesced =
+      max(touchStartPoints.count, touchForwardedToRust.count) <= 1 && activeEventTouches <= 1
     for touch in touches {
       let loc = touch.location(in: self)
       let id = touchId(for: touch, remove: false)
-      let tsMs = Self.touchTimestampMs(touch.timestamp)
       if touchForwardedToRust.contains(id) {
-        affine_ios_host_touch_event(handle, id, 1, Float(loc.x), Float(loc.y), tsMs)
+        forwardMovedSamples(
+          handle: handle, id: id, touch: touch, event: event, expandCoalesced: expandCoalesced
+        )
         continue
       }
       if let start = touchStartPoints[id] {
@@ -1760,7 +1799,9 @@ final class MetalHostView: UIView, UITextInput {
             touchForwardedToRust.insert(id)
             let startTsMs = Self.touchTimestampMs(touchStartTimes[id] ?? touch.timestamp)
             affine_ios_host_touch_event(handle, id, 0, Float(start.x), Float(start.y), startTsMs)
-            affine_ios_host_touch_event(handle, id, 1, Float(loc.x), Float(loc.y), tsMs)
+            forwardMovedSamples(
+              handle: handle, id: id, touch: touch, event: event, expandCoalesced: expandCoalesced
+            )
           }
         }
       }

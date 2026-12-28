@@ -636,6 +636,42 @@ pub unsafe extern "C" fn affine_ios_workspace_checkpoint(ws: *const AffineIosWor
     ws.handle.checkpoint().is_ok()
 }
 
+/// Dispatches a batch of coalesced `Moved` touch samples for one active touch,
+/// committing workspace sync and frame invalidation once at the end of the batch.
+///
+/// # Safety
+/// `host` must be null or a live pointer returned by `affine_ios_host_create`.
+/// When `count > 0`, `xs`, `ys`, and `timestamps_ms` must each point to `count` valid elements.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn affine_ios_host_touch_moved_batch(
+    host: *mut AffineIosHost,
+    touch_id: u64,
+    xs: *const f32,
+    ys: *const f32,
+    timestamps_ms: *const u64,
+    count: usize,
+) {
+    let Some(host) = (unsafe { host.as_mut() }) else {
+        return;
+    };
+    if count == 0 || xs.is_null() || ys.is_null() || timestamps_ms.is_null() {
+        return;
+    }
+    // SAFETY: Caller guarantees each pointer addresses `count` initialized elements.
+    let (xs, ys, timestamps_ms) = unsafe {
+        (
+            core::slice::from_raw_parts(xs, count),
+            core::slice::from_raw_parts(ys, count),
+            core::slice::from_raw_parts(timestamps_ms, count),
+        )
+    };
+    if let Some(editor) = host.editor.borrow_mut().as_mut() {
+        editor.dispatch_touch_moved_batch(touch_id, xs, ys, timestamps_ms);
+    }
+    super::ffi_editor::flush_text_input_changes(host);
+    host.state.request_frame();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

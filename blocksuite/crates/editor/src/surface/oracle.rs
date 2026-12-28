@@ -79,7 +79,8 @@ fn freehand_points_and_quadratics_match_javascript() {
             let (SurfaceElementKind::Brush(s) | SurfaceElementKind::Highlighter(s)) = e.kind else {
                 unreachable!()
             };
-            let pts = strokes::outline_points(&s);
+            // `surface-oracle.json` records JS 0.27.5 `getSolidStrokePoints` (`last: false`).
+            let pts = strokes::outline_points_incomplete(&s);
             close(
                 &json!(pts.iter().copied().map(val).collect::<Vec<_>>()),
                 &c["outline"],
@@ -104,6 +105,47 @@ fn freehand_points_and_quadratics_match_javascript() {
             }
         }
     }
+}
+
+#[test]
+fn freehand_complete_tail_matches_pinned_reference() {
+    // Pinned `perfect-freehand` `last: true` reference for `[[0, 0, 0.5], [20, 0, 0.5], [100, 0, 0.5]]`
+    // at `lineWidth = 8.0`, verifying the tip cap reaches x = 100 + ~5.657 (8.0 * sin(pi/4)) without 42.5% shortening.
+    let e = SurfaceElement::from_properties(
+        "s".into(),
+        json!({
+            "type": "brush",
+            "points": [[0.0, 0.0, 0.5], [20.0, 0.0, 0.5], [100.0, 0.0, 0.5]],
+            "lineWidth": 8.0
+        }),
+        RichText::default(),
+    );
+    let SurfaceElementKind::Brush(s) = e.kind else {
+        unreachable!()
+    };
+    let pts = strokes::outline_points(&s);
+    assert!(pts.len() >= 40);
+    let max_x = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    let min_x = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let expected_radius = 8.0 * (0.5 * std::f64::consts::FRAC_PI_2).sin();
+    assert!(
+        (max_x - (100.0 + expected_radius)).abs() < 0.05,
+        "expected last=true tip cap near x={}, got max_x={max_x}",
+        100.0 + expected_radius
+    );
+    assert!(
+        (min_x - (-expected_radius)).abs() < 0.05,
+        "expected start cap near x={}, got min_x={min_x}",
+        -expected_radius
+    );
+    let incomplete_max_x = strokes::outline_points_incomplete(&s)
+        .iter()
+        .map(|p| p.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        max_x - incomplete_max_x > 30.0,
+        "last=true must extend >30px past incomplete tail ({max_x} vs {incomplete_max_x})"
+    );
 }
 #[test]
 fn group_membership_matches_map_keys() {

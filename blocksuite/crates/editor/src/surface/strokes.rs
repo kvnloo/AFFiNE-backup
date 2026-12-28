@@ -23,7 +23,7 @@ struct StrokePoint {
     length: f64,
 }
 
-fn stroke_points(stroke: &SurfaceStroke) -> Vec<StrokePoint> {
+fn stroke_points_with_complete(stroke: &SurfaceStroke, is_complete: bool) -> Vec<StrokePoint> {
     let one_point: [[f64; 3]; 2];
     let two_points: [[f64; 3]; 5];
     let input: &[[f64; 3]] = match stroke.points.as_slice() {
@@ -62,7 +62,11 @@ fn stroke_points(stroke: &SurfaceStroke) -> Vec<StrokePoint> {
     points.push(prev);
     let mut length = 0.;
     for (i, &[tx, ty, pressure]) in input.iter().enumerate().skip(1) {
-        let point = prev.point.lerp(P(tx, ty), 0.15 + 0.5 * 0.85);
+        let point = if is_complete && i + 1 == input.len() {
+            P(tx, ty)
+        } else {
+            prev.point.lerp(P(tx, ty), 0.15 + 0.5 * 0.85)
+        };
         if point == prev.point {
             continue;
         }
@@ -111,8 +115,17 @@ fn push_arc(
     }
 }
 pub(super) fn outline_points(stroke: &SurfaceStroke) -> Vec<P> {
+    outline_points_with_complete(stroke, true)
+}
+
+#[cfg(test)]
+pub(super) fn outline_points_incomplete(stroke: &SurfaceStroke) -> Vec<P> {
+    outline_points_with_complete(stroke, false)
+}
+
+fn outline_points_with_complete(stroke: &SurfaceStroke, is_complete: bool) -> Vec<P> {
     let size = stroke.line_width;
-    let points = stroke_points(stroke);
+    let points = stroke_points_with_complete(stroke, is_complete);
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
         return vec![];
     };
@@ -589,7 +602,11 @@ mod tests {
             points.push(prev);
             let mut length = 0.;
             for (i, &(target, pressure)) in input.iter().enumerate().skip(1) {
-                let point = prev.point.lerp(target, 0.15 + 0.5 * 0.85);
+                let point = if i + 1 == input.len() {
+                    target
+                } else {
+                    prev.point.lerp(target, 0.15 + 0.5 * 0.85)
+                };
                 if point == prev.point {
                     continue;
                 }
@@ -962,6 +979,111 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn outline_points_reaches_final_input_point_without_tail_truncation() {
+        let make_stroke = |points: Vec<[f64; 3]>, line_width: f64, simulated_pressure: bool| {
+            let e = SurfaceElement::from_properties(
+                "st".into(),
+                json!({
+                    "type": "brush",
+                    "points": points,
+                    "lineWidth": line_width,
+                    "simulatePressure": simulated_pressure,
+                }),
+                RichText::default(),
+            );
+            let SurfaceElementKind::Brush(mut s) = e.kind else {
+                panic!()
+            };
+            s.simulated_pressure = simulated_pressure;
+            s
+        };
+
+        // Fast long-span stroke: incomplete mode stops 42.5% short of the final segment,
+        // while shipping `outline_points` extends all the way to the true final point (220, 0).
+        let long_span = make_stroke(
+            vec![[0., 0., 0.5], [20., 0., 0.5], [220., 0., 0.5]],
+            8.0,
+            true,
+        );
+        let incomplete_max_x = outline_points_incomplete(&long_span)
+            .iter()
+            .map(|p| p.0)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let complete_max_x = outline_points(&long_span)
+            .iter()
+            .map(|p| p.0)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            incomplete_max_x < 140.0,
+            "incomplete tail should fall ~42.5% short of x=220, got {incomplete_max_x}"
+        );
+        assert!(
+            complete_max_x >= 220.0,
+            "complete tail must reach final input point x=220, got {complete_max_x}"
+        );
+
+        // Multi-point, 2-point, 1-point, duplicate-tail, short (< line_width), and pressure array.
+        let cases: &[(&str, Vec<[f64; 3]>, f64, bool, f64)] = &[
+            (
+                "multi_pressure",
+                vec![[0., 0., 0.2], [30., 10., 0.6], [120., 10., 0.9]],
+                6.0,
+                false,
+                120.0,
+            ),
+            (
+                "two_points",
+                vec![[0., 0., 0.4], [100., 0., 0.8]],
+                6.0,
+                false,
+                100.0,
+            ),
+            ("one_point", vec![[10., 10., 0.6]], 6.0, false, 10.0),
+            (
+                "duplicate_tail",
+                vec![[0., 0., 0.5], [40., 0., 0.5], [40., 0., 0.5]],
+                6.0,
+                true,
+                40.0,
+            ),
+            (
+                "short_under_line_width",
+                vec![[0., 0., 0.5], [2., 0., 0.5], [5., 0., 0.5]],
+                12.0,
+                true,
+                5.0,
+            ),
+            (
+                "zero_span_two_points",
+                vec![[15., 15., 0.5], [15., 15., 0.5]],
+                6.0,
+                true,
+                15.0,
+            ),
+        ];
+        for (label, pts, width, sim, expected_tail_x) in cases {
+            let outline = outline_points(&make_stroke(pts.clone(), *width, *sim));
+            assert!(
+                outline.len() >= 4,
+                "{label}: expected valid outline, got len {}",
+                outline.len()
+            );
+            assert!(
+                outline.iter().all(|p| p.0.is_finite() && p.1.is_finite()),
+                "{label}: outline contains non-finite coordinates"
+            );
+            let max_x = outline
+                .iter()
+                .map(|p| p.0)
+                .fold(f64::NEG_INFINITY, f64::max);
+            assert!(
+                max_x >= *expected_tail_x,
+                "{label}: expected outline max_x >= {expected_tail_x}, got {max_x}"
+            );
         }
     }
 }
