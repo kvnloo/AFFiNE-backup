@@ -30,6 +30,11 @@ use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
 mod doc_store;
+mod index;
+mod write_queue;
+
+pub(crate) use index::workspace_registry;
+use index::{preserve_quarantined_registry, read_registry};
 
 const INDEX_FILE: &str = "local-workspaces.json";
 const REGISTRY_DOC: &str = "workspaces";
@@ -208,89 +213,8 @@ impl SqliteLocalStore {
             .map(|b| Arc::new(b.data)))
     }
 
-    pub(crate) fn registry(&self, include_pending: bool) -> Result<Vec<Value>> {
-        if include_pending {
-            return self.latest(|index| read_registry(index.registry.get(REGISTRY_DOC)));
-        }
-        read_registry(self.index.borrow().registry.get(REGISTRY_DOC))
-    }
-
-    /// Read an allowlisted workspace entry from the committed index.
-    pub(crate) fn registered_workspace_entry(&self, workspace: &str) -> Option<Value> {
-        if self.is_quarantined(workspace) || !self.allows(workspace) {
-            return None;
-        }
-        self.registry(false)
-            .ok()?
-            .into_iter()
-            .find(|entry| entry["id"] == workspace)
-    }
-
     pub(crate) fn on_change(&mut self, callback: OnChange) {
         self.on_change = Some(callback);
-    }
-
-    fn load_registry(
-        &self,
-        index: &LocalIndex,
-        stored: &mut StoredWorkspaces,
-        include_unregistered: bool,
-    ) -> Result<()> {
-        let mut registry: StoredDocs = index
-            .registry
-            .iter()
-            .map(|(doc, bytes)| Ok((doc.clone(), vec![STANDARD.decode(bytes)?])))
-            .collect::<Result<_>>()
-            .context("decode the workspace registry")?;
-        let mut entries: Vec<Value> = registry
-            .get(REGISTRY_DOC)
-            .and_then(|frames| frames.last())
-            .and_then(|frame| serde_json::from_slice(frame).ok())
-            .unwrap_or_default();
-        if !include_unregistered && self.quarantined.borrow().is_empty() && index.deleted.is_empty()
-        {
-            if !registry.is_empty() {
-                stored.insert(LOCAL_REGISTRY_WORKSPACE_ID.to_owned(), registry);
-            }
-            return Ok(());
-        }
-        entries.retain(|entry| {
-            entry["id"].as_str().is_some_and(|id| {
-                !index.deleted.iter().any(|deleted| deleted == id) && !self.is_quarantined(id)
-            })
-        });
-        if include_unregistered {
-            for id in &index.workspaces {
-                if stored.contains_key(id) && !entries.iter().any(|entry| entry["id"] == *id) {
-                    entries.push(registry_entry(id, "Local workspace"));
-                }
-            }
-            if entries.is_empty() && !self.quarantined.borrow().is_empty() {
-                for number in 1.. {
-                    let id = format!("local-recovery-{number}");
-                    if index.workspaces.contains(&id) || index.deleted.contains(&id) {
-                        continue;
-                    }
-                    match workspace_path(&self.data_dir, &id)?.symlink_metadata() {
-                        Ok(_) => continue,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                            entries.push(registry_entry(&id, "Local workspace"));
-                            break;
-                        }
-                        Err(error) => return Err(error).context("find a path for a new workspace"),
-                    }
-                }
-            }
-        }
-        if entries.is_empty() && include_unregistered {
-            registry.remove(REGISTRY_DOC);
-        } else if !entries.is_empty() || registry.contains_key(REGISTRY_DOC) {
-            registry.insert(REGISTRY_DOC.to_owned(), vec![serde_json::to_vec(&entries)?]);
-        }
-        if !registry.is_empty() {
-            stored.insert(LOCAL_REGISTRY_WORKSPACE_ID.to_owned(), registry);
-        }
-        Ok(())
     }
 
     /// Workspace databases the host could not read. The original files stay in place.
@@ -383,34 +307,6 @@ impl SqliteLocalStore {
         self.runtime.handle().clone()
     }
 
-    pub(crate) fn known_workspaces(&self) -> BTreeSet<String> {
-        self.latest(|index| {
-            index
-                .workspaces
-                .iter()
-                .chain(&index.deleted)
-                .cloned()
-                .collect()
-        })
-    }
-
-    pub(crate) fn register_import(&self, id: &str, name: &str) -> Result<()> {
-        let mut entries = self.latest(|index| read_registry(index.registry.get(REGISTRY_DOC)))?;
-        if !entries.iter().any(|entry| entry["id"] == id) {
-            entries.push(registry_entry(id, name));
-        }
-        let encoded = STANDARD.encode(serde_json::to_vec(&entries)?);
-        let pending = self.pending_index.borrow().clone();
-        let result = self.edit_index(|index| {
-            index.workspaces.push(id.to_owned());
-            index.registry.insert(REGISTRY_DOC.to_owned(), encoded);
-        });
-        if result.is_err() {
-            *self.pending_index.borrow_mut() = pending;
-        }
-        result
-    }
-
     fn store(&self, workspace: &str) -> Result<Arc<SqliteWorkspaceStore>> {
         if let Some(store) = self.stores.borrow().get(workspace) {
             return Ok(store.clone());
@@ -431,242 +327,10 @@ impl SqliteLocalStore {
         Ok(store)
     }
 
-    /// Read the newest index: the pending one, else the one on disk.
-    fn latest<R>(&self, read: impl FnOnce(&LocalIndex) -> R) -> R {
-        match &*self.pending_index.borrow() {
-            Some(pending) => read(pending),
-            None => read(&self.index.borrow()),
-        }
-    }
-
-    /// Change the newest index and write it to disk. The index on disk changes in memory only
-    /// after the write. A failed write keeps the change pending for the next write.
-    pub(crate) fn edit_index(&self, edit: impl FnOnce(&mut LocalIndex)) -> Result<()> {
-        let mut next = self.latest(LocalIndex::clone);
-        edit(&mut next);
-        let after = serde_json::to_vec_pretty(&next)?;
-        if serde_json::to_vec_pretty(&*self.index.borrow())? == after {
-            self.pending_index.take();
-            return Ok(());
-        }
-        let written = (|| {
-            fs::create_dir_all(&self.data_dir)?;
-            let path = self.data_dir.join(INDEX_FILE);
-            let temp = path.with_extension("json.tmp");
-            let mut file = fs::File::create(&temp)?;
-            let result = (|| {
-                file.write_all(&after)?;
-                file.sync_all()?;
-                drop(file);
-                fs::rename(&temp, &path)
-            })();
-            if result.is_err() {
-                let _ = fs::remove_file(&temp);
-            }
-            result
-        })();
-        match written {
-            Ok(()) => {
-                let registry_changed = {
-                    let mut index = self.index.borrow_mut();
-                    let changed = next.registry != index.registry || next.deleted != index.deleted;
-                    *index = next;
-                    changed
-                };
-                self.pending_index.take();
-                if registry_changed && let Some(notify) = &self.on_change {
-                    notify(None, LOCAL_REGISTRY_WORKSPACE_ID, Change::Registry);
-                }
-                Ok(())
-            }
-            Err(error) => {
-                *self.pending_index.borrow_mut() = Some(next);
-                Err(error.into())
-            }
-        }
-    }
-
-    /// Whether the user deleted `workspace`.
-    pub(crate) fn is_deleted(&self, workspace: &str) -> bool {
-        self.latest(|index| index.deleted.iter().any(|id| id == workspace))
-    }
-
-    pub(crate) fn allows(&self, workspace: &str) -> bool {
-        self.latest(|index| index.workspaces.iter().any(|id| id == workspace))
-    }
-
     fn report(&self, result: Result<()>) {
         if let Err(error) = result {
             *self.error.borrow_mut() = Some(format!("{error:#}"));
         }
-    }
-
-    /// Allowlist `workspace` before its database gets its first document.
-    fn allow(&self, workspace: &str) -> Result<()> {
-        ensure!(
-            !self.is_quarantined(workspace),
-            "workspace `{workspace}` is isolated"
-        );
-        self.edit_index(|index| {
-            if !index.workspaces.iter().any(|id| id == workspace) {
-                index.workspaces.push(workspace.to_owned());
-            }
-        })
-    }
-
-    fn run(&self, write: &Write) -> Result<()> {
-        let now_ms = (self.clock)();
-        match write {
-            Write::Update {
-                workspace,
-                doc,
-                update,
-            } => {
-                self.allow(workspace)?;
-                let store = self.store(workspace)?;
-                self.runtime
-                    .block_on(store.storage().push_update(doc, update, now_ms))?;
-            }
-            Write::Delete { workspace, doc } => {
-                let store = self.store(workspace)?;
-                self.runtime.block_on(store.storage().delete_doc(doc))?;
-            }
-            Write::Blob {
-                workspace,
-                blob,
-                data,
-            } => self.put_blob_direct(workspace, blob, data)?,
-        }
-        Ok(())
-    }
-
-    pub(crate) fn with_deferred_io<R>(&self, act: impl FnOnce() -> R) -> R {
-        struct Reset<'a>(&'a Cell<bool>, bool);
-        impl Drop for Reset<'_> {
-            fn drop(&mut self) {
-                self.0.set(self.1);
-            }
-        }
-        let _reset = Reset(&self.defer_io, self.defer_io.replace(true));
-        act()
-    }
-
-    pub(crate) fn write_blob(&self, ws: &str, blob: &str, bytes: &[u8]) -> Result<()> {
-        if !self.defer_io.get() && !self.is_write_paused(ws) {
-            self.drain();
-            return self.put_blob_direct(ws, blob, bytes);
-        }
-        self.enqueue_blob(ws, blob, bytes)
-    }
-
-    fn for_pending_blobs(&self, ws: &str, mut f: impl FnMut(&str, &[u8])) {
-        if self.allows(ws) && !self.is_quarantined(ws) && !self.is_deleted(ws) {
-            for (_, w) in &*self.queue.borrow() {
-                if let Write::Blob {
-                    workspace,
-                    blob,
-                    data,
-                } = w
-                    && workspace == ws
-                {
-                    f(blob, data);
-                }
-            }
-        }
-    }
-
-    pub(crate) fn blobs(&self, ws: &str) -> StoredBlobs {
-        if !self.defer_io.get() {
-            self.drain();
-        }
-        let mut blobs = self.load_blobs(ws);
-        self.for_pending_blobs(ws, |k, d| {
-            blobs.insert(k.to_owned(), Arc::new(d.to_vec()));
-        });
-        blobs
-    }
-
-    pub(crate) fn blobs_meta(&self, ws: &str) -> Result<Vec<(String, u64)>> {
-        if !self.defer_io.get() {
-            self.drain();
-        }
-        let mut map: BTreeMap<_, _> = self.list_blob_metadata(ws)?.into_iter().collect();
-        self.for_pending_blobs(ws, |k, d| {
-            map.insert(k.to_owned(), d.len() as u64);
-        });
-        Ok(map.into_iter().collect())
-    }
-
-    pub(crate) fn drain(&self) {
-        if self.defer_io.get() {
-            return;
-        }
-        loop {
-            let idx = {
-                let queue = self.queue.borrow();
-                let Some(idx) = queue
-                    .iter()
-                    .position(|(_, write)| !self.is_write_paused(write.workspace()))
-                else {
-                    return;
-                };
-                if let Err(error) = self.run(&queue[idx].1) {
-                    self.report(Err(error));
-                    return;
-                }
-                idx
-            };
-            let committed = self.queue.borrow_mut().remove(idx);
-            if let Some((source, write)) = committed
-                && let Some(notify) = &self.on_change
-            {
-                match write {
-                    Write::Update { workspace, doc, .. } => {
-                        notify(source, &workspace, Change::Doc(doc))
-                    }
-                    Write::Delete { workspace, doc } => {
-                        self.queue
-                            .borrow_mut()
-                            .retain(|(_, pending)| match pending {
-                                Write::Update {
-                                    workspace: pending_ws,
-                                    doc: pending_doc,
-                                    ..
-                                } => *pending_ws != workspace || *pending_doc != doc,
-                                _ => true,
-                            });
-                        notify(source, &workspace, Change::DeletedDoc(doc));
-                    }
-                    Write::Blob { .. } => {}
-                }
-            }
-        }
-    }
-
-    pub(crate) fn write_doc(
-        &self,
-        source: Option<u64>,
-        workspace: &str,
-        doc: &str,
-        update: Option<Vec<u8>>,
-    ) {
-        if self.is_quarantined(workspace) || self.is_deleted(workspace) {
-            return;
-        }
-        let write = match update {
-            Some(update) => Write::Update {
-                workspace: workspace.to_owned(),
-                doc: doc.to_owned(),
-                update,
-            },
-            None if self.allows(workspace) => Write::Delete {
-                workspace: workspace.to_owned(),
-                doc: doc.to_owned(),
-            },
-            None => return,
-        };
-        self.queue.borrow_mut().push_back((source, write));
-        self.drain();
     }
 }
 
@@ -724,44 +388,6 @@ pub(crate) async fn read_docs(storage: &SqliteDocStorage, id: &str) -> Result<St
     Ok(docs)
 }
 
-pub(crate) fn workspace_registry(id: &str, name: &str) -> Result<StoredWorkspaces> {
-    let bytes = serde_json::to_vec(&[registry_entry(id, name)])?;
-    Ok(BTreeMap::from([(
-        LOCAL_REGISTRY_WORKSPACE_ID.to_owned(),
-        BTreeMap::from([(REGISTRY_DOC.to_owned(), vec![bytes])]),
-    )]))
-}
-
-fn registry_entry(id: &str, name: &str) -> Value {
-    json!({ "id": id, "name": name, "cloud": false })
-}
-
-fn read_registry(encoded: Option<&String>) -> Result<Vec<Value>> {
-    encoded.map_or_else(
-        || Ok(Vec::new()),
-        |encoded| Ok(serde_json::from_slice(&STANDARD.decode(encoded)?)?),
-    )
-}
-
-fn preserve_quarantined_registry(
-    index: &LocalIndex,
-    update: &[u8],
-    quarantined: &BTreeMap<String, String>,
-) -> Option<Vec<u8>> {
-    let mut entries: Vec<Value> = serde_json::from_slice(update).ok()?;
-    let saved = read_registry(index.registry.get(REGISTRY_DOC)).ok()?;
-    for (position, entry) in saved.into_iter().enumerate() {
-        if entry["id"]
-            .as_str()
-            .is_some_and(|id| quarantined.contains_key(id))
-            && !entries.iter().any(|incoming| incoming["id"] == entry["id"])
-        {
-            entries.insert(position.min(entries.len()), entry);
-        }
-    }
-    serde_json::to_vec(&entries).ok()
-}
-
 /// A `FULL` checkpoint, then a check that the database file holds every WAL frame.
 pub(crate) async fn checkpoint(store: &SqliteWorkspaceStore) -> Result<()> {
     store.checkpoint().await?;
@@ -776,6 +402,7 @@ pub(crate) async fn checkpoint(store: &SqliteWorkspaceStore) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::index::registry_entry;
     use super::*;
     use sqlx::{Connection as _, SqliteConnection};
 
