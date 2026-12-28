@@ -80,6 +80,7 @@ struct AppleTextSystemState {
     font_ids_by_font_key: HashMap<FontKey, SmallVec<[FontId; 4]>>,
     postscript_names_by_font_id: HashMap<FontId, String>,
     sized_fonts: crate::platform::apple::fast::text_system::SizedFonts,
+    native_font_ids: crate::platform::apple::fast::text_system::NativeFontIds,
     color_bitmap_fonts: crate::platform::apple::fast::color_bitmap_fonts::ColorBitmapFonts,
 }
 
@@ -95,6 +96,7 @@ impl AppleTextSystem {
             font_ids_by_font_key: HashMap::default(),
             postscript_names_by_font_id: HashMap::default(),
             sized_fonts: crate::platform::apple::fast::text_system::SizedFonts::default(),
+            native_font_ids: crate::platform::apple::fast::text_system::NativeFontIds::default(),
             color_bitmap_fonts:
                 crate::platform::apple::fast::color_bitmap_fonts::ColorBitmapFonts::default(),
         }))
@@ -186,13 +188,13 @@ impl PlatformTextSystem for AppleTextSystem {
                 apply_font_variations(&lock.fonts[base_id.0], font.weight.0 as f64, font.style)
             {
                 let native = varied_font.native_font();
-                let postscript_name = native.postscript_name();
-                let lookup_key = font_lookup_key(&native, postscript_name.clone());
+                let lookup_key = font_lookup_key(&native, native.postscript_name());
                 if let Some(&existing_id) = lock.font_ids_by_postscript_name.get(&lookup_key) {
                     existing_id
                 } else {
                     let state = &mut *lock;
                     let new_id = FontId(state.fonts.len());
+                    let postscript_name = lookup_key.0.clone();
                     state.font_ids_by_postscript_name.insert(lookup_key, new_id);
                     state
                         .postscript_names_by_font_id
@@ -417,7 +419,13 @@ impl AppleTextSystemState {
             let font_id = FontId(self.fonts.len());
             let lookup_key = font_lookup_key(&font.native_font(), postscript_name.clone());
             font_ids.push(font_id);
-            self.font_ids_by_postscript_name.insert(lookup_key, font_id);
+            if self
+                .font_ids_by_postscript_name
+                .insert(lookup_key, font_id)
+                .is_some()
+            {
+                self.native_font_ids.clear();
+            }
             self.postscript_names_by_font_id
                 .insert(font_id, postscript_name);
             self.fonts.push(font);
@@ -440,18 +448,18 @@ impl AppleTextSystemState {
         self.fonts[font_id.0].glyph_for_char(ch).map(GlyphId)
     }
 
-    fn id_for_native_font(&mut self, requested_font: CTFont) -> FontId {
-        let postscript_name = requested_font.postscript_name();
-        let lookup_key = font_lookup_key(&requested_font, postscript_name.clone());
+    fn id_for_native_font(&mut self, requested_font: &CTFont) -> FontId {
+        let lookup_key = font_lookup_key(requested_font, requested_font.postscript_name());
         if let Some(font_id) = self.font_ids_by_postscript_name.get(&lookup_key) {
             *font_id
         } else {
             let font_id = FontId(self.fonts.len());
+            let postscript_name = lookup_key.0.clone();
             self.font_ids_by_postscript_name.insert(lookup_key, font_id);
             self.postscript_names_by_font_id
                 .insert(font_id, postscript_name);
             self.fonts
-                .push(unsafe { font_kit::font::Font::from_native_font(&requested_font) });
+                .push(unsafe { font_kit::font::Font::from_native_font(requested_font) });
             crate::platform::apple::fast::color_bitmap_fonts::ColorBitmapFonts::note(
                 &mut self.color_bitmap_fonts,
                 font_id,
@@ -650,15 +658,20 @@ impl AppleTextSystemState {
         let mut max_ascent = 0.0f32;
         let mut max_descent = 0.0f32;
 
+        let text_is_ascii = text.is_ascii();
         {
             // Restrict to Arabic/Syriac/Thaana/NKo blocks and Arabic presentation forms
             // (excluding U+FE0F emoji variation selectors and CJK compatibility forms).
-            let contains_joining_rtl = text.chars().any(|c| {
-                matches!(
-                    c,
-                    '\u{0600}'..='\u{08FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}'
-                )
-            });
+            let contains_joining_rtl = font_runs.len() > 1
+                && !text_is_ascii
+                && text.chars().any(|c| {
+                    matches!(
+                        c,
+                        '\u{0600}'..='\u{08FF}'
+                            | '\u{FB50}'..='\u{FDFF}'
+                            | '\u{FE70}'..='\u{FEFC}'
+                    )
+                });
             let mut text = text;
             // CoreText merges adjacent runs that end up in equal fonts, including runs of
             // different fonts that fall back to the same one, so every other run that inserts
@@ -707,7 +720,7 @@ impl AppleTextSystemState {
                     string.set_attribute(
                         cf_range,
                         kCTFontAttributeName,
-                        &crate::platform::apple::fast::text_system::SizedFonts::get(
+                        crate::platform::apple::fast::text_system::SizedFonts::get(
                             &mut self.sized_fonts,
                             run.font_id,
                             font,
@@ -730,14 +743,24 @@ impl AppleTextSystemState {
         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
         let mut ix_converter = StringIndexConverter::new(text);
         for run in glyph_runs.into_iter() {
-            let attributes = run.attributes().unwrap();
-            let font = unsafe {
-                attributes
-                    .get(kCTFontAttributeName)
-                    .downcast::<CTFont>()
-                    .unwrap()
+            let Some(attributes) = run.attributes() else {
+                continue;
             };
-            let font_id = self.id_for_native_font(font);
+            let Some(font_attr) = (unsafe { attributes.find(kCTFontAttributeName) }) else {
+                continue;
+            };
+            let font_ptr = font_attr.as_CFTypeRef() as usize;
+            let font_id = if let Some(font_id) = self.native_font_ids.get(font_ptr) {
+                font_id
+            } else {
+                let Some(font) = font_attr.downcast::<CTFont>() else {
+                    continue;
+                };
+                let font_id = self.id_for_native_font(&font);
+                self.native_font_ids.insert(font_ptr, font, font_id);
+                font_id
+            };
+            let is_emoji = self.is_emoji(font_id);
 
             let glyphs = match runs.last_mut() {
                 Some(run) if run.font_id == font_id => &mut run.glyphs,
@@ -756,22 +779,27 @@ impl AppleTextSystemState {
                 .zip(run.positions().iter())
                 .zip(run.string_indices().iter())
             {
-                let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
-                if ix_converter.utf16_ix > glyph_utf16_ix {
-                    // We cannot reuse current index converter, as it can only seek forward. Restart the search.
-                    ix_converter = StringIndexConverter::new(text);
-                }
-                ix_converter.advance_to_utf16_ix(glyph_utf16_ix);
+                let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap_or(0);
+                let index = if text_is_ascii {
+                    glyph_utf16_ix.min(text.len())
+                } else {
+                    if ix_converter.utf16_ix > glyph_utf16_ix {
+                        // The index converter can only seek forward, so restart from zero.
+                        ix_converter = StringIndexConverter::new(text);
+                    }
+                    ix_converter.advance_to_utf16_ix(glyph_utf16_ix);
+                    ix_converter.utf8_ix
+                };
                 glyphs.push(ShapedGlyph {
                     id: GlyphId(glyph_id as u32),
                     position: point(position.x as f32, position.y as f32).map(px),
-                    index: ix_converter.utf8_ix,
-                    is_emoji: self.is_emoji(font_id),
+                    index,
+                    is_emoji,
                 });
             }
         }
         let typographic_bounds = line.get_typographic_bounds();
-        let mut layout = LineLayout {
+        LineLayout {
             runs,
             font_size,
             width: typographic_bounds.width.into(),
@@ -779,9 +807,7 @@ impl AppleTextSystemState {
             descent: max_descent.into(),
             len: text.len(),
             base_direction: crate::BaseDirection::Ltr,
-        };
-        layout.apply_bidi_levels(text, crate::BaseDirection::AutoFirstStrong);
-        layout
+        }
     }
 }
 
@@ -869,35 +895,37 @@ fn size_from_vector2f(vec: Vector2F) -> Size<f32> {
 }
 
 fn font_lookup_key(font: &CTFont, name: String) -> (String, Option<i32>, Option<i32>) {
-    (
-        name,
-        ct_font_axis_tenths(font, WGHT_AXIS_TAG),
-        ct_font_axis_tenths(font, SLNT_AXIS_TAG),
-    )
+    let (wght, slnt) = ct_font_variation_axes_tenths(font);
+    (name, wght, slnt)
 }
 
-fn ct_font_axis_tenths(ct_font: &CTFont, tag: i64) -> Option<i32> {
+fn ct_font_variation_axes_tenths(ct_font: &CTFont) -> (Option<i32>, Option<i32>) {
     unsafe {
         let generated_font = &*ct_font
             .as_concrete_TypeRef()
             .cast::<objc2_core_text::CTFont>();
-        let variations = generated_font.variation()?;
+        let Some(variations) = generated_font.variation() else {
+            return (None, None);
+        };
         let dict_ref = objc2_core_foundation::CFRetained::as_ptr(&variations).as_ptr()
             as core_foundation_sys::dictionary::CFDictionaryRef;
-        let key = CFNumber::from(tag);
-        let mut val_ptr: *const std::ffi::c_void = std::ptr::null();
-        if core_foundation_sys::dictionary::CFDictionaryGetValueIfPresent(
-            dict_ref,
-            key.as_CFTypeRef(),
-            &mut val_ptr,
-        ) != 0
-            && !val_ptr.is_null()
-        {
-            let num = CFNumber::wrap_under_get_rule(val_ptr as _);
-            let weight = num.to_f64().or_else(|| num.to_i64().map(|v| v as f64))?;
-            return Some((weight * 10.0).round() as i32);
-        }
-        None
+        let axis_tenths = |tag: i64| -> Option<i32> {
+            let key = CFNumber::from(tag);
+            let mut val_ptr: *const std::ffi::c_void = std::ptr::null();
+            if core_foundation_sys::dictionary::CFDictionaryGetValueIfPresent(
+                dict_ref,
+                key.as_CFTypeRef(),
+                &mut val_ptr,
+            ) != 0
+                && !val_ptr.is_null()
+            {
+                let num = CFNumber::wrap_under_get_rule(val_ptr as _);
+                let value = num.to_f64().or_else(|| num.to_i64().map(|v| v as f64))?;
+                return Some((value * 10.0).round() as i32);
+            }
+            None
+        };
+        (axis_tenths(WGHT_AXIS_TAG), axis_tenths(SLNT_AXIS_TAG))
     }
 }
 
@@ -974,13 +1002,14 @@ fn apply_font_variations(
     style: FontStyle,
 ) -> Option<FontKitFont> {
     let base_ct = base.native_font();
+    let (base_wght, base_slnt) = ct_font_variation_axes_tenths(&base_ct);
     let mut axes = Vec::new();
     let mut changed = false;
-    for tag in [WGHT_AXIS_TAG, SLNT_AXIS_TAG] {
+    for (tag, current_tenths) in [(WGHT_AXIS_TAG, base_wght), (SLNT_AXIS_TAG, base_slnt)] {
         let Some((min, max, default)) = ct_font_axis_range(&base_ct, tag) else {
             continue;
         };
-        let current = ct_font_axis_tenths(&base_ct, tag).map_or(default, |n| n as f64 / 10.0);
+        let current = current_tenths.map_or(default, |n| n as f64 / 10.0);
         let value = if tag == WGHT_AXIS_TAG {
             target_weight.clamp(min, max)
         } else if base_ct.symbolic_traits() & core_text::font_descriptor::kCTFontItalicTrait != 0 {
@@ -1088,5 +1117,295 @@ mod lenient_font_attributes {
                 .downcast_into::<CFString>()
                 .map(|name| name.to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BaseDirection;
+
+    fn test_font(family: &'static str, weight: FontWeight, style: FontStyle) -> Font {
+        Font {
+            family: family.into(),
+            features: FontFeatures::default(),
+            fallbacks: None,
+            weight,
+            style,
+        }
+    }
+
+    fn layout_signature(
+        layout: &LineLayout,
+    ) -> Vec<(FontId, u8, Vec<(GlyphId, usize, bool, u32, u32)>)> {
+        layout
+            .runs
+            .iter()
+            .map(|run| {
+                (
+                    run.font_id,
+                    run.bidi_level,
+                    run.glyphs
+                        .iter()
+                        .map(|g| {
+                            (
+                                g.id,
+                                g.index,
+                                g.is_emoji,
+                                f32::from(g.position.x).to_bits(),
+                                f32::from(g.position.y).to_bits(),
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn apple_coretext_ascii_cjk_bidi_and_emoji_layout() -> Result<()> {
+        let ts = AppleTextSystem::new();
+        let font_id = ts.font_id(&test_font(
+            ".SystemUIFont",
+            FontWeight::NORMAL,
+            FontStyle::Normal,
+        ))?;
+        let font_size = px(15.0);
+
+        // 1. Plain ASCII single run + repeat consistency.
+        let ascii = "Hello CoreText 12345!";
+        let ascii_runs = [FontRun {
+            len: ascii.len(),
+            font_id,
+        }];
+        let first = ts.layout_line(ascii, font_size, &ascii_runs);
+        let second = ts.layout_line(ascii, font_size, &ascii_runs);
+        assert_eq!(first.len, ascii.len());
+        assert_eq!(first.base_direction, BaseDirection::Ltr);
+        assert_eq!(layout_signature(&first), layout_signature(&second));
+        let ascii_glyphs: Vec<_> = first.runs.iter().flat_map(|r| &r.glyphs).collect();
+        assert_eq!(ascii_glyphs.len(), ascii.len());
+        for (i, g) in ascii_glyphs.iter().enumerate() {
+            assert_eq!(g.index, i);
+            assert!(!g.is_emoji);
+        }
+
+        // 2. Chinese + digits fallback multi-run + repeat consistency.
+        let zh = "Hello 世界 12345 测试";
+        let zh_runs = [FontRun {
+            len: zh.len(),
+            font_id,
+        }];
+        let zh_first = ts.layout_line(zh, font_size, &zh_runs);
+        let zh_second = ts.layout_line(zh, font_size, &zh_runs);
+        assert_eq!(layout_signature(&zh_first), layout_signature(&zh_second));
+        assert!(zh_first.runs.len() >= 2, "expected CJK fallback run split");
+        for glyph in zh_first.runs.iter().flat_map(|r| &r.glyphs) {
+            assert!(zh.is_char_boundary(glyph.index));
+            assert!(!glyph.is_emoji);
+        }
+
+        // 3. Mixed LTR/RTL across Ltr, Rtl, AutoFirstStrong + repeat consistency.
+        let cases = [
+            ("Hello שלום 123", BaseDirection::Ltr, true),
+            ("Hello שלום 123", BaseDirection::Rtl, true),
+            ("Hello שלום 123", BaseDirection::AutoFirstStrong, true),
+            ("مرحبا world 456", BaseDirection::Ltr, true),
+            ("مرحبا world 456", BaseDirection::Rtl, true),
+            ("مرحبا world 456", BaseDirection::AutoFirstStrong, true),
+        ];
+        for (text, dir, expect_rtl_level) in cases {
+            let runs = [FontRun {
+                len: text.len(),
+                font_id,
+            }];
+            let a = ts.layout_line_with_direction(text, font_size, &runs, dir);
+            let b = ts.layout_line_with_direction(text, font_size, &runs, dir);
+            assert_eq!(layout_signature(&a), layout_signature(&b));
+            let has_odd_level = a.runs.iter().any(|r| r.bidi_level % 2 == 1);
+            let has_even_level = a.runs.iter().any(|r| r.bidi_level % 2 == 0);
+            assert_eq!(has_odd_level, expect_rtl_level, "dir={dir:?} text={text}");
+            assert!(has_even_level, "dir={dir:?} text={text}");
+            for glyph in a.runs.iter().flat_map(|r| &r.glyphs) {
+                assert!(text.is_char_boundary(glyph.index));
+            }
+        }
+
+        // 4. Emoji vs non-emoji glyphs.
+        let emoji_text = "Hi 😀 ok";
+        let emoji_pos = emoji_text
+            .find('😀')
+            .ok_or_else(|| anyhow!("missing emoji index"))?;
+        let emoji_runs = [FontRun {
+            len: emoji_text.len(),
+            font_id,
+        }];
+        let emoji_layout = ts.layout_line(emoji_text, font_size, &emoji_runs);
+        let mut saw_emoji = false;
+        let mut saw_non_emoji = false;
+        for glyph in emoji_layout.runs.iter().flat_map(|r| &r.glyphs) {
+            if glyph.index == emoji_pos {
+                assert!(glyph.is_emoji, "emoji glyph must have is_emoji == true");
+                saw_emoji = true;
+            } else {
+                assert!(
+                    !glyph.is_emoji,
+                    "non-emoji glyph must have is_emoji == false"
+                );
+                saw_non_emoji = true;
+            }
+        }
+        assert!(saw_emoji && saw_non_emoji);
+        Ok(())
+    }
+
+    #[test]
+    fn apple_coretext_arabic_multi_run_preserves_joining() -> Result<()> {
+        let ts = AppleTextSystem::new();
+        let font_id = ts.font_id(&test_font(
+            ".SystemUIFont",
+            FontWeight::NORMAL,
+            FontStyle::Normal,
+        ))?;
+        let text = "مرحبا";
+        let split_at = text
+            .char_indices()
+            .nth(2)
+            .ok_or_else(|| anyhow!("missing split point"))?
+            .0;
+        let single = ts.layout_line(
+            text,
+            px(16.0),
+            &[FontRun {
+                len: text.len(),
+                font_id,
+            }],
+        );
+        let multi = ts.layout_line(
+            text,
+            px(16.0),
+            &[
+                FontRun {
+                    len: split_at,
+                    font_id,
+                },
+                FontRun {
+                    len: text.len() - split_at,
+                    font_id,
+                },
+            ],
+        );
+        let single_ids: Vec<GlyphId> = single
+            .runs
+            .iter()
+            .flat_map(|r| r.glyphs.iter().map(|g| g.id))
+            .collect();
+        let multi_ids: Vec<GlyphId> = multi
+            .runs
+            .iter()
+            .flat_map(|r| r.glyphs.iter().map(|g| g.id))
+            .collect();
+        assert!(!single_ids.is_empty());
+        assert_eq!(single_ids, multi_ids);
+        Ok(())
+    }
+
+    #[test]
+    fn apple_coretext_variation_axes_distinguish_font_ids() -> Result<()> {
+        let ts = AppleTextSystem::new();
+        let thin_id = ts.font_id(&test_font(
+            ".SystemUIFont",
+            FontWeight::THIN,
+            FontStyle::Normal,
+        ))?;
+        let bold_id = ts.font_id(&test_font(
+            ".SystemUIFont",
+            FontWeight::BOLD,
+            FontStyle::Normal,
+        ))?;
+        let italic_id = ts.font_id(&test_font(
+            ".SystemUIFont",
+            FontWeight::NORMAL,
+            FontStyle::Italic,
+        ))?;
+
+        let mut state = ts.0.write();
+        let base_font = state.fonts[thin_id.0].clone();
+        let vf_thin = apply_font_variations(&base_font, 200.0, FontStyle::Normal)
+            .ok_or_else(|| anyhow!("system UI font supports wght variation 200"))?;
+        let vf_bold = apply_font_variations(&base_font, 800.0, FontStyle::Normal)
+            .ok_or_else(|| anyhow!("system UI font supports wght variation 800"))?;
+        let ct_thin = vf_thin.native_font();
+        let ct_bold = vf_bold.native_font();
+        let (wght_thin, _) = ct_font_variation_axes_tenths(&ct_thin);
+        let (wght_bold, _) = ct_font_variation_axes_tenths(&ct_bold);
+        assert!(wght_thin.is_some() && wght_bold.is_some());
+        assert_ne!(wght_thin, wght_bold);
+        let id_thin = state.id_for_native_font(&ct_thin);
+        let id_bold = state.id_for_native_font(&ct_bold);
+        assert_ne!(id_thin, id_bold);
+        assert_ne!(bold_id, italic_id);
+        Ok(())
+    }
+
+    #[test]
+    fn apple_coretext_native_font_ids_eviction_preserves_font_id() -> Result<()> {
+        let ts = AppleTextSystem::new();
+        let font_id = ts.font_id(&test_font(
+            ".SystemUIFont",
+            FontWeight::NORMAL,
+            FontStyle::Normal,
+        ))?;
+        let mut state = ts.0.write();
+        let base_ct = state.fonts[font_id.0].native_font();
+        let expected_id = state.id_for_native_font(&base_ct);
+
+        let first_ct = base_ct.clone_with_font_size(12.0);
+        let first_ptr = first_ct.as_CFTypeRef() as usize;
+        state
+            .native_font_ids
+            .insert(first_ptr, first_ct.clone(), expected_id);
+        assert_eq!(state.native_font_ids.get(first_ptr), Some(expected_id));
+
+        // Fill past MAX_ENTRIES to trigger eviction.
+        let total = crate::platform::apple::fast::text_system::NativeFontIds::MAX_ENTRIES + 8;
+        for i in 0..total {
+            let sized = base_ct.clone_with_font_size(13.0 + i as f64 * 0.01);
+            let ptr = sized.as_CFTypeRef() as usize;
+            state.native_font_ids.insert(ptr, sized, expected_id);
+        }
+        assert_eq!(state.native_font_ids.get(first_ptr), None);
+
+        // Re-resolving after eviction still yields the exact FontId.
+        let re_resolved = state.id_for_native_font(&first_ct);
+        assert_eq!(re_resolved, expected_id);
+        state
+            .native_font_ids
+            .insert(first_ptr, first_ct, re_resolved);
+        assert_eq!(state.native_font_ids.get(first_ptr), Some(expected_id));
+        Ok(())
+    }
+
+    #[test]
+    fn apple_coretext_reload_family_invalidates_native_font_ids() -> Result<()> {
+        let ts = AppleTextSystem::new();
+        let mut state = ts.0.write();
+        let first_ids = state.load_family(".SystemUIFont", &FontFeatures::default(), None)?;
+        let id_a = *first_ids
+            .first()
+            .ok_or_else(|| anyhow!("missing system UI font"))?;
+        let ct_font = state.fonts[id_a.0].native_font();
+        let ptr = ct_font.as_CFTypeRef() as usize;
+        state.native_font_ids.insert(ptr, ct_font.clone(), id_a);
+        assert_eq!(state.native_font_ids.get(ptr), Some(id_a));
+
+        let second_ids = state.load_family(".SystemUIFont", &FontFeatures::default(), None)?;
+        let id_b = *second_ids
+            .first()
+            .ok_or_else(|| anyhow!("missing reloaded system UI font"))?;
+        assert_ne!(id_a, id_b);
+        assert_eq!(state.native_font_ids.get(ptr), None);
+        assert_eq!(state.id_for_native_font(&ct_font), id_b);
+        Ok(())
     }
 }

@@ -15,22 +15,49 @@ pub(crate) struct SizedFonts(HashMap<(FontId, u32), CTFont>);
 impl SizedFonts {
     /// The native font for `font`, whose id is `font_id`, at `font_size`, made
     /// once and kept.
-    pub(crate) fn get(&mut self, font_id: FontId, font: &FontKitFont, font_size: Pixels) -> CTFont {
+    pub(crate) fn get(
+        &mut self,
+        font_id: FontId,
+        font: &FontKitFont,
+        font_size: Pixels,
+    ) -> &CTFont {
         // Sizes can animate, and every size a font is drawn at would otherwise
         // be kept for good.
         const MAX_SIZED_FONTS: usize = 1024;
         let key = (font_id, f32::from(font_size).to_bits());
-        if let Some(font) = self.0.get(&key) {
-            return font.clone();
-        }
-        if self.0.len() >= MAX_SIZED_FONTS {
+        if self.0.len() >= MAX_SIZED_FONTS && !self.0.contains_key(&key) {
             self.0.clear();
         }
-        let font = font
-            .native_font()
-            .clone_with_font_size(f32::from(font_size).into());
-        self.0.insert(key, font.clone());
-        font
+        self.0.entry(key).or_insert_with(|| {
+            font.native_font()
+                .clone_with_font_size(f32::from(font_size).into())
+        })
+    }
+}
+
+/// Bounded map from retained `CTFontRef` pointer addresses to `FontId`.
+///
+/// Holding a strong `CTFont` reference in each entry guarantees that
+/// CoreFoundation does not recycle that pointer address while it stays cached.
+#[derive(Default)]
+pub(crate) struct NativeFontIds(HashMap<usize, (CTFont, FontId)>);
+
+impl NativeFontIds {
+    pub(crate) const MAX_ENTRIES: usize = 1024;
+
+    pub(crate) fn get(&self, ptr: usize) -> Option<FontId> {
+        self.0.get(&ptr).map(|(_, font_id)| *font_id)
+    }
+
+    pub(crate) fn insert(&mut self, ptr: usize, font: CTFont, font_id: FontId) {
+        if self.0.len() >= Self::MAX_ENTRIES && !self.0.contains_key(&ptr) {
+            self.0.clear();
+        }
+        self.0.insert(ptr, (font, font_id));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
     }
 }
 
