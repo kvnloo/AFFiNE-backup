@@ -8,34 +8,27 @@ use blocksuite_playground_doc::read::*;
 use super::{
     CacheEntry, CachedItem, CleanBase, Item, ItemEnv, Label, LayeredBounds, MindmapEdges, P,
     SurfaceLayout, TextStyle, WorldBounds, WorldBoundsLookup, is_surface_element_visible,
-    layout_connector_item, layout_shape, sort_surface_elements_hierarchically, strokes,
-    world_override,
+    layout_connector_item, layout_shape, strokes, world_override,
 };
 
-pub(super) fn build_ordered_indices(
+pub(in crate::surface) fn build_ordered_indices(
     doc_root: Option<&BlockNode>,
     elements: &[SurfaceElement],
     collapsed_hidden: &BTreeSet<String>,
 ) -> Rc<[usize]> {
-    let ordered: Vec<(usize, &SurfaceElement)> = elements
+    let visible = elements
         .iter()
         .enumerate()
         .filter(|(_, e)| is_surface_element_visible(e, collapsed_hidden))
-        .collect();
+        .map(|(idx, e)| (e.id.as_str(), idx));
     if let Some(root) = doc_root {
         crate::edgeless::Layers::from_root(root)
-            .sort_by_id(ordered.into_iter().map(|(idx, e)| (e.id.as_str(), idx)))
+            .sort_by_id(visible)
             .into()
     } else {
-        let index_by_ptr: HashMap<usize, usize> = ordered
-            .iter()
-            .map(|&(idx, e)| (std::ptr::from_ref(e) as usize, idx))
-            .collect();
-        let mut refs: Vec<&SurfaceElement> = ordered.into_iter().map(|(_, e)| e).collect();
-        sort_surface_elements_hierarchically(elements, &mut refs);
-        refs.into_iter()
-            .filter_map(|e| index_by_ptr.get(&(std::ptr::from_ref(e) as usize)).copied())
-            .collect()
+        crate::edgeless::Layers::from_surface_elements(elements)
+            .sort_by_id(visible)
+            .into()
     }
 }
 

@@ -217,23 +217,6 @@ impl<'a> Layers<'a> {
         keyed.into_iter().map(|(_, item)| item).collect()
     }
 
-    pub(crate) fn sort_slice_by_id<'b, T: Copy>(
-        &'b self,
-        items: &mut [T],
-        id_of: impl Fn(T) -> &'b str,
-    ) {
-        if self.parents.is_empty() {
-            items.sort_by(|a, b| self.index_of(id_of(*a)).cmp(self.index_of(id_of(*b))));
-            return;
-        }
-        let paths: Vec<_> = items.iter().map(|item| self.path(id_of(*item))).collect();
-        let mut keyed: Vec<_> = paths.iter().zip(items.iter().copied()).collect();
-        stable_sort(&mut keyed, |a, b| cmp_paths(a.0, b.0));
-        for (slot, (_, item)) in items.iter_mut().zip(keyed) {
-            *slot = item;
-        }
-    }
-
     pub(crate) fn merge<'b>(
         &self,
         items: impl IntoIterator<Item = (&'b str, PaintItem)>,

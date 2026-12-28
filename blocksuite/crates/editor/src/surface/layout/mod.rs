@@ -1,8 +1,10 @@
 mod items;
 
+#[cfg(test)]
+pub(super) use items::build_ordered_indices;
 pub(super) use items::layout_non_connector_item;
 
-use items::{build_ordered_indices, build_shapes_map, intern_id, try_layout_incremental_drag};
+use items::{build_shapes_map, intern_id, try_layout_incremental_drag};
 
 use super::{
     P, WorldBounds,
@@ -17,7 +19,7 @@ use super::{
         resolve_bounds_with_flag,
     },
     paint::{Item, ItemPaint, Label, layout_shape},
-    sort_surface_elements_hierarchically, strokes,
+    strokes,
 };
 use crate::PlaygroundTheme;
 use blocksuite_playground_doc::read::*;
@@ -295,7 +297,7 @@ fn layout_items(
         let topologies = mindmap_topologies(elements, previous.map(|o| &o.structure.topologies));
         let (bounds, collapsed_hidden, auto) =
             resolve_bounds_with_flag(elements, external_bounds, &topologies, overrides);
-        let ordered_indices = build_ordered_indices(doc_root, elements, &collapsed_hidden);
+        let ordered_indices = items::build_ordered_indices(doc_root, elements, &collapsed_hidden);
         let shapes = build_shapes_map(elements, previous);
         let (mut has_containers, mut connector_count) = (false, 0usize);
         for &idx in ordered_indices.iter() {

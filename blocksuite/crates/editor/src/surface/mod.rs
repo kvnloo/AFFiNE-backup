@@ -137,18 +137,6 @@ pub(crate) fn resolve_surface_scene_bounds(
     (bounds, collapsed_hidden)
 }
 
-/// Sorts surface elements in hierarchical z-order matching `edgeless::order::Layers`:
-/// every `Group` / `Mindmap` container sits at its own `index` relative to sibling
-/// elements, while its member nodes immediately follow it (painting above mindmap branch
-/// connectors without lifting earlier unrelated shapes above later mindmap branches).
-pub(super) fn sort_surface_elements_hierarchically<'a>(
-    all_elements: &'a [blocksuite_playground_doc::read::SurfaceElement],
-    ordered: &mut [&'a blocksuite_playground_doc::read::SurfaceElement],
-) {
-    crate::edgeless::Layers::from_surface_elements(all_elements)
-        .sort_slice_by_id(ordered, |e| e.id.as_str());
-}
-
 /// Returns `true` when any routed branch connector of `mindmap` intersects `(fx, fy, fw, fh)`.
 pub(crate) fn mindmap_intersects_rect(
     mindmap: &blocksuite_playground_doc::read::SurfaceMindmap,
@@ -417,9 +405,8 @@ mod tests {
     }
 
     fn sorted_seeds(elements: &[SurfaceElement]) -> Vec<i32> {
-        let mut ordered: Vec<_> = elements.iter().collect();
-        sort_surface_elements_hierarchically(elements, &mut ordered);
-        ordered.iter().map(|e| e.seed).collect()
+        crate::edgeless::Layers::from_surface_elements(elements)
+            .sort_by_id(elements.iter().map(|e| (e.id.as_str(), e.seed)))
     }
 
     /// The previous comparator: `BTreeMap` lookups, heap paths, and an insertion sort
@@ -437,10 +424,18 @@ mod tests {
             };
             for e in elements {
                 reference.indices.insert(&e.id, &e.index);
-                if let SurfaceElementKind::Group { children, .. } = &e.kind {
-                    for child in children {
-                        reference.set_parent(child, &e.id);
+                match &e.kind {
+                    SurfaceElementKind::Group { children, .. } => {
+                        for child in children {
+                            reference.set_parent(child, &e.id);
+                        }
                     }
+                    SurfaceElementKind::Mindmap(map) => {
+                        for child in map.nodes.keys() {
+                            reference.set_parent(child, &e.id);
+                        }
+                    }
+                    _ => {}
                 }
             }
             reference
@@ -630,7 +625,6 @@ mod tests {
 
     #[test]
     fn surface_and_edgeless_layer_order_match() {
-        use crate::edgeless::Layers;
         use blocksuite_playground_doc::read::{
             BlockContent, BlockNode, MindmapNodeDetail, SurfaceMindmap,
         };
@@ -653,16 +647,30 @@ mod tests {
         map.kind = SurfaceElementKind::Mindmap(SurfaceMindmap {
             layout_type: Default::default(),
             style: Default::default(),
-            nodes: BTreeMap::from([(
-                "leaf".into(),
-                MindmapNodeDetail {
-                    index: "a0".into(),
-                    parent: None,
-                    collapsed: false,
-                },
-            )]),
+            nodes: BTreeMap::from([
+                (
+                    "leaf".into(),
+                    MindmapNodeDetail {
+                        index: "a0".into(),
+                        parent: None,
+                        collapsed: true,
+                    },
+                ),
+                (
+                    "folded".into(),
+                    MindmapNodeDetail {
+                        index: "a1".into(),
+                        parent: Some("leaf".into()),
+                        collapsed: false,
+                    },
+                ),
+            ]),
         });
-        nested.extend([map, element(13, "leaf", "a0", None)]);
+        nested.extend([
+            map,
+            element(13, "leaf", "a0", None),
+            element(14, "folded", "a1", None),
+        ]);
 
         for elements in [flat, nested] {
             let root = BlockNode {
@@ -679,9 +687,19 @@ mod tests {
             let BlockContent::Surface { elements, .. } = &root.content else {
                 unreachable!();
             };
-            let expected = Layers::from_root(&root)
-                .sort_by_id(elements.iter().map(|e| (e.id.as_str(), e.seed)));
-            assert_eq!(sorted_seeds(elements), expected);
+            let reference = Reference::new(elements).sort(elements);
+            assert_eq!(sorted_seeds(elements), reference);
+
+            let hidden = collect_collapsed_hidden_ids(elements);
+            let expected: Vec<_> = reference
+                .into_iter()
+                .map(|seed| seed as usize)
+                .filter(|&idx| elements[idx].id != "folded")
+                .collect();
+            let without_root = layout::build_ordered_indices(None, elements, &hidden);
+            let with_root = layout::build_ordered_indices(Some(&root), elements, &hidden);
+            assert_eq!(without_root, with_root);
+            assert_eq!(with_root.as_ref(), expected);
         }
     }
 
