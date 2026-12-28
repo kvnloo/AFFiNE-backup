@@ -102,6 +102,10 @@ pub fn summarize_element_toolbar(
         )
     });
     let has_frame_actions = single.is_some_and(|i| i.kind == SpatialItemKind::Frame);
+    let can_ungroup_frames = !mixed_kinds
+        && selection_kind == SpatialItemKind::Frame
+        && selected_count >= 2
+        && selected_items.iter().any(|i| !i.locked);
     let has_group_actions = single.is_some_and(|i| i.kind == SpatialItemKind::Group);
     let mindmap = single
         .filter(|i| i.in_mindmap)
@@ -560,6 +564,7 @@ pub fn summarize_element_toolbar(
         has_note_shadow,
         note_is_page_root,
         has_frame_actions,
+        can_ungroup_frames,
         has_group_actions,
         is_highlighter_width: has_highlighter_width && !has_standard_width,
         is_note_fill: has_note_fill && !has_non_note_fill,

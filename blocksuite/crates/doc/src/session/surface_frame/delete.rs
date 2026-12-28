@@ -155,6 +155,56 @@ impl PageDocSession {
         )
     }
 
+    /// Ungroup one or more `affine:frame` blocks in a single atomic undoable transaction:
+    /// clears each Frame's `prop:childElementIds` and deletes only the Frame block itself,
+    /// leaving all referenced child blocks and surface elements intact.
+    pub fn ungroup_frames(&mut self, frame_ids: &[&str], now_ms: u64) -> DocResult<PageCommit> {
+        if frame_ids.is_empty() {
+            return Ok(None);
+        }
+        let snap = self.read_page_snapshot_arc()?;
+        let index = SnapshotIndex::new(&snap);
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut valid_frames: Vec<String> = Vec::new();
+        let mut clear_frame_children: Vec<(String, Vec<String>)> = Vec::new();
+        for &fid in frame_ids {
+            if !seen.insert(fid) {
+                continue;
+            }
+            let Some(node) = index.blocks.get(fid).copied() else {
+                continue;
+            };
+            if !matches!(node.content, BlockContent::Frame { .. }) {
+                continue;
+            }
+            valid_frames.push(fid.to_string());
+            if let Some(children) = node
+                .props
+                .get("prop:childElementIds")
+                .and_then(|v| v.as_object())
+            {
+                let keys: Vec<String> = children.keys().cloned().collect();
+                if !keys.is_empty() {
+                    clear_frame_children.push((fid.to_string(), keys));
+                }
+            }
+        }
+        if valid_frames.is_empty() {
+            return Ok(None);
+        }
+        let frame_refs: Vec<&str> = valid_frames.iter().map(String::as_str).collect();
+        self.delete_blocks_and_elements_inner(
+            &frame_refs,
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+            &clear_frame_children,
+            now_ms,
+        )
+    }
+
     /// Delete blocks and surface elements while also applying incremental MindMap `children`
     /// removals and surviving node `xywh` relayout updates in the exact same single
     /// `structural_edit` transaction (`1` undo step).
@@ -166,6 +216,30 @@ impl PageDocSession {
         protected_block_ids: &[&str],
         mindmap_removals: &[(String, String, Vec<String>)],
         relayout_xywh: &[(String, String, [f64; 4])],
+        now_ms: u64,
+    ) -> DocResult<PageCommit> {
+        self.delete_blocks_and_elements_inner(
+            block_ids,
+            surface_elements,
+            protected_block_ids,
+            mindmap_removals,
+            relayout_xywh,
+            true,
+            &[],
+            now_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn delete_blocks_and_elements_inner(
+        &mut self,
+        block_ids: &[&str],
+        surface_elements: &[(&str, &str)],
+        protected_block_ids: &[&str],
+        mindmap_removals: &[(String, String, Vec<String>)],
+        relayout_xywh: &[(String, String, [f64; 4])],
+        expand_frame_children: bool,
+        clear_frame_children: &[(String, Vec<String>)],
         now_ms: u64,
     ) -> DocResult<PageCommit> {
         let snap = self.read_page_snapshot_arc()?;
@@ -192,7 +266,7 @@ impl PageDocSession {
                 let Some(node) = node else {
                     continue;
                 };
-                if !matches!(node.content, BlockContent::Frame { .. }) {
+                if !expand_frame_children || !matches!(node.content, BlockContent::Frame { .. }) {
                     continue;
                 }
                 let Some(children) = node
@@ -453,7 +527,11 @@ impl PageDocSession {
 
         let mindmap_removals = mindmap_removals.to_vec();
         let relayout_xywh = relayout_xywh.to_vec();
+        let clear_frame_children = clear_frame_children.to_vec();
         self.structural_edit(now_ms, move |page| {
+            for (fid, removes) in &clear_frame_children {
+                page.apply_frame_child_element_ids_delta(fid, &[], removes)?;
+            }
             for (sid, eid) in &all_surf {
                 page.remove_surface_element(sid, eid, now_ms)?;
             }
@@ -1150,5 +1228,174 @@ mod tests {
                 assert_eq!(opt.read_page_snapshot().unwrap(), opt_snap, "{name} redo");
             }
         }
+    }
+
+    #[test]
+    fn ungroup_frames_preserves_all_children_and_roundtrips_undo_redo() {
+        let mut page = PageDocSession::new("ungroup", 17).unwrap();
+        page.structural_edit(1, |page| {
+            page.add_block("root", BlockSpec::Page { title: "T".into() }, None, None, 1)?;
+            page.add_block("surf", BlockSpec::Surface, Some("root"), None, 1)?;
+            page.add_block(
+                "note1",
+                BlockSpec::Note {
+                    xywh: Some("[10,10,200,120]".into()),
+                },
+                Some("root"),
+                None,
+                1,
+            )?;
+            page.add_block(
+                "inner-frame",
+                BlockSpec::Frame {
+                    title: "Inner".into(),
+                    xywh: Some("[0,0,300,200]".into()),
+                    presentation_index: Some("a0".into()),
+                },
+                Some("surf"),
+                None,
+                1,
+            )?;
+            page.add_block(
+                "outer-frame",
+                BlockSpec::Frame {
+                    title: "Outer".into(),
+                    xywh: Some("[-40,-40,400,300]".into()),
+                    presentation_index: Some("a1".into()),
+                },
+                Some("surf"),
+                None,
+                1,
+            )?;
+            page.add_surface_element("surf", "s1", "a0", shape(1), 1)?;
+            page.add_surface_element("surf", "s2", "a1", shape(2), 1)?;
+            page.add_surface_element(
+                "surf",
+                "c1",
+                "a2",
+                SurfaceElementSpec::Connector {
+                    mode: 1,
+                    source: ConnectorEndpointSpec {
+                        id: Some("s1".into()),
+                        position: None,
+                    },
+                    target: ConnectorEndpointSpec {
+                        id: Some("s2".into()),
+                        position: None,
+                    },
+                    seed: 3,
+                    text: None,
+                    label_xywh: None,
+                },
+                1,
+            )?;
+            page.add_surface_element(
+                "surf",
+                "b1",
+                "a3",
+                SurfaceElementSpec::Brush {
+                    xywh: "[20,20,40,40]".into(),
+                    points: vec![vec![0.0, 0.0], vec![40.0, 40.0]],
+                    seed: 4,
+                },
+                1,
+            )?;
+            page.apply_frame_child_element_ids_delta(
+                "inner-frame",
+                &["note1".into(), "s1".into()],
+                &[],
+            )?;
+            page.apply_frame_child_element_ids_delta(
+                "outer-frame",
+                &[
+                    "inner-frame".into(),
+                    "note1".into(),
+                    "s1".into(),
+                    "s2".into(),
+                    "c1".into(),
+                    "b1".into(),
+                ],
+                &[],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let _ = page.stop_capturing();
+        let before_snap = page.read_page_snapshot().unwrap();
+
+        // 1. Ungroup outer frame: outer-frame removed, inner-frame + note1 + s1/s2/c1/b1 intact.
+        let commit = page.ungroup_frames(&["outer-frame"], 10).unwrap();
+        assert!(commit.is_some());
+        let after = page.read_page_snapshot().unwrap();
+        assert!(after.block("outer-frame").is_none());
+        assert!(after.block("inner-frame").is_some());
+        assert!(after.block("note1").is_some());
+        let surf_ids: Vec<&str> = match &after.block("surf").unwrap().content {
+            BlockContent::Surface { elements, .. } => {
+                elements.iter().map(|e| e.id.as_str()).collect()
+            }
+            _ => panic!("expected surface"),
+        };
+        for expected in ["s1", "s2", "c1", "b1"] {
+            assert!(
+                surf_ids.contains(&expected),
+                "ungroup must preserve surface element {expected}"
+            );
+        }
+
+        // 2. Single Undo restores outer-frame and its prop:childElementIds verbatim.
+        assert!(page.undo().unwrap().is_some());
+        let undone = page.read_page_snapshot().unwrap();
+        assert_eq!(undone, before_snap);
+        let restored_children = undone
+            .block("outer-frame")
+            .unwrap()
+            .props
+            .get("prop:childElementIds")
+            .and_then(|v| v.as_object())
+            .unwrap();
+        assert_eq!(restored_children.len(), 6);
+
+        // 3. Single Redo removes outer-frame again while preserving every child.
+        assert!(page.redo().unwrap().is_some());
+        let redone = page.read_page_snapshot().unwrap();
+        assert!(redone.block("outer-frame").is_none());
+        assert!(redone.block("inner-frame").is_some());
+        assert!(redone.block("note1").is_some());
+
+        // 4. Undo back to both frames, then multi-frame ungroup removes both frames and keeps all children.
+        assert!(page.undo().unwrap().is_some());
+        let _ = page.stop_capturing();
+        assert!(
+            page.ungroup_frames(&["outer-frame", "inner-frame"], 20)
+                .unwrap()
+                .is_some()
+        );
+        let after_multi = page.read_page_snapshot().unwrap();
+        assert!(after_multi.block("outer-frame").is_none());
+        assert!(after_multi.block("inner-frame").is_none());
+        assert!(after_multi.block("note1").is_some());
+        let surf_ids_multi: Vec<&str> = match &after_multi.block("surf").unwrap().content {
+            BlockContent::Surface { elements, .. } => {
+                elements.iter().map(|e| e.id.as_str()).collect()
+            }
+            _ => panic!("expected surface"),
+        };
+        for expected in ["s1", "s2", "c1", "b1"] {
+            assert!(surf_ids_multi.contains(&expected));
+        }
+
+        // 5. Undo back and verify normal Delete still cascades Frame children as before.
+        assert!(page.undo().unwrap().is_some());
+        let _ = page.stop_capturing();
+        assert!(
+            page.delete_blocks_and_elements_with_connectors(&["outer-frame"], &[], 30)
+                .unwrap()
+                .is_some()
+        );
+        let after_delete = page.read_page_snapshot().unwrap();
+        assert!(after_delete.block("outer-frame").is_none());
+        assert!(after_delete.block("inner-frame").is_none());
+        assert!(after_delete.block("note1").is_none());
     }
 }

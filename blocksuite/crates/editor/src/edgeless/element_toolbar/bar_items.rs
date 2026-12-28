@@ -142,6 +142,22 @@ pub(super) fn append_per_type_items<V: EdgelessElementToolbarHost>(
     if summary.has_frame_actions || summary.has_group_actions {
         let frame = summary.has_frame_actions;
         append_frame_or_group_actions(row, frame, show_tooltips, palette, locale, window, cx);
+    } else if summary.can_ungroup_frames {
+        row.push(
+            btn_size,
+            icon_action_btn(
+                "el-tb-ungroup",
+                ui::snap_id!("chrome.edgeless_element_toolbar.ungroup"),
+                Key::EditorElementToolbarUngroup.t(locale),
+                ui_tokens::icons::UNGROUP.name,
+                btn_size,
+                false,
+                show_tooltips,
+                palette,
+                EdgelessElementAction::Ungroup,
+                cx,
+            ),
+        );
     }
 
     if let Some(mm) = &summary.mindmap {

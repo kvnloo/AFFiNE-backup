@@ -587,28 +587,54 @@ impl PlaygroundView {
         }
     }
 
-    /// Ungroup a selected `Frame` block: deletes the Frame container while keeping its children intact.
+    /// Ungroup selected unlocked `Frame` block(s): clears each Frame's `prop:childElementIds`
+    /// and deletes only the Frame container(s) while keeping all children intact.
     pub(crate) fn edgeless_ungroup_frame(&mut self, cx: &mut Context<Self>) -> bool {
         if self.is_edgeless_write_readonly() {
             return false;
         }
-        let Some(single) = self.edgeless.authoring.single_selected().cloned() else {
+        let Some(snapshot) = self.snapshot.as_deref() else {
             return false;
         };
-        if single.kind != SpatialItemKind::Frame || single.locked {
+        let frame_ids: Vec<String> = self
+            .edgeless
+            .authoring
+            .selection
+            .iter()
+            .filter(|id| {
+                let Some(node) = snapshot.block(id) else {
+                    return false;
+                };
+                if !matches!(
+                    node.content,
+                    blocksuite_playground_doc::read::BlockContent::Frame { .. }
+                ) {
+                    return false;
+                }
+                let locked = self
+                    .edgeless
+                    .authoring
+                    .painted_items
+                    .iter()
+                    .find(|item| item.id == id.as_str())
+                    .map(|item| item.locked)
+                    .unwrap_or_else(|| super::prop_bool(node, "prop:lockedBySelf", false));
+                !locked
+            })
+            .cloned()
+            .collect();
+        if frame_ids.is_empty() {
             return false;
         }
-        let child_ids = single.frame_children.clone();
-        let frame_id = single.id.clone();
+        let frame_refs: Vec<&str> = frame_ids.iter().map(String::as_str).collect();
         let now_ms = self.now_ms(cx) as u64;
-        let commit = self.page_mut().ok().and_then(|page| {
-            page.delete_blocks_and_elements_preserving(&[frame_id.as_str()], &[], &[], now_ms)
-                .ok()
-                .flatten()
-        });
+        let commit = self
+            .page_mut()
+            .ok()
+            .and_then(|page| page.ungroup_frames(&frame_refs, now_ms).ok().flatten());
         if let Some(commit) = commit {
             self.did_edgeless_doc_commit(commit, cx);
-            self.edgeless.authoring.selection = child_ids.into_iter().collect();
+            self.edgeless.authoring.selection.clear();
             return true;
         }
         false
@@ -797,5 +823,216 @@ mod tests {
             WorldRect::new(580.0, 260.0, 90.0, 90.0),
             "standalone Frame wrap must match JS 0.27.5 bound.expand(40) without 120px floor"
         );
+    }
+
+    #[test]
+    fn frame_section_ungroup_preserves_workspace_overview_children_and_undo_redo() {
+        use crate::edgeless::EdgelessElementAction;
+        use blocksuite_playground_doc::read::BlockContent;
+
+        let state = crate::showcase::seed_showcase_doc().expect("showcase doc");
+        let (_platform, app, win, hw) = start_edgeless(state, 1280, 800, (0.0, 0.0), 1.0);
+        let undo_edgeless = || {
+            app.update(|cx| {
+                win.update(cx, |v, _, cx| {
+                    let c = v.page_mut().unwrap().undo().unwrap().expect("undo commit");
+                    v.did_edgeless_doc_commit(c, cx);
+                })
+            })
+            .unwrap();
+            hw.request_frame();
+        };
+        let redo_edgeless = || {
+            app.update(|cx| {
+                win.update(cx, |v, _, cx| {
+                    let c = v.page_mut().unwrap().redo().unwrap().expect("redo commit");
+                    v.did_edgeless_doc_commit(c, cx);
+                })
+            })
+            .unwrap();
+            hw.request_frame();
+        };
+
+        let (orig_frame_id, orig_surface_count) = app
+            .update(|cx| {
+                win.read_with(cx, |v, _| {
+                    let snap = v.snapshot.as_ref().unwrap();
+                    let root = snap.root.as_ref().unwrap();
+                    let frame = root
+                        .walk()
+                        .find(|n| matches!(n.content, BlockContent::Frame { .. }))
+                        .expect("showcase Workspace Overview frame");
+                    let surf_count = root
+                        .walk()
+                        .find_map(|n| match &n.content {
+                            BlockContent::Surface { elements, .. } => Some(elements.len()),
+                            _ => None,
+                        })
+                        .unwrap_or(0);
+                    (frame.id.clone(), surf_count)
+                })
+            })
+            .unwrap();
+        assert!(orig_surface_count > 0);
+
+        // Wrap existing Workspace Overview frame + all its contents in a new outer Frame via Frame section.
+        let outer_frame_id = app
+            .update(|cx| {
+                win.update(cx, |v, _, cx| {
+                    let all_ids: Vec<String> = v
+                        .edgeless
+                        .authoring
+                        .painted_items
+                        .iter()
+                        .map(|i| i.id.clone())
+                        .collect();
+                    v.edgeless_set_selection(all_ids, cx);
+                    assert!(v.edgeless_wrap_selection_in_frame(cx));
+                    let sel = v.edgeless_selection();
+                    assert_eq!(sel.len(), 1);
+                    sel.iter().next().unwrap().clone()
+                })
+            })
+            .unwrap();
+        hw.request_frame();
+        assert_ne!(outer_frame_id, orig_frame_id);
+
+        // Ungroup the outer Frame via toolbar action: outer Frame disappears, all children survive, selection clears.
+        app.update(|cx| {
+            win.update(cx, |v, _, cx| {
+                let _ = v.page_mut().unwrap().stop_capturing();
+                v.apply_edgeless_element_action(EdgelessElementAction::Ungroup, cx);
+            })
+        })
+        .unwrap();
+        hw.request_frame();
+        app.update(|cx| {
+            win.read_with(cx, |v, _| {
+                let snap = v.snapshot.as_ref().unwrap();
+                assert!(snap.block(&outer_frame_id).is_none(), "outer frame removed");
+                assert!(
+                    snap.block(&orig_frame_id).is_some(),
+                    "inner Workspace Overview frame must survive ungroup"
+                );
+                let surf_count = snap
+                    .root
+                    .as_ref()
+                    .unwrap()
+                    .walk()
+                    .find_map(|n| match &n.content {
+                        BlockContent::Surface { elements, .. } => Some(elements.len()),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                assert_eq!(
+                    surf_count, orig_surface_count,
+                    "all surface elements must survive Frame ungroup"
+                );
+                assert!(
+                    v.edgeless_selection().is_empty(),
+                    "selection must clear on Frame ungroup to match JS 0.27.5"
+                );
+            })
+        })
+        .unwrap();
+
+        // Single Undo restores outer Frame + its childElementIds; Redo removes outer Frame again while keeping children.
+        undo_edgeless();
+        app.update(|cx| {
+            win.read_with(cx, |v, _| {
+                let snap = v.snapshot.as_ref().unwrap();
+                let restored = snap
+                    .block(&outer_frame_id)
+                    .expect("Undo restores outer frame");
+                let restored_children = restored
+                    .props
+                    .get("prop:childElementIds")
+                    .and_then(|v| v.as_object())
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                assert!(restored_children > 0);
+            })
+        })
+        .unwrap();
+
+        redo_edgeless();
+        app.update(|cx| {
+            win.read_with(cx, |v, _| {
+                let snap = v.snapshot.as_ref().unwrap();
+                assert!(snap.block(&outer_frame_id).is_none());
+                assert!(snap.block(&orig_frame_id).is_some());
+            })
+        })
+        .unwrap();
+
+        // Undo back to having both frames; multi-select both frames -> toolbar exposes Ungroup -> ungroups both!
+        undo_edgeless();
+        app.update(|cx| {
+            win.update(cx, |v, _, cx| {
+                v.edgeless_set_selection([outer_frame_id.clone(), orig_frame_id.clone()], cx);
+            })
+        })
+        .unwrap();
+        hw.request_frame();
+        let multi_snap = app
+            .update(|cx| win.update(cx, |_, w, _| w.frame_snapshot().clone()))
+            .unwrap();
+        assert!(
+            multi_snap
+                .elements
+                .contains_key("chrome.edgeless_element_toolbar.ungroup"),
+            "multi-selected Frames must expose Ungroup toolbar button"
+        );
+        app.update(|cx| {
+            win.update(cx, |v, _, cx| {
+                let _ = v.page_mut().unwrap().stop_capturing();
+                v.apply_edgeless_element_action(EdgelessElementAction::Ungroup, cx);
+            })
+        })
+        .unwrap();
+        hw.request_frame();
+        app.update(|cx| {
+            win.read_with(cx, |v, _| {
+                let snap = v.snapshot.as_ref().unwrap();
+                assert!(snap.block(&outer_frame_id).is_none());
+                assert!(snap.block(&orig_frame_id).is_none());
+                let surf_count = snap
+                    .root
+                    .as_ref()
+                    .unwrap()
+                    .walk()
+                    .find_map(|n| match &n.content {
+                        BlockContent::Surface { elements, .. } => Some(elements.len()),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                assert_eq!(surf_count, orig_surface_count);
+            })
+        })
+        .unwrap();
+
+        // Undo back, lock outer_frame -> Ungroup must be a no-op.
+        undo_edgeless();
+        app.update(|cx| {
+            win.update(cx, |v, _, cx| {
+                v.edgeless_set_selection([outer_frame_id.clone()], cx);
+                v.apply_edgeless_element_action(EdgelessElementAction::ToggleLock, cx);
+            })
+        })
+        .unwrap();
+        hw.request_frame();
+        app.update(|cx| {
+            win.update(cx, |v, _, cx| {
+                assert!(!v.edgeless_ungroup_frame(cx));
+                assert!(
+                    v.snapshot
+                        .as_ref()
+                        .unwrap()
+                        .block(&outer_frame_id)
+                        .is_some()
+                );
+            })
+        })
+        .unwrap();
     }
 }
