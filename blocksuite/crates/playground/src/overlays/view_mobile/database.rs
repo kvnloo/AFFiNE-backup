@@ -266,6 +266,7 @@ impl PlaygroundView {
         self.flow
             .database_state
             .step_calendar_month(block_id, current, delta_months);
+        self.clear_database_hover_fields();
         cx.notify();
     }
 
@@ -280,6 +281,7 @@ impl PlaygroundView {
         self.flow
             .database_state
             .set_calendar_month(block_id, Some((y as i32, m)));
+        self.clear_database_hover_fields();
         cx.notify();
     }
 
@@ -297,6 +299,7 @@ impl PlaygroundView {
                 self.flow.database_state.clear_mobile_readonly_notices();
             }
             self.env_rev += 1;
+            self.clear_database_hover_fields();
             cx.notify();
         }
     }

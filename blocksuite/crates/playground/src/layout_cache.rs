@@ -56,6 +56,17 @@ pub(crate) struct LayoutKey {
     pub(crate) environment: LayoutEnvironment,
 }
 
+impl LayoutKey {
+    pub(crate) fn matches_hover_revs(
+        &self,
+        (doc_rev, db_revision, env_rev): (u64, u64, u64),
+    ) -> bool {
+        self.doc_rev == doc_rev
+            && self.db_revision == db_revision
+            && self.environment.env_rev == env_rev
+    }
+}
+
 /// The inputs that every block reads. A pass reuses unchanged blocks only while these are equal.
 #[derive(Clone, PartialEq)]
 pub(crate) struct LayoutEnvironment {

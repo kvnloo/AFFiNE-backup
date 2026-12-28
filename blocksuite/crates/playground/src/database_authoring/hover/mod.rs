@@ -244,6 +244,11 @@ pub(crate) struct DatabaseHoverState {
     pub cursor: Option<CursorStyle>,
     pub last_pointer: Option<(f32, f32)>,
     pub doc_rev: u64,
+    /// `DatabaseFlowState::revision()` when hover was resolved, so view-local changes (month
+    /// switch, `Today`, active view, popovers) invalidate stale hover rects and cursors at once.
+    pub database_rev: u64,
+    /// `PlaygroundView::env_rev` when hover was resolved (read-only / environment changes).
+    pub env_rev: u64,
     /// `(pan_x, pan_y, zoom)` bits in Edgeless mode so pan/zoom invalidates stale hover at once.
     pub camera_key: Option<(u32, u32, u32)>,
     /// `(block_id, row_id, column_id)` of the cell the last press landed on, so a double click
@@ -252,7 +257,7 @@ pub(crate) struct DatabaseHoverState {
 }
 
 impl DatabaseHoverState {
-    /// Store a resolved hover for `(doc_rev, camera_key)` and return `true` when the hover
+    /// Store a resolved hover for `(revs, camera_key)` and return `true` when the hover
     /// paint must refresh. A pointer move that keeps the block, the target, and the cursor
     /// copies no strings; it only records the new keys.
     fn store(
@@ -260,16 +265,23 @@ impl DatabaseHoverState {
         block_id: Option<&str>,
         target: Option<HoverTargetRef<'_>>,
         cursor: Option<CursorStyle>,
-        doc_rev: u64,
+        revs: (u64, u64, u64),
         camera_key: Option<(u32, u32, u32)>,
     ) -> bool {
+        let (doc_rev, database_rev, env_rev) = revs;
         let same_block = self.block_id.as_deref() == block_id;
         let same_target = self.target.as_ref().map(|t| t.map(String::as_str, |c| c)) == target;
         if same_block && same_target && self.cursor == cursor {
-            if self.doc_rev == doc_rev && self.camera_key == camera_key {
+            if self.doc_rev == doc_rev
+                && self.database_rev == database_rev
+                && self.env_rev == env_rev
+                && self.camera_key == camera_key
+            {
                 return false;
             }
             self.doc_rev = doc_rev;
+            self.database_rev = database_rev;
+            self.env_rev = env_rev;
             self.camera_key = camera_key;
             return true;
         }
@@ -287,6 +299,8 @@ impl DatabaseHoverState {
         }
         self.cursor = cursor;
         self.doc_rev = doc_rev;
+        self.database_rev = database_rev;
+        self.env_rev = env_rev;
         self.camera_key = camera_key;
         true
     }
@@ -367,8 +381,20 @@ impl PlaygroundView {
         })
     }
 
+    pub(crate) fn current_database_hover_revs(&self) -> (u64, u64, u64) {
+        (
+            self.doc_rev,
+            self.flow.database_state.revision(),
+            self.env_rev,
+        )
+    }
+
     pub(crate) fn database_hover_is_current(&self) -> bool {
-        self.database_hover.doc_rev == self.doc_rev
+        (
+            self.database_hover.doc_rev,
+            self.database_hover.database_rev,
+            self.database_hover.env_rev,
+        ) == self.current_database_hover_revs()
             && self.database_hover.camera_key == self.current_database_hover_camera_key()
     }
 
@@ -413,10 +439,32 @@ impl PlaygroundView {
         }
     }
 
-    /// Recompute database hover from the last known screen pointer position (used after scroll).
+    /// Recompute database hover from the last known screen pointer position (used after scroll
+    /// or pointer-down state updates).
     pub(crate) fn refresh_database_hover(&mut self, window: &Window, cx: &mut Context<Self>) {
         let pos = self.database_hover.last_pointer;
         self.update_database_hover(pos, window, cx);
+    }
+
+    /// Ensure Page layout and cached `database_hits` match the current doc/database/env revisions
+    /// before hover resolution. Steady-state `MouseMove` returns in O(1) without relayout.
+    pub(super) fn sync_page_layout_for_hover(&mut self, window: &Window, cx: &Context<Self>) {
+        if self
+            .layout
+            .as_ref()
+            .is_some_and(|(key, _)| key.matches_hover_revs(self.current_database_hover_revs()))
+        {
+            return;
+        }
+        let (_, canvas_size) = self.canvas_rect(window);
+        let viewport_width = f32::from(canvas_size.width);
+        if viewport_width <= 0.0 {
+            return;
+        }
+        let geometry = self.current_page_geometry(viewport_width);
+        self.flow.database_state.mobile_readonly = self.database_readonly;
+        self.flow.database_state.clock_ms = self.local_calendar_now(cx).0;
+        let _ = self.ensure_layout(geometry.column_width, window);
     }
 
     /// True when a fullscreen modal or global command/language menu blocks underlying database hover.
@@ -476,7 +524,7 @@ mod tests {
         for (i, (block, target, cursor, doc_rev, refresh)) in steps.into_iter().enumerate() {
             let stored_block = state.block_id.as_deref().map(str::as_ptr);
             assert_eq!(
-                state.store(block, target.clone(), cursor, doc_rev, None),
+                state.store(block, target.clone(), cursor, (doc_rev, 0, 0), None),
                 refresh,
                 "step {i}"
             );
