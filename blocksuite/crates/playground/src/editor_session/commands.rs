@@ -219,7 +219,7 @@ impl PlaygroundView {
         }
         self.editor.last_typing = None;
         self.editor.preedit = None;
-        self.did_history_edit(Some(commit), w, cx);
+        self.did_history_edit(Some(commit), redo, w, cx);
         self.prune_dangling_selection(Some(w), cx);
         Ok(())
     }
@@ -449,7 +449,7 @@ impl PlaygroundView {
                 )
             };
             let page = self.page_mut()?;
-            if let Some((start, length, attrs)) = link {
+            let commit = if let Some((start, length, attrs)) = link {
                 page.structural_edit(now, |page| {
                     page.format_text(&id, "prop:text", start, length, attrs, now)?;
                     split(page)?;
@@ -468,12 +468,16 @@ impl PlaygroundView {
                         slot,
                         crate::layout_splice::FlowSpliceOp::Split {
                             edited_id: id.clone(),
-                            new_id,
+                            new_id: new_id.clone(),
                         },
                     ));
                 }
                 commit
+            };
+            if commit.is_some() {
+                self.record_split_local_collapse(&id, &new_id, offset, node);
             }
+            commit
         } else {
             let Some(root) = snap_ref.root.as_ref() else {
                 return Ok(());

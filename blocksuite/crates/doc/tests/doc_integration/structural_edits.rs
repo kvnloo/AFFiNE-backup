@@ -1169,10 +1169,51 @@ fn export_block_tree_marks_embeds_and_keeps_their_bounds_payloads_and_marks() ->
 }
 
 #[test]
-fn split_collapsed_list_at_start_keeps_children_on_original_block() -> DocResult {
-    use blocksuite_playground_doc::schema::ListType;
+fn split_at_start_moves_children_and_collapsed_state_with_undo_redo() -> DocResult {
+    use blocksuite_playground_doc::{
+        read::BlockContent,
+        schema::{ListType, ParagraphType},
+    };
+    use y_octo::{Any, SessionValue};
 
-    for collapsed in [false, true] {
+    let is_collapsed = |snap: &blocksuite_playground_doc::read::PageSnapshot, id: &str| -> bool {
+        match &snap.block(id).unwrap().content {
+            BlockContent::List { collapsed, .. } | BlockContent::Paragraph { collapsed, .. } => {
+                *collapsed
+            }
+            other => panic!("unexpected content for {id}: {other:?}"),
+        }
+    };
+    let text_of = |snap: &blocksuite_playground_doc::read::PageSnapshot, id: &str| -> String {
+        match &snap.block(id).unwrap().content {
+            BlockContent::List { text, .. } | BlockContent::Paragraph { text, .. } => {
+                text.plain.clone()
+            }
+            other => panic!("unexpected content for {id}: {other:?}"),
+        }
+    };
+    let child_ids =
+        |snap: &blocksuite_playground_doc::read::PageSnapshot, id: &str| -> Vec<String> {
+            snap.block(id)
+                .unwrap()
+                .children
+                .iter()
+                .map(|c| c.id.clone())
+                .collect()
+        };
+
+    // 1. Start-of-line split (split_utf16 == 0) across prop:collapsed, locally_collapsed, and expanded.
+    for (name, list_type, prop_collapsed, locally_collapsed) in [
+        ("toggle_prop_collapsed", ListType::Toggle, true, false),
+        (
+            "bulleted_locally_collapsed",
+            ListType::Bulleted,
+            false,
+            true,
+        ),
+        ("numbered_prop_collapsed", ListType::Numbered, true, false),
+        ("todo_expanded", ListType::Todo, false, false),
+    ] {
         let mut page = PageDocSession::new("doc-collapsed-split", 513)?;
         page.add_block(
             "root",
@@ -1193,10 +1234,10 @@ fn split_collapsed_list_at_start_keeps_children_on_original_block() -> DocResult
         page.add_block(
             "parent-list",
             BlockSpec::List {
-                list_type: ListType::Toggle,
+                list_type,
                 text: "Heading".into(),
                 checked: false,
-                order: None,
+                order: (list_type == ListType::Numbered).then_some(1),
             },
             Some("n1"),
             Some(0),
@@ -1214,41 +1255,195 @@ fn split_collapsed_list_at_start_keeps_children_on_original_block() -> DocResult
             Some(0),
             3,
         )?;
+        if prop_collapsed {
+            page.set_block_prop(
+                "parent-list",
+                "prop:collapsed",
+                SessionValue::Any(Any::True),
+                4,
+            )?;
+        }
+        page.stop_capturing()?;
         page.split_text_block_with_collapsed(
             "parent-list",
             "split-list",
             0,
             BlockSpec::List {
-                list_type: ListType::Toggle,
+                list_type,
                 text: String::new(),
                 checked: false,
-                order: None,
+                order: (list_type == ListType::Numbered).then_some(2),
             },
-            collapsed,
-            4,
+            locally_collapsed,
+            10,
         )?;
         let snap = page.read_page_snapshot()?;
-        let parent_children: Vec<&str> = snap
-            .block("parent-list")
-            .unwrap()
-            .children
-            .iter()
-            .map(|c| c.id.as_str())
-            .collect();
-        let split_children: Vec<&str> = snap
-            .block("split-list")
-            .unwrap()
-            .children
-            .iter()
-            .map(|c| c.id.as_str())
-            .collect();
-        if collapsed {
-            assert_eq!(parent_children, vec!["child-list"]);
-            assert!(split_children.is_empty());
-        } else {
-            assert!(parent_children.is_empty());
-            assert_eq!(split_children, vec!["child-list"]);
-        }
+        assert_eq!(text_of(&snap, "parent-list"), "", "{name}");
+        assert_eq!(text_of(&snap, "split-list"), "Heading", "{name}");
+        assert!(child_ids(&snap, "parent-list").is_empty(), "{name}");
+        assert_eq!(child_ids(&snap, "split-list"), vec!["child-list"], "{name}");
+        assert!(!is_collapsed(&snap, "parent-list"), "{name}");
+        assert_eq!(is_collapsed(&snap, "split-list"), prop_collapsed, "{name}");
+
+        // Atomic Undo restores original text, children, and prop:collapsed.
+        assert!(page.undo()?.is_some(), "{name} undo");
+        let undone = page.read_page_snapshot()?;
+        assert!(undone.block("split-list").is_none(), "{name} undo");
+        assert_eq!(text_of(&undone, "parent-list"), "Heading", "{name} undo");
+        assert_eq!(
+            child_ids(&undone, "parent-list"),
+            vec!["child-list"],
+            "{name} undo"
+        );
+        assert_eq!(
+            is_collapsed(&undone, "parent-list"),
+            prop_collapsed,
+            "{name} undo"
+        );
+
+        // Redo re-applies moved children and collapsed state.
+        assert!(page.redo()?.is_some(), "{name} redo");
+        let redone = page.read_page_snapshot()?;
+        assert_eq!(text_of(&redone, "parent-list"), "", "{name} redo");
+        assert_eq!(text_of(&redone, "split-list"), "Heading", "{name} redo");
+        assert!(child_ids(&redone, "parent-list").is_empty(), "{name} redo");
+        assert_eq!(
+            child_ids(&redone, "split-list"),
+            vec!["child-list"],
+            "{name} redo"
+        );
+        assert!(!is_collapsed(&redone, "parent-list"), "{name} redo");
+        assert_eq!(
+            is_collapsed(&redone, "split-list"),
+            prop_collapsed,
+            "{name} redo"
+        );
+    }
+
+    // 2. Mid-line split (split_utf16 > 0) on collapsed list keeps children & collapsed on original
+    // and inserts new sibling right after it.
+    let mut mid = PageDocSession::new("doc-collapsed-mid", 514)?;
+    mid.add_block(
+        "root",
+        BlockSpec::Page {
+            title: "Mid".into(),
+        },
+        None,
+        None,
+        1,
+    )?;
+    mid.add_block(
+        "n1",
+        BlockSpec::Note { xywh: None },
+        Some("root"),
+        Some(0),
+        1,
+    )?;
+    mid.add_block(
+        "p1",
+        BlockSpec::List {
+            list_type: ListType::Toggle,
+            text: "HelloWorld".into(),
+            checked: false,
+            order: None,
+        },
+        Some("n1"),
+        Some(0),
+        2,
+    )?;
+    mid.add_block(
+        "c1",
+        BlockSpec::List {
+            list_type: ListType::Bulleted,
+            text: "Child".into(),
+            checked: false,
+            order: None,
+        },
+        Some("p1"),
+        Some(0),
+        3,
+    )?;
+    mid.set_block_prop("p1", "prop:collapsed", SessionValue::Any(Any::True), 4)?;
+    mid.split_text_block_with_collapsed(
+        "p1",
+        "p2",
+        5,
+        BlockSpec::List {
+            list_type: ListType::Toggle,
+            text: String::new(),
+            checked: false,
+            order: None,
+        },
+        false,
+        5,
+    )?;
+    let snap = mid.read_page_snapshot()?;
+    assert_eq!(child_ids(&snap, "n1"), vec!["p1", "p2"]);
+    assert_eq!(child_ids(&snap, "p1"), vec!["c1"]);
+    assert!(child_ids(&snap, "p2").is_empty());
+    assert!(is_collapsed(&snap, "p1"));
+    assert!(!is_collapsed(&snap, "p2"));
+
+    // 3. Collapsed heading keeps sibling-skip insertion, children, and prop:collapsed intact
+    // at both offset 0 and mid-line.
+    for split_utf16 in [0, 3] {
+        let mut hdoc = PageDocSession::new("doc-collapsed-heading", 515)?;
+        hdoc.add_block("root", BlockSpec::Page { title: "H".into() }, None, None, 1)?;
+        hdoc.add_block(
+            "n1",
+            BlockSpec::Note { xywh: None },
+            Some("root"),
+            Some(0),
+            1,
+        )?;
+        hdoc.add_block(
+            "h1",
+            BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::H1,
+                text: "Section".into(),
+            },
+            Some("n1"),
+            Some(0),
+            2,
+        )?;
+        hdoc.add_block(
+            "h1-child",
+            BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::Text,
+                text: "Nested".into(),
+            },
+            Some("h1"),
+            Some(0),
+            2,
+        )?;
+        hdoc.add_block(
+            "body",
+            BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::Text,
+                text: "Under H1".into(),
+            },
+            Some("n1"),
+            Some(1),
+            3,
+        )?;
+        hdoc.set_block_prop("h1", "prop:collapsed", SessionValue::Any(Any::True), 4)?;
+        hdoc.split_text_block_with_collapsed(
+            "h1",
+            "h2",
+            split_utf16,
+            BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::H1,
+                text: String::new(),
+            },
+            false,
+            5,
+        )?;
+        let snap = hdoc.read_page_snapshot()?;
+        assert_eq!(child_ids(&snap, "n1"), vec!["h1", "body", "h2"]);
+        assert_eq!(child_ids(&snap, "h1"), vec!["h1-child"]);
+        assert!(child_ids(&snap, "h2").is_empty());
+        assert!(is_collapsed(&snap, "h1"));
+        assert!(!is_collapsed(&snap, "h2"));
     }
     Ok(())
 }

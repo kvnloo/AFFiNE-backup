@@ -22,6 +22,7 @@ mod paste_direct;
 mod paste_markdown;
 mod preedit_display;
 mod selection_guard;
+mod split_collapse;
 #[cfg(test)]
 mod tests_document_range;
 #[cfg(test)]
@@ -483,6 +484,7 @@ impl PlaygroundView {
     pub(crate) fn did_history_edit(
         &mut self,
         mut commit: Option<Commit>,
+        redo: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -492,7 +494,7 @@ impl PlaygroundView {
             .is_none()
             .then(|| self.prepare_history_flow_splice())
             .flatten();
-        self.did_edit_inner(update, dirty, Some(w), true, cx);
+        self.did_edit_inner(update, dirty, Some(w), true, Some(redo), cx);
         self.finish_history_flow_splice(splice_pre);
     }
 
@@ -503,7 +505,7 @@ impl PlaygroundView {
         w: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        self.did_edit_inner(commit.map(|c| c.update), dirty, w, false, cx);
+        self.did_edit_inner(commit.map(|c| c.update), dirty, w, false, None, cx);
     }
 
     fn did_edit_inner(
@@ -512,6 +514,7 @@ impl PlaygroundView {
         dirty: Option<&str>,
         w: Option<&mut Window>,
         label_history: bool,
+        history_redo: Option<bool>,
         cx: &mut Context<Self>,
     ) {
         if let (Some(update), Some(id)) = (update, self.page_id.clone()) {
@@ -532,8 +535,13 @@ impl PlaygroundView {
                 self.sync_active_page_directory_preview();
             }
         } else {
+            let prev_split_to_present =
+                history_redo.and_then(|_| self.snapshot_split_link_presence());
             let label_history_window = label_history.then(|| w.as_deref()).flatten();
             self.refresh_document_with_label_history(label_history_window);
+            if let (Some(redo), Some(prev_to_present)) = (history_redo, prev_split_to_present) {
+                self.sync_split_local_collapse_on_history(redo, &prev_to_present);
+            }
             self.prune_local_collapsed();
         }
         let current_title = self

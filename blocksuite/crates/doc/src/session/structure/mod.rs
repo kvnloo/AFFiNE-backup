@@ -234,13 +234,21 @@ impl PageDocSession {
         let children = graph
             .get(block_id)
             .ok_or_else(|| DocError::BlockNotFound(block_id.into()))?;
-        let collapsed = locally_collapsed
-            || matches!(
-                self.session
-                    .get_map_value(&block_target(block_id), "prop:collapsed")?,
-                Some(SessionReadValue::Any(Any::True))
-            );
+        let prop_collapsed = matches!(
+            self.session
+                .get_map_value(&block_target(block_id), "prop:collapsed")?,
+            Some(SessionReadValue::Any(Any::True))
+        );
+        let collapsed = locally_collapsed || prop_collapsed;
         let is_page = matches!(self.session.get_map_value(&block_target(block_id),"sys:flavour")?,Some(SessionReadValue::Any(Any::String(f))) if f=="affine:page");
+        let heading_level = if is_page {
+            None
+        } else {
+            self.heading_level(block_id)?
+        };
+        let is_collapsed_heading = collapsed && heading_level.is_some();
+        let move_children_on_start_split =
+            split_utf16 == 0 && !is_page && !children.is_empty() && !is_collapsed_heading;
         let (parent, index) = if is_page {
             let mut note = None;
             for id in children {
@@ -276,7 +284,7 @@ impl PageDocSession {
                 .min_by_key(|(parent, _)| *parent)
                 .ok_or_else(|| DocError::InvalidState("split block has no parent".into()))?;
             if collapsed
-                && let Some(level) = self.heading_level(block_id)?
+                && let Some(level) = heading_level
                 && let Some(siblings) = graph.get(parent)
             {
                 while let Some(sib_id) = siblings.get(index) {
@@ -300,6 +308,13 @@ impl PageDocSession {
             .find(|(key, _)| key == "prop:text")
             .ok_or_else(|| DocError::InvalidState("split requires a text block".into()))?;
         text.1 = SessionValue::Text(tail);
+        if move_children_on_start_split && prop_collapsed {
+            if let Some((_, value)) = entries.iter_mut().find(|(key, _)| key == "prop:collapsed") {
+                *value = SessionValue::Any(Any::True);
+            } else {
+                entries.push(("prop:collapsed".into(), SessionValue::Any(Any::True)));
+            }
+        }
         let parent_had_dups = dup_parents.contains(parent);
         let block_had_dups = dup_parents.contains(block_id);
         self.structural_edit(now_ms, |page| {
@@ -320,7 +335,7 @@ impl PageDocSession {
                 index as u64,
                 vec![SessionValue::Any(Any::String(new_block_id.into()))],
             )?;
-            if split_utf16 == 0 && !is_page && !children.is_empty() && !collapsed {
+            if move_children_on_start_split {
                 if block_had_dups {
                     page.dedup_children_in_tx(block_id)?;
                 }
@@ -328,6 +343,13 @@ impl PageDocSession {
                     .array_remove(&children_target(block_id), 0, children.len() as u64)?;
                 page.session
                     .array_push(&children_target(new_block_id), child_values(children))?;
+                if prop_collapsed {
+                    page.session.map_set(
+                        &block_target(block_id),
+                        "prop:collapsed".into(),
+                        SessionValue::Any(Any::False),
+                    )?;
+                }
             }
             page.correct_numbered_order_from(parent, index, 1)
         })

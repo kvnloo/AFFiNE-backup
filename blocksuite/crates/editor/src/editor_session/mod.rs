@@ -287,6 +287,9 @@ pub struct EditorSession {
     /// The `@` that opened the linked-document menu from typed text: its block, a relative
     /// position naming that `@`, and a stable idempotency intent id for creating from it.
     pub linked_doc_trigger: Option<(String, SelectionSnapshot, String)>,
+    /// `(from_id, to_id)` pairs recorded when start-of-line `Enter` moves children from
+    /// `from_id` to `to_id`, so Undo/Redo migrates local-only collapse/expand overrides.
+    pub split_collapse_links: Vec<(String, String)>,
     pub next_id: u64,
 }
 
