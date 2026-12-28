@@ -90,8 +90,9 @@ pub use page_chrome::{
 };
 pub use page_session::{DocAction, PageSession, TocEntry, VIEW_MODE_SWITCH};
 pub use settings::{
-    EDITOR_VERSION_ROW_ID, ExperimentalFlag, SettingRowInteraction, SettingsGroupId,
-    SettingsOthersLink, SettingsPromoLink, SettingsState, ThemePreference,
+    EDITOR_VERSION_ROW_ID, ExperimentalFlag, SettingPickerKind, SettingPickerOption,
+    SettingRowInteraction, SettingsGroupId, SettingsOthersLink, SettingsPromoLink, SettingsState,
+    ThemePreference,
 };
 pub(crate) use stored_pages::PageLoad;
 #[cfg(not(target_family = "wasm"))]
@@ -170,6 +171,9 @@ pub enum MobileSheet {
     Toc,
     JournalConflicts,
     JournalConflictOps,
+    AppearancePicker,
+    FontStylePicker,
+    LanguagePicker,
     Experimental,
     DocInfo,
     SignIn,
@@ -204,6 +208,9 @@ impl MobileSheet {
             Self::JournalConflicts | Self::JournalConflictOps => {
                 Key::MobileShellJournalConflicts.t(locale)
             }
+            Self::AppearancePicker => SettingsGroupId::Appearance.label(locale),
+            Self::FontStylePicker => SettingsGroupId::FontStyle.label(locale),
+            Self::LanguagePicker => SettingsGroupId::Language.label(locale),
             Self::Experimental => Key::MobileShellExperimentalFeatures.t(locale),
             Self::DocInfo => Key::MobileShellViewInfo.t(locale),
             Self::SignIn => Key::MobileShellSignInTitle.t(locale),
@@ -229,6 +236,16 @@ impl MobileSheet {
             self,
             Self::SignIn | Self::AddServer | Self::Members | Self::Comments
         )
+    }
+
+    /// Single-select Settings picker kind for this sheet, if any.
+    pub const fn setting_picker(self) -> Option<SettingPickerKind> {
+        match self {
+            Self::AppearancePicker => Some(SettingPickerKind::Appearance),
+            Self::FontStylePicker => Some(SettingPickerKind::FontStyle),
+            Self::LanguagePicker => Some(SettingPickerKind::Language),
+            _ => None,
+        }
     }
 }
 
@@ -715,12 +732,30 @@ mod tests {
 
         let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-11-25");
         state.open_settings();
-        let rows: [(SettingsGroupId, &str, &str, Option<MobileSheet>); 5] = [
+        let rows: [(SettingsGroupId, &str, &str, Option<MobileSheet>); 8] = [
             (
                 SettingsGroupId::Account,
                 "mobile.settings.row.account",
                 "Sign in",
                 Some(MobileSheet::SignIn),
+            ),
+            (
+                SettingsGroupId::Appearance,
+                "mobile.settings.row.appearance",
+                "Light",
+                Some(MobileSheet::AppearancePicker),
+            ),
+            (
+                SettingsGroupId::FontStyle,
+                "mobile.settings.row.font_style",
+                "Sans",
+                Some(MobileSheet::FontStylePicker),
+            ),
+            (
+                SettingsGroupId::Language,
+                "mobile.settings.row.language",
+                "English",
+                Some(MobileSheet::LanguagePicker),
             ),
             (
                 SettingsGroupId::Workspace,

@@ -211,7 +211,10 @@ pub(crate) fn perform_a11y_action_with_layout(
         action,
         MobileA11yAction::ScrollForward | MobileA11yAction::ScrollBackward
     ) {
-        if state.active_sheet == MobileSheet::DocInfo {
+        if matches!(
+            state.active_sheet,
+            MobileSheet::DocInfo | MobileSheet::LanguagePicker
+        ) {
             let visible = state.sheet_extent.viewport;
             let prev = state.sheet_scroll_y;
             let step = (visible - 44.0).max(44.0);
@@ -314,6 +317,28 @@ pub(crate) fn perform_a11y_action_with_layout(
     }
 
     if action == MobileA11yAction::Focus {
+        if state.active_sheet == MobileSheet::LanguagePicker
+            && let Some(code) = node_id.strip_prefix("mobile.sheet.setting.language.")
+            && let Some(index) = crate::Locale::ALL.iter().position(|loc| loc.code() == code)
+        {
+            const LIST_BORDER: f32 = 1.0;
+            let row_h = crate::state::SettingPickerKind::ROW_H;
+            let row_top = LIST_BORDER + index as f32 * row_h;
+            let scroll_top = if index == 0 { 0.0 } else { row_top };
+            let scroll_bottom = if index + 1 == crate::Locale::ALL.len() {
+                row_top + row_h + LIST_BORDER
+            } else {
+                row_top + row_h
+            };
+            let extent = state.sheet_extent;
+            state.sheet_scroll_y = state
+                .sheet_scroll_y
+                .max(scroll_bottom - extent.viewport)
+                .min(scroll_top)
+                .clamp(0.0, extent.max_scroll());
+            state.focused_a11y_id = Some(node_id.to_string());
+            return true;
+        }
         if state.active_sheet == MobileSheet::Toc
             && let Some(index) = node_id
                 .strip_prefix("mobile.sheet.toc.")

@@ -123,27 +123,33 @@ fn render_group_row(
     let in_viewport = gctx.row_in_viewport(y_top, 44.0);
 
     let trailing: ui::AnyElement = match interaction {
-        SettingRowInteraction::Cycle | SettingRowInteraction::Sheet(_) => row_dir(dir)
-            .min_w(px(0.0))
-            .gap(px(4.0))
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(palette.text_secondary)
-                    .child(display_value),
-            )
-            .child(
-                svg()
-                    .data(icons::ARROW_RIGHT_SMALL.svg.as_bytes())
-                    .mirror_in_rtl(true)
-                    .w(px(16.0))
-                    .h(px(16.0))
-                    .flex_shrink(0.0)
-                    .text_color(palette.text_muted),
-            )
-            .into_any_element(),
+        SettingRowInteraction::Picker(_) | SettingRowInteraction::Sheet(_) => {
+            let (icon, size, mirror) = match interaction {
+                SettingRowInteraction::Picker(_) => (icons::ARROW_DOWN_SMALL.svg, 18.0, false),
+                _ => (icons::ARROW_RIGHT_SMALL.svg, 16.0, true),
+            };
+            row_dir(dir)
+                .min_w(px(0.0))
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(13.0))
+                        .text_color(palette.text_secondary)
+                        .child(display_value),
+                )
+                .child(
+                    svg()
+                        .data(icon.as_bytes())
+                        .mirror_in_rtl(mirror)
+                        .w(px(size))
+                        .h(px(size))
+                        .flex_shrink(0.0)
+                        .text_color(palette.text_muted),
+                )
+                .into_any_element()
+        }
         SettingRowInteraction::Info => div()
             .min_w(px(0.0))
             .truncate()

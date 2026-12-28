@@ -128,6 +128,22 @@ fn settings_publishes_only_painted_rows_and_preserves_actions_and_focus() {
         );
         let before = top.nodes[APPEARANCE].value.clone();
         assert!(action(APPEARANCE, MobileA11yAction::Activate));
+        let picker = frame();
+        assert_eq!(
+            picker.focused_node().map(|node| node.id.as_str()),
+            Some("app.sheet.dialog")
+        );
+        assert!(action(
+            "mobile.sheet.setting.appearance.dark",
+            MobileA11yAction::Activate,
+        ));
+        app.update(|cx| {
+            window.update(cx, |view, _, cx| {
+                view.state.settle_animations(500.0);
+                cx.notify();
+            })
+        })
+        .expect("settle appearance picker");
         assert_ne!(frame().nodes[APPEARANCE].value, before);
 
         let workspace = SettingsGroupId::Workspace.a11y_id();

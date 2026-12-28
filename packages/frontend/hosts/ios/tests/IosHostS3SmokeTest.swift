@@ -2717,11 +2717,40 @@ struct IosHostS3SmokeTest {
     let nodes = tree?["nodes"] as? [String: [String: Any]]
     requireS3(nodes?[appearance.accessibilityIdentifier!]?["focused"] as? Bool == true,
       "The Focus callback must update the shell node")
+    func findElement(_ prefix: String) -> UIAccessibilityElement? {
+      elements().first(where: { $0.accessibilityIdentifier?.hasPrefix(prefix) == true })
+    }
+    func waitForAccessibility(_ message: String, until condition: () -> Bool) async {
+      let deadline = Date(timeIntervalSinceNow: 10)
+      while !condition() {
+        requireS3(Date() < deadline, message)
+        await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
+        controller.renderFrameNow()
+      }
+    }
     requireS3(appearance.accessibilityActivate(), "The shell must handle Appearance activation")
     controller.renderFrameNow()
-    requireS3(element("mobile.settings.row.appearance") === appearance
-      && appearance.accessibilityValue != before, "Appearance must update in place")
-    smokeLog("Accessibility Focus Appearance=true, Activate Appearance=true, value=\(appearance.accessibilityValue ?? "")")
+    let targetId = before == "Dark"
+      ? "mobile.sheet.setting.appearance.light"
+      : "mobile.sheet.setting.appearance.dark"
+    await waitForAccessibility("Appearance picker option must settle into the viewport") {
+      guard let candidate = findElement(targetId) else { return false }
+      return candidate.accessibilityFrameInContainerSpace.height >= 44
+    }
+    let option = element(targetId)
+    requireS3(option.accessibilityActivate(), "The shell must handle Appearance picker option activation")
+    controller.renderFrameNow()
+    await waitForAccessibility("Appearance picker must close and restore Settings rows") {
+      findElement("app.sheet.dialog") == nil
+        && findElement(targetId) == nil
+        && findElement("mobile.settings.row.appearance") != nil
+    }
+    let updatedAppearance = element("mobile.settings.row.appearance")
+    requireS3(updatedAppearance.accessibilityValue != before,
+      "Appearance must update after selecting a picker option")
+    requireS3(!option.accessibilityActivate(),
+      "The shell must refuse a picker option after the sheet closes")
+    smokeLog("Accessibility Focus Appearance=true, Activate Appearance=true, value=\(updatedAppearance.accessibilityValue ?? "")")
 
     posted.removeAll()
     let settingsFrames = Dictionary(uniqueKeysWithValues: elements().map {

@@ -13,8 +13,8 @@ use crate::locale_format;
 use crate::{
     Locale,
     state::{
-        ExperimentalFlag, MobileAppState, MobileDocRecord, MobileSheet, SettingRowInteraction,
-        SettingsGroupId, ThemePreference,
+        ExperimentalFlag, MobileAppState, MobileDocRecord, MobileSheet, SettingPickerKind,
+        SettingRowInteraction, SettingsGroupId, ThemePreference,
     },
 };
 
@@ -552,38 +552,10 @@ impl MobileAppState {
         true
     }
 
-    /// Activate a Settings row: cycle its preference in place, or open its sheet with the row
-    /// as the trigger. Read-only rows do nothing.
+    /// Activate a Settings row: open its picker or sub-sheet with the row as the trigger.
+    /// Read-only rows do nothing.
     pub fn activate_setting(&mut self, group: SettingsGroupId, now_ms: f64) -> bool {
         match group {
-            SettingsGroupId::Appearance => {
-                self.settings.theme_preference = match self.settings.theme_preference {
-                    ThemePreference::Light => ThemePreference::Dark,
-                    ThemePreference::Dark => ThemePreference::System,
-                    ThemePreference::System => ThemePreference::Light,
-                };
-                true
-            }
-            SettingsGroupId::FontStyle => {
-                use playground::EditorFontStyle::{Custom, Mono, Sans, Serif};
-                self.settings.editor_font_style = match self.settings.editor_font_style {
-                    Sans | Custom => Serif,
-                    Serif => Mono,
-                    Mono => Sans,
-                };
-                true
-            }
-            SettingsGroupId::Language => {
-                self.settings.locale = match self.settings.locale {
-                    Locale::ZhHans => Locale::Ar,
-                    Locale::Ar => Locale::En,
-                    _ => Locale::ZhHans,
-                };
-                self.search_query.clear();
-                self.search_selection = 0..0;
-                self.search_preedit = None;
-                true
-            }
             SettingsGroupId::Account => {
                 let trigger = group.a11y_id();
                 if let Some(info) = self.cloud.active_account_info().cloned()
@@ -597,13 +569,59 @@ impl MobileAppState {
                 true
             }
             _ => match group.interaction() {
-                SettingRowInteraction::Sheet(sheet) => {
+                SettingRowInteraction::Picker(sheet) | SettingRowInteraction::Sheet(sheet) => {
                     self.open_sheet_from(sheet, Some(&group.a11y_id()), now_ms);
                     true
                 }
-                _ => false,
+                SettingRowInteraction::Info => false,
             },
         }
+    }
+
+    /// Apply one option chosen from a Settings picker sheet and close the sheet.
+    pub fn select_setting_picker_option(
+        &mut self,
+        kind: SettingPickerKind,
+        a11y_id: &str,
+        now_ms: f64,
+    ) -> bool {
+        match kind {
+            SettingPickerKind::Appearance => {
+                let pref = match a11y_id {
+                    "mobile.sheet.setting.appearance.system" => ThemePreference::System,
+                    "mobile.sheet.setting.appearance.light" => ThemePreference::Light,
+                    "mobile.sheet.setting.appearance.dark" => ThemePreference::Dark,
+                    _ => return false,
+                };
+                self.settings.theme_preference = pref;
+            }
+            SettingPickerKind::FontStyle => {
+                use playground::EditorFontStyle::{Mono, Sans, Serif};
+                let style = match a11y_id {
+                    "mobile.sheet.setting.font_style.sans" => Sans,
+                    "mobile.sheet.setting.font_style.serif" => Serif,
+                    "mobile.sheet.setting.font_style.mono" => Mono,
+                    _ => return false,
+                };
+                self.settings.editor_font_style = style;
+            }
+            SettingPickerKind::Language => {
+                let Some(code) = a11y_id.strip_prefix("mobile.sheet.setting.language.") else {
+                    return false;
+                };
+                let Some(locale) = Locale::from_code(code) else {
+                    return false;
+                };
+                if self.settings.locale != locale {
+                    self.settings.locale = locale;
+                    self.search_query.clear();
+                    self.search_selection = 0..0;
+                    self.search_preedit = None;
+                }
+            }
+        }
+        self.close_sheet(now_ms);
+        true
     }
 
     /// Value that the Settings row of `group` shows. Rows without a backing service state what
@@ -699,19 +717,46 @@ mod tests {
     use crate::{Locale, MobileAppState, seed_showcase_state, state::SettingsGroupId};
 
     #[test]
-    fn font_style_displays_custom_as_sans_and_cycles_the_three_mobile_styles() {
+    fn font_style_displays_custom_as_sans_and_selects_the_three_mobile_styles() {
         let mut state = seed_showcase_state(Locale::En, ThemeMode::Light, "2026-12-11");
         let group = SettingsGroupId::FontStyle;
-        for (style, label, next) in [
-            (Custom, Key::MobileAuthFontStyleSans, Serif),
-            (Sans, Key::MobileAuthFontStyleSans, Serif),
-            (Serif, Key::MobileAuthFontStyleSerif, Mono),
-            (Mono, Key::MobileAuthFontStyleMono, Sans),
+        for (style, label, option_id, selected) in [
+            (
+                Custom,
+                Key::MobileAuthFontStyleSans,
+                "mobile.sheet.setting.font_style.serif",
+                Serif,
+            ),
+            (
+                Sans,
+                Key::MobileAuthFontStyleSans,
+                "mobile.sheet.setting.font_style.serif",
+                Serif,
+            ),
+            (
+                Serif,
+                Key::MobileAuthFontStyleSerif,
+                "mobile.sheet.setting.font_style.mono",
+                Mono,
+            ),
+            (
+                Mono,
+                Key::MobileAuthFontStyleMono,
+                "mobile.sheet.setting.font_style.sans",
+                Sans,
+            ),
         ] {
             state.settings.editor_font_style = style;
             assert_eq!(state.setting_value(group), label.t(Locale::En), "{style:?}");
             assert!(state.activate_setting(group, 0.0));
-            assert_eq!(state.settings.editor_font_style, next);
+            assert_eq!(state.active_sheet, crate::MobileSheet::FontStylePicker);
+            assert!(state.select_setting_picker_option(
+                crate::state::SettingPickerKind::FontStyle,
+                option_id,
+                10.0,
+            ));
+            assert_eq!(state.settings.editor_font_style, selected);
+            assert_eq!(state.active_sheet, crate::MobileSheet::None);
         }
     }
 

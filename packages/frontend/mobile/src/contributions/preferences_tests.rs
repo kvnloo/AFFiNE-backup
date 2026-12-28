@@ -87,10 +87,24 @@ fn device_preferences_survive_settings_actions_and_apply_to_the_cold_editor() {
             });
             host.pump();
         };
+        let settle = |t: f64| {
+            host.update(|shell, _, cx| {
+                shell.state.settle_animations(t);
+                cx.notify();
+            });
+            host.pump();
+        };
         click("mobile.settings.row.appearance");
+        settle(1_000.0);
+        click("mobile.sheet.setting.appearance.light");
+        settle(2_000.0);
         click("mobile.settings.row.font_style");
-        activate("mobile.settings.row.font_style");
+        settle(3_000.0);
+        activate("mobile.sheet.setting.font_style.mono");
+        settle(4_000.0);
         activate("mobile.settings.row.language");
+        activate("mobile.sheet.setting.language.zh-Hans");
+        settle(5_000.0);
         activate("mobile.settings.row.experimental");
         activate("mobile.sheet.experimental.enable_mobile_edgeless_editing");
         drop(host);

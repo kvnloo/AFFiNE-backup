@@ -550,6 +550,21 @@ pub(super) fn render_active_sheet(
                 ),
             );
         }
+        MobileSheet::AppearancePicker
+        | MobileSheet::FontStylePicker
+        | MobileSheet::LanguagePicker => {
+            if let Some(kind) = sheet_kind.setting_picker() {
+                content = content.child(super::settings::render_setting_picker_content(
+                    state,
+                    kind,
+                    accepts_input,
+                    palette,
+                    dir,
+                    a11y_bounds,
+                    cx,
+                ));
+            }
+        }
         MobileSheet::Experimental => {
             content = content.child(super::experimental_sheet::render_experimental_content(
                 state,

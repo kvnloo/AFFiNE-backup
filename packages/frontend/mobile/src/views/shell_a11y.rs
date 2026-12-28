@@ -371,6 +371,23 @@ impl MobileShellView {
         }
     }
 
+    fn perform_setting_picker_a11y_action(
+        &mut self,
+        node_id: &str,
+        action: MobileA11yAction,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(kind) = self.state.active_sheet.setting_picker() else {
+            return false;
+        };
+        if !node_id.starts_with(kind.a11y_prefix())
+            || !self.published_a11y_tree.nodes.contains_key(node_id)
+        {
+            return false;
+        }
+        self.perform_a11y_action(node_id, action, cx)
+    }
+
     /// Dispatch by node ID when the shell owns the platform accessibility action.
     /// `None` leaves the action to the platform, even if the node ID is unknown to the shell.
     pub fn perform_platform_a11y_action(
@@ -382,6 +399,9 @@ impl MobileShellView {
     ) -> Option<bool> {
         if is_settings_row(node_id) {
             return Some(self.perform_settings_row_a11y_action(node_id, action, cx));
+        }
+        if node_id.starts_with("mobile.sheet.setting.") {
+            return Some(self.perform_setting_picker_a11y_action(node_id, action, cx));
         }
         if self.is_contributed_sheet_semantic_id(node_id) {
             return Some(self.perform_contributed_sheet_a11y_action(

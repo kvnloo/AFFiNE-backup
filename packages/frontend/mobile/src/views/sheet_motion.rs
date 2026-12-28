@@ -359,7 +359,10 @@ pub(super) fn render_sheet_frame(
                     };
                     let viewport_changed = matches!(
                         sheet_kind,
-                        MobileSheet::Toc | MobileSheet::DocInfo | MobileSheet::JournalActivity
+                        MobileSheet::Toc
+                            | MobileSheet::DocInfo
+                            | MobileSheet::JournalActivity
+                            | MobileSheet::LanguagePicker
                     ) && state.sheet_extent.viewport != extent.viewport;
                     let changed = offset != state.sheet_scroll_y || viewport_changed;
                     state.sheet_extent = extent;
@@ -576,11 +579,11 @@ pub(super) fn sheet_panel_max_height(
     (viewport_h - safe_top - top_gap).max(180.0)
 }
 
-/// Tallest scroll viewport of `sheet_kind`: `0.27.5` caps the outline panel at `60vh` and the
-/// page info submenu at `80dvh`.
+/// Tallest scroll viewport of `sheet_kind`: `0.27.5` caps the outline panel and language menu at
+/// `60vh`/`60dvh` and the page info submenu at `80dvh`.
 fn sheet_scroll_max_height(sheet_kind: MobileSheet, viewport_h: f32) -> Option<f32> {
     match sheet_kind {
-        MobileSheet::Toc => Some(viewport_h * 0.6),
+        MobileSheet::Toc | MobileSheet::LanguagePicker => Some(viewport_h * 0.6),
         MobileSheet::DocInfo => Some(viewport_h * 0.8),
         _ => None,
     }

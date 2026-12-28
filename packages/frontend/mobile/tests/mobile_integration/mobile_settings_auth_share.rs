@@ -329,12 +329,26 @@ fn settings_account_card_direct_sign_in_and_grouped_sections() {
     assert!(app.has_element("mobile.settings.group.9"));
     assert!(!app.has_element("mobile.settings.sign_out_btn"));
 
-    // Font style cycles cleanly in place (`Sans -> Serif -> Mono`).
+    // Font style opens the picker sheet (`Sans`, `Serif`, `Mono`) and applies the chosen option.
     app.click_id("mobile.settings.row.font_style");
+    assert_eq!(
+        app.read(|v| v.state.active_sheet),
+        MobileSheet::FontStylePicker
+    );
+    app.update(|v, cx| {
+        v.state.settle_animations(300.0);
+        cx.notify();
+    });
+    app.click_id("mobile.sheet.setting.font_style.serif");
     assert_eq!(
         app.read(|v| v.state.settings.editor_font_style),
         playground::EditorFontStyle::Serif
     );
+    assert_eq!(app.read(|v| v.state.active_sheet), MobileSheet::None);
+    app.update(|v, cx| {
+        v.state.settle_animations(700.0);
+        cx.notify();
+    });
 
     // Signed-out Account card click directly opens SignInSheet without intermediate hop.
     app.click_id("mobile.settings.row.account");

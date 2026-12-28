@@ -49,13 +49,119 @@ pub enum SettingsGroupId {
     FontStyle,
 }
 
-/// Honest interaction kind for each mobile Settings row: a read-only value, a preference that
-/// cycles in place, or a sheet that the row opens.
+/// Honest interaction kind for each mobile Settings row: a read-only value, a dropdown picker
+/// sheet, or a navigation sheet that the row opens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum SettingRowInteraction {
     Info,
-    Cycle,
+    Picker(MobileSheet),
     Sheet(MobileSheet),
+}
+
+/// Single-select Settings picker kind backed by one shared radio-list sheet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum SettingPickerKind {
+    Appearance,
+    FontStyle,
+    Language,
+}
+
+/// One selectable option in a Settings picker sheet.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SettingPickerOption {
+    pub a11y_id: String,
+    pub label: String,
+    pub selected: bool,
+    pub font_family: Option<&'static str>,
+}
+
+impl SettingPickerKind {
+    /// Touch-friendly height of one option row in a Settings picker sheet (`>= 44 pt`).
+    pub const ROW_H: f32 = 46.0;
+
+    /// Accessibility node ID prefix shared by all options of this picker.
+    pub const fn a11y_prefix(self) -> &'static str {
+        match self {
+            Self::Appearance => "mobile.sheet.setting.appearance.",
+            Self::FontStyle => "mobile.sheet.setting.font_style.",
+            Self::Language => "mobile.sheet.setting.language.",
+        }
+    }
+
+    /// Options in JS `0.27.5` order with their stable accessibility IDs and selected state.
+    pub fn options(self, settings: &SettingsState) -> Vec<SettingPickerOption> {
+        let locale = settings.locale;
+        match self {
+            Self::Appearance => [
+                (
+                    "mobile.sheet.setting.appearance.system",
+                    ThemePreference::System,
+                    Key::MobileShellThemeSystem,
+                ),
+                (
+                    "mobile.sheet.setting.appearance.light",
+                    ThemePreference::Light,
+                    Key::MobileShellThemeLight,
+                ),
+                (
+                    "mobile.sheet.setting.appearance.dark",
+                    ThemePreference::Dark,
+                    Key::MobileShellThemeDark,
+                ),
+            ]
+            .into_iter()
+            .map(|(id, pref, key)| SettingPickerOption {
+                a11y_id: id.to_string(),
+                label: key.t(locale).to_string(),
+                selected: settings.theme_preference == pref,
+                font_family: None,
+            })
+            .collect(),
+            Self::FontStyle => {
+                let current = match settings.editor_font_style {
+                    EditorFontStyle::Custom => EditorFontStyle::Sans,
+                    other => other,
+                };
+                [
+                    (
+                        "mobile.sheet.setting.font_style.sans",
+                        EditorFontStyle::Sans,
+                        Key::MobileAuthFontStyleSans,
+                        Some(ui_tokens::FONT_SANS),
+                    ),
+                    (
+                        "mobile.sheet.setting.font_style.serif",
+                        EditorFontStyle::Serif,
+                        Key::MobileAuthFontStyleSerif,
+                        None,
+                    ),
+                    (
+                        "mobile.sheet.setting.font_style.mono",
+                        EditorFontStyle::Mono,
+                        Key::MobileAuthFontStyleMono,
+                        Some(ui_tokens::FONT_CODE),
+                    ),
+                ]
+                .into_iter()
+                .map(|(id, style, key, font_family)| SettingPickerOption {
+                    a11y_id: id.to_string(),
+                    label: key.t(locale).to_string(),
+                    selected: current == style,
+                    font_family,
+                })
+                .collect()
+            }
+            Self::Language => Locale::ALL
+                .into_iter()
+                .map(|loc| SettingPickerOption {
+                    a11y_id: format!("mobile.sheet.setting.language.{}", loc.code()),
+                    label: loc.original_name().to_string(),
+                    selected: settings.locale == loc,
+                    font_family: None,
+                })
+                .collect(),
+        }
+    }
 }
 
 impl SettingsGroupId {
@@ -74,7 +180,9 @@ impl SettingsGroupId {
     pub const fn interaction(self) -> SettingRowInteraction {
         match self {
             Self::Account => SettingRowInteraction::Sheet(MobileSheet::Account),
-            Self::Appearance | Self::Language | Self::FontStyle => SettingRowInteraction::Cycle,
+            Self::Appearance => SettingRowInteraction::Picker(MobileSheet::AppearancePicker),
+            Self::FontStyle => SettingRowInteraction::Picker(MobileSheet::FontStylePicker),
+            Self::Language => SettingRowInteraction::Picker(MobileSheet::LanguagePicker),
             Self::Workspace => SettingRowInteraction::Sheet(MobileSheet::WorkspaceSelector),
             Self::Experimental => SettingRowInteraction::Sheet(MobileSheet::Experimental),
             Self::SyncOffline | Self::Storage | Self::About => SettingRowInteraction::Info,

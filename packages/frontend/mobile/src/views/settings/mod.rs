@@ -4,6 +4,7 @@
 
 mod account_card;
 mod groups;
+mod picker_sheet;
 mod promo;
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,7 @@ use self::{
 
 pub(super) const MEMBERS_ROW_ID: &str = "mobile.settings.row.members";
 pub(super) const SIGN_OUT_ROW_ID: &str = "mobile.settings.sign_out_btn";
+pub(in crate::views) use picker_sheet::render_setting_picker_content;
 
 pub(in crate::views) fn render_settings(
     state: &mut MobileAppState,

@@ -877,7 +877,16 @@ mod tests {
         assert!(tree.nodes[id].focused);
         let value_before = tree.nodes[id].value.clone();
         assert_eq!(perform(host, appearance, false), 1);
-        assert_ne!(frame(0.5).nodes[id].value, value_before);
+        let target = if value_before.as_deref() == Some("Dark") {
+            c"mobile.sheet.setting.appearance.light"
+        } else {
+            c"mobile.sheet.setting.appearance.dark"
+        };
+        let sheet_tree = frame(0.5);
+        assert!(sheet_tree.nodes.contains_key(target.to_str().unwrap()));
+        assert_eq!(perform(host, target, false), 1);
+        assert_ne!(frame(0.6).nodes[id].value, value_before);
+        assert_eq!(perform(host, target, false), 0);
         assert!(unsafe { affine_ios_host_handle_back(host) });
         assert_eq!(perform(host, appearance, false), 0);
         unsafe { affine_ios_host_destroy(host) };

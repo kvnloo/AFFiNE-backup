@@ -926,7 +926,12 @@ mod tests {
         state.open_doc("doc-arch", Origin::Direct(DirectKind::Home));
         let (platform, app, window, headless) = mount(state);
 
-        for expected in [Sans, Serif, Mono, Sans] {
+        for (expected, next_option) in [
+            (Sans, "mobile.sheet.setting.font_style.serif"),
+            (Serif, "mobile.sheet.setting.font_style.mono"),
+            (Mono, "mobile.sheet.setting.font_style.sans"),
+            (Sans, "mobile.sheet.setting.font_style.sans"),
+        ] {
             headless.request_frame();
             let actual = app
                 .update(|cx| {
@@ -944,10 +949,15 @@ mod tests {
                 window.update(cx, |v, _, cx| {
                     v.state
                         .activate_setting(crate::state::SettingsGroupId::FontStyle, 10.0);
+                    assert!(v.state.select_setting_picker_option(
+                        crate::state::SettingPickerKind::FontStyle,
+                        next_option,
+                        20.0,
+                    ));
                     cx.notify();
                 })
             })
-            .expect("cycle font style");
+            .expect("select font style");
             platform.run_until_parked();
         }
     }

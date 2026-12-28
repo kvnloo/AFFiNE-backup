@@ -397,6 +397,13 @@ pub(super) fn insert_sheet_a11y_nodes(
                 ),
             ]);
         }
+        MobileSheet::AppearancePicker
+        | MobileSheet::FontStylePicker
+        | MobileSheet::LanguagePicker => {
+            if let Some(kind) = state.active_sheet.setting_picker() {
+                scroll_rows = Some(super::sheet_doc_info::setting_picker_rows(state, kind));
+            }
+        }
         MobileSheet::Experimental => {
             switch_rows = true;
             cols.push(

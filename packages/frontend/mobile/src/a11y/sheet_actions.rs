@@ -216,6 +216,12 @@ pub(super) fn perform_sheet_a11y_action(
                 DocAction::Contributed { .. } => false,
             }
         }
+        MobileSheet::AppearancePicker
+        | MobileSheet::FontStylePicker
+        | MobileSheet::LanguagePicker => state
+            .active_sheet
+            .setting_picker()
+            .is_some_and(|kind| state.select_setting_picker_option(kind, node_id, now_ms)),
         MobileSheet::Experimental => {
             let Some(flag) = ExperimentalFlag::ALL
                 .into_iter()

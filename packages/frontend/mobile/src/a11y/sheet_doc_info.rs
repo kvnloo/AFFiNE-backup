@@ -657,6 +657,30 @@ pub(super) fn journal_activity_rows(state: &MobileAppState) -> ScrollRows {
     rows
 }
 
+/// Rows of a setting picker sheet (`Appearance`, `Font Style`, `Language`) at their content
+/// offsets, including the 1 pt top and bottom borders of the rounded list card.
+pub(super) fn setting_picker_rows(
+    state: &MobileAppState,
+    kind: crate::state::SettingPickerKind,
+) -> ScrollRows {
+    let mut rows = ScrollRows::default();
+    rows.skip(1.0);
+    for opt in kind.options(&state.settings) {
+        rows.push_sized(
+            opt.a11y_id,
+            AccessibilityRole::Button,
+            opt.label,
+            AccessibilityState {
+                selected: opt.selected,
+                ..AccessibilityState::default()
+            },
+            crate::state::SettingPickerKind::ROW_H,
+        );
+    }
+    rows.skip(1.0);
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use affine_client::{DirectKind, Origin};

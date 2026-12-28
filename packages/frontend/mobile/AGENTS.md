@@ -26,6 +26,7 @@
 - Use logical inline geometry (`ui_kit::LogicalEdges`, `ui_kit::LogicalStyled`, `ui_kit::SafeArea`, `inline_start`, `inline_end`) instead of physical left/right layout helpers so `ar`/`fa`/`ur` locales mirror cleanly.
 - Drive all transitions from closed-form scheduler time (`ui::Motion` and `ui_kit::Sheet`). Never call system wall clocks (`Instant::now`, `SystemTime::now`, `Zoned::now`, `Timestamp::now`).
 - Keep `Settings` aligned with the nine `SettingsGroupId` rows and never expose `enable_editor_rtl` in Experimental settings.
+  `Appearance`, `Font Style`, and `Language` open shared single-select picker bottom sheets (`MobileSheet::{AppearancePicker, FontStylePicker, LanguagePicker}`) instead of cycling in place: `Appearance` and `Font Style` follow JS `0.27.5` option lists, and `Language` caps its scroll viewport at `60dvh` and keeps the 27 locales from `ui/i18n/AGENTS.md` (`zh-HK` and `zh-TW` instead of JS `0.27.5`'s single `zh-Hant`, with the other 25 native names and relative order aligned).
   `Plans` shows only `AFFiNE for teams`, without the native paywall row of JS `0.27.5`. `Support us` shows `Rate AFFiNE` only on iOS and Android (`SettingsPromoLink::url`). The hosts have no share sheet, so `Invite a friend` opens the download page.
   The Settings accessibility tree publishes only the bounds of rows that its scroll viewport shows.
   A row without a backing service shows a read-only value (the workspace sync status, where the workspace is stored) instead of a switch that changes nothing.
