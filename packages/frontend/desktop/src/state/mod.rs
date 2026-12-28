@@ -426,7 +426,7 @@ impl DesktopAppState {
         meta.updated_at_ms = now;
         let update = page.encode_update_v1().ok()?;
         let tags = meta.tags.clone();
-        let written = self.store.with_session(now, |session| {
+        let written = self.store.with_session_mirroring(now, |session| {
             let empty_page = PageDocSession::new(&id, client_id)
                 .map_err(|error| ClientError::Store(error.to_string()))?;
             session.register_shell_page(typed_id, &meta.title, meta.default_mode, now)?;
@@ -434,12 +434,18 @@ impl DesktopAppState {
             session.register_loaded_doc(id.clone(), empty_page);
             session.merge_local_doc_update(&id, &update, now)
         });
-        if let Some(result) = &written {
-            result.as_ref().ok()?.then_some(())?;
-            self.store.mark_writer_started(&id);
-        }
+        let mirrored = match written {
+            Some(result) => {
+                let (merged, mirrors) = result.ok()?;
+                merged.then_some(())?;
+                self.store.mark_writer_started(&id);
+                self.store
+                    .apply_directory_mirrors_for_created_page(&id, mirrors, now)
+            }
+            None => false,
+        };
         self.store.register_seeded(meta, page, note_id, surface_id);
-        if written.is_none() && self.store.directory.db().root().is_meta_initialized() {
+        if !mirrored && self.store.directory.db().root().is_meta_initialized() {
             let _ = self.store.directory.db_mut().set_page_tags(&id, &tags);
         }
         self.store.index_doc_links(&id);

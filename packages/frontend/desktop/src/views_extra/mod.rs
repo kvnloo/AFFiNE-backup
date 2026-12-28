@@ -311,41 +311,39 @@ fn resolve_tag_color(
         .unwrap_or(crate::doc_store::DesktopDocStore::FALLBACK_TAG_RGB)
 }
 
-fn update_tag(state: &mut crate::state::DesktopAppState, id: &str, tag: &str, add: bool) -> bool {
+pub(crate) fn update_tag(
+    state: &mut crate::state::DesktopAppState,
+    id: &str,
+    tag: &str,
+    add: bool,
+) -> bool {
     if state.store.is_readonly_sqlite() {
         return false;
     }
-    let Some(entry) = state.store.docs.get(id).filter(|entry| !entry.meta.trashed) else {
+    let Some(fallback) = state
+        .store
+        .docs
+        .get(id)
+        .filter(|entry| !entry.meta.trashed)
+        .map(|entry| entry.meta.tags.clone())
+    else {
         return false;
     };
-    let mut tags = entry.meta.tags.clone();
-    if add {
-        if tags.iter().any(|existing| existing == tag) {
-            return true;
-        }
-        tags.push(tag.to_owned());
-    } else {
-        let before = tags.len();
-        tags.retain(|existing| existing != tag);
-        if tags.len() == before {
-            return true;
-        }
-    }
     let now = state.next_timestamp_ms();
-    let store = &mut state.store;
-    if let Some(Err(_)) =
-        store.with_session(now, |session| session.set_document_tags(id, &tags, now))
-    {
+    let Some(tags) = state.store.mutate_doc_tags(id, now, &fallback, |tags| {
+        if add {
+            if !tags.iter().any(|existing| existing == tag) {
+                tags.push(tag.to_owned());
+            }
+        } else {
+            tags.retain(|existing| existing != tag);
+        }
+    }) else {
         return false;
-    }
-    if store.directory.db().root().is_meta_initialized()
-        && store.directory.db_mut().set_page_tags(id, &tags).is_err()
-    {
-        return false;
-    }
-    if let Some(entry) = store.docs.get_mut(id) {
+    };
+    if let Some(entry) = state.store.docs.get_mut(id) {
         entry.meta.tags = tags;
-        store.touch_meta();
+        state.store.touch_meta();
     }
     true
 }

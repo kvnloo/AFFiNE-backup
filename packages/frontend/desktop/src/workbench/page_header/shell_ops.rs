@@ -245,34 +245,29 @@ impl DesktopShellView {
         if !self.can_edit_doc(doc_id) {
             return false;
         }
-        let Some(entry) = self.state.store.docs.get(doc_id) else {
-            return false;
-        };
-        let mut tags = entry.meta.tags.clone();
-        let before = tags.len();
-        tags.retain(|existing| existing != tag_id);
-        if tags.len() == before {
-            tags.push(tag_id.to_owned());
-        }
-        let now = self.state.next_timestamp_ms();
-        if let Some(Err(_)) = self
+        let Some(fallback) = self
             .state
             .store
-            .with_session(now, |session| session.set_document_tags(doc_id, &tags, now))
-        {
+            .docs
+            .get(doc_id)
+            .map(|entry| entry.meta.tags.clone())
+        else {
             return false;
-        }
-        if self.state.store.directory.db().root().is_meta_initialized()
-            && self
-                .state
-                .store
-                .directory
-                .db_mut()
-                .set_page_tags(doc_id, &tags)
-                .is_err()
-        {
+        };
+        let now = self.state.next_timestamp_ms();
+        let Some(tags) = self
+            .state
+            .store
+            .mutate_doc_tags(doc_id, now, &fallback, |tags| {
+                let before = tags.len();
+                tags.retain(|existing| existing != tag_id);
+                if tags.len() == before {
+                    tags.push(tag_id.to_owned());
+                }
+            })
+        else {
             return false;
-        }
+        };
         if let Some(entry) = self.state.store.docs.get_mut(doc_id) {
             entry.meta.tags = tags;
             self.state.store.touch_meta();
@@ -883,6 +878,121 @@ mod tests {
                 })
                 .expect("toggle")
         });
+    }
+
+    #[tokio::test]
+    async fn connected_header_toggle_then_sidebar_remove_clears_both_roots() {
+        use std::sync::{Arc, Mutex};
+
+        use affine_client::{HostKind, SqliteWorkspaceStore};
+        use affine_store::directory::DocMode;
+
+        use crate::doc_store::{PendingUpdates, SessionWriter};
+
+        const T_INIT: i64 = 1_796_472_000_000;
+        const T_CREATE: i64 = 1_796_472_001_000;
+        for (local_client_id, auth_client_id) in [(10_u64, 20_u64), (20_u64, 10_u64)] {
+            let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02");
+            let space_id = state.store.active_workspace().id.clone();
+            let sqlite = SqliteWorkspaceStore::open_in_memory(&space_id)
+                .await
+                .expect("sqlite");
+            let session = sqlite
+                .load_workspace_session(
+                    "desktop",
+                    auth_client_id,
+                    HostKind::Native,
+                    "test-server",
+                    "https://example.com",
+                    T_INIT,
+                )
+                .await
+                .expect("session");
+            let root_seed = session
+                .directory()
+                .lock_directory()
+                .db()
+                .root()
+                .encode_update_v1()
+                .expect("root seed");
+            let shared = Arc::new(Mutex::new(session));
+            let mut local_db =
+                affine_store::workspace_db::WorkspaceDb::new(&space_id, "local", local_client_id);
+            local_db
+                .apply_remote_root_update(&root_seed)
+                .expect("apply root seed");
+            local_db.drain_pending_updates();
+            state.store.directory = affine_store::directory::WorkspaceDirectory::new(local_db);
+            state.store.bind_writer(SessionWriter::new(
+                space_id,
+                Arc::clone(&shared),
+                PendingUpdates::default(),
+                T_INIT,
+            ));
+            let doc_id = state
+                .store
+                .create_doc("Tagged", DocMode::Page, None, T_CREATE);
+            let platform = HeadlessPlatform::new(1280, 800, 1.0);
+            let app = Application::with_platform(platform).run_embedded(|_| {});
+            let handle = app.update(|cx| {
+                crate::register_desktop_fonts(cx).expect("fonts");
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    cx.new(|cx| DesktopShellView::new(state, cx))
+                })
+                .expect("window")
+            });
+            app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| {
+                        assert!(shell.toggle_doc_tag(&doc_id, "alpha"));
+                        assert!(crate::views_extra::update_tag(
+                            &mut shell.state,
+                            &doc_id,
+                            "alpha",
+                            false
+                        ));
+                        assert!(
+                            shell
+                                .state
+                                .store
+                                .get_doc(&doc_id)
+                                .expect("doc")
+                                .meta
+                                .tags
+                                .is_empty(),
+                            "entry tags must be empty ({local_client_id} vs {auth_client_id})"
+                        );
+                        assert!(
+                            shell
+                                .state
+                                .store
+                                .directory
+                                .db()
+                                .root()
+                                .get_page(&doc_id)
+                                .expect("local page")
+                                .expect("local page some")
+                                .tags
+                                .is_empty(),
+                            "local root tags must be empty ({local_client_id} vs {auth_client_id})"
+                        );
+                    })
+                    .expect("update")
+            });
+            let guard = shared.lock().unwrap();
+            let auth_root = guard.directory().lock_directory();
+            assert!(
+                auth_root
+                    .db()
+                    .root()
+                    .get_page(&doc_id)
+                    .expect("auth page")
+                    .expect("auth page some")
+                    .tags
+                    .is_empty(),
+                "auth root tags must be empty ({local_client_id} vs {auth_client_id})"
+            );
+        }
     }
 
     #[test]

@@ -18,11 +18,8 @@ enum DropPlan {
     /// Add or move the link of a document, collection, or tag from outside the organization
     /// tree.
     Link(LinkKind, String, FolderLinkDrop),
-    /// Add a tag to a document. `None` keeps a document that already has the tag.
-    Tag {
-        doc: String,
-        tags: Option<Vec<String>>,
-    },
+    /// Add a tag to a document.
+    Tag { doc: String, tag: String },
 }
 
 impl DesktopDocStore {
@@ -76,8 +73,8 @@ impl DesktopDocStore {
                     None => expected.rows,
                 }
             }
-            DropPlan::Tag { doc, tags } => {
-                return tags.is_none_or(|tags| self.write_doc_tags(&doc, tags, now));
+            DropPlan::Tag { doc, tag } => {
+                return self.add_doc_tag(&doc, &tag, now);
             }
         };
         if !changed.is_empty() {
@@ -129,16 +126,11 @@ impl DesktopDocStore {
                 (row.folder_type == "doc").then_some(row.data.as_str())?
             }
         };
-        let meta = &self.get_doc(doc).filter(|entry| !entry.meta.trashed)?.meta;
+        self.get_doc(doc).filter(|entry| !entry.meta.trashed)?;
         self.views().tag(tag)?;
-        let tags = (!meta.tags.iter().any(|id| id == tag)).then(|| {
-            let mut tags = meta.tags.clone();
-            tags.push(tag.to_owned());
-            tags
-        });
         Some(DropPlan::Tag {
             doc: doc.to_owned(),
-            tags,
+            tag: tag.to_owned(),
         })
     }
 
@@ -224,21 +216,82 @@ impl DesktopDocStore {
         !self.change_folder_rows(link, None).is_empty()
     }
 
-    /// Save the tags of `doc` in the workspace root and project them.
-    fn write_doc_tags(&mut self, doc: &str, tags: Vec<String>, now: i64) -> bool {
-        let saved =
-            match self.with_session(now, |session| session.set_document_tags(doc, &tags, now)) {
-                Some(result) => result.is_ok(),
-                None if self.directory.db().root().is_meta_initialized() => {
-                    self.directory.db_mut().set_page_tags(doc, &tags).is_ok()
+    /// Mutate the tags of `doc` in the workspace root and return the resulting tag list.
+    ///
+    /// When connected to a workspace session, reads the authoritative root's current tags for
+    /// `doc`, applies `mutate`, commits via `set_document_tags` when the list changed, and
+    /// mirrors the authoritative root update into `self.directory`. Offline, mutates
+    /// `fallback_tags` and writes the local root when initialized.
+    pub(crate) fn mutate_doc_tags(
+        &mut self,
+        doc: &str,
+        now: i64,
+        fallback_tags: &[String],
+        mutate: impl FnOnce(&mut Vec<String>),
+    ) -> Option<Vec<String>> {
+        let mut mutate = Some(mutate);
+        let connected = self.with_session_mirroring(now, |session| {
+            let mut tags = session
+                .directory()
+                .lock_directory()
+                .db()
+                .root()
+                .get_page(doc)
+                .ok()
+                .flatten()
+                .map(|page| page.tags)
+                .unwrap_or_else(|| fallback_tags.to_vec());
+            let before = tags.clone();
+            if let Some(apply) = mutate.take() {
+                apply(&mut tags);
+            }
+            if tags != before {
+                session.set_document_tags(doc, &tags, now)?;
+            }
+            Ok(tags)
+        });
+        match connected {
+            Some(Ok((tags, mirrors))) => {
+                self.apply_directory_mirrors_with_full_fallback(mirrors, now);
+                Some(tags)
+            }
+            Some(Err(_)) => None,
+            None => {
+                let mut tags = fallback_tags.to_vec();
+                let before = tags.clone();
+                if let Some(apply) = mutate.take() {
+                    apply(&mut tags);
                 }
-                None => true,
-            };
-        let Some(entry) = saved.then(|| self.docs.get_mut(doc)).flatten() else {
+                if tags != before
+                    && self.directory.db().root().is_meta_initialized()
+                    && self.directory.db_mut().set_page_tags(doc, &tags).is_err()
+                {
+                    return None;
+                }
+                Some(tags)
+            }
+        }
+    }
+
+    /// Add `tag` to `doc` in the workspace root without overwriting concurrent tag edits.
+    fn add_doc_tag(&mut self, doc: &str, tag: &str, now: i64) -> bool {
+        let Some(fallback) = self.docs.get(doc).map(|entry| entry.meta.tags.clone()) else {
             return false;
         };
-        entry.meta.tags = tags;
-        self.touch_meta();
+        let Some(final_tags) = self.mutate_doc_tags(doc, now, &fallback, |current| {
+            if !current.iter().any(|existing| existing == tag) {
+                current.push(tag.to_owned());
+            }
+        }) else {
+            return false;
+        };
+        let Some(entry) = self.docs.get_mut(doc) else {
+            return false;
+        };
+        if entry.meta.tags != final_tags {
+            entry.meta.tags = final_tags;
+            self.touch_meta();
+        }
         true
     }
 }

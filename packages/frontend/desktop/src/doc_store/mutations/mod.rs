@@ -6,7 +6,7 @@
 
 mod links_outline;
 
-use affine_client::{ClientError, EditorDocMode};
+use affine_client::{ClientError, EditorDocMode, WorkspaceSession};
 use affine_store::{
     directory::{CreateDocId, CreateDocRequest, DocId, DocMode},
     workspace_db::{WorkspaceDb, WorkspaceDbTableName, derive_page_id_for_op},
@@ -29,7 +29,7 @@ pub(super) use links_outline::sync_entry_links;
 
 const NEW_DOC_SUMMARY: &str = "New document ready for collaborative Page and Edgeless editing.";
 
-pub(super) struct DirectoryMirrors {
+pub(crate) struct DirectoryMirrors {
     root: Option<Vec<u8>>,
     doc_properties: Option<Vec<u8>>,
 }
@@ -328,22 +328,50 @@ impl DesktopDocStore {
         id
     }
 
-    pub(super) fn apply_directory_mirrors_for_created_page(
+    pub(crate) fn with_session_mirroring<R>(
+        &mut self,
+        now_ms: i64,
+        f: impl FnOnce(&mut WorkspaceSession) -> Result<R, ClientError>,
+    ) -> Option<Result<(R, DirectoryMirrors), ClientError>> {
+        let (root_sv, props_sv) = local_directory_state_vectors(self.directory.db());
+        self.with_session(now_ms, |session| {
+            let value = f(session)?;
+            let dir = session.directory().lock_directory();
+            let mirrors =
+                encode_directory_mirrors(dir.db(), root_sv.as_deref(), props_sv.as_deref());
+            drop(dir);
+            Ok((value, mirrors))
+        })
+    }
+
+    pub(crate) fn apply_directory_mirrors_for_created_page(
         &mut self,
         id: &str,
         mirrors: DirectoryMirrors,
         now_ms: i64,
     ) -> bool {
-        if self.apply_directory_mirrors(mirrors)
-            && self
-                .directory
-                .db()
-                .root()
-                .get_page(id)
-                .ok()
-                .flatten()
-                .is_some()
-        {
+        self.apply_directory_mirrors_for_created_pages(&[id], mirrors, now_ms)
+    }
+
+    pub(crate) fn apply_directory_mirrors_for_created_pages(
+        &mut self,
+        ids: &[&str],
+        mirrors: DirectoryMirrors,
+        now_ms: i64,
+    ) -> bool {
+        let has_all = |store: &DesktopDocStore| {
+            ids.iter().all(|id| {
+                store
+                    .directory
+                    .db()
+                    .root()
+                    .get_page(id)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            })
+        };
+        if self.apply_directory_mirrors(mirrors) && has_all(self) {
             return true;
         }
         if let Some(Ok(Some(bytes))) = self.with_session(now_ms, |session| {
@@ -360,14 +388,7 @@ impl DesktopDocStore {
             .apply_remote_root_update(&bytes)
             .is_ok()
         {
-            return self
-                .directory
-                .db()
-                .root()
-                .get_page(id)
-                .ok()
-                .flatten()
-                .is_some();
+            return has_all(self);
         }
         false
     }
@@ -390,7 +411,7 @@ impl DesktopDocStore {
         root_ok
     }
 
-    fn apply_directory_mirrors_with_full_fallback(
+    pub(crate) fn apply_directory_mirrors_with_full_fallback(
         &mut self,
         mirrors: DirectoryMirrors,
         now_ms: i64,
@@ -1436,6 +1457,343 @@ pub(crate) mod tests {
                 assert_eq!(body_auth.title, "Kept");
                 assert_eq!(body_auth.updated_date_ms, Some(T_APPLY));
             }
+        }
+    }
+
+    #[test]
+    fn connected_duplicate_import_and_update_tag_keep_single_root_row_without_lww_clash() {
+        use std::sync::{Arc, Mutex};
+
+        use affine_client::{HostKind, WorkspaceSession};
+        use affine_store::{directory::WorkspaceDirectory, workspace_db::WorkspaceDb};
+        use ui_tokens::ThemeMode;
+
+        use crate::{
+            DesktopAppState,
+            doc_store::{PendingUpdates, SessionWriter},
+            import_export::{ImportFormat, ImportedDoc, SourceFile},
+        };
+
+        const T_INIT: i64 = 1_796_212_800_000;
+        const T_CREATE: i64 = 1_796_472_000_000;
+        const T_NEXT: i64 = T_CREATE + 5_000;
+        const T_AFTER: i64 = T_NEXT + 5_000;
+
+        for (local_client_id, auth_client_id) in [(10_u64, 20_u64), (20_u64, 10_u64)] {
+            let mut state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-09");
+            let space_id = state.store.active_workspace().id.clone();
+
+            let mut local_db = WorkspaceDb::new(&space_id, "local", local_client_id);
+            local_db.initialize_meta().expect("init local_db");
+            let init_root = local_db.root().encode_update_v1().expect("init root");
+            let mut ws_db = WorkspaceDb::new(&space_id, "local", auth_client_id);
+            ws_db
+                .apply_remote_root_update(&init_root)
+                .expect("seed ws_db root");
+            ws_db.drain_pending_updates();
+            local_db.drain_pending_updates();
+
+            state.store.directory = WorkspaceDirectory::new(local_db);
+            let ws_session = WorkspaceSession::from_local_workspace_db(
+                ws_db,
+                auth_client_id,
+                HostKind::Native,
+                T_INIT,
+            )
+            .expect("workspace session");
+            let shared = Arc::new(Mutex::new(ws_session));
+            let pending = PendingUpdates::default();
+            state.store.bind_writer(SessionWriter::new(
+                space_id.clone(),
+                Arc::clone(&shared),
+                Arc::clone(&pending),
+                T_INIT,
+            ));
+
+            // 1. Connected update_tag + subsequent authoritative tag update must not LWW-clash.
+            let src = state
+                .store
+                .create_doc("Source", DocMode::Page, None, T_CREATE);
+            assert!(crate::views_extra::update_tag(
+                &mut state, &src, "alpha", true
+            ));
+            assert!(crate::views_extra::update_tag(
+                &mut state, &src, "beta", true
+            ));
+            assert!(crate::views_extra::update_tag(
+                &mut state, &src, "alpha", false
+            ));
+            // Authoritative tag update after connected update_tag must win cleanly in both orders.
+            let auth_tag_diff = {
+                let mut guard = shared.lock().unwrap();
+                guard
+                    .set_document_tags(&src, &["beta".to_string(), "gamma".to_string()], T_NEXT)
+                    .expect("auth set_document_tags");
+                guard
+                    .directory()
+                    .lock_directory()
+                    .db()
+                    .root()
+                    .encode_update_v1()
+                    .expect("auth root update")
+            };
+            state
+                .store
+                .directory
+                .db_mut()
+                .apply_remote_root_update(&auth_tag_diff)
+                .expect("mirror auth tag update");
+            assert_eq!(
+                count_root_page_rows(state.store.directory.db().root(), &src),
+                1,
+                "update_tag must keep 1 Y.Map row ({local_client_id} vs {auth_client_id})"
+            );
+            let local_src = state
+                .store
+                .directory
+                .db()
+                .root()
+                .get_page(&src)
+                .expect("local src")
+                .expect("local src page");
+            assert_eq!(
+                local_src.tags,
+                vec!["beta".to_string(), "gamma".to_string()],
+                "local root tags must agree without LWW clash ({local_client_id} vs {auth_client_id})"
+            );
+            {
+                let guard = shared.lock().unwrap();
+                let auth_root = guard.directory().lock_directory();
+                assert_eq!(count_root_page_rows(auth_root.db().root(), &src), 1);
+                let auth_src = auth_root
+                    .db()
+                    .root()
+                    .get_page(&src)
+                    .expect("auth src")
+                    .expect("auth src page");
+                assert_eq!(auth_src.tags, vec!["beta".to_string(), "gamma".to_string()]);
+            }
+
+            // 2. Connected duplicate_doc -> rename_doc must keep 1 Y.Map row & consistent meta.
+            let dup = state.duplicate_header_doc(&src).expect("duplicate_doc");
+            assert_eq!(
+                count_root_page_rows(state.store.directory.db().root(), &dup),
+                1,
+                "duplicate_doc must produce 1 local Y.Map row ({local_client_id} vs {auth_client_id})"
+            );
+            assert!(state.store.rename_doc(&dup, "Dup Renamed", T_AFTER));
+            assert_eq!(
+                count_root_page_rows(state.store.directory.db().root(), &dup),
+                1,
+                "duplicate_doc + rename_doc must keep 1 Y.Map row ({local_client_id} vs {auth_client_id})"
+            );
+            let local_dup = state
+                .store
+                .directory
+                .db()
+                .root()
+                .get_page(&dup)
+                .expect("local dup")
+                .expect("local dup page");
+            assert_eq!(local_dup.title, "Dup Renamed");
+            assert_eq!(local_dup.tags, vec!["beta".to_string()]);
+            assert_eq!(local_dup.updated_date_ms, Some(T_AFTER));
+            {
+                let guard = shared.lock().unwrap();
+                let auth_root = guard.directory().lock_directory();
+                assert_eq!(count_root_page_rows(auth_root.db().root(), &dup), 1);
+                let auth_dup = auth_root
+                    .db()
+                    .root()
+                    .get_page(&dup)
+                    .expect("auth dup")
+                    .expect("auth dup page");
+                assert_eq!(auth_dup.title, "Dup Renamed");
+                assert_eq!(auth_dup.tags, vec!["beta".to_string()]);
+                assert_eq!(auth_dup.updated_date_ms, Some(T_AFTER));
+            }
+
+            // 3. Connected PreparedDoc::publish (via ImportedDoc::install) -> rename_doc must keep
+            //    1 Y.Map row & consistent title/updated_date_ms.
+            let imported = ImportedDoc::read(
+                ImportFormat::Markdown,
+                SourceFile {
+                    name: "note.md".into(),
+                    bytes: b"# Imported Note\n\nBody paragraph.\n".to_vec(),
+                },
+                T_NEXT,
+            )
+            .expect("parse markdown")
+            .install(&mut state.store, T_NEXT)
+            .expect("install markdown");
+            assert_eq!(
+                count_root_page_rows(state.store.directory.db().root(), &imported),
+                1,
+                "PreparedDoc::publish must produce 1 local Y.Map row ({local_client_id} vs {auth_client_id})"
+            );
+            assert!(
+                state
+                    .store
+                    .rename_doc(&imported, "Imported Renamed", T_AFTER)
+            );
+            assert_eq!(
+                count_root_page_rows(state.store.directory.db().root(), &imported),
+                1,
+                "PreparedDoc::publish + rename_doc must keep 1 Y.Map row ({local_client_id} vs {auth_client_id})"
+            );
+            let local_imp = state
+                .store
+                .directory
+                .db()
+                .root()
+                .get_page(&imported)
+                .expect("local imp")
+                .expect("local imp page");
+            assert_eq!(local_imp.title, "Imported Renamed");
+            assert_eq!(local_imp.updated_date_ms, Some(T_AFTER));
+            {
+                let guard = shared.lock().unwrap();
+                let auth_root = guard.directory().lock_directory();
+                assert_eq!(count_root_page_rows(auth_root.db().root(), &imported), 1);
+                let auth_imp = auth_root
+                    .db()
+                    .root()
+                    .get_page(&imported)
+                    .expect("auth imp")
+                    .expect("auth imp page");
+                assert_eq!(auth_imp.title, "Imported Renamed");
+                assert_eq!(auth_imp.updated_date_ms, Some(T_AFTER));
+            }
+
+            // 4. Stale entry.meta.tags must not clobber authoritative tags on update_tag
+            //    (Astra P1-2): auth & local root have ["beta", "gamma"], stale entry has ["beta"].
+            assert_eq!(
+                state.store.get_doc(&src).expect("src").meta.tags,
+                vec!["beta".to_string()]
+            );
+            assert!(crate::views_extra::update_tag(
+                &mut state, &src, "delta", true
+            ));
+            let expected_added = vec!["beta".to_string(), "gamma".to_string(), "delta".to_string()];
+            assert_eq!(
+                state.store.get_doc(&src).expect("src").meta.tags,
+                expected_added
+            );
+            assert_eq!(
+                state
+                    .store
+                    .directory
+                    .db()
+                    .root()
+                    .get_page(&src)
+                    .expect("local src")
+                    .expect("local src page")
+                    .tags,
+                expected_added
+            );
+            // Idempotent add of existing authoritative tag keeps all tags intact.
+            assert!(crate::views_extra::update_tag(
+                &mut state, &src, "gamma", true
+            ));
+            // Remove "beta" leaves ["gamma", "delta"] on both authoritative and local roots.
+            assert!(crate::views_extra::update_tag(
+                &mut state, &src, "beta", false
+            ));
+            let expected_after_rm = vec!["gamma".to_string(), "delta".to_string()];
+            assert_eq!(
+                state.store.get_doc(&src).expect("src").meta.tags,
+                expected_after_rm
+            );
+            assert_eq!(
+                state
+                    .store
+                    .directory
+                    .db()
+                    .root()
+                    .get_page(&src)
+                    .expect("local src")
+                    .expect("local src page")
+                    .tags,
+                expected_after_rm
+            );
+            {
+                let guard = shared.lock().unwrap();
+                let auth_root = guard.directory().lock_directory();
+                assert_eq!(
+                    auth_root
+                        .db()
+                        .root()
+                        .get_page(&src)
+                        .expect("auth src")
+                        .expect("auth src page")
+                        .tags,
+                    expected_after_rm
+                );
+            }
+
+            // 5. Connected drop_folder_row(FolderDrop::Tag) preserves authoritative tags even
+            //    when entry.meta.tags is stale, and DeleteTag (edit_navigation) mirrors tag
+            //    definition & page tag removal into local directory.db().root() (Guard P1-3).
+            assert!(state.store.create_tag("delta"));
+            let delta_id = state
+                .store
+                .views()
+                .tags
+                .iter()
+                .find(|t| t.definition.name == "delta")
+                .map(|t| t.definition.id.clone())
+                .expect("delta tag def");
+            state.store.docs.get_mut(&src).expect("src").meta.tags = vec!["delta".to_string()];
+            assert!(state.store.drop_folder_row(
+                affine_client::organize::DropSource::Doc(&src),
+                affine_client::organize::FolderDrop::Tag(&delta_id),
+            ));
+            let expected_after_drop =
+                vec!["gamma".to_string(), "delta".to_string(), delta_id.clone()];
+            assert_eq!(
+                state.store.get_doc(&src).expect("src").meta.tags,
+                expected_after_drop
+            );
+            assert_eq!(
+                state
+                    .store
+                    .directory
+                    .db()
+                    .root()
+                    .get_page(&src)
+                    .expect("local src after drop")
+                    .expect("local src page")
+                    .tags,
+                expected_after_drop
+            );
+            assert!(state.store.delete_tag(&delta_id));
+            assert!(
+                !state
+                    .store
+                    .directory
+                    .db()
+                    .root()
+                    .get_page(&src)
+                    .expect("local src after delete_tag")
+                    .expect("local src page")
+                    .tags
+                    .iter()
+                    .any(|tag| tag == &delta_id),
+                "local root must mirror DeleteTag page removal ({local_client_id} vs {auth_client_id})"
+            );
+            assert!(
+                !state
+                    .store
+                    .directory
+                    .db()
+                    .root()
+                    .navigation_tags()
+                    .expect("local tag options")
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|opt| opt.id == delta_id),
+                "local root must mirror DeleteTag definition removal ({local_client_id} vs {auth_client_id})"
+            );
         }
     }
 }

@@ -163,7 +163,7 @@ pub(super) fn commit_validated_zip_import(
         .into_iter()
         .map(|(key, blob)| (key, Arc::new(blob.bytes)))
         .collect();
-    let bound = if let Some(result) = store.with_session(now_ms, |session| {
+    let bound = if let Some(result) = store.with_session_mirroring(now_ms, |session| {
         for doc in &docs {
             let root = session.directory().lock_directory();
             let existing = root
@@ -197,7 +197,9 @@ pub(super) fn commit_validated_zip_import(
         }
         Ok(())
     }) {
-        result?;
+        let (_, mirrors) = result?;
+        let ids: Vec<&str> = docs.iter().map(|doc| doc.meta.id.as_str()).collect();
+        store.apply_directory_mirrors_for_created_pages(&ids, mirrors, now_ms);
         true
     } else {
         ensure!(

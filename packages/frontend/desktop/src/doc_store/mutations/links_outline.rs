@@ -293,12 +293,40 @@ impl DesktopDocStore {
         let Ok(snapshot) = session.read_page_snapshot_arc() else {
             return;
         };
-        let _ = self.directory.create_live_doc(CreateDocRequest {
-            id: CreateDocId::explicit(doc_id.clone()),
-            title: meta.title.clone(),
-            mode: meta.default_mode,
-            now_ms: meta.updated_at_ms,
-        });
+        let already_mirrored = self
+            .directory
+            .db()
+            .root()
+            .get_page(&meta.id)
+            .ok()
+            .flatten()
+            .is_some();
+        if !already_mirrored {
+            let _ = self.directory.create_live_doc(CreateDocRequest {
+                id: CreateDocId::explicit(doc_id.clone()),
+                title: meta.title.clone(),
+                mode: meta.default_mode,
+                now_ms: meta.updated_at_ms,
+            });
+            if let Some(updated_ms) = meta.updated_date_ms
+                && self
+                    .directory
+                    .db()
+                    .root()
+                    .get_page(&meta.id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|page| page.updated_date_ms.is_none())
+            {
+                let _ = self
+                    .directory
+                    .db_mut()
+                    .edit_page_meta(&meta.id, None, Some(updated_ms));
+            }
+            if meta.trashed {
+                let _ = self.directory.trash_doc(&doc_id, meta.updated_at_ms);
+            }
+        }
         meta.updated_date_ms = self
             .directory
             .db()
@@ -307,9 +335,6 @@ impl DesktopDocStore {
             .ok()
             .flatten()
             .and_then(|page| page.updated_date_ms);
-        if meta.trashed {
-            let _ = self.directory.trash_doc(&doc_id, meta.updated_at_ms);
-        }
         let revision = session.revision();
         let doc_id_str = meta.id.clone();
         let mut entry = LiveDocEntry::loaded(meta, session, snapshot, DocHydrationState::Hydrated);

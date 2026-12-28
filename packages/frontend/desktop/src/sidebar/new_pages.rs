@@ -17,24 +17,18 @@ pub(super) fn create_tagged_page(state: &mut crate::DesktopAppState, tag: &str) 
     if id.is_empty() {
         return false;
     }
-    let store = &mut state.store;
-    let tags = vec![tag.to_owned()];
     let now = state.logical_clock_ms;
-    let saved = match store.with_session(now, |session| session.set_document_tags(&id, &tags, now))
-    {
-        Some(result) => result.is_ok(),
-        None if store.directory.db().root().is_meta_initialized() => {
-            store.directory.db_mut().set_page_tags(&id, &tags).is_ok()
+    let Some(tags) = state.store.mutate_doc_tags(&id, now, &[], |tags| {
+        if !tags.iter().any(|existing| existing == tag) {
+            tags.push(tag.to_owned());
         }
-        None => true,
-    };
-    if !saved {
+    }) else {
         state.trash_doc(&id);
         return false;
-    }
-    if let Some(doc) = store.docs.get_mut(&id) {
+    };
+    if let Some(doc) = state.store.docs.get_mut(&id) {
         doc.meta.tags = tags;
-        store.touch_meta();
+        state.store.touch_meta();
     }
     true
 }

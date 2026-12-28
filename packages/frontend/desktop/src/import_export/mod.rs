@@ -419,7 +419,17 @@ impl PreparedDoc {
     }
 
     fn publish(self, store: &mut DesktopDocStore, bound: bool) -> Result<String> {
-        self.write_metadata(&mut store.directory)?;
+        let already_mirrored = store
+            .directory
+            .db()
+            .root()
+            .get_page(&self.meta.id)
+            .ok()
+            .flatten()
+            .is_some();
+        if !bound || !already_mirrored {
+            self.write_metadata(&mut store.directory)?;
+        }
         let id = self.meta.id.clone();
         if bound {
             store.mark_writer_started(&id);
@@ -431,9 +441,10 @@ impl PreparedDoc {
     fn install(self, store: &mut DesktopDocStore, now_ms: i64) -> Result<String> {
         ensure!(!store.is_readonly_sqlite(), "This workspace is read-only.");
         let bound = if let Some(result) =
-            store.with_session(now_ms, |session| self.save(session, now_ms))
+            store.with_session_mirroring(now_ms, |session| self.save(session, now_ms))
         {
-            result?;
+            let (_, mirrors) = result?;
+            store.apply_directory_mirrors_for_created_page(&self.meta.id, mirrors, now_ms);
             true
         } else {
             false

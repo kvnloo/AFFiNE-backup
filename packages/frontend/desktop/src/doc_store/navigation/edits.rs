@@ -57,14 +57,20 @@ impl DesktopDocStore {
             None => Ok(false),
         };
         let now = self.writer_now();
-        let accepted = match self.with_session(now, |session| {
+        let accepted = match self.with_session_mirroring(now, |session| {
             if session.edit_workspace_navigation(&edit, now)? {
                 return Ok(true);
             }
             let directory = session.directory().lock_directory();
             included(directory.db().root())
         }) {
-            Some(result) => result?,
+            Some(result) => {
+                let (accepted, mirrors) = result?;
+                if accepted {
+                    self.apply_directory_mirrors_with_full_fallback(mirrors, now);
+                }
+                accepted
+            }
             None => {
                 let db = self.directory.db_mut();
                 if db.root().has_navigation_collections() {
@@ -257,7 +263,7 @@ impl DesktopDocStore {
             _ => None,
         };
         let legacy_collections = collections.as_deref().unwrap_or_default();
-        let result = match self.with_session(now, |session| {
+        let result = match self.with_session_mirroring(now, |session| {
             let seeds = {
                 let dir = session.directory().lock_directory();
                 legacy_definitions(dir.db().root(), &edit, &colors, legacy_collections)?
@@ -271,7 +277,13 @@ impl DesktopDocStore {
             });
             Ok((updated, snapshot))
         }) {
-            Some(result) => result.ok(),
+            Some(Ok(((updated, snapshot), mirrors))) => {
+                if snapshot.is_some() {
+                    self.apply_directory_mirrors_with_full_fallback(mirrors, now);
+                }
+                Some((updated, snapshot))
+            }
+            Some(Err(_)) => None,
             None => {
                 let db = self.directory.db_mut();
                 legacy_definitions(db.root(), &edit, &colors, legacy_collections)
