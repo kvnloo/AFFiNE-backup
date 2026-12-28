@@ -598,21 +598,27 @@ impl PageDocSession {
         }
         self.structural_edit(now_ms, |page| {
             page.session.text_apply_delta(&target, &delta)?;
-            for (id, children) in graph.iter().filter(|(id, _)| !ids.contains(id.as_str())) {
-                let to_remove: Vec<u64> = children
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|(_, cid)| ids.contains(cid.as_str()))
-                    .map(|(index, _)| index as u64)
-                    .collect();
-                if !to_remove.is_empty() {
-                    if dup_parents.contains(id.as_str()) {
-                        page.dedup_children_in_tx(id)?;
-                    }
-                    for index in to_remove {
-                        page.session.array_remove(&children_target(id), index, 1)?;
-                    }
+            let mut removals: Vec<(&str, Vec<u64>)> = graph
+                .iter()
+                .filter(|(id, _)| !ids.contains(id.as_str()))
+                .filter_map(|(id, children)| {
+                    let to_remove: Vec<u64> = children
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .filter(|(_, cid)| ids.contains(cid.as_str()))
+                        .map(|(index, _)| index as u64)
+                        .collect();
+                    (!to_remove.is_empty()).then_some((id.as_str(), to_remove))
+                })
+                .collect();
+            removals.sort_unstable_by_key(|(id, _)| *id);
+            for (id, to_remove) in removals {
+                if dup_parents.contains(id) {
+                    page.dedup_children_in_tx(id)?;
+                }
+                for index in to_remove {
+                    page.session.array_remove(&children_target(id), index, 1)?;
                 }
             }
             if !moved.is_empty() {

@@ -36,7 +36,7 @@ pub use workspace::WorkspaceSession;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -244,7 +244,7 @@ pub fn split_delta(
     Ok((left, right))
 }
 
-pub(super) type ChildGraph = BTreeMap<String, Vec<String>>;
+pub(super) type ChildGraph = HashMap<String, Vec<String>>;
 
 pub(super) fn descendants(
     graph: &ChildGraph,

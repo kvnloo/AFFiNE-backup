@@ -11,10 +11,7 @@ mod insert_batch;
 mod patch;
 mod reparent;
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 use y_octo::{PathSegment, SessionCommit, SessionOriginKind};
 
@@ -23,10 +20,10 @@ use crate::{schema::ListType, session::SelectionSnapshot};
 use super::{
     BlockContent, BlockNode, MAX_BLOCK_DEPTH, PageSnapshot, SurfaceRefRegistration,
     assembled_paths::{AssembledPaths, NodePath},
-    cache::SnapshotReadCache,
+    cache::{LeafMap, SnapshotReadCache},
     cache_assemble::{
-        CachedLeafBlock, LeafPayload, apply_patch_node_from_leaf, can_patch_node_from_leaf,
-        resolve_node_mut, resolve_node_ref, surface_has_mindmap, try_patch_assembled,
+        LeafPayload, apply_patch_node_from_leaf, can_patch_node_from_leaf, resolve_node_mut,
+        resolve_node_ref, surface_has_mindmap, try_patch_assembled,
     },
     content_summary::{NodeContentFlags, SubtreeSummary},
 };
@@ -40,7 +37,7 @@ pub(super) enum AssembledUpdate {
     RebuildRefreshingParent(String),
 }
 
-fn reserve_block_children(children: &mut Vec<BlockNode>, additional: usize) {
+pub(super) fn reserve_block_children<T>(children: &mut Vec<T>, additional: usize) {
     const LARGE_CHILD_LIST: usize = 1024;
     const GROWTH_DIVISOR: usize = 32;
 
@@ -300,6 +297,7 @@ impl SnapshotReadCache {
                 if parent_leaf.children.get(*slot).map(String::as_str) != Some(edited_id.as_str()) {
                     return false;
                 }
+                reserve_block_children(&mut parent_leaf.children, 1);
                 parent_leaf.children.insert(*slot + 1, new_id.clone());
                 if text_touched {
                     self.mark_dirty(edited_id);
@@ -352,7 +350,7 @@ impl SnapshotReadCache {
 /// [`PageSnapshot`]. Performs all read-only validation before mutating `snap` or `assembled_paths`.
 pub(super) fn try_splice_assembled(
     snap: &mut PageSnapshot,
-    leaves: &mut BTreeMap<String, CachedLeafBlock>,
+    leaves: &mut LeafMap,
     assembled_paths: &mut AssembledPaths,
     dirty_ids: &BTreeSet<String>,
     patch: &DirectTopologyPatch,
@@ -397,7 +395,7 @@ pub(super) fn try_splice_assembled(
 #[allow(clippy::too_many_arguments)]
 fn try_splice_split(
     snap: &mut PageSnapshot,
-    leaves: &mut BTreeMap<String, CachedLeafBlock>,
+    leaves: &mut LeafMap,
     assembled_paths: &mut AssembledPaths,
     dirty_ids: &BTreeSet<String>,
     parent_id: &str,
@@ -548,7 +546,7 @@ fn try_splice_split(
 #[allow(clippy::too_many_arguments)]
 fn try_splice_merge(
     snap: &mut PageSnapshot,
-    leaves: &mut BTreeMap<String, CachedLeafBlock>,
+    leaves: &mut LeafMap,
     assembled_paths: &mut AssembledPaths,
     dirty_ids: &BTreeSet<String>,
     target_id: &str,
@@ -1666,6 +1664,67 @@ mod tests {
             "513th undo after 512 eviction",
         )?);
 
+        Ok(())
+    }
+
+    #[test]
+    fn first_split_after_cold_open_grows_large_parent_leaf_children_geometrically() -> DocResult {
+        let mut seed = PageDocSession::new("doc:leaf-geom-grow", 81)?;
+        seed.untracked_edit(|p| {
+            p.add_block(
+                "root",
+                BlockSpec::Page {
+                    title: "Geom".into(),
+                },
+                None,
+                None,
+                0,
+            )?;
+            p.add_block(
+                "note",
+                BlockSpec::Note { xywh: None },
+                Some("root"),
+                None,
+                0,
+            )?;
+            for i in 0..10_000 {
+                p.add_block(
+                    format!("p{i}"),
+                    BlockSpec::Paragraph {
+                        paragraph_type: ParagraphType::Text,
+                        text: "Line 1.".into(),
+                    },
+                    Some("note"),
+                    None,
+                    0,
+                )?;
+            }
+            Ok(())
+        })?;
+        let wire = seed.encode_update_v1()?;
+        let mut page = PageDocSession::new("doc:leaf-geom-grow", 82)?;
+        page.apply_remote_update_v1(&wire)?;
+        let snap = page.read_page_snapshot_arc()?;
+        drop(snap);
+        assert_eq!(
+            page.snapshot_cache_mut().leaves["note"].children.capacity(),
+            10_000
+        );
+
+        page.split_text_block(
+            "p5000",
+            "p5000-split",
+            4,
+            BlockSpec::Paragraph {
+                paragraph_type: ParagraphType::Text,
+                text: String::new(),
+            },
+            100,
+        )?;
+        let snap = page.read_page_snapshot_arc()?;
+        assert_eq!(snap.block_count(), 10_003);
+        let cap = page.snapshot_cache_mut().leaves["note"].children.capacity();
+        assert_eq!(cap, 10_312);
         Ok(())
     }
 }

@@ -62,8 +62,14 @@ impl TxChildGraph {
             Some(Some(p)) if self.indexed => slot_in(p).map(|slot| (p.as_ref(), slot)),
             _ => self
                 .graph
-                .keys()
-                .find_map(|p| slot_in(p).map(|slot| (p.as_str(), slot))),
+                .iter()
+                .filter_map(|(p, children)| {
+                    children
+                        .iter()
+                        .position(|c| c == id)
+                        .map(|slot| (p.as_str(), slot))
+                })
+                .min_by_key(|(p, _)| *p),
         };
         found
             .map(|(p, slot)| (p, slot as u64))
@@ -446,9 +452,8 @@ impl PageDocSession {
         }
 
         let blocks = self.session.read_map(&self.blocks_target)?;
-        let mut entries = Vec::with_capacity(blocks.len());
         let mut g = TxChildGraph {
-            graph: ChildGraph::new(),
+            graph: ChildGraph::with_capacity(blocks.len()),
             dup_parents: BTreeSet::new(),
             parent_of: if indexed {
                 HashMap::with_capacity(blocks.len())
@@ -483,9 +488,8 @@ impl PageDocSession {
                     }
                 }
             }
-            entries.push((id, children));
+            g.graph.insert(id, children);
         }
-        g.graph = ChildGraph::from_iter(entries);
         Ok(g)
     }
 
@@ -501,7 +505,7 @@ impl PageDocSession {
         };
         let capacity = leaves.len() + dirty_blocks.len();
         let mut parent_of = HashMap::with_capacity(capacity);
-        let mut entries = Vec::with_capacity(capacity);
+        let mut graph = ChildGraph::with_capacity(capacity);
         let mut add_unique = |id: &String, children: Vec<String>| {
             if !children.is_empty() {
                 let parent: Arc<str> = Arc::from(id.as_str());
@@ -512,7 +516,7 @@ impl PageDocSession {
                     entry.insert(Some(Arc::clone(&parent)));
                 }
             }
-            entries.push((id.clone(), children));
+            graph.insert(id.clone(), children);
             true
         };
         for (id, leaf) in leaves {
@@ -536,7 +540,7 @@ impl PageDocSession {
             }
         }
         Ok(Some(TxChildGraph {
-            graph: ChildGraph::from_iter(entries),
+            graph,
             dup_parents: BTreeSet::new(),
             parent_of,
             indexed: true,
@@ -1355,5 +1359,42 @@ mod tests {
         assert!(page.tx_child_graph.borrow().is_none());
         assert!(!page.in_compound_graph_scope.get());
         page.inner_mut().commit_tx().unwrap();
+    }
+
+    #[test]
+    fn multi_parent_slot_picks_lexicographically_first_parent() -> DocResult {
+        let mut page = PageDocSession::new("multi-parent-slot", 21)?;
+        let blocks = page.blocks_target().clone();
+        for (id, children) in [
+            ("p-z", &["shared"][..]),
+            ("p-m", &["other", "shared"]),
+            ("p-a", &["first", "second", "shared"]),
+            ("shared", &[]),
+        ] {
+            page.inner_mut().map_set(
+                &blocks,
+                id.into(),
+                y_octo::SessionValue::Map(vec![
+                    (
+                        "sys:flavour".into(),
+                        y_octo::SessionValue::Any(Any::String("affine:divider".into())),
+                    ),
+                    (
+                        "sys:children".into(),
+                        y_octo::SessionValue::Array(
+                            children
+                                .iter()
+                                .map(|c| y_octo::SessionValue::Any(Any::String((*c).into())))
+                                .collect(),
+                        ),
+                    ),
+                ]),
+            )?;
+        }
+        for indexed in [true, false] {
+            let graph = page.build_child_graph(indexed)?;
+            assert_eq!(graph.parent_slot("shared")?, ("p-a", 2));
+        }
+        Ok(())
     }
 }

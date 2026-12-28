@@ -508,6 +508,7 @@ impl SnapshotReadCache {
         let first = if *before { slot } else { slot + 1 };
         reserve_block_children(&mut parent.children, nodes.len());
         parent.children.splice(first..first, nodes);
+        reserve_block_children(&mut parent_leaf.children, inserted_ids.len());
         parent_leaf
             .children
             .splice(first..first, inserted_ids.iter().cloned());

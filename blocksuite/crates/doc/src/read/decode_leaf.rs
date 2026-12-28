@@ -14,7 +14,8 @@ use super::{
         decode_surface_element,
     },
     heading::{
-        any_as_f64, boolean, number, parse_list_type, parse_paragraph_type, string, text_align,
+        any_as_f64, boolean, number, parse_list_type, parse_paragraph_type, str_ref, string,
+        text_align,
     },
     rich_blocks::skip_prop_export,
 };
@@ -53,7 +54,9 @@ impl BlockFields {
                     fields.version = any_as_f64(&any).map(|v| v as i64);
                 }
                 ("sys:children", SessionReadValue::Array(array)) => {
-                    for item in session.read_array(&TypeTarget::Identity(array))? {
+                    let items = session.read_array(&TypeTarget::Identity(array))?;
+                    fields.children.reserve_exact(items.len());
+                    for item in items {
                         if let SessionReadValue::Any(Any::String(child)) = item {
                             fields.children.push(child);
                         } else {
@@ -219,13 +222,13 @@ fn decode_simple_content(
     let rich = || snapshot_reader(page).rich_text(text);
     Ok(match kind {
         SimpleFlavour::Paragraph => BlockContent::Paragraph {
-            kind: parse_paragraph_type(string(block_type).as_deref()),
+            kind: parse_paragraph_type(str_ref(block_type)),
             text: rich()?,
             collapsed: boolean(collapsed),
             text_align: text_align(align),
         },
         SimpleFlavour::List => BlockContent::List {
-            kind: parse_list_type(string(block_type).as_deref()),
+            kind: parse_list_type(str_ref(block_type)),
             checked: boolean(checked),
             collapsed: boolean(collapsed),
             text: rich()?,
@@ -472,6 +475,63 @@ mod tests {
             assert!(snapshot.has_same_trimmed_keys(&uncached, node), "{id}");
             assert_eq!(node, reference, "{id}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn decode_leaf_reserves_exact_children_capacity() -> DocResult {
+        use y_octo::SessionReadValue;
+
+        let mut page = PageDocSession::new("children-exact-cap", 94)?;
+        page.untracked_edit(|p| {
+            p.add_block(
+                "root",
+                BlockSpec::Page {
+                    title: "Cap".into(),
+                },
+                None,
+                None,
+                0,
+            )?;
+            p.add_block(
+                "note",
+                BlockSpec::Note { xywh: None },
+                Some("root"),
+                None,
+                0,
+            )?;
+            for i in 0..10_000 {
+                p.add_block(
+                    format!("p{i}"),
+                    BlockSpec::Paragraph {
+                        paragraph_type: crate::schema::ParagraphType::Text,
+                        text: String::new(),
+                    },
+                    Some("note"),
+                    None,
+                    0,
+                )?;
+            }
+            Ok(())
+        })?;
+
+        let Some(SessionReadValue::Map(note_id)) =
+            page.inner().get_map_value(page.blocks_target(), "note")?
+        else {
+            panic!("note block missing");
+        };
+        let note_leaf = super::decode_leaf_block(&page, "note", note_id)?;
+        assert_eq!(note_leaf.children.len(), 10_000);
+        assert_eq!(note_leaf.children.capacity(), 10_000);
+
+        let Some(SessionReadValue::Map(para_id)) =
+            page.inner().get_map_value(page.blocks_target(), "p0")?
+        else {
+            panic!("paragraph block missing");
+        };
+        let para_leaf = super::decode_leaf_block(&page, "p0", para_id)?;
+        assert!(para_leaf.children.is_empty());
+        assert_eq!(para_leaf.children.capacity(), 0);
         Ok(())
     }
 }

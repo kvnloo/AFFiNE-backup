@@ -40,6 +40,8 @@ pub(super) use super::decode_leaf::{decode_leaf_block, decode_surface_prop_eleme
 type SearchableProjector =
     fn(&PageDocSession, &mut SnapshotReadCache) -> DocResult<Option<PageSnapshot>>;
 
+pub(super) type LeafMap = HashMap<String, CachedLeafBlock>;
+
 /// Per-session L2 leaf cache for [`PageDocSession::read_page_snapshot`].
 ///
 /// Contains only owned `Send` data (never `Rc`) so [`PageDocSession`] remains `Send`.
@@ -47,7 +49,7 @@ type SearchableProjector =
 pub(crate) struct SnapshotReadCache {
     pub(super) initialized: bool,
     pub(super) assembly_generation: u32,
-    pub(super) leaves: BTreeMap<String, CachedLeafBlock>,
+    pub(super) leaves: LeafMap,
     pub(crate) non_map_blocks: BTreeSet<String>,
     pub(super) dirty_blocks: BTreeSet<String>,
     pub(super) dirty_surface_elements: BTreeMap<String, SurfaceElementDirtyPatch>,
@@ -340,7 +342,9 @@ impl PageDocSession {
     pub(super) fn refresh_block_leaves(&self, cache: &mut SnapshotReadCache) -> DocResult {
         if !cache.initialized {
             cache.clear();
-            for (id, value) in self.inner().read_map(self.blocks_target())? {
+            let blocks = self.inner().read_map(self.blocks_target())?;
+            cache.leaves.reserve(blocks.len());
+            for (id, value) in blocks {
                 if let SessionReadValue::Map(ident) = value {
                     let leaf = decode_leaf_block(self, &id, ident)?;
                     cache.store_leaf(id, leaf);
@@ -639,6 +643,7 @@ fn refresh_and_assemble_searchable(
     Ok(assemble_searchable_snapshot(
         page,
         &cache.leaves,
+        &cache.page_block_ids,
         cache.assembled.as_deref(),
         &cache.assembled_paths,
     ))
@@ -3564,6 +3569,138 @@ mod tests {
                 .get("prop:order"),
             Some(&json!(EXACT_I64))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn multi_page_root_selection_matches_uncached_and_searchable() -> DocResult {
+        let mut page = PageDocSession::new("multi-page-order", 71)?;
+        let blocks = TypeTarget::Path(TypePath::root("blocks"));
+        for (page_id, title, note_id, para_id, text) in [
+            ("page-z", "Zeta", "note-z", "para-z", "zeta body"),
+            ("page-m", "Mid", "note-m", "para-m", "mid body"),
+            ("page-a", "Alpha", "note-a", "para-a", "alpha body"),
+        ] {
+            page.inner_mut().map_set(
+                &blocks,
+                page_id.into(),
+                SessionValue::Map(vec![
+                    (
+                        "sys:flavour".into(),
+                        SessionValue::Any(Any::String("affine:page".into())),
+                    ),
+                    (
+                        "prop:title".into(),
+                        SessionValue::Any(Any::String(title.into())),
+                    ),
+                    (
+                        "sys:children".into(),
+                        SessionValue::Array(vec![SessionValue::Any(Any::String(note_id.into()))]),
+                    ),
+                ]),
+            )?;
+            page.inner_mut().map_set(
+                &blocks,
+                note_id.into(),
+                SessionValue::Map(vec![
+                    (
+                        "sys:flavour".into(),
+                        SessionValue::Any(Any::String("affine:note".into())),
+                    ),
+                    (
+                        "sys:children".into(),
+                        SessionValue::Array(vec![SessionValue::Any(Any::String(para_id.into()))]),
+                    ),
+                ]),
+            )?;
+            page.inner_mut().map_set(
+                &blocks,
+                para_id.into(),
+                SessionValue::Map(vec![
+                    (
+                        "sys:flavour".into(),
+                        SessionValue::Any(Any::String("affine:paragraph".into())),
+                    ),
+                    (
+                        "prop:type".into(),
+                        SessionValue::Any(Any::String("text".into())),
+                    ),
+                    (
+                        "prop:text".into(),
+                        SessionValue::Any(Any::String(text.into())),
+                    ),
+                    ("sys:children".into(), SessionValue::Array(vec![])),
+                ]),
+            )?;
+        }
+
+        let cold_searchable = page.read_searchable_page_snapshot()?;
+        let cached = assert_matches_uncached(&page, "multi-page root selection")?;
+        let warm_searchable = page.read_searchable_page_snapshot()?;
+
+        assert_eq!(cached.root.as_ref().unwrap().id, "page-a");
+        assert_eq!(cold_searchable.root.as_ref().unwrap().id, "page-a");
+        assert_eq!(warm_searchable.root.as_ref().unwrap().id, "page-a");
+        assert_eq!(warm_searchable, cold_searchable);
+        Ok(())
+    }
+
+    #[test]
+    fn detached_subtrees_and_cycles_keep_lexicographic_order_matching_uncached() -> DocResult {
+        let mut page = PageDocSession::new("detached-order", 72)?;
+        let blocks = TypeTarget::Path(TypePath::root("blocks"));
+        for (id, flavour, children) in [
+            ("z-solo", "affine:divider", &[][..]),
+            ("m-island", "affine:divider", &["m-child"]),
+            ("m-child", "affine:divider", &[]),
+            ("z-cyc-b", "affine:divider", &["z-cyc-a"]),
+            ("z-cyc-a", "affine:divider", &["z-cyc-b"]),
+            ("p-root", "affine:page", &["p-note"]),
+            ("p-note", "affine:note", &[]),
+            ("a-island", "affine:divider", &["a-child"]),
+            ("a-child", "affine:divider", &[]),
+            ("k-solo", "affine:divider", &[]),
+            ("c-cyc-b", "affine:divider", &["c-cyc-a"]),
+            ("c-cyc-a", "affine:divider", &["c-cyc-b"]),
+            ("d-solo", "affine:divider", &[]),
+        ] {
+            page.inner_mut().map_set(
+                &blocks,
+                id.into(),
+                SessionValue::Map(vec![
+                    (
+                        "sys:flavour".into(),
+                        SessionValue::Any(Any::String(flavour.into())),
+                    ),
+                    (
+                        "sys:children".into(),
+                        SessionValue::Array(
+                            children
+                                .iter()
+                                .map(|child| SessionValue::Any(Any::String((*child).into())))
+                                .collect(),
+                        ),
+                    ),
+                ]),
+            )?;
+        }
+
+        let cached = assert_matches_uncached(&page, "detached subtrees and cycles")?;
+        let uncached = page.read_page_snapshot_uncached()?;
+        let exported = page.export_doc_json()?;
+        let mut replay = PageDocSession::new("detached-order", 73)?;
+        replay.apply_remote_update_v1(&page.encode_update_v1()?)?;
+        assert_eq!(exported, replay.export_doc_json()?);
+        assert_eq!(cached.root.as_ref().unwrap().id, "p-root");
+        let detached_ids: Vec<&str> = cached.detached.iter().map(|n| n.id.as_str()).collect();
+        let uncached_ids: Vec<&str> = uncached.detached.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(
+            detached_ids,
+            [
+                "a-island", "d-solo", "k-solo", "m-island", "z-solo", "c-cyc-a", "z-cyc-a"
+            ]
+        );
+        assert_eq!(detached_ids, uncached_ids);
         Ok(())
     }
 }

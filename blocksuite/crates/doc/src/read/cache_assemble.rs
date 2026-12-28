@@ -16,7 +16,7 @@ use super::{
     SnapshotReader, SurfaceElement, SurfaceElementKind, SurfaceRefRegistration,
     assembled_paths::{AssembledPaths, DEAD, NodePath, TOP_DETACHED, TOP_ROOT},
     block_lookup::{TrimmedPropsMeta, standard_trimmed_mask},
-    cache::{SnapshotReadCache, snapshot_reader},
+    cache::{LeafMap, SnapshotReadCache, snapshot_reader},
     content_summary::{NodeContentFlags, RootContentSummary},
 };
 
@@ -59,7 +59,7 @@ impl SnapshotReadCache {
     pub(crate) fn partial_topology_leaves(
         &self,
         max_dirty: usize,
-    ) -> Option<(&BTreeMap<String, CachedLeafBlock>, &BTreeSet<String>)> {
+    ) -> Option<(&HashMap<String, CachedLeafBlock>, &BTreeSet<String>)> {
         let evicted_are_dirty =
             || (self.evicted_topology.keys()).all(|id| self.dirty_blocks.contains(id));
         (self.is_initialized()
@@ -120,7 +120,7 @@ pub(super) fn resolve_node_mut<'a>(
 }
 
 pub(super) fn leaf_content<'a>(
-    leaves: &'a BTreeMap<String, CachedLeafBlock>,
+    leaves: &'a LeafMap,
     assembled: Option<&'a PageSnapshot>,
     assembled_paths: &AssembledPaths,
     id: &str,
@@ -314,7 +314,7 @@ fn reset_derived_content_fields(content: &mut BlockContent) {
     }
 }
 
-fn reclaim_owned_tree(root: BlockNode, leaves: &mut BTreeMap<String, CachedLeafBlock>) {
+fn reclaim_owned_tree(root: BlockNode, leaves: &mut LeafMap) {
     let mut stack = vec![root];
     while let Some(mut node) = stack.pop() {
         stack.append(&mut node.children);
@@ -330,7 +330,7 @@ fn reclaim_owned_tree(root: BlockNode, leaves: &mut BTreeMap<String, CachedLeafB
     }
 }
 
-fn reclaim_shared_tree(root: &BlockNode, leaves: &mut BTreeMap<String, CachedLeafBlock>) {
+fn reclaim_shared_tree(root: &BlockNode, leaves: &mut LeafMap) {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         stack.extend(node.children.iter());
@@ -350,10 +350,7 @@ fn reclaim_shared_tree(root: &BlockNode, leaves: &mut BTreeMap<String, CachedLea
 /// Reclaim unmodified `InAssembled` payloads from `prev_arc` back into `leaves`
 /// before full reassembly. Moves payloads with zero clones when exclusively owned,
 /// and clones read-only when external holders share `prev_arc`.
-pub(super) fn reclaim_from_prev(
-    prev_arc: Arc<PageSnapshot>,
-    leaves: &mut BTreeMap<String, CachedLeafBlock>,
-) {
+pub(super) fn reclaim_from_prev(prev_arc: Arc<PageSnapshot>, leaves: &mut LeafMap) {
     match Arc::try_unwrap(prev_arc) {
         Ok(owned) => {
             if let Some(root) = owned.root {
@@ -393,10 +390,11 @@ pub(super) fn assemble_snapshot(
         generation: cache.assembly_generation,
         count: 0,
     };
-    let root_id = leaves
+    let root_id = cache
+        .page_block_ids
         .iter()
-        .find(|(_, leaf)| leaf.flavour == "affine:page")
-        .map(|(id, _)| id.clone());
+        .find(|id| leaves.contains_key(id.as_str()))
+        .cloned();
     let root = root_id.and_then(|id| {
         build_cached_node(
             leaves,
@@ -415,11 +413,12 @@ pub(super) fn assemble_snapshot(
             .values()
             .flat_map(|leaf| leaf.children.iter().cloned())
             .collect();
-        let detached_ids: Vec<String> = leaves
+        let mut detached_ids: Vec<String> = leaves
             .iter()
             .filter(|(_, leaf)| leaf.visited_mark != visited.generation)
             .map(|(id, _)| id.clone())
             .collect();
+        detached_ids.sort();
         for id in detached_ids
             .iter()
             .filter(|id| !referenced.contains(id.as_str()))
@@ -469,7 +468,7 @@ struct AssemblyVisit {
 }
 
 fn build_cached_node(
-    leaves: &mut BTreeMap<String, CachedLeafBlock>,
+    leaves: &mut LeafMap,
     id: &str,
     depth: usize,
     visited: &mut AssemblyVisit,
@@ -645,7 +644,7 @@ pub(super) fn apply_patch_node_from_leaf(node: &mut BlockNode, leaf: &mut Cached
 /// Returns `false` (fail-closed) whenever topology or cross-block invariants cannot be kept.
 pub(super) fn try_patch_assembled(
     snap: &mut PageSnapshot,
-    leaves: &mut BTreeMap<String, CachedLeafBlock>,
+    leaves: &mut LeafMap,
     paths: &AssembledPaths,
     dirty_ids: &BTreeSet<String>,
 ) -> bool {
@@ -728,10 +727,7 @@ fn row_created_at(child: &BlockNode, sys_created_at: Option<i64>) -> Option<i64>
         .or(sys_created_at)
 }
 
-fn build_database_rows(
-    leaves: &BTreeMap<String, CachedLeafBlock>,
-    children: &[BlockNode],
-) -> Vec<DatabaseRow> {
+fn build_database_rows(leaves: &LeafMap, children: &[BlockNode]) -> Vec<DatabaseRow> {
     children
         .iter()
         .map(|child| {

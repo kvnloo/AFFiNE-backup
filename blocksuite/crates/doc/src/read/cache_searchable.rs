@@ -1,7 +1,7 @@
 //! Searchable snapshot projection for [`super::cache::SnapshotReadCache`].
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,
 };
 
@@ -16,6 +16,7 @@ use super::{
     BlockContent, BlockNode, DatabaseCellValue, DatabaseData, DatabaseRow, MAX_BLOCK_DEPTH,
     NoteDisplayMode, PageSnapshot, RichText, TableCell, TableData,
     assembled_paths::AssembledPaths,
+    cache::LeafMap,
     cache_assemble::{CachedLeafBlock, leaf_content},
 };
 
@@ -27,7 +28,7 @@ fn plain_rich_text(rich: &RichText) -> RichText {
 }
 
 fn project_database_searchable<'a>(
-    leaves: &'a BTreeMap<String, CachedLeafBlock>,
+    leaves: &'a LeafMap,
     assembled: Option<&'a PageSnapshot>,
     assembled_paths: &AssembledPaths,
     id: &'a str,
@@ -226,7 +227,7 @@ fn project_content_searchable(content: &BlockContent) -> BlockContent {
 }
 
 fn visit_searchable_cached<'a>(
-    leaves: &'a BTreeMap<String, CachedLeafBlock>,
+    leaves: &'a LeafMap,
     assembled: Option<&'a PageSnapshot>,
     assembled_paths: &AssembledPaths,
     id: &'a str,
@@ -305,16 +306,18 @@ fn visit_searchable_cached<'a>(
 
 pub(super) fn assemble_searchable_snapshot(
     page: &PageDocSession,
-    leaves: &BTreeMap<String, CachedLeafBlock>,
+    leaves: &LeafMap,
+    page_block_ids: &BTreeSet<String>,
     assembled: Option<&PageSnapshot>,
     assembled_paths: &AssembledPaths,
 ) -> Option<PageSnapshot> {
     let mut visited: HashSet<&str> = HashSet::with_capacity(leaves.len());
-    let root = match leaves
+    let root = match page_block_ids
         .iter()
-        .find(|(_, leaf)| leaf.flavour == "affine:page")
+        .find(|id| leaves.contains_key(id.as_str()))
+        .map(String::as_str)
     {
-        Some((id, _)) => visit_searchable_cached(
+        Some(id) => visit_searchable_cached(
             leaves,
             assembled,
             assembled_paths,

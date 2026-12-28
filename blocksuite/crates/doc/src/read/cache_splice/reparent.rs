@@ -407,10 +407,9 @@ impl SnapshotReadCache {
             .get_mut(old_parent_id)?
             .children
             .remove(old_slot);
-        self.leaves
-            .get_mut(new_parent_id)?
-            .children
-            .insert(new_slot, moved_child_id);
+        let new_children = &mut self.leaves.get_mut(new_parent_id)?.children;
+        super::reserve_block_children(new_children, 1);
+        new_children.insert(new_slot, moved_child_id);
 
         if indent {
             let moved = outer.children.remove(old_slot);

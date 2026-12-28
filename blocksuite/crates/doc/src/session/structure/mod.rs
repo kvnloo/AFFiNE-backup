@@ -267,12 +267,13 @@ impl PageDocSession {
         } else {
             let (parent, mut index) = graph
                 .iter()
-                .find_map(|(parent, children)| {
+                .filter_map(|(parent, children)| {
                     children
                         .iter()
                         .position(|id| id == block_id)
                         .map(|i| (parent.as_str(), i + 1))
                 })
+                .min_by_key(|(parent, _)| *parent)
                 .ok_or_else(|| DocError::InvalidState("split block has no parent".into()))?;
             if collapsed
                 && let Some(level) = self.heading_level(block_id)?

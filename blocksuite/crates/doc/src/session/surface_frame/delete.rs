@@ -1,6 +1,6 @@
 //! Atomic deletion of blocks and surface elements with Frame, Group, and Connector cascades.
 
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 
 use y_octo::{Any, SessionValue};
 
@@ -75,7 +75,7 @@ struct LiveConnector<'a> {
 }
 
 fn sim_reach_without<'a>(
-    graph: &'a BTreeMap<String, Vec<String>>,
+    graph: &'a HashMap<String, Vec<String>>,
     parent: &str,
     slot: usize,
     mut pending: Vec<&'a str>,
@@ -96,7 +96,7 @@ fn sim_reach_without<'a>(
 }
 
 fn sim_removed_subtree(
-    graph: &BTreeMap<String, Vec<String>>,
+    graph: &HashMap<String, Vec<String>>,
     parent: &str,
     slot: usize,
     root: &str,
@@ -258,7 +258,7 @@ impl PageDocSession {
             return Ok(None);
         }
 
-        // Parents of each child in `ChildGraph` (`BTreeMap`) order, so removals stay deterministic.
+        // Parents of each child sorted by id, so removals stay deterministic.
         let mut block_parent_removals: Vec<(String, String)> = Vec::new();
         let mut removed_blocks: BTreeSet<String> = BTreeSet::new();
         if !all_block_ids.is_empty() {
@@ -271,6 +271,11 @@ impl PageDocSession {
                             .entry(child.as_str())
                             .or_default()
                             .push(parent.as_str());
+                    }
+                }
+                for parents in parents_of.values_mut() {
+                    if parents.len() > 1 {
+                        parents.sort_unstable();
                     }
                 }
                 let mut removal_seen: BTreeSet<(&str, &str)> = BTreeSet::new();
