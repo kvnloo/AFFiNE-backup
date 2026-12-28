@@ -8,15 +8,56 @@ pub(super) struct Boundary {
     pub(super) utf16: u64,
 }
 
+// Leave one byte each for the enum tag and the inline length.
+const INLINE_BMP_SLOTS: usize = 2 * size_of::<Vec<Boundary>>() - 2;
+const MAX_INLINE_BMP_BYTES: usize = 3 * (INLINE_BMP_SLOTS - 1);
+
+#[inline(always)]
+fn inline_bytes(len: u8, bytes: &[u8; INLINE_BMP_SLOTS]) -> &[u8] {
+    &bytes[..=usize::from(len).min(INLINE_BMP_SLOTS - 1)]
+}
+
 #[derive(Debug)]
 enum BiIndexInner {
     Ascii {
         len: usize,
     },
+    InlineBmp {
+        len: u8,
+        bytes: [u8; INLINE_BMP_SLOTS],
+    },
+    Bmp {
+        bytes: Box<[u32]>,
+    },
     Unicode {
-        chars: Vec<Boundary>,
+        chars: Box<[Boundary]>,
         graphemes: Vec<Boundary>,
     },
+}
+
+#[inline]
+fn is_single_bmp_grapheme(ch: char) -> bool {
+    // Unicode 17.0: these scalars have Grapheme_Cluster_Break=Other, except for TAB and LF.
+    // They have neither Indic_Conjunct_Break nor Extended_Pictographic properties.
+    // In UAX #29, GB4 and GB5 split controls, and GB999 splits the remaining pairs.
+    matches!(
+        ch,
+        '\t' | '\n' | ' '..='~'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{3000}'..='\u{3029}'
+            | '\u{3031}'..='\u{303c}'
+            | '\u{303e}'..='\u{303f}'
+            | '\u{3041}'..='\u{3096}'
+            | '\u{30a1}'..='\u{30fa}'
+            | '\u{ff01}'..='\u{ff5e}'
+            | '\u{c0}'..='\u{24f}'
+    )
+}
+
+#[inline]
+fn bmp_byte_len(len: usize) -> Option<u32> {
+    u32::try_from(len).ok()
 }
 
 /// Character and extended-grapheme boundaries, including a sentinel at the end.
@@ -29,6 +70,47 @@ impl TextBiIndex {
         if text.is_ascii() && !text.as_bytes().windows(2).any(|w| w == b"\r\n") {
             return Self(BiIndexInner::Ascii { len: text.len() });
         }
+        Self::new_bmp(text).unwrap_or_else(|| Self::new_unicode(text))
+    }
+
+    #[inline]
+    fn new_bmp(text: &str) -> Option<Self> {
+        let end = bmp_byte_len(text.len())?;
+        let mut chars = text.char_indices();
+        let mut len = 0;
+        if text.len() <= MAX_INLINE_BMP_BYTES {
+            let mut bytes = [0; INLINE_BMP_SLOTS];
+            for slot in &mut bytes {
+                let Some((byte, ch)) = chars.next() else {
+                    *slot = end as u8;
+                    return Some(Self(BiIndexInner::InlineBmp {
+                        len: len as u8,
+                        bytes,
+                    }));
+                };
+                if !is_single_bmp_grapheme(ch) {
+                    return None;
+                }
+                *slot = byte as u8;
+                len += 1;
+            }
+        }
+
+        for (_, ch) in chars {
+            if !is_single_bmp_grapheme(ch) {
+                return None;
+            }
+            len += 1;
+        }
+        let mut bytes = Vec::with_capacity(len + 1);
+        bytes.extend(text.char_indices().map(|(byte, _)| byte as u32));
+        bytes.push(end);
+        Some(Self(BiIndexInner::Bmp {
+            bytes: bytes.into_boxed_slice(),
+        }))
+    }
+
+    fn new_unicode(text: &str) -> Self {
         let char_capacity = text.chars().count() + 1;
         let mut chars = Vec::with_capacity(char_capacity);
         let mut graphemes = Vec::with_capacity(char_capacity);
@@ -49,101 +131,140 @@ impl TextBiIndex {
         };
         chars.push(end);
         graphemes.push(end);
-        Self(BiIndexInner::Unicode { chars, graphemes })
+        Self(BiIndexInner::Unicode {
+            chars: chars.into_boxed_slice(),
+            graphemes,
+        })
     }
 
+    #[inline]
     pub fn is_ascii(&self) -> bool {
         matches!(self.0, BiIndexInner::Ascii { .. })
     }
 
+    #[inline]
     pub fn utf16_len(&self) -> u64 {
         match &self.0 {
             BiIndexInner::Ascii { len } => *len as u64,
+            BiIndexInner::InlineBmp { len, .. } => u64::from(*len),
+            BiIndexInner::Bmp { bytes } => (bytes.len() - 1) as u64,
             BiIndexInner::Unicode { chars, .. } => chars.last().map_or(0, |b| b.utf16),
         }
     }
 
+    #[inline]
     pub fn utf16_to_utf8_clamped(&self, offset: u64) -> usize {
         match &self.0 {
             BiIndexInner::Ascii { len } => offset.min(*len as u64) as usize,
+            BiIndexInner::InlineBmp { len, bytes } => {
+                usize::from(inline_bytes(*len, bytes)[offset.min(u64::from(*len)) as usize])
+            }
+            BiIndexInner::Bmp { bytes } => {
+                bytes[offset.min((bytes.len() - 1) as u64) as usize] as usize
+            }
             BiIndexInner::Unicode { chars, .. } => {
                 chars[chars.partition_point(|b| b.utf16 <= offset) - 1].byte
             }
         }
     }
 
+    #[inline]
     pub fn utf8_to_utf16(&self, offset: usize) -> u64 {
         match &self.0 {
             BiIndexInner::Ascii { len } => offset.min(*len) as u64,
+            BiIndexInner::InlineBmp { len, bytes } => {
+                (inline_bytes(*len, bytes).partition_point(|&b| usize::from(b) <= offset) - 1)
+                    as u64
+            }
+            BiIndexInner::Bmp { bytes } => {
+                (bytes.partition_point(|&b| b as usize <= offset) - 1) as u64
+            }
             BiIndexInner::Unicode { chars, .. } => {
                 chars[chars.partition_point(|b| b.byte <= offset) - 1].utf16
             }
         }
     }
 
+    #[inline]
     pub fn grapheme_count(&self) -> usize {
         match &self.0 {
             BiIndexInner::Ascii { len } => *len,
+            BiIndexInner::InlineBmp { len, .. } => usize::from(*len),
+            BiIndexInner::Bmp { bytes } => bytes.len() - 1,
             BiIndexInner::Unicode { graphemes, .. } => graphemes.len() - 1,
         }
     }
 
+    #[inline]
     pub fn prev_grapheme_utf16(&self, offset: u64) -> u64 {
         match &self.0 {
-            BiIndexInner::Ascii { len } => offset.min(*len as u64).saturating_sub(1),
             BiIndexInner::Unicode { graphemes, .. } => {
                 graphemes[graphemes
                     .partition_point(|b| b.utf16 < offset.min(self.utf16_len()))
                     .saturating_sub(1)]
                 .utf16
             }
+            _ => offset.min(self.utf16_len()).saturating_sub(1),
         }
     }
 
+    #[inline]
     pub fn next_grapheme_utf16(&self, offset: u64) -> u64 {
         match &self.0 {
-            BiIndexInner::Ascii { len } => offset.saturating_add(1).min(*len as u64),
             BiIndexInner::Unicode { graphemes, .. } => {
                 graphemes[graphemes
                     .partition_point(|b| b.utf16 <= offset)
                     .min(graphemes.len() - 1)]
                 .utf16
             }
+            _ => offset.saturating_add(1).min(self.utf16_len()),
         }
     }
 
+    #[inline]
     pub fn snap_to_grapheme_boundary_utf16(&self, offset: u64) -> u64 {
         match &self.0 {
-            BiIndexInner::Ascii { len } => offset.min(*len as u64),
             BiIndexInner::Unicode { graphemes, .. } => {
                 graphemes[graphemes.partition_point(|b| b.utf16 <= offset) - 1].utf16
             }
+            _ => offset.min(self.utf16_len()),
         }
     }
 
+    #[inline]
     pub(super) fn grapheme_byte(&self, i: usize) -> usize {
         match &self.0 {
             BiIndexInner::Ascii { .. } => i,
+            BiIndexInner::InlineBmp { len, bytes } => usize::from(inline_bytes(*len, bytes)[i]),
+            BiIndexInner::Bmp { bytes } => bytes[i] as usize,
             BiIndexInner::Unicode { graphemes, .. } => graphemes[i].byte,
         }
     }
 
+    #[inline]
     pub(super) fn grapheme_utf16(&self, i: usize) -> u64 {
+        debug_assert!(i <= self.grapheme_count());
         match &self.0 {
-            BiIndexInner::Ascii { .. } => i as u64,
             BiIndexInner::Unicode { graphemes, .. } => graphemes[i].utf16,
+            _ => i as u64,
         }
     }
 
+    #[inline]
     pub(super) fn exact_grapheme_at_byte(&self, byte: usize) -> Option<usize> {
         match &self.0 {
             BiIndexInner::Ascii { len } => (byte <= *len).then_some(byte),
+            BiIndexInner::InlineBmp { len, bytes } => inline_bytes(*len, bytes)
+                .binary_search(&u8::try_from(byte).ok()?)
+                .ok(),
+            BiIndexInner::Bmp { bytes } => bytes.binary_search(&u32::try_from(byte).ok()?).ok(),
             BiIndexInner::Unicode { graphemes, .. } => {
                 graphemes.binary_search_by_key(&byte, |b| b.byte).ok()
             }
         }
     }
 
+    #[inline]
     pub(super) fn grapheme_at_or_before_byte_in(&self, range: Range<usize>, byte: usize) -> usize {
         match &self.0 {
             BiIndexInner::Ascii { .. } => {
@@ -153,6 +274,20 @@ impl TextBiIndex {
                     .min(range.len());
                 range.start + count.saturating_sub(1)
             }
+            BiIndexInner::InlineBmp { len, bytes } => {
+                let slice = &inline_bytes(*len, bytes)[range.clone()];
+                range.start
+                    + slice
+                        .partition_point(|&b| usize::from(b) <= byte)
+                        .saturating_sub(1)
+            }
+            BiIndexInner::Bmp { bytes } => {
+                let slice = &bytes[range.clone()];
+                range.start
+                    + slice
+                        .partition_point(|&b| b as usize <= byte)
+                        .saturating_sub(1)
+            }
             BiIndexInner::Unicode { graphemes, .. } => {
                 let slice = &graphemes[range.clone()];
                 range.start + slice.partition_point(|b| b.byte <= byte).saturating_sub(1)
@@ -160,6 +295,7 @@ impl TextBiIndex {
         }
     }
 
+    #[inline]
     pub(super) fn grapheme_before_end_byte_in(
         &self,
         range: Range<usize>,
@@ -167,6 +303,14 @@ impl TextBiIndex {
     ) -> usize {
         match &self.0 {
             BiIndexInner::Ascii { .. } => end_byte.clamp(range.start, range.end),
+            BiIndexInner::InlineBmp { len, bytes } => {
+                let slice = &inline_bytes(*len, bytes)[range.clone()];
+                range.start + slice.partition_point(|&b| usize::from(b) < end_byte)
+            }
+            BiIndexInner::Bmp { bytes } => {
+                let slice = &bytes[range.clone()];
+                range.start + slice.partition_point(|&b| (b as usize) < end_byte)
+            }
             BiIndexInner::Unicode { graphemes, .. } => {
                 let slice = &graphemes[range.clone()];
                 range.start + slice.partition_point(|b| b.byte < end_byte)
@@ -174,9 +318,17 @@ impl TextBiIndex {
         }
     }
 
+    #[inline]
     pub(super) fn grapheme_at_or_before_byte(&self, byte: usize) -> usize {
         match &self.0 {
             BiIndexInner::Ascii { len } => byte.min(*len),
+            BiIndexInner::InlineBmp { len, bytes } => {
+                let bytes = inline_bytes(*len, bytes);
+                usize::from(bytes[bytes.partition_point(|&b| usize::from(b) <= byte) - 1])
+            }
+            BiIndexInner::Bmp { bytes } => {
+                bytes[bytes.partition_point(|&b| b as usize <= byte) - 1] as usize
+            }
             BiIndexInner::Unicode { graphemes, .. } => {
                 let i = graphemes
                     .partition_point(|b| b.byte <= byte)
@@ -186,6 +338,7 @@ impl TextBiIndex {
         }
     }
 
+    #[inline]
     pub(super) fn grapheme_range_for_bytes(
         &self,
         start_byte: usize,
@@ -193,6 +346,15 @@ impl TextBiIndex {
     ) -> Range<usize> {
         match &self.0 {
             BiIndexInner::Ascii { len } => (start_byte.min(*len) + 1)..(end_byte.min(*len) + 1),
+            BiIndexInner::InlineBmp { len, bytes } => {
+                let bytes = inline_bytes(*len, bytes);
+                bytes.partition_point(|&b| usize::from(b) <= start_byte)
+                    ..bytes.partition_point(|&b| usize::from(b) <= end_byte)
+            }
+            BiIndexInner::Bmp { bytes } => {
+                bytes.partition_point(|&b| b as usize <= start_byte)
+                    ..bytes.partition_point(|&b| b as usize <= end_byte)
+            }
             BiIndexInner::Unicode { graphemes, .. } => {
                 let first = graphemes.partition_point(|b| b.byte <= start_byte);
                 let last = graphemes.partition_point(|b| b.byte <= end_byte);
@@ -205,6 +367,187 @@ impl TextBiIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_unicode_parity(text: &str) {
+        let index = TextBiIndex::new(text);
+        let reference = TextBiIndex::new_unicode(text);
+        assert_eq!(index.is_ascii(), reference.is_ascii(), "{text:?}");
+        assert_eq!(index.utf16_len(), reference.utf16_len(), "{text:?}");
+        assert_eq!(
+            index.grapheme_count(),
+            reference.grapheme_count(),
+            "{text:?}"
+        );
+        let count = reference.grapheme_count();
+        let offsets = 0..=text.len() + 1;
+        for byte in offsets.clone().chain([usize::MAX]) {
+            assert_eq!(
+                index.utf8_to_utf16(byte),
+                reference.utf8_to_utf16(byte),
+                "{text:?}"
+            );
+            assert_eq!(
+                index.exact_grapheme_at_byte(byte),
+                reference.exact_grapheme_at_byte(byte),
+                "{text:?}"
+            );
+            assert_eq!(
+                index.grapheme_at_or_before_byte(byte),
+                reference.grapheme_at_or_before_byte(byte),
+                "{text:?}"
+            );
+            for range in [0..0, 0..count + 1, 1..count, count..count + 1] {
+                assert_eq!(
+                    index.grapheme_at_or_before_byte_in(range.clone(), byte),
+                    reference.grapheme_at_or_before_byte_in(range.clone(), byte),
+                    "{text:?}",
+                );
+                assert_eq!(
+                    index.grapheme_before_end_byte_in(range.clone(), byte),
+                    reference.grapheme_before_end_byte_in(range, byte),
+                    "{text:?}",
+                );
+            }
+            for start in [0, byte, text.len(), usize::MAX] {
+                assert_eq!(
+                    index.grapheme_range_for_bytes(start, byte),
+                    reference.grapheme_range_for_bytes(start, byte),
+                    "{text:?}",
+                );
+            }
+        }
+        for utf16 in (0..=reference.utf16_len() + 1).chain([1 << 32, u64::MAX]) {
+            assert_eq!(
+                index.utf16_to_utf8_clamped(utf16),
+                reference.utf16_to_utf8_clamped(utf16),
+                "{text:?}"
+            );
+            assert_eq!(
+                index.prev_grapheme_utf16(utf16),
+                reference.prev_grapheme_utf16(utf16),
+                "{text:?}"
+            );
+            assert_eq!(
+                index.next_grapheme_utf16(utf16),
+                reference.next_grapheme_utf16(utf16),
+                "{text:?}"
+            );
+            assert_eq!(
+                index.snap_to_grapheme_boundary_utf16(utf16),
+                reference.snap_to_grapheme_boundary_utf16(utf16),
+                "{text:?}"
+            );
+        }
+        for i in 0..=count {
+            assert_eq!(
+                index.grapheme_byte(i),
+                reference.grapheme_byte(i),
+                "{text:?}"
+            );
+            assert_eq!(
+                index.grapheme_utf16(i),
+                reference.grapheme_utf16(i),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bmp_whitelist_preserves_uax29_boundaries_and_all_index_methods() {
+        assert_eq!(unicode_segmentation::UNICODE_VERSION, (17, 0, 0));
+        let witnesses = [
+            '\t', '\n', ' ', 'A', '~', 'À', '\u{24f}', '\u{3000}', '\u{3029}', '\u{3031}',
+            '\u{303c}', '\u{303e}', '\u{303f}', 'ぁ', 'ゖ', 'ァ', 'ヺ', '㐀', '䶿', '一',
+            '\u{9fff}', '！', '～',
+        ];
+        let mut text = String::with_capacity(9);
+        for ch in (0..=u32::from(char::MAX))
+            .filter_map(char::from_u32)
+            .filter(|&ch| is_single_bmp_grapheme(ch))
+        {
+            assert_eq!(ch.len_utf16(), 1);
+            assert_ne!(ch, '\r');
+            for other in std::iter::once(ch).chain(witnesses) {
+                for sample in [
+                    [ch, other].as_slice(),
+                    &[other, ch],
+                    &[ch, other, ch],
+                    &[other, ch, other],
+                ] {
+                    text.clear();
+                    text.extend(sample);
+                    assert!(
+                        text.grapheme_indices(true)
+                            .map(|(byte, _)| byte)
+                            .eq(text.char_indices().map(|(byte, _)| byte)),
+                        "invalid BMP boundaries for {text:?} (U+{:04X}, U+{:04X})",
+                        u32::from(ch),
+                        u32::from(other),
+                    );
+                }
+            }
+            text.clear();
+            text.extend(['中', ch, 'A']);
+            assert_unicode_parity(&text);
+        }
+    }
+
+    #[test]
+    fn bmp_storage_limits_and_unicode_fallback_preserve_index_methods() {
+        assert_eq!(bmp_byte_len(u32::MAX as usize), Some(u32::MAX));
+        if let Some(overflow) = (u32::MAX as usize).checked_add(1) {
+            assert_eq!(bmp_byte_len(overflow), None);
+        }
+        assert_eq!(size_of::<TextBiIndex>(), 2 * size_of::<Vec<Boundary>>());
+
+        let full = "中".repeat(INLINE_BMP_SLOTS - 1);
+        let spill = "日".repeat(INLINE_BMP_SLOTS);
+        assert!(
+            matches!(TextBiIndex::new(&full).0, BiIndexInner::InlineBmp { len, .. } if usize::from(len) == INLINE_BMP_SLOTS - 1)
+        );
+        assert!(
+            matches!(TextBiIndex::new(&spill).0, BiIndexInner::Bmp { ref bytes } if bytes.len() == INLINE_BMP_SLOTS + 1)
+        );
+        for text in [
+            &full,
+            &spill,
+            &"字".repeat(85),
+            &format!("{}a", "字".repeat(85)),
+            &"段落。ABC".repeat(20),
+        ] {
+            assert_unicode_parity(text);
+        }
+        for len in [255, 256] {
+            let text = format!("{}{}", "字".repeat(85), "a".repeat(len - 255));
+            assert_eq!(text.len(), len);
+            assert!(
+                matches!(TextBiIndex::new(&text).0, BiIndexInner::Bmp { ref bytes } if bytes.last() == Some(&(len as u32)))
+            );
+        }
+
+        for unsupported in [
+            "\u{301}",
+            "\u{302a}",
+            "\u{3099}",
+            "\u{200d}",
+            "\r",
+            "\r\n",
+            "😀",
+            "🇨🇳",
+            "가",
+            "👩‍💻",
+            "〽",
+        ] {
+            for prefix in ["中", &full, &"字".repeat(85)] {
+                let text = format!("{prefix}{unsupported}A");
+                assert!(
+                    matches!(TextBiIndex::new(&text).0, BiIndexInner::Unicode { .. }),
+                    "{text:?}"
+                );
+                assert_unicode_parity(&text);
+            }
+        }
+    }
 
     #[test]
     fn text_bi_index_clamps_characters_and_moves_by_extended_grapheme() {
