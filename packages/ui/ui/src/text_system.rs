@@ -727,12 +727,35 @@ impl WindowTextSystem {
         })
     }
 
+    fn count_extra_decoration_runs(first: &TextRun, tail: &[TextRun]) -> usize {
+        let mut count = 1;
+        let mut last = first;
+        for run in tail {
+            if last.color != run.color
+                || last.underline != run.underline
+                || last.strikethrough != run.strikethrough
+                || last.background_color != run.background_color
+            {
+                count += 1;
+                last = run;
+            }
+        }
+        count
+    }
+
     fn paintable_line(text: SharedString, layout: Arc<LineLayout>, runs: &[TextRun]) -> ShapedLine {
         debug_assert!(!text.contains('\n'), "text argument cannot have newlines");
-        let mut decoration_runs = SmallVec::<[DecorationRun; 4]>::new();
-        for run in runs {
-            let next = Self::push_decoration_run(decoration_runs.last_mut(), run, run.len as u32);
-            decoration_runs.extend(next);
+        let mut decoration_runs = SmallVec::<[DecorationRun; 1]>::new();
+        for (index, run) in runs.iter().enumerate() {
+            if let Some(next) =
+                Self::push_decoration_run(decoration_runs.last_mut(), run, run.len as u32)
+            {
+                if decoration_runs.len() == 1 {
+                    let extra = Self::count_extra_decoration_runs(run, &runs[index + 1..]);
+                    decoration_runs.reserve_exact(extra);
+                }
+                decoration_runs.push(next);
+            }
         }
         ShapedLine {
             layout,
@@ -1309,5 +1332,97 @@ pub fn font_name_with_fallbacks<'a>(name: &'a str, system: &'a str) -> &'a str {
         ".ZedSans" | "Zed Plex Sans" => "IBM Plex Sans",
         ".ZedMono" | "Zed Plex Mono" => "Lilex",
         _ => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paintable_line_reserves_exact_capacity_and_preserves_decoration_runs() {
+        let plain = TextRun {
+            len: 1,
+            ..TextRun::default()
+        };
+        let decorated = TextRun {
+            background_color: Some(crate::black()),
+            ..plain.clone()
+        };
+        let mut same_decoration = vec![plain.clone(); 10];
+        same_decoration[1].font = crate::font("Serif");
+        let mut two_decorations = same_decoration.clone();
+        two_decorations[5..].fill(decorated.clone());
+        let three_decorations = vec![
+            plain.clone(),
+            decorated.clone(),
+            TextRun {
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.0),
+                    ..UnderlineStyle::default()
+                }),
+                len: 0,
+                ..decorated
+            },
+        ];
+        let background_change = vec![
+            three_decorations[1].clone(),
+            plain.clone(),
+            three_decorations[1].clone(),
+        ];
+        let strikethrough_change = vec![
+            plain.clone(),
+            three_decorations[1].clone(),
+            TextRun {
+                strikethrough: Some(StrikethroughStyle {
+                    thickness: px(1.0),
+                    color: None,
+                }),
+                ..three_decorations[1].clone()
+            },
+        ];
+        let varied_decorations = (0..20)
+            .map(|index| TextRun {
+                color: crate::rgb(0x112233 + index).into(),
+                ..plain.clone()
+            })
+            .collect();
+        for (runs, expected_count) in [
+            (vec![], 0),
+            (vec![plain], 1),
+            (same_decoration, 1),
+            (two_decorations, 2),
+            (three_decorations, 3),
+            (background_change, 3),
+            (strikethrough_change, 3),
+            (varied_decorations, 20),
+        ] {
+            let mut expected = Vec::new();
+            for run in &runs {
+                let next =
+                    WindowTextSystem::push_decoration_run(expected.last_mut(), run, run.len as u32);
+                expected.extend(next);
+            }
+            let len = runs.iter().map(|run| run.len).sum();
+            let line = WindowTextSystem::paintable_line(
+                "x".repeat(len).into(),
+                Arc::new(LineLayout {
+                    len,
+                    ..LineLayout::default()
+                }),
+                &runs,
+            );
+            assert_eq!(expected.len(), expected_count);
+            assert_eq!(line.decoration_runs.len(), expected_count);
+            assert_eq!(line.decoration_runs.capacity(), expected_count.max(1));
+            assert_eq!(line.decoration_runs.spilled(), expected_count > 1);
+            for (actual, expected) in line.decoration_runs.iter().zip(expected) {
+                assert_eq!(actual.len, expected.len);
+                assert_eq!(actual.color, expected.color);
+                assert_eq!(actual.background_color, expected.background_color);
+                assert_eq!(actual.underline, expected.underline);
+                assert_eq!(actual.strikethrough, expected.strikethrough);
+            }
+        }
     }
 }

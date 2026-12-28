@@ -46,7 +46,7 @@ pub struct ShapedLine {
     pub(crate) layout: Arc<LineLayout>,
     /// The text that was shaped for this line.
     pub text: SharedString,
-    pub(crate) decoration_runs: SmallVec<[DecorationRun; 4]>,
+    pub(crate) decoration_runs: SmallVec<[DecorationRun; 1]>,
 }
 
 impl ShapedLine {
@@ -1159,9 +1159,10 @@ mod tests {
 
     #[test]
     fn shaped_line_inline_decoration_cap_preserves_decorations_split_and_utf16_hit_tests() {
-        assert!(std::mem::size_of::<ShapedLine>() <= 512);
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(std::mem::size_of::<ShapedLine>(), 136);
 
-        for run_count in [1usize, 4, 5, 40] {
+        for run_count in [0usize, 1, 2, 4, 5, 40] {
             let chunk = "a🚀x"; // 1 + 4 + 1 = 6 UTF-8 bytes, 4 UTF-16 units
             let chunk_bytes = chunk.len();
             let text = chunk.repeat(run_count);
@@ -1225,7 +1226,13 @@ mod tests {
             };
 
             assert_eq!(line.decoration_runs.len(), run_count);
-            assert_eq!(line.decoration_runs.spilled(), run_count > 4);
+            assert_eq!(line.decoration_runs.spilled(), run_count > 1);
+            if run_count == 0 {
+                let (left, right) = line.split_at(0);
+                assert!(left.decoration_runs.is_empty());
+                assert!(right.decoration_runs.is_empty());
+                continue;
+            }
             assert_eq!(line.x_for_index(1), px(10.0));
             assert_eq!(line.x_for_index(5), px(20.0));
             assert_eq!(line.index_for_x(px(12.0)), Some(1));
