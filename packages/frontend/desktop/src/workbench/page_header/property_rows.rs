@@ -94,6 +94,7 @@ pub(super) fn doc_meta_hash(store: &DesktopDocStore, doc_id: &str) -> u64 {
     entry.meta.default_mode.as_str().hash(&mut hasher);
     entry.meta.page_width.map(|w| w.as_wire()).hash(&mut hasher);
     entry.meta.updated_at_ms.hash(&mut hasher);
+    entry.meta.updated_date_ms.hash(&mut hasher);
     create_date_ms.hash(&mut hasher);
     store.hash_doc_properties_meta(doc_id, &mut hasher);
     hasher.finish()
@@ -194,7 +195,7 @@ pub(super) fn build_property_rows(
                 ),
                 "template" => RowValue::Template(store.doc_is_template(doc_id)),
                 "createdAt" => date(created),
-                "updatedAt" => date(normalize_timestamp(meta.updated_at_ms)),
+                "updatedAt" => date(meta.updated_date_ms.and_then(normalize_timestamp)),
                 "createdBy" => RowValue::Author(
                     store
                         .doc_author_label(doc_id, locale)
@@ -528,5 +529,41 @@ mod tests {
             .find(|(id, _)| id == "tags")
             .expect("tags row");
         assert!(!tags_row.1, "defined tag must show tags row");
+    }
+
+    #[test]
+    fn updated_at_property_row_is_empty_until_real_edit() {
+        const T0: i64 = 1_796_300_000_000; // 2026-12-03
+        const T1: i64 = 1_796_472_800_000; // 2026-12-05
+
+        let mut store = DesktopDocStore::seed_showcase("2026-12-05");
+        assert!(store.edit_workspace_custom_property(
+            "updatedAt",
+            None,
+            Some("hide-when-empty"),
+            false
+        ));
+        let meta = &mut store.docs.get_mut(DOC).expect("doc").meta;
+        meta.updated_date_ms = None;
+        meta.updated_at_ms = T0;
+        store.touch_meta();
+
+        let mut cache = CustomPropertyRowsCache::default();
+        let (before, _) = property_rows(&store, &mut cache, DOC, "2026-12-05", &|_| 0);
+        let updated_before = before
+            .iter()
+            .find(|row| row.id.as_ref() == "updatedAt")
+            .expect("updatedAt row");
+        assert!(updated_before.hidden);
+        assert_eq!(updated_before.value, RowValue::Text("".into()));
+
+        assert!(store.rename_doc(DOC, "Edited Title", T1));
+        let (after, _) = property_rows(&store, &mut cache, DOC, "2026-12-05", &|_| 0);
+        let updated_after = after
+            .iter()
+            .find(|row| row.id.as_ref() == "updatedAt")
+            .expect("updatedAt row");
+        assert!(!updated_after.hidden);
+        assert_ne!(updated_after.value, RowValue::Text("".into()));
     }
 }

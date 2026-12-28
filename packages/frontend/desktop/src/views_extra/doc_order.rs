@@ -44,9 +44,18 @@ pub(super) fn order_docs<'a>(
     match order {
         DocOrder::Updated => {
             docs.sort_by(|a, b| {
-                let cmp =
-                    normalize_timestamp(a.updated_at_ms).cmp(&normalize_timestamp(b.updated_at_ms));
-                let cmp = if ascending { cmp } else { cmp.reverse() };
+                let cmp = match (
+                    a.updated_date_ms.and_then(normalize_timestamp),
+                    b.updated_date_ms.and_then(normalize_timestamp),
+                ) {
+                    (Some(ta), Some(tb)) => {
+                        let cmp = ta.cmp(&tb);
+                        if ascending { cmp } else { cmp.reverse() }
+                    }
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => Ordering::Equal,
+                };
                 cmp.then_with(|| a.id.cmp(&b.id))
             });
             docs
@@ -148,6 +157,35 @@ mod tests {
         .map(|doc| doc.id.as_str())
         .collect();
         assert_eq!(page_only, vec!["doc-a", "doc-b", "doc-c"]);
+    }
+
+    #[test]
+    fn order_docs_updated_uses_updated_date_ms_and_places_never_updated_last() {
+        let mut older = meta("doc-old", "Old", DocMode::Page, 1_700_000_000_000, false);
+        older.updated_date_ms = Some(1_700_000_000_000);
+        let mut newer = meta("doc-new", "New", DocMode::Page, 1_800_000_000_000, false);
+        newer.updated_date_ms = Some(1_800_000_000_000);
+        // Never updated, even with a newer create_date fallback in updated_at_ms.
+        let never_b = meta("doc-z", "Never Z", DocMode::Page, 1_900_000_000_000, false);
+        let never_a = meta("doc-a", "Never A", DocMode::Page, 1_950_000_000_000, false);
+        let created = BTreeMap::new();
+
+        for (ascending, expected) in [
+            (false, vec!["doc-new", "doc-old", "doc-a", "doc-z"]),
+            (true, vec!["doc-old", "doc-new", "doc-a", "doc-z"]),
+        ] {
+            let got: Vec<&str> = order_docs(
+                &created,
+                vec![&never_b, &older, &never_a, &newer],
+                None,
+                DocOrder::Updated,
+                ascending,
+            )
+            .into_iter()
+            .map(|doc| doc.id.as_str())
+            .collect();
+            assert_eq!(got, expected, "ascending={ascending}");
+        }
     }
 
     #[test]

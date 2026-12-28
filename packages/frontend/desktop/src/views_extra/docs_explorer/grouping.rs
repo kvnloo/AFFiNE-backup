@@ -110,17 +110,11 @@ pub(super) fn group_docs(
     let zone = LocalZone::system();
 
     match group_by {
-        ExplorerGroupBy::CreatedAt | ExplorerGroupBy::UpdatedAt => {
-            let is_created = matches!(group_by, ExplorerGroupBy::CreatedAt);
+        ExplorerGroupBy::CreatedAt => {
             let mut dated: HashMap<i64, Vec<String>> = HashMap::new();
             let mut missing: Vec<String> = Vec::new();
             for doc in docs {
-                let ts = if is_created {
-                    props.created_at_ms.get(&doc.id).copied()
-                } else {
-                    normalize_timestamp(doc.updated_at_ms)
-                };
-                if let Some(ms) = ts {
+                if let Some(ms) = props.created_at_ms.get(&doc.id).copied() {
                     let day = local_day(ms, &zone);
                     dated.entry(day).or_default().push(doc.id.clone());
                 } else {
@@ -142,17 +136,45 @@ pub(super) fn group_docs(
             if !missing.is_empty() {
                 out.push(ExplorerGroup {
                     key: String::new(),
-                    label: if is_created {
-                        Key::ShellWorkbenchNoDate.t(locale)
-                    } else {
-                        Key::ShellWorkbenchNeverUpdated.t(locale)
-                    }
-                    .into(),
+                    label: Key::ShellWorkbenchNoDate.t(locale).into(),
                     icon: GroupHeaderIcon::None,
                     doc_ids: missing.into(),
                 });
             }
             out
+        }
+        ExplorerGroupBy::UpdatedAt => {
+            let mut bucket_index: HashMap<Option<i64>, usize> = HashMap::new();
+            let mut buckets: Vec<(Option<i64>, Vec<String>)> = Vec::new();
+            for doc in docs {
+                let day = doc
+                    .updated_date_ms
+                    .and_then(normalize_timestamp)
+                    .map(|ms| local_day(ms, &zone));
+                if let Some(&idx) = bucket_index.get(&day) {
+                    buckets[idx].1.push(doc.id.clone());
+                } else {
+                    bucket_index.insert(day, buckets.len());
+                    buckets.push((day, vec![doc.id.clone()]));
+                }
+            }
+            buckets
+                .into_iter()
+                .map(|(day, doc_ids)| match day {
+                    Some(day) => ExplorerGroup {
+                        key: format_day_key(day),
+                        label: format_day_label(day, today_day, locale),
+                        icon: GroupHeaderIcon::None,
+                        doc_ids: doc_ids.into(),
+                    },
+                    None => ExplorerGroup {
+                        key: String::new(),
+                        label: Key::ShellWorkbenchNeverUpdated.t(locale).into(),
+                        icon: GroupHeaderIcon::None,
+                        doc_ids: doc_ids.into(),
+                    },
+                })
+                .collect()
         }
         ExplorerGroupBy::CreatedBy => group_by_member(docs, store, builtin_props, true, locale),
         ExplorerGroupBy::UpdatedBy => group_by_member(docs, store, builtin_props, false, locale),
@@ -1080,5 +1102,239 @@ mod tests {
             let controls = controls_slot.borrow().as_ref().expect("controls").clone();
             assert!(controls.state.read(cx).selected.is_empty());
         });
+    }
+
+    #[test]
+    fn explorer_updated_at_grouping_ordering_and_display_distinguish_never_updated_docs() {
+        use affine_store::directory::{CreateDocId, CreateDocRequest, DocId};
+
+        const T0: i64 = 1_796_300_000_000; // 2026-12-03
+        const T_EDITED_EARLY: i64 = 1_796_213_600_000; // 2026-12-02
+        const T_EDITED_LATE: i64 = 1_796_472_800_000; // 2026-12-05
+
+        let mut seed = DesktopDocStore::seed_showcase("2026-12-05");
+        let never = seed
+            .directory
+            .create_doc(CreateDocRequest {
+                id: CreateDocId::explicit(DocId::new("doc-never").unwrap()),
+                title: "Never Updated".into(),
+                mode: DocMode::Page,
+                now_ms: T0,
+            })
+            .expect("create never-updated doc");
+        let early = seed
+            .directory
+            .create_live_doc(CreateDocRequest {
+                id: CreateDocId::explicit(DocId::new("doc-early").unwrap()),
+                title: "Early Updated".into(),
+                mode: DocMode::Page,
+                now_ms: T_EDITED_EARLY,
+            })
+            .expect("create early doc");
+        let late = seed
+            .directory
+            .create_live_doc(CreateDocRequest {
+                id: CreateDocId::explicit(DocId::new("doc-late").unwrap()),
+                title: "Late Updated".into(),
+                mode: DocMode::Page,
+                now_ms: T_EDITED_LATE,
+            })
+            .expect("create late doc");
+        let root_update = seed
+            .directory
+            .db()
+            .root()
+            .encode_update_v1()
+            .expect("encode root");
+        let ws_id = seed.active_workspace().id.clone();
+        let stored = std::collections::BTreeMap::from([(ws_id, vec![root_update])]);
+        let mut store = DesktopDocStore::seed_showcase("2026-12-05");
+        let _session = store
+            .open_local_session(Some(&stored), T0, |frames| Ok(frames[0].clone()))
+            .expect("load workspace");
+        let never_id = never.doc_id.as_str().to_owned();
+        let early_id = early.doc_id.as_str().to_owned();
+        let late_id = late.doc_id.as_str().to_owned();
+        let ids: Arc<[String]> = Arc::from([never_id.clone(), early_id.clone(), late_id.clone()]);
+
+        let mut lru = ExplorerOrderLru::default();
+        let empty = RevSet::default();
+        let resolve = |lru: &mut ExplorerOrderLru,
+                       store: &DesktopDocStore,
+                       asc: bool,
+                       group_by: Option<ExplorerGroupBy>| {
+            lru.resolve(
+                store,
+                None,
+                Arc::clone(&ids),
+                super::super::DocOrder::Updated,
+                asc,
+                group_by,
+                &empty,
+                false,
+                &empty,
+                "2026-12-05",
+                ThemeMode::Light,
+                Locale::En,
+                "en",
+            )
+        };
+
+        for (asc, expected) in [
+            (false, [late_id.clone(), early_id.clone(), never_id.clone()]),
+            (true, [early_id.clone(), late_id.clone(), never_id.clone()]),
+        ] {
+            let ungrouped = resolve(&mut lru, &store, asc, None);
+            // Dated docs respect asc/desc; never-updated doc always sorts last.
+            assert_eq!(
+                ungrouped.order_ids.as_slice(),
+                &expected,
+                "ungrouped asc={asc}"
+            );
+            let grouped = resolve(&mut lru, &store, asc, Some(ExplorerGroupBy::UpdatedAt));
+            assert_eq!(grouped.order_ids.as_slice(), &expected, "grouped asc={asc}");
+            let never_group = grouped
+                .group_by_key("")
+                .expect("never-updated bucket must exist");
+            assert_eq!(
+                never_group.label,
+                Key::ShellWorkbenchNeverUpdated.t(Locale::En)
+            );
+            assert_eq!(
+                never_group.doc_ids.as_ref(),
+                std::slice::from_ref(&never_id)
+            );
+
+            let never_meta = &store.get_doc(&never_id).expect("never meta").meta;
+            let early_meta = &store.get_doc(&early_id).expect("early meta").meta;
+            assert!(
+                grouped
+                    .row_display(never_meta, &store, ThemeMode::Light, Locale::En)
+                    .updated_label
+                    .is_none()
+            );
+            assert!(
+                grouped
+                    .row_display(early_meta, &store, ThemeMode::Light, Locale::En)
+                    .updated_label
+                    .is_some()
+            );
+        }
+
+        // Real edit populates updated_date_ms, moves doc out of Never Updated, and updates order.
+        assert!(store.rename_doc(&never_id, "Now Updated", T_EDITED_LATE + 1_000));
+        let after_grouped = resolve(&mut lru, &store, false, Some(ExplorerGroupBy::UpdatedAt));
+        assert!(after_grouped.group_by_key("").is_none());
+        let edited_meta = &store.get_doc(&never_id).expect("edited meta").meta;
+        assert!(
+            after_grouped
+                .row_display(edited_meta, &store, ThemeMode::Light, Locale::En)
+                .updated_label
+                .is_some()
+        );
+        let after_desc = resolve(&mut lru, &store, false, None);
+        assert_eq!(
+            after_desc.order_ids.as_slice(),
+            &[never_id.clone(), late_id.clone(), early_id.clone()]
+        );
+        let after_asc = resolve(&mut lru, &store, true, None);
+        assert_eq!(
+            after_asc.order_ids.as_slice(),
+            &[early_id, late_id, never_id]
+        );
+    }
+
+    #[test]
+    fn memory_mounted_edit_past_throttle_invalidates_warm_explorer_order_and_groups() {
+        use std::{cell::Cell, rc::Rc};
+
+        use affine_store::directory::DocMode;
+        use blocksuite_playground_doc::{client_id_from_seed, session::PageDocSession};
+
+        use crate::doc_store::DocEditImpact;
+
+        const T_EARLY: i64 = 1_796_212_800_000; // 2026-12-02T12:00:00Z
+        const T_MID: i64 = 1_796_385_600_000; // 2026-12-04T12:00:00Z
+        const T_LATE: i64 = 1_796_472_000_000; // 2026-12-05T12:00:00Z
+
+        let clock = Rc::new(Cell::new(T_EARLY));
+        let mut store = DesktopDocStore::seed_showcase("2026-12-05");
+        let clock_ref = Rc::clone(&clock);
+        store.wall_clock = Some(Rc::new(move || clock_ref.get()));
+
+        let doc_a = store.create_doc("Doc A", DocMode::Page, None, T_EARLY);
+        let _lead = store
+            .append_paragraph(&doc_a, "Lead summary", T_EARLY)
+            .unwrap();
+        let body = store.append_paragraph(&doc_a, "Body", T_EARLY).unwrap();
+
+        clock.set(T_MID);
+        let doc_b = store.create_doc("Doc B", DocMode::Page, None, T_MID);
+
+        let ids: Arc<[String]> = Arc::from([doc_a.clone(), doc_b.clone()]);
+        let empty = RevSet::default();
+        let resolve = |lru: &mut ExplorerOrderLru, store: &DesktopDocStore| {
+            lru.resolve(
+                store,
+                None,
+                Arc::clone(&ids),
+                super::super::DocOrder::Updated,
+                false,
+                Some(ExplorerGroupBy::UpdatedAt),
+                &empty,
+                false,
+                &empty,
+                "2026-12-05",
+                ThemeMode::Light,
+                Locale::En,
+                "en",
+            )
+        };
+
+        // Pre-warm ExplorerOrderLru: doc_b (Dec 4) precedes doc_a (Dec 2).
+        let mut warm_lru = ExplorerOrderLru::default();
+        let before = resolve(&mut warm_lru, &store);
+        assert_eq!(before.order_ids.as_slice(), &[doc_b.clone(), doc_a.clone()]);
+
+        // Advance wall_clock past 1_000 ms window to Dec 5 and edit body paragraph only.
+        let base = store
+            .get_doc(&doc_a)
+            .unwrap()
+            .try_session()
+            .unwrap()
+            .encode_update_v1()
+            .unwrap();
+        let mut peer = PageDocSession::new(&doc_a, client_id_from_seed(84)).unwrap();
+        peer.apply_remote_update_v1(&base).unwrap();
+        let edit = peer
+            .insert_text(&body, "prop:text", 4, " later", T_LATE as u64)
+            .unwrap()
+            .unwrap()
+            .update;
+
+        clock.set(T_LATE);
+        let impact = store.apply_mounted_doc_update(&doc_a, &edit, &|_, _| {});
+        assert_eq!(impact, Some(DocEditImpact::Shell));
+
+        let warm_after = resolve(&mut warm_lru, &store);
+        let mut cold_lru = ExplorerOrderLru::default();
+        let cold_after = resolve(&mut cold_lru, &store);
+
+        assert_eq!(
+            warm_after.order_ids.as_slice(),
+            &[doc_a.clone(), doc_b.clone()]
+        );
+        assert_eq!(warm_after.order_ids, cold_after.order_ids);
+        let warm_groups: Vec<(&str, &[String])> = warm_after
+            .groups
+            .iter()
+            .map(|g| (g.key.as_str(), g.doc_ids.as_ref()))
+            .collect();
+        let cold_groups: Vec<(&str, &[String])> = cold_after
+            .groups
+            .iter()
+            .map(|g| (g.key.as_str(), g.doc_ids.as_ref()))
+            .collect();
+        assert_eq!(warm_groups, cold_groups);
     }
 }

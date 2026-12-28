@@ -953,6 +953,7 @@ mod tests {
                 .meta;
             meta.tags.extend(["semantic".into(), "literal".into()]);
             // The newest document takes the first grid row, inside the viewport.
+            meta.updated_date_ms = Some(1_900_000_000_000);
             meta.updated_at_ms = 1_900_000_000_000;
             store.touch_meta();
             state.navigate_active_pane(DesktopRoute::AllDocs);

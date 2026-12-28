@@ -455,8 +455,15 @@ impl DesktopDocStore {
         let delta = session.encode_diff_v1(&before).ok();
         entry.set_snapshot(snapshot.into());
         entry.revision = revision;
+        entry.meta.updated_date_ms = Some(now_ms);
         entry.meta.updated_at_ms = now_ms;
         let doc_id = row.doc_id.clone();
+        if self.directory.db().root().is_meta_initialized() {
+            let _ = self
+                .directory
+                .db_mut()
+                .edit_page_meta(&doc_id, None, Some(now_ms));
+        }
         self.index_doc_links(&doc_id);
         if let Some(delta) = delta {
             self.enqueue_doc_update(&doc_id, delta);

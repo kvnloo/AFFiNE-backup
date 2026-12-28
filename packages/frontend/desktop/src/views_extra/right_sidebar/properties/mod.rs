@@ -542,7 +542,7 @@ impl RenderOnce for Properties {
             let id = builtin.id;
             let value = match builtin.kind {
                 "createdAt" => date(id, created),
-                "updatedAt" => date(id, normalize_timestamp(meta.updated_at_ms)),
+                "updatedAt" => date(id, meta.updated_date_ms.and_then(normalize_timestamp)),
                 "tags" => tags.take().unwrap_or_else(div),
                 "createdBy" => {
                     let label = store.doc_author_label(&self.doc, locale);

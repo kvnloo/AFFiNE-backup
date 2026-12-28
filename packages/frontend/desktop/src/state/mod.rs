@@ -422,6 +422,7 @@ impl DesktopAppState {
         meta.is_favorite = false;
         meta.journal_date = None;
         meta.page_width = None;
+        meta.updated_date_ms = Some(now);
         meta.updated_at_ms = now;
         let update = page.encode_update_v1().ok()?;
         let tags = meta.tags.clone();
@@ -806,6 +807,10 @@ mod tests {
         let source_tags = state.store.get_doc("doc-arch").unwrap().meta.tags.clone();
         assert!(!source_tags.is_empty());
         let copy = state.duplicate_header_doc("doc-arch").expect("copy");
+        assert_eq!(
+            state.store.get_doc(&copy).unwrap().meta.updated_date_ms,
+            Some(state.logical_clock_ms)
+        );
         let title = "AFFiNE Desktop Shell Architecture(1)";
         state.store.unbind_writer();
         let mut session = Arc::into_inner(session).unwrap().into_inner().unwrap();
@@ -860,6 +865,10 @@ mod tests {
         assert!(!tags.is_empty());
         let copy = state.duplicate_header_doc("doc-arch").expect("copy");
         assert_eq!(state.store.get_doc(&copy).unwrap().meta.tags, tags);
+        assert_eq!(
+            state.store.get_doc(&copy).unwrap().meta.updated_date_ms,
+            Some(state.logical_clock_ms)
+        );
         let page = state.store.directory.db().root().get_page(&copy).unwrap();
         assert_eq!(page.expect("copy in meta.pages").tags, tags);
     }

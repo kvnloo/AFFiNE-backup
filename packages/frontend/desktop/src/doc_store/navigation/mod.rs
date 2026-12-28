@@ -424,7 +424,7 @@ impl DesktopDocMeta {
             journal: self.journal_date.is_some(),
             trashed: self.trashed,
             created: None,
-            updated: stored_ms(self.updated_at_ms),
+            updated: self.updated_date_ms.and_then(stored_ms),
         }
     }
 }
@@ -1618,5 +1618,152 @@ pub(super) mod tests {
             .map(|tag| tag.color(&LIGHT_THEME))
             .collect();
         assert_eq!(created_colors.len(), 9);
+    }
+
+    #[test]
+    fn collection_updated_at_uses_updated_date_ms_and_flips_after_real_edit_and_reload() {
+        use affine_client::domain::{FilterParams, FilterRule, FilterScope};
+        use affine_store::directory::{CreateDocId, CreateDocRequest, DocId};
+
+        const T0: i64 = 1_796_300_000_000; // 2026-12-03T12:13:20Z
+        const T1: i64 = 1_796_472_800_000; // 2026-12-05T12:13:20Z
+
+        let mut store = DesktopDocStore::seed_showcase("2026-12-05");
+        let created = store
+            .directory
+            .create_doc(CreateDocRequest {
+                id: CreateDocId::explicit(DocId::new("doc-never-updated").unwrap()),
+                title: "Never Updated Note".into(),
+                mode: DocMode::Page,
+                now_ms: T0,
+            })
+            .expect("create doc without updatedDate");
+        let root_update = store
+            .directory
+            .db()
+            .root()
+            .encode_update_v1()
+            .expect("encode root");
+        let ws_id = store.active_workspace().id.clone();
+        let stored = BTreeMap::from([(ws_id.clone(), vec![root_update])]);
+        let mut loaded = DesktopDocStore::seed_showcase("2026-12-05");
+        let _session = loaded
+            .open_local_session(Some(&stored), T0, |frames| Ok(frames[0].clone()))
+            .expect("load workspace");
+        let doc_id = created.doc_id.as_str();
+        let meta = &loaded.get_doc(doc_id).expect("loaded doc").meta;
+        assert_eq!(meta.journal_date, None);
+        assert_eq!(meta.updated_date_ms, None);
+        assert_eq!(meta.updated_at_ms, T0);
+
+        let filter = |method: &str, value: Option<&str>| WorkspaceCollection {
+            id: "col-updated".into(),
+            name: "Updated".into(),
+            allow_list: Vec::new(),
+            filters: vec![CollectionFilter {
+                kind: "system".into(),
+                key: "updatedAt".into(),
+                method: method.into(),
+                value: value.map(str::to_owned),
+            }],
+        };
+        let scope = std::sync::Arc::new(FilterScope::default());
+        let rule = |method: &str, value: Option<&str>| DesktopCollection {
+            id: "col-updated".into(),
+            name: "Updated".into(),
+            rules: vec![CollectionRule::Filter(FilterRule::new(
+                FilterParams {
+                    kind: "system".into(),
+                    key: "updatedAt".into(),
+                    method: method.into(),
+                    value: value.map(str::to_owned),
+                },
+                std::sync::Arc::clone(&scope),
+            ))],
+        };
+
+        // Before any real edit: create_date_ms = Some(T0), updated_date_ms = None.
+        let before_cases: [(&str, Option<&str>, bool); 5] = [
+            ("is-empty", None, true),
+            ("is-not-empty", None, false),
+            ("after", Some("2026-12-01"), false),
+            ("before", Some("2026-12-10"), false),
+            ("between", Some("2026-12-01,2026-12-10"), false),
+        ];
+        for (method, value, expected) in before_cases {
+            let record = filter(method, value);
+            assert_eq!(
+                loaded
+                    .filtered_doc_ids(&record)
+                    .iter()
+                    .any(|id| id == doc_id),
+                expected,
+                "filtered_doc_ids before edit for {method}({value:?})"
+            );
+            let meta = &loaded.get_doc(doc_id).expect("doc").meta;
+            assert_eq!(
+                rule(method, value).matches(meta),
+                expected,
+                "DesktopCollection::matches before edit for {method}({value:?})"
+            );
+        }
+
+        // Real edit writes updated_date_ms = Some(T1) and flips filter membership.
+        assert!(loaded.rename_doc(doc_id, "Edited Note", T1));
+        let edited_meta = &loaded.get_doc(doc_id).expect("edited doc").meta;
+        assert_eq!(edited_meta.updated_date_ms, Some(T1));
+        assert_eq!(edited_meta.updated_at_ms, T1);
+
+        let after_cases: [(&str, Option<&str>, bool); 5] = [
+            ("is-empty", None, false),
+            ("is-not-empty", None, true),
+            ("after", Some("2026-12-04"), true),
+            ("before", Some("2026-12-04"), false),
+            ("between", Some("2026-12-04,2026-12-06"), true),
+        ];
+        for (method, value, expected) in after_cases {
+            let record = filter(method, value);
+            assert_eq!(
+                loaded
+                    .filtered_doc_ids(&record)
+                    .iter()
+                    .any(|id| id == doc_id),
+                expected,
+                "filtered_doc_ids after edit for {method}({value:?})"
+            );
+            let meta = &loaded.get_doc(doc_id).expect("doc").meta;
+            assert_eq!(
+                rule(method, value).matches(meta),
+                expected,
+                "DesktopCollection::matches after edit for {method}({value:?})"
+            );
+        }
+
+        // Cold-restart reload preserves updated_date_ms = Some(T1) and filter parity.
+        let reloaded_root = loaded
+            .directory
+            .db()
+            .root()
+            .encode_update_v1()
+            .expect("encode edited root");
+        let reloaded_stored = BTreeMap::from([(ws_id, vec![reloaded_root])]);
+        let mut reloaded = DesktopDocStore::seed_showcase("2026-12-05");
+        let _reloaded_session = reloaded
+            .open_local_session(Some(&reloaded_stored), T1, |frames| Ok(frames[0].clone()))
+            .expect("cold reload workspace");
+        let reloaded_meta = &reloaded.get_doc(doc_id).expect("reloaded doc").meta;
+        assert_eq!(reloaded_meta.updated_date_ms, Some(T1));
+        assert_eq!(reloaded_meta.updated_at_ms, T1);
+        for (method, value, expected) in after_cases {
+            let record = filter(method, value);
+            assert_eq!(
+                reloaded
+                    .filtered_doc_ids(&record)
+                    .iter()
+                    .any(|id| id == doc_id),
+                expected,
+                "cold reload filtered_doc_ids for {method}({value:?})"
+            );
+        }
     }
 }

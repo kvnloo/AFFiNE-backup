@@ -698,6 +698,13 @@ mod tests {
         const SELECT_ALL: &str = "desktop.trash.select_all";
         let platform = HeadlessPlatform::new(1280, 800, 1.0);
         let mut state = DesktopAppState::seed_showcase(ui_tokens::ThemeMode::Light, "2026-12-02");
+        let edited_ms = state.next_timestamp_ms();
+        assert!(
+            state
+                .store
+                .append_paragraph("doc-sync", "Edited before trash", edited_ms)
+                .is_some()
+        );
         assert!(state.trash_doc("doc-sync"));
         state.navigate_active_pane(crate::DesktopRoute::Trash);
 

@@ -119,7 +119,9 @@ pub(super) fn metadata_rows<'a>(
                 "createdAt" => (Key::DocPageHeaderCreated.t(locale), has_created),
                 "updatedAt" => (
                     Key::DocPageHeaderUpdated.t(locale),
-                    super::normalize_timestamp(meta.updated_at_ms).is_some(),
+                    meta.updated_date_ms
+                        .and_then(super::normalize_timestamp)
+                        .is_some(),
                 ),
                 "pageWidth" => (
                     Key::DocPageHeaderPageWidth.t(locale),
@@ -406,6 +408,34 @@ mod tests {
             .into_iter()
             .find(|row| row.id == "tags")
             .expect("tags row");
+        assert!(!row.hidden);
+    }
+
+    #[test]
+    fn hide_when_empty_updated_at_row_hides_until_real_edit() {
+        const DOC: &str = "doc-arch";
+        let mut store = DesktopDocStore::seed_showcase("2026-12-10");
+        assert!(store.edit_workspace_custom_property(
+            "updatedAt",
+            None,
+            Some("hide-when-empty"),
+            false,
+        ));
+        store.docs.get_mut(DOC).expect("doc").meta.updated_date_ms = None;
+        store.touch_meta();
+        let definitions = store.custom_property_rows(DOC);
+        let row = metadata_rows(&definitions, &store, DOC, true, Locale::En)
+            .into_iter()
+            .find(|row| row.id == "updatedAt")
+            .expect("updatedAt row");
+        assert!(row.hidden);
+
+        assert!(store.rename_doc(DOC, "Edited Doc", 1_765_350_000_000));
+        let definitions = store.custom_property_rows(DOC);
+        let row = metadata_rows(&definitions, &store, DOC, true, Locale::En)
+            .into_iter()
+            .find(|row| row.id == "updatedAt")
+            .expect("updatedAt row");
         assert!(!row.hidden);
     }
 }

@@ -162,7 +162,7 @@ impl DocRowKey {
 
     fn new(doc: &DesktopDocMeta, content: impl Hash) -> Self {
         let mut hasher = DefaultHasher::new();
-        (&doc.title, doc.updated_at_ms, content).hash(&mut hasher);
+        (&doc.title, doc.updated_at_ms, doc.updated_date_ms, content).hash(&mut hasher);
         Self {
             id: doc.id.clone(),
             group: Default::default(),

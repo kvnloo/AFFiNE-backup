@@ -174,6 +174,7 @@ mod tests {
                 "architecture-notes".into(),
                 "design-system-tokens".into(),
             ];
+            meta.updated_date_ms = Some(UPDATED_MS);
             meta.updated_at_ms = UPDATED_MS;
             let (_, app, handle, window) = open_test_shell(state, 1280, 800);
             window.request_frame();

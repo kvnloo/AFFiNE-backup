@@ -32,6 +32,12 @@ pub(crate) enum DocEditImpact {
     Shell,
 }
 
+/// Align in-memory (`!saves_active_workspace()`) mounted edits with
+/// `WorkspaceSession::record_page_edit`'s 1-second leading window so rapid typing stays on the
+/// zero-shell-repaint `DocEditImpact::Editor` path while every `updated_date_ms` advance still
+/// bumps `meta_rev` via `touch_meta()`.
+const MEMORY_UPDATED_DATE_THROTTLE_MS: i64 = 1_000;
+
 impl DesktopDocStore {
     /// Apply a Yjs V1 update originated by a mounted `Entity<PlaygroundView>` into the shared doc
     /// and queue it for the connected session.
@@ -58,9 +64,35 @@ impl DesktopDocStore {
             return None;
         }
         self.ensure_local_session_doc_loaded(doc_id);
-        let (outcome, impact) = self.merge_doc_update(doc_id, update, release);
+        let (outcome, mut impact) = self.merge_doc_update(doc_id, update, release);
         if !outcome.is_accepted() {
             return None;
+        }
+        if outcome == MergeOutcome::Changed && !self.saves_active_workspace() {
+            let (fallback_ms, prev_updated) = self.docs.get(doc_id).map_or((1, None), |entry| {
+                (
+                    entry.meta.updated_at_ms.saturating_add(1).max(1),
+                    entry.meta.updated_date_ms,
+                )
+            });
+            let now_ms = self.doc_time_ms(fallback_ms);
+            let due = prev_updated.is_none_or(|prev| {
+                now_ms < prev || now_ms.saturating_sub(prev) >= MEMORY_UPDATED_DATE_THROTTLE_MS
+            });
+            if due {
+                if let Some(entry) = self.docs.get_mut(doc_id) {
+                    entry.meta.updated_date_ms = Some(now_ms);
+                    entry.meta.updated_at_ms = now_ms;
+                }
+                if self.directory.db().root().is_meta_initialized() {
+                    let _ = self
+                        .directory
+                        .db_mut()
+                        .edit_page_meta(doc_id, None, Some(now_ms));
+                }
+                self.touch_meta();
+                impact = DocEditImpact::Shell;
+            }
         }
         self.enqueue_doc_update(doc_id, update.to_vec());
         Some(impact)
@@ -554,5 +586,127 @@ mod tests {
         assert!(entry.is_loaded());
         assert!(entry.snapshot().root.is_none());
         assert!(entry.meta.summary.is_empty());
+    }
+
+    #[test]
+    fn memory_mounted_doc_update_throttles_within_1s_and_invalidates_views_past_window() {
+        use std::{cell::Cell, rc::Rc};
+
+        use affine_store::workspace_db::CollectionFilter;
+
+        // 2026-12-02T12:00:00Z, 2026-12-03T12:00:00Z, 2026-12-05T12:00:00Z
+        const T1: i64 = 1_796_212_800_000;
+        const T_OTHER: i64 = 1_796_299_200_000;
+        const T2: i64 = 1_796_472_000_000;
+
+        let clock = Rc::new(Cell::new(T1));
+        let mut store = DesktopDocStore::seed_showcase("2026-12-05");
+        let clock_ref = Rc::clone(&clock);
+        store.wall_clock = Some(Rc::new(move || clock_ref.get()));
+
+        let doc_a = store.create_doc("Doc A", DocMode::Page, None, T1);
+        let _lead = store
+            .append_paragraph(&doc_a, "Lead summary line", T1)
+            .unwrap();
+        let body = store.append_paragraph(&doc_a, "Body", T1).unwrap();
+        store.docs.get_mut(&doc_a).unwrap().meta.updated_date_ms = None;
+
+        clock.set(T_OTHER);
+        let doc_b = store.create_doc("Doc B", DocMode::Page, None, T_OTHER);
+
+        let col_id = store
+            .save_filters_as_collection(
+                "Updated After Dec 4",
+                vec![CollectionFilter {
+                    kind: "system".into(),
+                    key: "updatedAt".into(),
+                    method: "after".into(),
+                    value: Some("2026-12-04".into()),
+                }],
+            )
+            .expect("create date-filtered collection");
+        let col_record = store.collection_record(&col_id).expect("collection record");
+
+        let base = store
+            .get_doc(&doc_a)
+            .unwrap()
+            .try_session()
+            .unwrap()
+            .encode_update_v1()
+            .unwrap();
+        let mut peer = PageDocSession::new(&doc_a, client_id_from_seed(83)).unwrap();
+        peer.apply_remote_update_v1(&base).unwrap();
+        let first_edit = peer
+            .insert_text(&body, "prop:text", 4, " one", T1 as u64)
+            .unwrap()
+            .unwrap()
+            .update;
+        let second_edit = peer
+            .insert_text(&body, "prop:text", 8, " two", (T1 + 500) as u64)
+            .unwrap()
+            .unwrap()
+            .update;
+        let third_edit = peer
+            .insert_text(&body, "prop:text", 12, " three", T2 as u64)
+            .unwrap()
+            .unwrap()
+            .update;
+
+        // 1. None -> Some(T1): promotes to Shell and bumps meta_rev.
+        clock.set(T1);
+        let rev_before = store.derived.meta_rev;
+        let first_impact = store.apply_mounted_doc_update(&doc_a, &first_edit, &|_, _| {});
+        assert_eq!(first_impact, Some(DocEditImpact::Shell));
+        assert!(store.derived.meta_rev > rev_before);
+        assert_eq!(
+            store.get_doc(&doc_a).unwrap().meta.updated_date_ms,
+            Some(T1)
+        );
+        assert_eq!(store.get_doc(&doc_a).unwrap().meta.updated_at_ms, T1);
+        assert_eq!(
+            store
+                .directory
+                .db()
+                .root()
+                .get_page(&doc_a)
+                .unwrap()
+                .unwrap()
+                .updated_date_ms,
+            Some(T1)
+        );
+
+        // 2. Within 1_000 ms (T1 + 500): stays on Editor fast path, updated_date_ms & meta_rev unchanged.
+        clock.set(T1 + 500);
+        let rev_after_first = store.derived.meta_rev;
+        let second_impact = store.apply_mounted_doc_update(&doc_a, &second_edit, &|_, _| {});
+        assert_eq!(second_impact, Some(DocEditImpact::Editor));
+        assert_eq!(store.derived.meta_rev, rev_after_first);
+        assert_eq!(
+            store.get_doc(&doc_a).unwrap().meta.updated_date_ms,
+            Some(T1)
+        );
+
+        // 3. Warm store.views() + OnceLock collection cache: doc_a (Dec 2) is outside "after 2026-12-04".
+        let warm_views_before = store.views();
+        let warm_col_before = store.collection_doc_ids(&col_id);
+        assert!(!warm_col_before.iter().any(|id| id == &doc_a));
+        assert!(!warm_col_before.iter().any(|id| id == &doc_b));
+
+        // Advance clock past 1_000 ms window and across filter boundary (T2 = Dec 5) and edit body only.
+        clock.set(T2);
+        let third_impact = store.apply_mounted_doc_update(&doc_a, &third_edit, &|_, _| {});
+        assert_eq!(third_impact, Some(DocEditImpact::Shell));
+        assert!(store.derived.meta_rev > rev_after_first);
+        assert!(!Arc::ptr_eq(&warm_views_before, &store.views()));
+        assert_eq!(
+            store.get_doc(&doc_a).unwrap().meta.updated_date_ms,
+            Some(T2)
+        );
+
+        // Warmed collection cache matches fresh cold evaluation (doc_a now matches "after 2026-12-04").
+        let warm_col_after = store.collection_doc_ids(&col_id);
+        let cold_col_after = store.filtered_doc_ids(&col_record);
+        assert!(warm_col_after.iter().any(|id| id == &doc_a));
+        assert_eq!(warm_col_after.as_ref(), cold_col_after.as_slice());
     }
 }

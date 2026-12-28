@@ -326,8 +326,15 @@ impl DesktopDocStore {
         let revision = session.revision();
         entry.set_snapshot(snap);
         entry.revision = revision;
+        entry.meta.updated_date_ms = Some(now_ms);
         entry.meta.updated_at_ms = now_ms;
         entry.meta.summary = text.to_string();
+        if self.directory.db().root().is_meta_initialized() {
+            let _ = self
+                .directory
+                .db_mut()
+                .edit_page_meta(doc_id, None, Some(now_ms));
+        }
         self.index_doc_links(doc_id);
         if let Some(commit) = commit {
             self.enqueue_doc_update(doc_id, commit.update);
@@ -384,6 +391,8 @@ impl DesktopDocStore {
         entry.meta.updated_at_ms = now_ms;
         if let Ok(Some(page)) = self.directory.db().root().get_page(doc_id) {
             entry.meta.updated_date_ms = page.updated_date_ms;
+        } else if let Some(updated) = date {
+            entry.meta.updated_date_ms = Some(updated);
         }
         let delta = if let Some(bytes) = renamed_page {
             if let Ok(session) = entry.ensure_session() {
@@ -450,7 +459,6 @@ impl DesktopDocStore {
             return false;
         };
         entry.meta.trashed = trashed;
-        entry.meta.updated_at_ms = now_ms;
         if trashed {
             self.link_graph.mark_trashed(doc_id);
             self.derived.count_link_update();

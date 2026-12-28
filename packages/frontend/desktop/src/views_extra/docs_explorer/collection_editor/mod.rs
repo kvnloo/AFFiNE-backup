@@ -574,7 +574,7 @@ fn doc_row(
                 .flex_shrink(0.0)
                 .text_size(px(12.0))
                 .text_color(palette.text_muted)
-                .child(display_time(Some(doc.updated_at_ms))),
+                .child(display_time(doc.updated_date_ms)),
         )
 }
 

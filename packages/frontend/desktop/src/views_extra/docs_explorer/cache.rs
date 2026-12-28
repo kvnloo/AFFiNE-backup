@@ -17,6 +17,7 @@ use ui_tokens::ThemeMode;
 use super::{
     Controls, Destination, DocRowKey, display_time,
     grouping::{ExplorerGroup, build_grouped_row_keys, group_display_order, group_docs},
+    normalize_timestamp,
     ordering::order_explorer_docs,
     overview::OverviewRow,
     rows::doc_title,
@@ -106,7 +107,7 @@ pub(super) struct CachedRowDisplay {
     pub(super) title: SharedString,
     pub(super) summary: SharedString,
     pub(super) created_label: Option<SharedString>,
-    pub(super) updated_label: SharedString,
+    pub(super) updated_label: Option<SharedString>,
     pub(super) created_by: Option<SharedString>,
     pub(super) updated_by: Option<SharedString>,
     pub(super) tag_chips: Rc<[(SharedString, u32)]>,
@@ -169,7 +170,10 @@ impl CachedExplorerOrder {
                 .created_at_ms
                 .get(&doc.id)
                 .map(|&created| display_time(Some(created)).into()),
-            updated_label: display_time(Some(doc.updated_at_ms)).into(),
+            updated_label: doc
+                .updated_date_ms
+                .and_then(normalize_timestamp)
+                .map(|updated| display_time(Some(updated)).into()),
             created_by: resolve_member(builtin.created_by),
             updated_by: resolve_member(builtin.updated_by),
             tag_chips: views

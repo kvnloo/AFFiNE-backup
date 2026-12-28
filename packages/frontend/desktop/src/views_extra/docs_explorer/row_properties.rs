@@ -285,8 +285,10 @@ pub(super) fn render_inline_properties(
                 }
             }
             "system:updatedAt" => {
-                row = row.child(date(&display.updated_label));
-                width += DATE_BUDGET + GAP;
+                if let Some(ref label) = display.updated_label {
+                    row = row.child(date(label));
+                    width += DATE_BUDGET + GAP;
+                }
             }
             "system:createdBy" => {
                 if let Some(ref name) = display.created_by {

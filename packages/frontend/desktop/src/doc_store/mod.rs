@@ -9,7 +9,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use affine_client::{
     FolderForestCache, LinkGraph, WeightedSearchEngine,
-    domain::{CollectionRule, DocFacts, collection_holds},
+    domain::{CollectionRule, collection_holds},
 };
 
 use affine_store::{
@@ -95,21 +95,7 @@ pub struct DesktopCollection {
 
 impl DesktopCollection {
     pub fn matches(&self, doc: &DesktopDocMeta) -> bool {
-        collection_holds(
-            &self.rules,
-            &DocFacts {
-                id: &doc.id,
-                title: &doc.title,
-                tags: &doc.tags,
-                mode: doc.default_mode.as_str(),
-                page_width: doc.page_width.map(PageWidth::as_wire),
-                favorite: doc.is_favorite,
-                journal: doc.journal_date.is_some(),
-                trashed: doc.trashed,
-                created: None,
-                updated: stored_ms(doc.updated_at_ms),
-            },
-        )
+        collection_holds(&self.rules, &doc.collection_facts())
     }
 }
 

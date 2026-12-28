@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use affine_store::{
     directory::{CreateDocId, CreateDocRequest, DocId},
-    workspace_db::{PendingDocUpdate, WorkspaceDbTableName, WorkspaceRootDoc},
+    workspace_db::{WorkspaceDb, WorkspaceDbTableName, WorkspaceRootDoc},
 };
 use blocksuite_playground_doc::{
     crdt_v1::new_doc_session,
@@ -118,13 +118,11 @@ pub(super) fn clone_template_body(
 /// Collect transferable `db$docProperties` fields from `template_id`, stripping `id`,
 /// `isTemplate`, `journal`, and `$$DELETED` (matching `0.27.5` `docs.ts:390-396`).
 fn copied_template_properties(
-    store: &DesktopDocStore,
+    db: &WorkspaceDb,
     template_id: &str,
 ) -> (serde_json::Map<String, JsonValue>, Option<PageWidth>) {
     let mut copied = serde_json::Map::new();
-    let Some(JsonValue::Object(raw)) = store
-        .directory
-        .db()
+    let Some(JsonValue::Object(raw)) = db
         .db_table(DOC_PROPERTIES)
         .and_then(|table| table.get_raw_row(template_id))
     else {
@@ -141,6 +139,51 @@ fn copied_template_properties(
         .and_then(JsonValue::as_str)
         .and_then(|wire| PageWidth::from_wire(Some(wire)));
     (copied, page_width)
+}
+
+fn merge_copied_properties(
+    target: &mut serde_json::Map<String, JsonValue>,
+    copied_props: &serde_json::Map<String, JsonValue>,
+) -> bool {
+    let mut changed = false;
+    for (key, value) in copied_props {
+        if key == "journal" && target.contains_key("journal") {
+            continue;
+        }
+        if target.get(key) != Some(value) {
+            target.insert(key.clone(), value.clone());
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn write_root_page_updated_date(
+    root: &WorkspaceRootDoc,
+    page_id: &str,
+    now_ms: i64,
+) -> affine_client::ClientResult<Option<Vec<u8>>> {
+    let Some(page) = root
+        .get_page(page_id)
+        .map_err(|err| affine_client::ClientError::Store(err.to_string()))?
+    else {
+        return Ok(None);
+    };
+    if page.updated_date_ms == Some((now_ms as f64) as i64) {
+        return Ok(None);
+    }
+    let client_id =
+        try_random_client_id().map_err(|err| affine_client::ClientError::Store(err.to_string()))?;
+    let bytes = root
+        .encode_update_v1()
+        .map_err(|err| affine_client::ClientError::Store(err.to_string()))?;
+    let mut scratch = WorkspaceDb::new(root.space_id(), "", client_id);
+    scratch
+        .apply_remote_root_update(&bytes)
+        .map_err(|err| affine_client::ClientError::Store(err.to_string()))?;
+    scratch
+        .edit_page_meta(page_id, None, Some(now_ms))
+        .map_err(|err| affine_client::ClientError::Store(err.to_string()))
 }
 
 impl DesktopDocStore {
@@ -177,83 +220,97 @@ impl DesktopDocStore {
         template_id: &str,
         target_id: &str,
         now_ms: i64,
-    ) {
-        let (copied_props, copied_page_width) = copied_template_properties(self, template_id);
-        if copied_props.is_empty() {
-            return;
-        }
-        let mut row = self
-            .directory
-            .db()
-            .db_table(DOC_PROPERTIES)
-            .and_then(|table| table.get_raw_row(target_id))
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
-        for (key, value) in copied_props {
-            row.insert(key, value);
-        }
-        row.insert("id".to_owned(), JsonValue::String(target_id.to_owned()));
-        let row_val = JsonValue::Object(row);
+    ) -> bool {
         let local_sv = self
             .directory
             .db()
             .db_table(DOC_PROPERTIES)
             .and_then(|table| table.encode_state_vector_v1().ok());
         let synced = self.with_session(now_ms, |ws_session| {
-            let diff = {
+            let (row_changed, copied_page_width, diff, pending, mirror) = {
                 let mut dir = ws_session.directory().lock_directory();
+                let (copied_props, copied_page_width) =
+                    copied_template_properties(dir.db(), template_id);
+                if copied_props.is_empty() {
+                    return Ok((false, None, None));
+                }
                 let mut merged = dir
                     .db()
                     .db_table(DOC_PROPERTIES)
                     .and_then(|table| table.get_raw_row(target_id))
                     .and_then(|v| v.as_object().cloned())
                     .unwrap_or_default();
-                if let Some(src) = row_val.as_object() {
-                    for (k, v) in src {
-                        if k == "journal" && merged.contains_key("journal") {
-                            continue;
-                        }
-                        merged.insert(k.clone(), v.clone());
-                    }
-                }
-                dir.db_mut()
-                    .upsert_db_row(DOC_PROPERTIES, &JsonValue::Object(merged))?
+                let (row_changed, diff, pending) =
+                    if merge_copied_properties(&mut merged, &copied_props) {
+                        merged.insert("id".to_owned(), JsonValue::String(target_id.to_owned()));
+                        let diff = dir
+                            .db_mut()
+                            .upsert_db_row(DOC_PROPERTIES, &JsonValue::Object(merged))?;
+                        let pending = dir.db_mut().drain_pending_updates();
+                        (true, diff, pending)
+                    } else {
+                        (false, Vec::new(), Vec::new())
+                    };
+                let mirror = dir
+                    .db()
+                    .db_table(DOC_PROPERTIES)
+                    .and_then(|table| encode_property_mirror_update(table, local_sv.as_deref()));
+                (row_changed, copied_page_width, diff, pending, mirror)
             };
             if !diff.is_empty() && diff != [0, 0] {
                 let table_doc_id = DOC_PROPERTIES.local_doc_id();
-                let _ = ws_session.queue_doc_update(&table_doc_id, diff.clone(), now_ms);
-                ws_session.enqueue_pending_persist_updates(vec![PendingDocUpdate {
-                    doc_id: table_doc_id,
-                    update: diff,
-                }]);
+                let _ = ws_session.queue_doc_update(&table_doc_id, diff, now_ms);
             }
-            Ok(ws_session
-                .directory()
-                .lock_directory()
-                .db()
-                .db_table(DOC_PROPERTIES)
-                .and_then(|table| encode_property_mirror_update(table, local_sv.as_deref())))
+            if !pending.is_empty() {
+                ws_session.enqueue_pending_persist_updates(pending);
+            }
+            Ok((row_changed, copied_page_width, mirror))
         });
-        match synced {
-            Some(Ok(Some(bytes))) => {
+        let (row_changed, copied_page_width, persisted) = match synced {
+            Some(Ok((changed, page_width, Some(bytes)))) => {
                 let _ = self
                     .directory
                     .db_mut()
                     .load_db_table(DOC_PROPERTIES, &bytes);
+                (changed, page_width, true)
             }
-            Some(Ok(None)) | Some(Err(_)) => {}
+            Some(Ok((changed, page_width, None))) => (changed, page_width, true),
+            Some(Err(_)) => (false, None, false),
             None => {
-                let _ = self
+                let (copied_props, copied_page_width) =
+                    copied_template_properties(self.directory.db(), template_id);
+                if copied_props.is_empty() {
+                    return false;
+                }
+                let mut row = self
                     .directory
-                    .db_mut()
-                    .upsert_db_row(DOC_PROPERTIES, &row_val);
+                    .db()
+                    .db_table(DOC_PROPERTIES)
+                    .and_then(|table| table.get_raw_row(target_id))
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                if merge_copied_properties(&mut row, &copied_props) {
+                    row.insert("id".to_owned(), JsonValue::String(target_id.to_owned()));
+                    let ok = self
+                        .directory
+                        .db_mut()
+                        .upsert_db_row(DOC_PROPERTIES, &JsonValue::Object(row))
+                        .is_ok();
+                    (true, copied_page_width, ok)
+                } else {
+                    (false, copied_page_width, true)
+                }
             }
+        };
+        if !persisted {
+            return false;
         }
         if let Some(width) = copied_page_width
             && let Some(entry) = self.docs.get_mut(target_id)
         {
             entry.meta.page_width = Some(width);
         }
+        row_changed
     }
 
     /// Create a fresh ordinary document by deep-cloning the body blocks and transferable
@@ -311,14 +368,13 @@ impl DesktopDocStore {
         };
         let full_update = session.encode_update_v1().ok()?;
         let snapshot = session.read_page_snapshot_arc().ok()?;
-        let (copied_props, copied_page_width) = copied_template_properties(self, template_id);
 
         let local_sv = self
             .directory
             .db()
             .db_table(DOC_PROPERTIES)
             .and_then(|table| table.encode_state_vector_v1().ok());
-        let connected_props_bytes = match self.with_session(now_ms, |ws_session| {
+        let connected = match self.with_session(now_ms, |ws_session| {
             let store_err =
                 |err: &dyn std::fmt::Display| affine_client::ClientError::Store(err.to_string());
             let empty = PageDocSession::new(&id, client_id).map_err(|e| store_err(&e))?;
@@ -329,36 +385,35 @@ impl DesktopDocStore {
                     "failed to persist cloned template document".into(),
                 ));
             }
-            let props_bytes = if !copied_props.is_empty() {
-                let mut row = copied_props.clone();
-                row.insert("id".to_owned(), JsonValue::String(id.clone()));
-                let row_val = JsonValue::Object(row);
-                let diff = {
-                    let mut dir = ws_session.directory().lock_directory();
-                    dir.db_mut().upsert_db_row(DOC_PROPERTIES, &row_val)?
-                };
-                if !diff.is_empty() && diff != [0, 0] {
-                    let table_doc_id = DOC_PROPERTIES.local_doc_id();
-                    let _ = ws_session.queue_doc_update(&table_doc_id, diff.clone(), now_ms);
-                    ws_session.enqueue_pending_persist_updates(vec![PendingDocUpdate {
-                        doc_id: table_doc_id,
-                        update: diff,
-                    }]);
+            let (copied_page_width, diff, pending, mirror) = {
+                let mut dir = ws_session.directory().lock_directory();
+                let (mut copied_props, copied_page_width) =
+                    copied_template_properties(dir.db(), template_id);
+                if copied_props.is_empty() {
+                    (copied_page_width, Vec::new(), Vec::new(), None)
+                } else {
+                    copied_props.insert("id".to_owned(), JsonValue::String(id.clone()));
+                    let row_val = JsonValue::Object(copied_props);
+                    let diff = dir.db_mut().upsert_db_row(DOC_PROPERTIES, &row_val)?;
+                    let pending = dir.db_mut().drain_pending_updates();
+                    let mirror = dir.db().db_table(DOC_PROPERTIES).and_then(|table| {
+                        encode_property_mirror_update(table, local_sv.as_deref())
+                    });
+                    (copied_page_width, diff, pending, mirror)
                 }
-                ws_session
-                    .directory()
-                    .lock_directory()
-                    .db()
-                    .db_table(DOC_PROPERTIES)
-                    .and_then(|table| encode_property_mirror_update(table, local_sv.as_deref()))
-            } else {
-                None
             };
-            Ok(props_bytes)
+            if !diff.is_empty() && diff != [0, 0] {
+                let table_doc_id = DOC_PROPERTIES.local_doc_id();
+                let _ = ws_session.queue_doc_update(&table_doc_id, diff, now_ms);
+            }
+            if !pending.is_empty() {
+                ws_session.enqueue_pending_persist_updates(pending);
+            }
+            Ok((copied_page_width, mirror))
         }) {
-            Some(Ok(props_bytes)) => {
+            Some(Ok(result)) => {
                 self.mark_writer_started(&id);
-                Some(props_bytes)
+                Some(result)
             }
             Some(Err(_)) => return None,
             None => None,
@@ -375,24 +430,28 @@ impl DesktopDocStore {
         {
             return None;
         }
-        match connected_props_bytes {
-            Some(Some(bytes)) => {
+        let copied_page_width = match connected {
+            Some((page_width, Some(bytes))) => {
                 let _ = self
                     .directory
                     .db_mut()
                     .load_db_table(DOC_PROPERTIES, &bytes);
+                page_width
             }
-            Some(None) => {}
-            None if !copied_props.is_empty() => {
-                let mut row = copied_props;
-                row.insert("id".to_owned(), JsonValue::String(id.clone()));
-                let _ = self
-                    .directory
-                    .db_mut()
-                    .upsert_db_row(DOC_PROPERTIES, &JsonValue::Object(row));
+            Some((page_width, None)) => page_width,
+            None => {
+                let (mut copied_props, page_width) =
+                    copied_template_properties(self.directory.db(), template_id);
+                if !copied_props.is_empty() {
+                    copied_props.insert("id".to_owned(), JsonValue::String(id.clone()));
+                    let _ = self
+                        .directory
+                        .db_mut()
+                        .upsert_db_row(DOC_PROPERTIES, &JsonValue::Object(copied_props));
+                }
+                page_width
             }
-            None => {}
-        }
+        };
         let revision = session.revision();
         let updated_date_ms = self
             .directory
@@ -486,6 +545,7 @@ impl DesktopDocStore {
         target_id: &str,
         now_ms: i64,
     ) -> bool {
+        let now_ms = self.doc_time_ms(now_ms);
         if self.is_readonly_sqlite()
             || template_id == target_id
             || !self
@@ -544,32 +604,94 @@ impl DesktopDocStore {
                 target_entry.meta.summary = summary;
             }
         }
+        let body_changed = !diff_bytes.is_empty();
         if let Some(session) = target_entry.try_session()
             && let Ok(snapshot) = session.read_page_snapshot_arc()
         {
             target_entry.set_snapshot(snapshot);
         }
         let _ = super::mutations::sync_entry_links(&mut target_entry);
-        target_entry.revision += 1;
-        target_entry.meta.updated_at_ms = now_ms;
         let current_title_empty = target_entry.meta.title.trim().is_empty()
             || target_entry
                 .meta
                 .title
                 .trim()
                 .eq_ignore_ascii_case("Untitled");
+        let will_rename = current_title_empty
+            && !tpl_title.trim().is_empty()
+            && target_entry.meta.title.trim() != tpl_title.trim();
+        target_entry.revision += 1;
         self.docs.insert(target_id.to_owned(), target_entry);
         self.index_doc_links(target_id);
 
-        if !diff_bytes.is_empty() {
-            let _ = self.with_session(now_ms, |ws_session| {
+        let local_root_sv = self.directory.db().root().encode_state_vector_v1().ok();
+        let body_root_result = if body_changed {
+            self.with_session(now_ms, |ws_session| {
                 let _ = ws_session.merge_local_doc_update(target_id, &diff_bytes, now_ms)?;
-                Ok(())
-            });
-        }
-        self.apply_copied_template_properties(template_id, target_id, now_ms);
-        if current_title_empty && !tpl_title.trim().is_empty() {
-            let _ = self.rename_doc(target_id, &tpl_title, now_ms);
+                let dir = ws_session.directory().lock_directory();
+                let root = dir.db().root();
+                let page_dates = root
+                    .get_page(target_id)
+                    .ok()
+                    .flatten()
+                    .map(|p| (p.updated_date_ms, p.create_date_ms));
+                let mirror = local_root_sv
+                    .as_deref()
+                    .and_then(|sv| root.encode_diff_v1(sv).ok())
+                    .or_else(|| root.encode_update_v1().ok())
+                    .filter(|bytes| !bytes.is_empty() && bytes != &[0, 0]);
+                Ok((mirror, page_dates))
+            })
+        } else {
+            None
+        };
+        let props_changed = self.apply_copied_template_properties(template_id, target_id, now_ms);
+        let renamed = will_rename && self.rename_doc(target_id, &tpl_title, now_ms);
+        if (body_changed || props_changed) && !renamed {
+            let root_result = if !body_changed {
+                self.with_session(now_ms, |ws_session| {
+                    let mirror = ws_session.edit_workspace_root(now_ms, |root| {
+                        write_root_page_updated_date(root, target_id, now_ms)
+                    })?;
+                    let dir = ws_session.directory().lock_directory();
+                    let page_dates = dir
+                        .db()
+                        .root()
+                        .get_page(target_id)
+                        .ok()
+                        .flatten()
+                        .map(|p| (p.updated_date_ms, p.create_date_ms));
+                    Ok((mirror, page_dates))
+                })
+            } else {
+                body_root_result
+            };
+            match root_result {
+                Some(Ok((mirror, page_dates))) => {
+                    if let Some(bytes) = mirror {
+                        let _ = self.directory.db_mut().apply_remote_root_update(&bytes);
+                    }
+                    if let Some((updated_date_ms, create_date_ms)) = page_dates
+                        && let Some(entry) = self.docs.get_mut(target_id)
+                    {
+                        entry.meta.updated_date_ms = updated_date_ms;
+                        entry.meta.updated_at_ms = updated_date_ms.unwrap_or(create_date_ms);
+                    }
+                }
+                Some(Err(_)) => {}
+                None => {
+                    if let Some(entry) = self.docs.get_mut(target_id) {
+                        entry.meta.updated_date_ms = Some(now_ms);
+                        entry.meta.updated_at_ms = now_ms;
+                    }
+                    if self.directory.db().root().is_meta_initialized() {
+                        let _ =
+                            self.directory
+                                .db_mut()
+                                .edit_page_meta(target_id, None, Some(now_ms));
+                    }
+                }
+            }
         }
         self.touch_meta();
         true
@@ -976,5 +1098,663 @@ mod tests {
         );
         let default_tpl_doc = store.create_doc("From Default Tpl", DocMode::Page, None, 230);
         assert_doc_synced(&store, &default_tpl_doc);
+    }
+
+    #[test]
+    fn empty_template_without_changes_does_not_stamp_updated_date() {
+        let mut store = DesktopDocStore::seed_showcase("2026-12-09");
+        let empty_tpl = store.create_doc("Untitled", DocMode::Page, None, 100);
+        {
+            let tpl_entry = store.docs.get_mut(&empty_tpl).expect("empty_tpl");
+            let session = tpl_entry.ensure_session().expect("tpl session");
+            let snap = session.read_page_snapshot().expect("tpl snap");
+            let root = snap.root.as_ref().expect("root");
+            let root_id = root.id.clone();
+            let child_ids: Vec<String> = root.children.iter().map(|c| c.id.clone()).collect();
+            for child_id in child_ids {
+                session
+                    .delete_block_subtree(&root_id, &child_id, 101)
+                    .expect("remove template child");
+            }
+            let updated_snap = session.read_page_snapshot_arc().expect("updated snap");
+            tpl_entry.set_snapshot(updated_snap);
+        }
+        let target = store.create_doc("Untitled", DocMode::Page, None, 200);
+        store.docs.get_mut(&target).unwrap().meta.updated_date_ms = None;
+
+        assert!(store.apply_template_to_empty_doc(&empty_tpl, &target, 500));
+        assert_eq!(store.get_doc(&target).unwrap().meta.updated_date_ms, None);
+    }
+
+    #[test]
+    fn connected_session_template_apply_compares_authoritative_directory_and_updates_root_meta() {
+        use std::sync::{Arc, Mutex};
+
+        use affine_client::{HostKind, WorkspaceSession};
+
+        use crate::doc_store::{PendingUpdates, SessionWriter};
+
+        const T_INIT: i64 = 1_796_212_800_000;
+        const T_APPLY: i64 = 1_796_472_000_000;
+
+        let mut store = DesktopDocStore::seed_showcase("2026-12-09");
+        let space_id = store.active_workspace().id.clone();
+
+        // Build a root-only (empty body) template with the same title as target so only properties
+        // change when applied.
+        let tpl = store.create_doc("Shared Title", DocMode::Page, None, T_INIT);
+        {
+            let tpl_entry = store.docs.get_mut(&tpl).expect("tpl");
+            let session = tpl_entry.ensure_session().expect("tpl session");
+            let snap = session.read_page_snapshot().expect("tpl snap");
+            let root = snap.root.as_ref().expect("root");
+            let root_id = root.id.clone();
+            let child_ids: Vec<String> = root.children.iter().map(|c| c.id.clone()).collect();
+            for child_id in child_ids {
+                session
+                    .delete_block_subtree(&root_id, &child_id, (T_INIT + 1) as u64)
+                    .expect("remove template child");
+            }
+            let updated_snap = session.read_page_snapshot_arc().expect("updated snap");
+            tpl_entry.set_snapshot(updated_snap);
+        }
+        let target = store.create_doc("Shared Title", DocMode::Page, None, T_INIT);
+
+        // Template has custom:status = "ready"; local mirror of target also has "ready".
+        store
+            .directory
+            .db_mut()
+            .upsert_db_row(
+                DOC_PROPERTIES,
+                &serde_json::json!({ "id": tpl, "custom:status": "ready" }),
+            )
+            .expect("tpl property");
+        store
+            .directory
+            .db_mut()
+            .upsert_db_row(
+                DOC_PROPERTIES,
+                &serde_json::json!({ "id": target, "custom:status": "ready" }),
+            )
+            .expect("local target property");
+
+        // Build connected WorkspaceSession whose authoritative directory has target's
+        // custom:status = "draft" and target's updatedDate = None.
+        let mut ws_db = affine_store::workspace_db::WorkspaceDb::new(&space_id, "local", 77);
+        ws_db.initialize_meta().expect("init ws_db meta");
+        ws_db
+            .create_page(
+                affine_store::workspace_db::PageIdSource::Explicit(&tpl),
+                "Shared Title",
+                T_INIT,
+            )
+            .expect("ws_db tpl page");
+        ws_db
+            .create_page(
+                affine_store::workspace_db::PageIdSource::Explicit(&target),
+                "Shared Title",
+                T_INIT,
+            )
+            .expect("ws_db target page");
+        ws_db
+            .upsert_db_row(
+                DOC_PROPERTIES,
+                &serde_json::json!({ "id": tpl, "custom:status": "ready" }),
+            )
+            .expect("ws_db tpl property");
+        ws_db
+            .upsert_db_row(
+                DOC_PROPERTIES,
+                &serde_json::json!({ "id": target, "custom:status": "draft" }),
+            )
+            .expect("ws_db target draft property");
+        ws_db.drain_pending_updates();
+
+        let ws_session =
+            WorkspaceSession::from_local_workspace_db(ws_db, 77, HostKind::Native, T_INIT)
+                .expect("workspace session");
+        let shared = Arc::new(Mutex::new(ws_session));
+        let pending = PendingUpdates::default();
+        store.bind_writer(SessionWriter::new(
+            space_id.clone(),
+            Arc::clone(&shared),
+            Arc::clone(&pending),
+            T_INIT,
+        ));
+        store.docs.get_mut(&target).unwrap().meta.updated_date_ms = None;
+
+        // Apply template: authoritative ws_session has "draft" while local mirror has "ready".
+        assert!(store.apply_template_to_empty_doc(&tpl, &target, T_APPLY));
+
+        let table_doc_id = DOC_PROPERTIES.local_doc_id();
+        {
+            let mut guard = shared.lock().unwrap();
+            let row = guard
+                .directory()
+                .lock_directory()
+                .db()
+                .db_table(DOC_PROPERTIES)
+                .and_then(|table| table.get_raw_row(&target))
+                .expect("authoritative target row");
+            assert_eq!(row.get("custom:status"), Some(&serde_json::json!("ready")));
+            assert_eq!(
+                guard
+                    .directory()
+                    .lock_directory()
+                    .db()
+                    .root()
+                    .get_page(&target)
+                    .expect("get_page")
+                    .expect("page meta")
+                    .updated_date_ms,
+                Some(T_APPLY)
+            );
+            let updates = guard.drain_persist_updates();
+            let prop_updates = updates.iter().filter(|u| u.doc_id == table_doc_id).count();
+            let root_updates = updates.iter().filter(|u| u.doc_id == space_id).count();
+            assert_eq!(prop_updates, 1, "expected 1 docProperties persist update");
+            assert_eq!(root_updates, 1, "expected 1 workspace root persist update");
+        }
+        assert_eq!(
+            store.get_doc(&target).unwrap().meta.updated_date_ms,
+            Some(T_APPLY)
+        );
+
+        // Re-applying when authoritative ws_session already matches "ready" must enqueue nothing
+        // and must not advance updated_date_ms.
+        assert!(store.apply_template_to_empty_doc(&tpl, &target, T_APPLY + 5_000));
+        {
+            let mut guard = shared.lock().unwrap();
+            assert!(
+                guard.drain_persist_updates().is_empty(),
+                "zero-change re-apply must not enqueue persist updates"
+            );
+            assert_eq!(
+                guard
+                    .directory()
+                    .lock_directory()
+                    .db()
+                    .root()
+                    .get_page(&target)
+                    .expect("get_page")
+                    .expect("page meta")
+                    .updated_date_ms,
+                Some(T_APPLY)
+            );
+        }
+        assert_eq!(
+            store.get_doc(&target).unwrap().meta.updated_date_ms,
+            Some(T_APPLY)
+        );
+    }
+
+    #[test]
+    fn connected_session_template_apply_reads_authoritative_template_row_without_reverting_target()
+    {
+        use std::sync::{Arc, Mutex};
+
+        use affine_client::{HostKind, WorkspaceSession};
+
+        use crate::doc_store::{PendingUpdates, SessionWriter};
+
+        const T_INIT: i64 = 1_796_212_800_000;
+        const T_APPLY: i64 = 1_796_472_000_000;
+
+        let mut store = DesktopDocStore::seed_showcase("2026-12-09");
+        let space_id = store.active_workspace().id.clone();
+
+        let tpl = store.create_doc("Shared Title", DocMode::Page, None, T_INIT);
+        {
+            let tpl_entry = store.docs.get_mut(&tpl).expect("tpl");
+            let session = tpl_entry.ensure_session().expect("tpl session");
+            let snap = session.read_page_snapshot().expect("tpl snap");
+            let root = snap.root.as_ref().expect("root");
+            let root_id = root.id.clone();
+            let child_ids: Vec<String> = root.children.iter().map(|c| c.id.clone()).collect();
+            for child_id in child_ids {
+                session
+                    .delete_block_subtree(&root_id, &child_id, (T_INIT + 1) as u64)
+                    .expect("remove template child");
+            }
+            let updated_snap = session.read_page_snapshot_arc().expect("updated snap");
+            tpl_entry.set_snapshot(updated_snap);
+        }
+        let target = store.create_doc("Shared Title", DocMode::Page, None, T_INIT);
+
+        // Stale local mirror still holds "draft" for both template and target.
+        store
+            .directory
+            .db_mut()
+            .upsert_db_row(
+                DOC_PROPERTIES,
+                &serde_json::json!({ "id": tpl, "custom:status": "draft" }),
+            )
+            .expect("local tpl draft");
+        store
+            .directory
+            .db_mut()
+            .upsert_db_row(
+                DOC_PROPERTIES,
+                &serde_json::json!({ "id": target, "custom:status": "draft" }),
+            )
+            .expect("local target draft");
+
+        // Authoritative connected session starts from the same baseline and then updates both
+        // template and target from "draft" to "ready" before the local mirror refreshes.
+        let initial_props = store
+            .directory
+            .db()
+            .db_table(DOC_PROPERTIES)
+            .and_then(|table| table.encode_update_v1().ok())
+            .expect("encode initial docProperties");
+        let mut ws_db = affine_store::workspace_db::WorkspaceDb::new(&space_id, "local", 78);
+        ws_db.initialize_meta().expect("init ws_db meta");
+        ws_db
+            .load_db_table(DOC_PROPERTIES, &initial_props)
+            .expect("seed ws_db docProperties");
+        for id in [&tpl, &target] {
+            ws_db
+                .create_page(
+                    affine_store::workspace_db::PageIdSource::Explicit(id),
+                    "Shared Title",
+                    T_INIT,
+                )
+                .expect("ws_db page");
+            ws_db
+                .upsert_db_row(
+                    DOC_PROPERTIES,
+                    &serde_json::json!({ "id": id, "custom:status": "ready" }),
+                )
+                .expect("ws_db ready property");
+        }
+        ws_db.drain_pending_updates();
+
+        let ws_session =
+            WorkspaceSession::from_local_workspace_db(ws_db, 78, HostKind::Native, T_INIT)
+                .expect("workspace session");
+        let shared = Arc::new(Mutex::new(ws_session));
+        let pending = PendingUpdates::default();
+        store.bind_writer(SessionWriter::new(
+            space_id,
+            Arc::clone(&shared),
+            Arc::clone(&pending),
+            T_INIT,
+        ));
+        store.docs.get_mut(&target).unwrap().meta.updated_date_ms = None;
+
+        assert!(store.apply_template_to_empty_doc(&tpl, &target, T_APPLY));
+
+        {
+            let mut guard = shared.lock().unwrap();
+            let row = guard
+                .directory()
+                .lock_directory()
+                .db()
+                .db_table(DOC_PROPERTIES)
+                .and_then(|table| table.get_raw_row(&target))
+                .expect("authoritative target row");
+            assert_eq!(row.get("custom:status"), Some(&serde_json::json!("ready")));
+            assert!(
+                guard.drain_persist_updates().is_empty(),
+                "matching authoritative rows must enqueue 0 persist updates"
+            );
+            assert_eq!(
+                guard
+                    .directory()
+                    .lock_directory()
+                    .db()
+                    .root()
+                    .get_page(&target)
+                    .expect("get_page")
+                    .expect("page meta")
+                    .updated_date_ms,
+                None
+            );
+        }
+        assert_eq!(store.get_doc(&target).unwrap().meta.updated_date_ms, None);
+        assert_eq!(
+            store
+                .directory
+                .db()
+                .db_table(DOC_PROPERTIES)
+                .and_then(|table| table.get_raw_row(&target))
+                .and_then(|row| row.get("custom:status").cloned()),
+            Some(serde_json::json!("ready"))
+        );
+    }
+
+    #[test]
+    fn connected_session_template_apply_refreshes_local_page_width_without_stamping_updated_date() {
+        use std::sync::{Arc, Mutex};
+
+        use affine_client::{HostKind, WorkspaceSession};
+
+        use crate::doc_store::{PendingUpdates, SessionWriter};
+
+        const T_INIT: i64 = 1_796_212_800_000;
+        const T_APPLY: i64 = 1_796_472_000_000;
+
+        let mut store = DesktopDocStore::seed_showcase("2026-12-09");
+        let space_id = store.active_workspace().id.clone();
+
+        let tpl = store.create_doc("Shared Title", DocMode::Page, None, T_INIT);
+        {
+            let tpl_entry = store.docs.get_mut(&tpl).expect("tpl");
+            let session = tpl_entry.ensure_session().expect("tpl session");
+            let snap = session.read_page_snapshot().expect("tpl snap");
+            let root = snap.root.as_ref().expect("root");
+            let root_id = root.id.clone();
+            let child_ids: Vec<String> = root.children.iter().map(|c| c.id.clone()).collect();
+            for child_id in child_ids {
+                session
+                    .delete_block_subtree(&root_id, &child_id, (T_INIT + 1) as u64)
+                    .expect("remove template child");
+            }
+            let updated_snap = session.read_page_snapshot_arc().expect("updated snap");
+            tpl_entry.set_snapshot(updated_snap);
+        }
+        let target = store.create_doc("Shared Title", DocMode::Page, None, T_INIT);
+
+        // Authoritative connected session already has pageWidth = fullWidth on both rows, while
+        // local entry.meta.page_width is still None and local directory mirror is behind.
+        let mut ws_db = affine_store::workspace_db::WorkspaceDb::new(&space_id, "local", 79);
+        ws_db.initialize_meta().expect("init ws_db meta");
+        for id in [&tpl, &target] {
+            ws_db
+                .create_page(
+                    affine_store::workspace_db::PageIdSource::Explicit(id),
+                    "Shared Title",
+                    T_INIT,
+                )
+                .expect("ws_db page");
+            ws_db
+                .upsert_db_row(
+                    DOC_PROPERTIES,
+                    &serde_json::json!({ "id": id, "pageWidth": "fullWidth" }),
+                )
+                .expect("ws_db pageWidth");
+        }
+        ws_db.drain_pending_updates();
+
+        let ws_session =
+            WorkspaceSession::from_local_workspace_db(ws_db, 79, HostKind::Native, T_INIT)
+                .expect("workspace session");
+        let shared = Arc::new(Mutex::new(ws_session));
+        let pending = PendingUpdates::default();
+        store.bind_writer(SessionWriter::new(
+            space_id,
+            Arc::clone(&shared),
+            Arc::clone(&pending),
+            T_INIT,
+        ));
+        {
+            let target_meta = &mut store.docs.get_mut(&target).unwrap().meta;
+            target_meta.page_width = None;
+            target_meta.updated_date_ms = None;
+        }
+
+        assert!(store.apply_template_to_empty_doc(&tpl, &target, T_APPLY));
+
+        assert_eq!(
+            store.get_doc(&target).unwrap().meta.page_width,
+            Some(PageWidth::Full)
+        );
+        assert_eq!(store.get_doc(&target).unwrap().meta.updated_date_ms, None);
+        assert_eq!(
+            store
+                .directory
+                .db()
+                .db_table(DOC_PROPERTIES)
+                .and_then(|table| table.get_raw_row(&target))
+                .and_then(|row| row.get("pageWidth").cloned()),
+            Some(serde_json::json!("fullWidth"))
+        );
+        let mut guard = shared.lock().unwrap();
+        assert!(
+            guard.drain_persist_updates().is_empty(),
+            "local page_width refresh must enqueue 0 persist updates"
+        );
+        assert_eq!(
+            guard
+                .directory()
+                .lock_directory()
+                .db()
+                .root()
+                .get_page(&target)
+                .expect("get_page")
+                .expect("page meta")
+                .updated_date_ms,
+            None
+        );
+    }
+
+    #[test]
+    fn connected_session_create_doc_from_template_reads_authoritative_props_and_single_enqueues() {
+        use std::sync::{Arc, Mutex};
+
+        use affine_client::{HostKind, WorkspaceSession};
+
+        use crate::doc_store::{PendingUpdates, SessionWriter};
+
+        const T_INIT: i64 = 1_796_212_800_000;
+        const T_CREATE: i64 = 1_796_472_000_000;
+
+        let mut store = DesktopDocStore::seed_showcase("2026-12-09");
+        let space_id = store.active_workspace().id.clone();
+        let tpl = store.create_doc("Authoritative Tpl", DocMode::Page, None, T_INIT);
+        store
+            .append_paragraph(&tpl, "Template body line", T_INIT)
+            .expect("tpl body");
+
+        // Stale local mirror has custom:status = "draft"; authoritative ws_session has "ready"
+        // and pageWidth = "fullWidth".
+        store
+            .directory
+            .db_mut()
+            .upsert_db_row(
+                DOC_PROPERTIES,
+                &serde_json::json!({ "id": tpl, "custom:status": "draft" }),
+            )
+            .expect("local tpl draft");
+
+        let mut ws_db = affine_store::workspace_db::WorkspaceDb::new(&space_id, "local", 80);
+        ws_db.initialize_meta().expect("init ws_db meta");
+        ws_db
+            .create_page(
+                affine_store::workspace_db::PageIdSource::Explicit(&tpl),
+                "Authoritative Tpl",
+                T_INIT,
+            )
+            .expect("ws_db tpl page");
+        ws_db
+            .upsert_db_row(
+                DOC_PROPERTIES,
+                &serde_json::json!({
+                    "id": tpl,
+                    "custom:status": "ready",
+                    "pageWidth": "fullWidth"
+                }),
+            )
+            .expect("ws_db tpl authoritative props");
+        ws_db.drain_pending_updates();
+
+        let ws_session =
+            WorkspaceSession::from_local_workspace_db(ws_db, 80, HostKind::Native, T_INIT)
+                .expect("workspace session");
+        let shared = Arc::new(Mutex::new(ws_session));
+        let pending = PendingUpdates::default();
+        store.bind_writer(SessionWriter::new(
+            space_id,
+            Arc::clone(&shared),
+            Arc::clone(&pending),
+            T_INIT,
+        ));
+
+        let created = store
+            .create_doc_from_template(&tpl, T_CREATE)
+            .expect("create_doc_from_template");
+        assert_eq!(
+            store.get_doc(&created).unwrap().meta.page_width,
+            Some(PageWidth::Full)
+        );
+        let table_doc_id = DOC_PROPERTIES.local_doc_id();
+        let mut guard = shared.lock().unwrap();
+        let row = guard
+            .directory()
+            .lock_directory()
+            .db()
+            .db_table(DOC_PROPERTIES)
+            .and_then(|table| table.get_raw_row(&created))
+            .expect("created docProperties row");
+        assert_eq!(row.get("custom:status"), Some(&serde_json::json!("ready")));
+        assert_eq!(row.get("pageWidth"), Some(&serde_json::json!("fullWidth")));
+        let updates = guard.drain_persist_updates();
+        let prop_updates = updates.iter().filter(|u| u.doc_id == table_doc_id).count();
+        assert_eq!(prop_updates, 1, "expected 1 docProperties persist update");
+    }
+
+    #[test]
+    fn connected_session_template_apply_respects_throttle_window_and_tail_flush() {
+        use std::{
+            collections::{BTreeMap, BTreeSet},
+            sync::{Arc, Mutex},
+        };
+
+        use affine_client::{HostKind, WorkspaceSession};
+
+        use crate::doc_store::{PendingUpdates, SessionWriter};
+
+        const T_INIT: i64 = 1_796_212_800_000;
+        const T_RENAME: i64 = 1_796_472_000_000;
+        const T_OTHER: i64 = T_RENAME + 250;
+        const T_APPLY: i64 = T_RENAME + 500;
+        const T_FLUSH: i64 = T_RENAME + 1_000;
+
+        let mut store = DesktopDocStore::seed_showcase("2026-12-09");
+        let space_id = store.active_workspace().id.clone();
+
+        let tpl = store.create_doc("Body Template", DocMode::Page, None, T_INIT);
+        store
+            .append_paragraph(&tpl, "Template body line", T_INIT)
+            .expect("tpl body");
+        let target = store.create_doc("Untitled", DocMode::Page, None, T_INIT);
+        let other = store.create_doc("Other Doc", DocMode::Page, None, T_INIT);
+
+        let mut ws_db = affine_store::workspace_db::WorkspaceDb::new(&space_id, "local", 81);
+        ws_db.initialize_meta().expect("init ws_db meta");
+        for (id, title) in [
+            (&tpl, "Body Template"),
+            (&target, "Untitled"),
+            (&other, "Other Doc"),
+        ] {
+            ws_db
+                .create_page(
+                    affine_store::workspace_db::PageIdSource::Explicit(id),
+                    title,
+                    T_INIT,
+                )
+                .expect("ws_db page");
+        }
+        ws_db.drain_pending_updates();
+
+        let ws_session =
+            WorkspaceSession::from_local_workspace_db(ws_db, 81, HostKind::Native, T_INIT)
+                .expect("workspace session");
+        let shared = Arc::new(Mutex::new(ws_session));
+        let pending = PendingUpdates::default();
+        store.bind_writer(SessionWriter::new(
+            space_id.clone(),
+            Arc::clone(&shared),
+            Arc::clone(&pending),
+            T_INIT,
+        ));
+
+        // 1. Rename target at T_RENAME -> leading edge writes updatedDate = T_RENAME.
+        assert!(store.rename_doc(&target, "Kept", T_RENAME));
+        // 2. Rename other at T_OTHER (T_RENAME + 250ms) -> updatedDate = T_OTHER.
+        assert!(store.rename_doc(&other, "Other Updated", T_OTHER));
+        shared.lock().unwrap().drain_persist_updates();
+
+        // 3. Apply non-empty body template at T_APPLY (T_RENAME + 500ms, inside 1000ms throttle).
+        //    Title is kept ("Kept"), so rename_doc is skipped; ws_session throttles updatedDate.
+        assert!(store.apply_template_to_empty_doc(&tpl, &target, T_APPLY));
+
+        let order_updated_desc = |store: &DesktopDocStore| -> Vec<String> {
+            let mut docs = [
+                store.get_doc(&target).unwrap().meta.clone(),
+                store.get_doc(&other).unwrap().meta.clone(),
+            ];
+            docs.sort_by(|a, b| {
+                b.updated_date_ms
+                    .cmp(&a.updated_date_ms)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            docs.into_iter().map(|m| m.id).collect()
+        };
+
+        // At T_APPLY, authoritative root, entry.meta, and Updated desc order all agree on T_RENAME.
+        {
+            let guard = shared.lock().unwrap();
+            let root_page = guard
+                .directory()
+                .lock_directory()
+                .db()
+                .root()
+                .get_page(&target)
+                .expect("get_page")
+                .expect("page meta");
+            assert_eq!(root_page.updated_date_ms, Some(T_RENAME));
+        }
+        assert_eq!(
+            store.get_doc(&target).unwrap().meta.updated_date_ms,
+            Some(T_RENAME)
+        );
+        assert_eq!(store.get_doc(&target).unwrap().meta.updated_at_ms, T_RENAME);
+        assert_eq!(
+            order_updated_desc(&store),
+            vec![other.clone(), target.clone()]
+        );
+
+        // 4. Tail flush at T_FLUSH (T_RENAME + 1000ms) publishes updatedDate = T_FLUSH; syncing
+        //    the root update refreshes entry.meta and flips Updated desc order.
+        let root_update = {
+            let mut guard = shared.lock().unwrap();
+            guard
+                .flush_page_edits(T_FLUSH, false)
+                .expect("flush_page_edits");
+            let root_page = guard
+                .directory()
+                .lock_directory()
+                .db()
+                .root()
+                .get_page(&target)
+                .expect("get_page")
+                .expect("page meta");
+            assert_eq!(root_page.updated_date_ms, Some(T_FLUSH));
+            guard
+                .drain_persist_updates()
+                .into_iter()
+                .find(|u| u.doc_id == space_id)
+                .expect("tail flush root update")
+                .update
+        };
+        {
+            let mut guard = shared.lock().unwrap();
+            let mut deleted = BTreeSet::new();
+            assert!(store.merge_stored_workspace(
+                &mut guard,
+                BTreeMap::from([(space_id.clone(), Some(root_update))]),
+                &mut deleted,
+            ));
+        }
+        assert_eq!(
+            store.get_doc(&target).unwrap().meta.updated_date_ms,
+            Some(T_FLUSH)
+        );
+        assert_eq!(store.get_doc(&target).unwrap().meta.updated_at_ms, T_FLUSH);
+        assert_eq!(
+            order_updated_desc(&store),
+            vec![target.clone(), other.clone()]
+        );
     }
 }

@@ -552,12 +552,9 @@ fn collection_date_filters_read_document_times_in_the_local_zone() {
                     "2026-12-04",
                     LocalCalendar::new(move |ms| zone.offset_minutes(ms)),
                 );
-                store
-                    .docs
-                    .get_mut("doc-sync")
-                    .expect("doc")
-                    .meta
-                    .updated_at_ms = updated;
+                let meta = &mut store.docs.get_mut("doc-sync").expect("doc").meta;
+                meta.updated_date_ms = Some(updated);
+                meta.updated_at_ms = updated;
                 store.touch_meta();
                 let record = WorkspaceCollection {
                     filters: vec![filter("updatedAt", method, Some(value))],

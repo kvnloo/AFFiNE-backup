@@ -505,14 +505,18 @@ fn explorer_order_sort_filter_mutations_routes_grid_and_selection_stay_accurate(
     assert!(tag_docs.contains(&doc_gamma));
     assert!(!tag_docs.contains(&doc_beta));
 
-    // Restore trashed doc -> returns to AllDocs immediately.
+    // Restore trashed doc -> returns to AllDocs immediately while preserving its original
+    // updatedDate (+900), so doc_beta edited at +905 stays ahead of it.
     shell.update(|s, _, cx| {
         s.state.navigate_active_pane(DesktopRoute::AllDocs);
         assert!(s.state.store.restore_doc(&created, BASE_TIME + 920));
         cx.notify();
     });
     shell.window.request_frame();
-    assert_eq!(shell.visible_doc_ids_in_order()[0], created);
+    assert_eq!(
+        &shell.visible_doc_ids_in_order()[..2],
+        &[doc_beta.clone(), created.clone()]
+    );
 
     shell.update(|s, _, cx| {
         s.state
