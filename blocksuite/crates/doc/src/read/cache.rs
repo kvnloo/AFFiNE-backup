@@ -46,6 +46,7 @@ type SearchableProjector =
 #[derive(Default)]
 pub(crate) struct SnapshotReadCache {
     pub(super) initialized: bool,
+    pub(super) assembly_generation: u32,
     pub(super) leaves: BTreeMap<String, CachedLeafBlock>,
     pub(crate) non_map_blocks: BTreeSet<String>,
     pub(super) dirty_blocks: BTreeSet<String>,
@@ -320,12 +321,11 @@ impl PageDocSession {
                 cache.assembled_full_rebuild || !had_assembled || cache.assembled_paths.is_empty();
             let snap = if rebuild_paths {
                 let mut new_paths = AssembledPaths::with_capacity(cache.leaves.len());
-                let snap =
-                    assemble_snapshot(self, &mut cache.leaves, registration, Some(&mut new_paths));
+                let snap = assemble_snapshot(self, cache, registration, Some(&mut new_paths));
                 cache.assembled_paths = new_paths;
                 snap
             } else {
-                assemble_snapshot(self, &mut cache.leaves, registration, None)
+                assemble_snapshot(self, cache, registration, None)
             };
             cache.assembled = Some(Arc::new(snap));
             cache.assembled_dirty_blocks.clear();
@@ -683,6 +683,75 @@ mod tests {
             "second cached read mismatch at {step}"
         );
         Ok(cached_first)
+    }
+
+    #[test]
+    fn assembly_claims_each_block_once_across_generation_wrap() -> DocResult {
+        let mut page = PageDocSession::new("assembly-graph", 64)?;
+        let blocks = TypeTarget::Path(TypePath::root("blocks"));
+        for (id, flavour, children) in [
+            ("z-page", "affine:page", &[][..]),
+            (
+                "a-page",
+                "affine:page",
+                &["a-page", "a", "a", "b", "missing"],
+            ),
+            ("a", "affine:divider", &["b", "shared"]),
+            ("b", "affine:divider", &["a", "shared"]),
+            ("shared", "affine:divider", &[]),
+            ("island", "affine:divider", &["island-child"]),
+            ("island-child", "affine:divider", &[]),
+            ("x-cycle", "affine:divider", &["y-cycle"]),
+            ("y-cycle", "affine:divider", &["x-cycle"]),
+        ] {
+            page.inner_mut().map_set(
+                &blocks,
+                id.into(),
+                SessionValue::Map(vec![
+                    (
+                        "sys:flavour".into(),
+                        SessionValue::Any(Any::String(flavour.into())),
+                    ),
+                    (
+                        "sys:children".into(),
+                        SessionValue::Array(
+                            children
+                                .iter()
+                                .map(|id| SessionValue::Any(Any::String((*id).into())))
+                                .collect(),
+                        ),
+                    ),
+                ]),
+            )?;
+        }
+        let expected = page.read_page_snapshot_uncached()?;
+        assert_eq!(expected.root.as_ref().unwrap().id, "a-page");
+        assert_eq!(expected.root.as_ref().unwrap().children.len(), 1);
+        assert_eq!(
+            expected
+                .detached
+                .iter()
+                .map(|node| node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["island", "z-page", "x-cycle"]
+        );
+        let mut cache = SnapshotReadCache::default();
+        page.refresh_block_leaves(&mut cache)?;
+        for (previous, next) in [(0, 1), (u32::MAX, 1), (u32::MAX - 1, u32::MAX)] {
+            cache.assembly_generation = previous;
+            let mut paths = AssembledPaths::with_capacity(cache.leaves.len());
+            let snap = assemble_snapshot(
+                &page,
+                &mut cache,
+                page.surface_ref_registration(),
+                Some(&mut paths),
+            );
+            assert_eq!(snap, expected);
+            assert_eq!(paths.len(), 9);
+            assert_eq!(cache.assembly_generation, next);
+            reclaim_from_prev(Arc::new(snap), &mut cache.leaves);
+        }
+        Ok(())
     }
 
     fn seed_rich_page(client_id: u64) -> DocResult<PageDocSession> {
@@ -3131,11 +3200,8 @@ mod tests {
             std::mem::size_of::<usize>(),
             "boxed LeafPayload::Owned must niche-optimize to pointer size"
         );
-        assert!(
-            std::mem::size_of::<CachedLeafBlock>() <= 136,
-            "CachedLeafBlock must stay <= 136 B, got {}",
-            std::mem::size_of::<CachedLeafBlock>()
-        );
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(std::mem::size_of::<CachedLeafBlock>(), 104);
         let mut page = PageDocSession::new("doc:trim-props", 211)?;
         page.add_block(
             "root",

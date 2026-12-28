@@ -177,6 +177,7 @@ pub(super) fn decode_leaf_block(
         payload: LeafPayload::Owned(Box::new(OwnedLeafPayload { props, content })),
         surface: surface.map(Box::new),
         trimmed_flags,
+        visited_mark: 0,
     })
 }
 

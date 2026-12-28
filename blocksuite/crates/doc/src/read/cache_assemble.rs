@@ -48,6 +48,7 @@ pub(crate) struct CachedLeafBlock {
     pub(super) sys_created_at: Option<i64>,
     pub(super) payload: LeafPayload,
     pub(super) surface: Option<Box<CachedSurfaceElements>>,
+    pub(super) visited_mark: u32,
     pub(super) trimmed_flags: u8,
     pub(crate) irregular_children: bool,
 }
@@ -375,11 +376,23 @@ pub(super) fn reclaim_from_prev(
 
 pub(super) fn assemble_snapshot(
     page: &PageDocSession,
-    leaves: &mut BTreeMap<String, CachedLeafBlock>,
+    cache: &mut SnapshotReadCache,
     surface_ref_registration: Arc<SurfaceRefRegistration>,
     mut paths: Option<&mut AssembledPaths>,
 ) -> PageSnapshot {
-    let mut visited: HashSet<String> = HashSet::with_capacity(leaves.len());
+    let leaves = &mut cache.leaves;
+    cache.assembly_generation = cache.assembly_generation.wrapping_add(1);
+    // Leaves start with mark zero. Clear old marks before generation one repeats.
+    if cache.assembly_generation == 0 {
+        for leaf in leaves.values_mut() {
+            leaf.visited_mark = 0;
+        }
+        cache.assembly_generation = 1;
+    }
+    let mut visited = AssemblyVisit {
+        generation: cache.assembly_generation,
+        count: 0,
+    };
     let root_id = leaves
         .iter()
         .find(|(_, leaf)| leaf.flavour == "affine:page")
@@ -397,20 +410,21 @@ pub(super) fn assemble_snapshot(
     let content_summary = root.as_ref().and_then(RootContentSummary::scan);
 
     let mut detached = Vec::new();
-    if visited.len() < leaves.len() {
+    if visited.count < leaves.len() {
         let referenced: HashSet<String> = leaves
             .values()
             .flat_map(|leaf| leaf.children.iter().cloned())
             .collect();
-        let all_ids: Vec<String> = leaves.keys().cloned().collect();
-        for id in all_ids
+        let detached_ids: Vec<String> = leaves
+            .iter()
+            .filter(|(_, leaf)| leaf.visited_mark != visited.generation)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in detached_ids
             .iter()
             .filter(|id| !referenced.contains(id.as_str()))
-            .chain(&all_ids)
+            .chain(&detached_ids)
         {
-            if visited.contains(id.as_str()) {
-                continue;
-            }
             let detached_idx = detached.len();
             if let Some(node) = build_cached_node(
                 leaves,
@@ -426,7 +440,7 @@ pub(super) fn assemble_snapshot(
     }
 
     if let Some(paths) = paths
-        && paths.len() != visited.len()
+        && paths.len() != visited.count
     {
         paths.clear();
     }
@@ -449,17 +463,28 @@ pub(super) fn assemble_snapshot(
     }
 }
 
+struct AssemblyVisit {
+    generation: u32,
+    count: usize,
+}
+
 fn build_cached_node(
     leaves: &mut BTreeMap<String, CachedLeafBlock>,
     id: &str,
     depth: usize,
-    visited: &mut HashSet<String>,
+    visited: &mut AssemblyVisit,
     position: (u32, usize),
     mut paths: Option<&mut AssembledPaths>,
 ) -> Option<BlockNode> {
-    if depth > MAX_BLOCK_DEPTH || !leaves.contains_key(id) || !visited.insert(id.to_owned()) {
+    if depth > MAX_BLOCK_DEPTH {
         return None;
     }
+    let mut leaf = leaves.get_mut(id)?;
+    if leaf.visited_mark == visited.generation {
+        return None;
+    }
+    leaf.visited_mark = visited.generation;
+    visited.count += 1;
     let idx = paths
         .as_deref_mut()
         .and_then(|paths| {
@@ -467,37 +492,34 @@ fn build_cached_node(
             paths.register(id.to_owned(), position.0, slot)
         })
         .unwrap_or(DEAD);
-    let child_ids = {
-        let leaf = leaves.get_mut(id)?;
-        std::mem::take(&mut leaf.children)
-    };
-    let mut children = Vec::with_capacity(child_ids.len());
-    for child_id in &child_ids {
-        if let Some(child) = build_cached_node(
-            leaves,
-            child_id,
-            depth + 1,
-            visited,
-            (idx, children.len()),
-            paths.as_deref_mut(),
-        ) {
-            children.push(child);
+    let is_database = matches!(
+        &leaf.payload,
+        LeafPayload::Owned(owned) if matches!(owned.content, BlockContent::Database(_))
+    );
+    let mut children = Vec::new();
+    let mut db_rows = Vec::new();
+    if !leaf.children.is_empty() {
+        let child_ids = std::mem::take(&mut leaf.children);
+        children.reserve_exact(child_ids.len());
+        for child_id in &child_ids {
+            if let Some(child) = build_cached_node(
+                leaves,
+                child_id,
+                depth + 1,
+                visited,
+                (idx, children.len()),
+                paths.as_deref_mut(),
+            ) {
+                children.push(child);
+            }
         }
+        assign_numbered_indices(&mut children);
+        if is_database {
+            db_rows = build_database_rows(leaves, &children);
+        }
+        leaf = leaves.get_mut(id)?;
+        leaf.children = child_ids;
     }
-    assign_numbered_indices(&mut children);
-
-    let db_rows = leaves
-        .get(id)
-        .is_some_and(|leaf| {
-            matches!(
-                &leaf.payload,
-                LeafPayload::Owned(owned) if matches!(owned.content, BlockContent::Database(_))
-            )
-        })
-        .then(|| build_database_rows(leaves, &children));
-
-    let leaf = leaves.get_mut(id)?;
-    leaf.children = child_ids;
     let flavour = leaf.flavour.clone();
     let version = leaf.version;
     let (props, mut content) = match &mut leaf.payload {
@@ -511,8 +533,8 @@ fn build_cached_node(
             LeafPayload::InAssembled => return None,
         },
     };
-    if let (BlockContent::Database(db), Some(rows)) = (&mut content, db_rows) {
-        db.rows = rows;
+    if let BlockContent::Database(db) = &mut content {
+        db.rows = db_rows;
     }
     Some(BlockNode {
         id: id.to_owned(),
