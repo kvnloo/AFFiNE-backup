@@ -145,155 +145,8 @@ pub(super) fn sort_surface_elements_hierarchically<'a>(
     all_elements: &'a [blocksuite_playground_doc::read::SurfaceElement],
     ordered: &mut [&'a blocksuite_playground_doc::read::SurfaceElement],
 ) {
-    use blocksuite_playground_doc::read::SurfaceElementKind;
-    use std::collections::HashMap;
-    let mut indices: HashMap<&'a str, &'a str> = HashMap::with_capacity(all_elements.len());
-    let mut parents: HashMap<&'a str, &'a str> = HashMap::new();
-    let set_parent = |parents: &mut HashMap<&'a str, &'a str>, id: &'a str, parent: &'a str| {
-        let mut anc = parent;
-        loop {
-            if anc == id {
-                return;
-            }
-            match parents.get(anc) {
-                Some(next) => anc = next,
-                None => break,
-            }
-        }
-        parents.entry(id).or_insert(parent);
-    };
-    for e in all_elements {
-        indices.insert(e.id.as_str(), e.index.as_str());
-        match &e.kind {
-            SurfaceElementKind::Group { children, .. } => {
-                for child in children {
-                    set_parent(&mut parents, child.as_str(), e.id.as_str());
-                }
-            }
-            SurfaceElementKind::Mindmap(mm) => {
-                for child in mm.nodes.keys() {
-                    set_parent(&mut parents, child.as_str(), e.id.as_str());
-                }
-            }
-            _ => {}
-        }
-    }
-    let index_of = |id: &str| indices.get(id).copied().unwrap_or(DEFAULT_INDEX);
-    if parents.is_empty() {
-        // Fractional indices are strings, so this comparison is a total order.
-        ordered.sort_by(|a, b| index_of(a.id.as_str()).cmp(index_of(b.id.as_str())));
-        return;
-    }
-    let path_of = |id: &'a str| {
-        let mut path = LayerPath::Inline {
-            buf: [("", ""); INLINE_DEPTH],
-            len: 0,
-        };
-        let mut node = id;
-        loop {
-            path.push((node, index_of(node)));
-            match parents.get(node) {
-                Some(&parent) => node = parent,
-                None => break,
-            }
-        }
-        path.steps_mut().reverse();
-        path
-    };
-    let paths: Vec<_> = ordered.iter().map(|e| path_of(e.id.as_str())).collect();
-    let mut keyed: Vec<_> = paths.iter().zip(ordered.iter().copied()).collect();
-    stable_sort(&mut keyed, |a, b| cmp_paths(a.0, b.0));
-    for (slot, (_, e)) in ordered.iter_mut().zip(keyed) {
-        *slot = e;
-    }
-}
-
-const DEFAULT_INDEX: &str = "a0";
-const INLINE_DEPTH: usize = 8;
-
-/// The `(id, index)` steps from the topmost ancestor down to an element.
-/// Up to `INLINE_DEPTH` steps stay on the stack; deeper paths move to the heap.
-enum LayerPath<'s> {
-    Inline {
-        buf: [(&'s str, &'s str); INLINE_DEPTH],
-        len: u8,
-    },
-    Heap(Vec<(&'s str, &'s str)>),
-}
-
-impl<'s> LayerPath<'s> {
-    fn push(&mut self, step: (&'s str, &'s str)) {
-        match self {
-            Self::Inline { buf, len } => match buf.get_mut(usize::from(*len)) {
-                Some(slot) => {
-                    *slot = step;
-                    *len += 1;
-                }
-                None => {
-                    let mut steps = Vec::with_capacity(INLINE_DEPTH * 2);
-                    steps.extend_from_slice(buf);
-                    steps.push(step);
-                    *self = Self::Heap(steps);
-                }
-            },
-            Self::Heap(steps) => steps.push(step),
-        }
-    }
-
-    fn steps(&self) -> &[(&'s str, &'s str)] {
-        match self {
-            Self::Inline { buf, len } => buf.get(..usize::from(*len)).unwrap_or_default(),
-            Self::Heap(steps) => steps,
-        }
-    }
-
-    fn steps_mut(&mut self) -> &mut [(&'s str, &'s str)] {
-        match self {
-            Self::Inline { buf, len } => buf.get_mut(..usize::from(*len)).unwrap_or_default(),
-            Self::Heap(steps) => steps,
-        }
-    }
-}
-
-/// Compares the indices at the first step where the two paths differ.
-/// Two different nodes with equal indices are equal, whatever follows them.
-/// If one path is a prefix of the other, the shorter path is first.
-fn cmp_paths(a: &LayerPath<'_>, b: &LayerPath<'_>) -> std::cmp::Ordering {
-    let (a, b) = (a.steps(), b.steps());
-    for (&(left_id, left_idx), &(right_id, right_idx)) in a.iter().zip(b) {
-        if left_id != right_id {
-            return left_idx.cmp(right_idx);
-        }
-    }
-    a.len().cmp(&b.len())
-}
-
-/// Stable bottom-up merge sort. `cmp_paths` is not a total order (a member can tie
-/// with an element that also ties with its group), and `slice::sort_by` may panic on
-/// such input. This sort gives the stable order for every total order and a
-/// deterministic permutation of the input otherwise.
-fn stable_sort<T: Copy>(items: &mut Vec<T>, cmp: impl Fn(&T, &T) -> std::cmp::Ordering) {
-    let mut scratch = Vec::with_capacity(items.len());
-    let mut width = 1;
-    while width < items.len() {
-        scratch.clear();
-        for pair in items.chunks(width * 2) {
-            let (left, right) = pair.split_at_checked(width).unwrap_or((pair, &[]));
-            let (mut left, mut right) = (left.iter().peekable(), right.iter().peekable());
-            while let (Some(&&l), Some(&&r)) = (left.peek(), right.peek()) {
-                if cmp(&r, &l) == std::cmp::Ordering::Less {
-                    scratch.push(r);
-                    right.next();
-                } else {
-                    scratch.push(l);
-                    left.next();
-                }
-            }
-            scratch.extend(left.chain(right).copied());
-        }
-        std::mem::swap(items, &mut scratch);
-        width *= 2;
-    }
+    crate::edgeless::Layers::from_surface_elements(all_elements)
+        .sort_slice_by_id(ordered, |e| e.id.as_str());
 }
 
 /// Returns `true` when any routed branch connector of `mindmap` intersects `(fx, fy, fw, fh)`.
@@ -772,6 +625,63 @@ mod tests {
                 expected,
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn surface_and_edgeless_layer_order_match() {
+        use crate::edgeless::Layers;
+        use blocksuite_playground_doc::read::{
+            BlockContent, BlockNode, MindmapNodeDetail, SurfaceMindmap,
+        };
+
+        let flat = vec![
+            element(0, "tie-first", "a5", None),
+            element(1, "early", "a1", None),
+            element(2, "tie-second", "a5", None),
+        ];
+        let mut nested = flat.clone();
+        let groups = ["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8"];
+        nested.extend(
+            groups
+                .windows(2)
+                .zip(3..)
+                .map(|(pair, seed)| element(seed, pair[0], "a5", Some(&[pair[1]]))),
+        );
+        nested.push(element(11, "g8", "a5", Some(&["g0", "map"])));
+        let mut map = element(12, "map", "a5", None);
+        map.kind = SurfaceElementKind::Mindmap(SurfaceMindmap {
+            layout_type: Default::default(),
+            style: Default::default(),
+            nodes: BTreeMap::from([(
+                "leaf".into(),
+                MindmapNodeDetail {
+                    index: "a0".into(),
+                    parent: None,
+                    collapsed: false,
+                },
+            )]),
+        });
+        nested.extend([map, element(13, "leaf", "a0", None)]);
+
+        for elements in [flat, nested] {
+            let root = BlockNode {
+                id: "surface".into(),
+                flavour: "affine:surface".into(),
+                version: None,
+                props: BTreeMap::new(),
+                children: Vec::new(),
+                content: BlockContent::Surface {
+                    element_count: elements.len(),
+                    elements,
+                },
+            };
+            let BlockContent::Surface { elements, .. } = &root.content else {
+                unreachable!();
+            };
+            let expected = Layers::from_root(&root)
+                .sort_by_id(elements.iter().map(|e| (e.id.as_str(), e.seed)));
+            assert_eq!(sorted_seeds(elements), expected);
         }
     }
 

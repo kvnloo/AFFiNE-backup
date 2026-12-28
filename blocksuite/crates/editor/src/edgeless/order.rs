@@ -1,6 +1,8 @@
 use std::{cmp::Ordering, collections::HashMap};
 
-use blocksuite_playground_doc::read::{BlockContent, BlockNode, SurfaceElementKind};
+use blocksuite_playground_doc::read::{
+    BlockContent, BlockNode, SurfaceElement, SurfaceElementKind,
+};
 
 const DEFAULT_INDEX: &str = "a0";
 const INLINE_DEPTH: usize = 8;
@@ -122,28 +124,38 @@ impl<'a> Layers<'a> {
                     }
                 }
                 BlockContent::Surface { elements, .. } => {
-                    layers.indices.reserve(elements.len());
-                    for e in elements {
-                        layers.indices.insert(&e.id, &e.index);
-                        match &e.kind {
-                            SurfaceElementKind::Group { children, .. } => {
-                                for child in children {
-                                    layers.set_parent(child, &e.id);
-                                }
-                            }
-                            SurfaceElementKind::Mindmap(mm) => {
-                                for child in mm.nodes.keys() {
-                                    layers.set_parent(child, &e.id);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+                    layers.add_surface_elements(elements);
                 }
                 _ => {}
             }
         }
         layers
+    }
+
+    pub(crate) fn from_surface_elements(elements: &'a [SurfaceElement]) -> Self {
+        let mut layers = Self::default();
+        layers.add_surface_elements(elements);
+        layers
+    }
+
+    fn add_surface_elements(&mut self, elements: &'a [SurfaceElement]) {
+        self.indices.reserve(elements.len());
+        for e in elements {
+            self.indices.insert(&e.id, &e.index);
+            match &e.kind {
+                SurfaceElementKind::Group { children, .. } => {
+                    for child in children {
+                        self.set_parent(child, &e.id);
+                    }
+                }
+                SurfaceElementKind::Mindmap(mm) => {
+                    for child in mm.nodes.keys() {
+                        self.set_parent(child, &e.id);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Keeps the first parent of `id` and refuses a parent that would close a cycle,
@@ -203,6 +215,23 @@ impl<'a> Layers<'a> {
         let mut keyed: Vec<_> = paths.iter().zip(items).collect();
         stable_sort(&mut keyed, |a, b| cmp_paths(a.0, b.0));
         keyed.into_iter().map(|(_, item)| item).collect()
+    }
+
+    pub(crate) fn sort_slice_by_id<'b, T: Copy>(
+        &'b self,
+        items: &mut [T],
+        id_of: impl Fn(T) -> &'b str,
+    ) {
+        if self.parents.is_empty() {
+            items.sort_by(|a, b| self.index_of(id_of(*a)).cmp(self.index_of(id_of(*b))));
+            return;
+        }
+        let paths: Vec<_> = items.iter().map(|item| self.path(id_of(*item))).collect();
+        let mut keyed: Vec<_> = paths.iter().zip(items.iter().copied()).collect();
+        stable_sort(&mut keyed, |a, b| cmp_paths(a.0, b.0));
+        for (slot, (_, item)) in items.iter_mut().zip(keyed) {
+            *slot = item;
+        }
     }
 
     pub(crate) fn merge<'b>(
