@@ -47,10 +47,9 @@ static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
 use serde::{Deserialize, Serialize};
 use y_octo::{
-    Any, DocOptions, DocSession, JwstCodecError, PathSegment, RelativePosition, SessionCommit,
-    SessionConfig, SessionOriginKind, SessionTxOrigin, SessionUndoConfig, SessionValue,
-    StateVector, TextAttributes, TextDeltaOp, TextInsert, TypePath, TypeTarget, UndoStackId,
-    YTypeKind,
+    Any, DocOptions, DocSession, JwstCodecError, RelativePosition, SessionCommit, SessionConfig,
+    SessionOriginKind, SessionTxOrigin, SessionUndoConfig, SessionValue, StateVector,
+    TextAttributes, TextDeltaOp, TextInsert, TypePath, TypeTarget, UndoStackId, YTypeKind,
 };
 
 use crate::{
@@ -656,29 +655,47 @@ impl PageDocSession {
         let raw_was_dirty = self.registration_order.borrow().raw_mutation;
         self.sync_raw_registration();
         self.ensure_surface_order_baselines(raw_was_dirty);
-        let has_pending = self.registration_order.borrow().v1_order.has_pending();
-        let scanned = v1_order::scan_for_remote_apply(bytes, has_pending)?;
-        let use_v1_order = scanned.is_some();
-        let apply_res = if let Some(headers) = scanned {
-            let pre_state = StateVector::decode_v1(self.session.encode_state_vector_v1()?)?;
-            let res = self.session.apply_update_v1(bytes);
-            if let Ok(post_sv) = self.session.encode_state_vector_v1()
-                && let Ok(post_state) = StateVector::decode_v1(&post_sv)
-            {
-                self.registration_order.get_mut().v1_order.ingest_remote_v1(
-                    headers,
-                    pre_state,
-                    &post_state,
-                );
-            }
-            res
+        let order = self.registration_order.get_mut();
+        if self.session.tx_depth() > 0 {
+            v1_order::scan_for_remote_apply(bytes, order.v1_order.has_pending())?;
+            let result = self.session.apply_update_v1(bytes);
+            order.v1_order.clear_batch();
+            return result
+                .map(|commits| RemoteApplyResult {
+                    outbound_updates: Self::collect_outbound_updates(&commits),
+                    commits,
+                })
+                .map_err(Into::into);
+        }
+        let track_flavour = !raw_was_dirty && order.can_filter_flavour();
+        let mut scanned = v1_order::RemoteOrderScan::scan(bytes, &order.v1_order, track_flavour)?;
+        let pre_state =
+            scanned.prepare(|| StateVector::decode_v1(self.session.encode_state_vector_v1()?))?;
+        let result = self.session.apply_update_v1(bytes);
+        let partial = if result.is_err() {
+            self.session.drain_unclaimed_commits()
         } else {
-            self.session.apply_update_v1(bytes)
+            Vec::new()
         };
-        let new_commits = match apply_res {
+        let use_v1_order = pre_state.is_some_and(|pre_state| {
+            self.session
+                .encode_state_vector_v1()
+                .ok()
+                .and_then(|encoded| StateVector::decode_v1(encoded).ok())
+                .is_some_and(|post_state| {
+                    scanned.publish(
+                        &mut self.registration_order.get_mut().v1_order,
+                        pre_state,
+                        &post_state,
+                        result.is_ok(),
+                        result.as_ref().is_ok_and(|commits| !commits.is_empty())
+                            || !partial.is_empty(),
+                    )
+                })
+        });
+        let new_commits = match result {
             Ok(commits) => commits,
             Err(err) => {
-                let partial = self.session.drain_unclaimed_commits();
                 if !partial.is_empty() {
                     self.finish_remote_commits(&partial, raw_was_dirty, use_v1_order);
                     self.unclaimed_commits.extend(partial);
@@ -732,48 +749,6 @@ impl PageDocSession {
             outbound_updates,
         }
     }
-}
-
-pub(super) fn surface_refresh_candidates(
-    commits: &[SessionCommit<SelectionSnapshot>],
-) -> Option<BTreeSet<&str>> {
-    let mut candidates = BTreeSet::new();
-    for commit in commits {
-        if commit.changed.is_empty() {
-            return None;
-        }
-        for change in &commit.changed {
-            let path = change.path.as_ref()?;
-            if path.root != "blocks" {
-                continue;
-            }
-            let empty = change.keys.is_empty();
-            let has = |k: &str| change.keys.iter().any(|field| field == k);
-            use PathSegment::{Index, Key};
-            match path.segments.as_slice() {
-                [] if empty => return None,
-                [] => candidates.extend(change.keys.iter().map(String::as_str)),
-                [Index(_), ..] | [Key(_), Index(_), ..] => return None,
-                [Key(_), Key(p), Index(_), ..] if p == "prop:elements" => return None,
-                [Key(_)] if empty => return None,
-                [Key(_), Key(p)] if p == "prop:elements" && empty => return None,
-                [Key(_), Key(p), Key(v)] if p == "prop:elements" && v == "value" && empty => {
-                    return None;
-                }
-                [Key(id)] if has("sys:flavour") || has("prop:elements") => {
-                    candidates.insert(id.as_str());
-                }
-                [Key(id), Key(p)] if p == "prop:elements" && has("value") => {
-                    candidates.insert(id.as_str());
-                }
-                [Key(id), Key(p), Key(v)] if p == "prop:elements" && v == "value" => {
-                    candidates.insert(id.as_str());
-                }
-                _ => {}
-            }
-        }
-    }
-    Some(candidates)
 }
 
 #[cfg(test)]

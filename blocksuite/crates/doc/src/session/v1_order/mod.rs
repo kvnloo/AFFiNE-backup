@@ -2,9 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use y_octo::{
-    Any, CrdtReader, Id, JwstCodecError, JwstCodecResult, RawDecoder, StateVector, TypeIdentity,
-};
+use y_octo::{CrdtReader, Id, JwstCodecResult, RawDecoder, StateVector, TypeIdentity};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum MapParent {
@@ -14,7 +12,8 @@ pub(super) enum MapParent {
 
 mod arena;
 
-use arena::{Arena, ArenaRange, CompactEntry, WIDE_LEN};
+pub(super) use arena::RemoteOrderScan;
+use arena::{Arena, ArenaRange, CompactEntry, WIDE_LEN, WireItem, invalid};
 
 type Clients = BTreeMap<u64, VecDeque<WireHeader>>;
 
@@ -144,6 +143,7 @@ pub(super) struct V1Order {
     batch_arena: Arena,
     batch_entries: Vec<(CompactEntry, u64)>,
     next_seq: u64,
+    pub(super) flavour_parents: Option<Vec<Id>>,
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
@@ -289,6 +289,7 @@ impl V1Order {
     }
 
     pub(super) fn clear_batch(&mut self) {
+        self.flavour_parents = None;
         self.batch_entries.clear();
         self.batch_arena.clear();
         if self.batch_entries.capacity() > 4096 {
@@ -522,38 +523,18 @@ pub(super) fn scan_for_remote_apply(
             VecDeque::new()
         };
         for _ in 0..count {
-            let info = reader.read_info()?;
+            let WireItem {
+                info,
+                origin,
+                right_origin,
+                parent_id,
+                root,
+                key,
+                len,
+                is_map,
+                ..
+            } = WireItem::read::<false>(&mut reader, false)?;
             let tag = info & 0x1f;
-            let mut origin = None;
-            let mut right_origin = None;
-            let mut parent_id = None;
-            let mut root = None;
-            let mut key = None;
-            let (len, is_map) = if matches!(tag, 0 | 10) {
-                (reader.read_var_u64()?, false)
-            } else {
-                if info & 0x80 != 0 {
-                    origin = Some(reader.read_item_id()?);
-                }
-                if info & 0x40 != 0 {
-                    right_origin = Some(reader.read_item_id()?);
-                }
-                if info & 0xc0 == 0 {
-                    let is_key = info & 0x20 != 0;
-                    if reader.read_var_u64()? == 1 {
-                        let bytes = read_buffer(&mut reader)?;
-                        if is_key {
-                            root = Some(validate_key(bytes)?);
-                        }
-                    } else {
-                        parent_id = Some(reader.read_item_id()?);
-                    }
-                    if is_key {
-                        key = Some(validate_key(read_buffer(&mut reader)?)?);
-                    }
-                }
-                skip_content(&mut reader, tag)?
-            };
             let end = clock
                 .checked_add(len)
                 .ok_or_else(|| invalid("V1 struct clock overflow"))?;
@@ -661,119 +642,6 @@ fn reserve_parents(
     parents
         .try_reserve_exact(count.min(input_len / 16))
         .map_err(|_| invalid("V1 parent capacity exceeds limit"))
-}
-
-fn validate_key(bytes: &[u8]) -> JwstCodecResult<&str> {
-    std::str::from_utf8(bytes).map_err(|_| invalid("Invalid V1 map key"))
-}
-
-fn invalid(message: &str) -> JwstCodecError {
-    JwstCodecError::IncompleteDocument(message.into())
-}
-
-fn read_buffer<'a>(reader: &mut RawDecoder<'a>) -> JwstCodecResult<&'a [u8]> {
-    let len = usize::try_from(reader.read_var_u64()?).map_err(|_| invalid("V1 buffer too long"))?;
-    let (bytes, tail) = reader
-        .clone()
-        .drain()
-        .split_at_checked(len)
-        .ok_or_else(|| invalid("Truncated V1 buffer"))?;
-    *reader = RawDecoder::new(tail);
-    Ok(bytes)
-}
-
-fn skip_content(reader: &mut RawDecoder<'_>, tag: u8) -> JwstCodecResult<(u64, bool)> {
-    let len = match tag {
-        1 => reader.read_var_u64()?,
-        2 | 8 => {
-            let len = reader.read_var_u64()?;
-            for _ in 0..len {
-                if tag == 2 {
-                    read_buffer(reader)?;
-                } else {
-                    skip_any(reader)?;
-                }
-            }
-            len
-        }
-        3 | 5 | 6 | 9 => {
-            read_buffer(reader)?;
-            if tag == 6 {
-                read_buffer(reader)?;
-            } else if tag == 9 {
-                skip_any(reader)?;
-            }
-            1
-        }
-        4 => {
-            let bytes = read_buffer(reader)?;
-            if bytes.is_ascii() {
-                bytes.len() as u64
-            } else {
-                std::str::from_utf8(bytes)
-                    .map_err(|_| invalid("Invalid V1 text"))?
-                    .encode_utf16()
-                    .count() as u64
-            }
-        }
-        7 => {
-            let kind = reader.read_var_u64()?;
-            if matches!(kind, 3 | 5) {
-                read_buffer(reader)?;
-            }
-            return Ok((1, kind == 1));
-        }
-        _ => return Err(invalid("Invalid V1 content tag")),
-    };
-    Ok((len, false))
-}
-
-fn skip_any(reader: &mut RawDecoder<'_>) -> JwstCodecResult<()> {
-    // The document decoder applies the same depth limit.
-    let mut open = [(0, false); Any::DEFAULT_MAX_DEPTH + 1];
-    open[0] = (1, false);
-    let mut depth = 1;
-    while depth > 0 {
-        let (remaining, object) = &mut open[depth - 1];
-        if *remaining == 0 {
-            depth -= 1;
-            continue;
-        }
-        *remaining -= 1;
-        if *object {
-            read_buffer(reader)?;
-        }
-        match reader.read_u8()? {
-            127 | 126 | 121 | 120 => {}
-            125 => {
-                reader.read_var_i32()?;
-            }
-            124 => {
-                reader.read_f32_be()?;
-            }
-            123 => {
-                reader.read_f64_be()?;
-            }
-            122 => {
-                reader.read_i64_be()?;
-            }
-            119 | 116 => {
-                read_buffer(reader)?;
-            }
-            tag @ (118 | 117) => {
-                let count = reader.read_var_u64()?;
-                if count != 0 {
-                    let slot = open
-                        .get_mut(depth)
-                        .ok_or_else(|| invalid("V1 Any depth exceeds limit"))?;
-                    *slot = (count, tag == 118);
-                    depth += 1;
-                }
-            }
-            _ => return Err(invalid("Invalid V1 Any tag")),
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

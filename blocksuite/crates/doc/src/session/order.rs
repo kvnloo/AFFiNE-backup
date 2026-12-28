@@ -2,11 +2,11 @@
 
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,
 };
 
-use y_octo::{Any, PathSegment, SessionReadValue, TypeIdentity, TypeTarget};
+use y_octo::{Any, PathSegment, SessionCommit, SessionReadValue, TypeIdentity, TypeTarget};
 
 use super::{
     PageDocSession, SelectionSnapshot,
@@ -98,6 +98,13 @@ fn published_ids(previous: &Arc<[String]>, entries: &[(String, TypeIdentity)]) -
 }
 
 impl RegistrationOrder {
+    pub(super) fn can_filter_flavour(&self) -> bool {
+        self.frame_entries.is_empty()
+            && self.surface_entries.is_empty()
+            && self.group_ids_by_surface.is_empty()
+            && self.pending_surface_baselines.is_empty()
+    }
+
     fn publish(&mut self) {
         let surface_id = self.surface_entries.first().map(|(key, _)| key);
         let groups = surface_id
@@ -157,6 +164,34 @@ impl PageDocSession {
 
     pub(super) fn record_registration(&self, commits: &[y_octo::SessionCommit<SelectionSnapshot>]) {
         self.sync_raw_registration();
+        let parents = self
+            .registration_order
+            .borrow_mut()
+            .v1_order
+            .flavour_parents
+            .take();
+        if let Some(parents) = parents {
+            let paths: Option<Vec<_>> = parents
+                .into_iter()
+                .map(|id| {
+                    let status = self.session.type_status(&TypeIdentity::Item(id));
+                    status.path.filter(|_| status.alive)
+                })
+                .collect();
+            if let Some(paths) = paths {
+                let keys = paths
+                    .iter()
+                    .filter_map(|path| match path.segments.as_slice() {
+                        [PathSegment::Key(key)] if path.root == "blocks" => Some(key.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                let mut order = self.registration_order.borrow_mut();
+                self.sync_block_registrations(&mut order, keys);
+                order.publish();
+                return;
+            }
+        }
         let mut blocks = BTreeSet::new();
         let mut surfaces = BTreeMap::<&str, Option<BTreeSet<&str>>>::new();
         for change in commits.iter().flat_map(|commit| &commit.changed) {
@@ -494,25 +529,29 @@ impl PageDocSession {
         if raw_was_dirty {
             return SurfaceRefreshScope::Full;
         }
-        let Some(candidates) = super::surface_refresh_candidates(commits) else {
-            return SurfaceRefreshScope::Full;
-        };
-        if candidates.is_empty() {
-            return SurfaceRefreshScope::None;
-        }
         let order = self.registration_order.borrow();
         let existing = self.surface_element_order.borrow();
-        let scoped: BTreeSet<String> = candidates
-            .into_iter()
-            .filter(|id| {
-                order.surface_entries.iter().any(|(r, _)| r == id) || existing.contains_key(*id)
-            })
-            .map(str::to_owned)
-            .collect();
+        let surfaces = order.surface_entries.as_slice();
+        let multiple = (surfaces.len() > 1).then(|| {
+            surfaces
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<HashSet<_>>()
+        });
+        let is_known_surface = |id: &str| {
+            existing.contains_key(id)
+                || match &multiple {
+                    Some(ids) => ids.contains(id),
+                    None => surfaces.first().is_some_and(|(key, _)| key == id),
+                }
+        };
+        let Some(scoped) = surface_refresh_candidates(commits, is_known_surface) else {
+            return SurfaceRefreshScope::Full;
+        };
         if scoped.is_empty() {
             SurfaceRefreshScope::None
         } else {
-            SurfaceRefreshScope::Scoped(scoped)
+            SurfaceRefreshScope::Scoped(scoped.into_iter().map(str::to_owned).collect())
         }
     }
 
@@ -660,6 +699,61 @@ impl PageDocSession {
             }
         }
     }
+}
+
+fn surface_refresh_candidates(
+    commits: &[SessionCommit<SelectionSnapshot>],
+    is_known_surface: impl Fn(&str) -> bool,
+) -> Option<BTreeSet<&str>> {
+    let mut candidates = BTreeSet::new();
+    for commit in commits {
+        if commit.changed.is_empty() {
+            return None;
+        }
+        for change in &commit.changed {
+            let path = change.path.as_ref()?;
+            if path.root != "blocks" {
+                continue;
+            }
+            let empty = change.keys.is_empty();
+            let has = |k: &str| change.keys.iter().any(|field| field == k);
+            use PathSegment::{Index, Key};
+            match path.segments.as_slice() {
+                [] if empty => return None,
+                [] => candidates.extend(
+                    change
+                        .keys
+                        .iter()
+                        .filter(|id| is_known_surface(id))
+                        .map(String::as_str),
+                ),
+                [Index(_), ..] | [Key(_), Index(_), ..] => return None,
+                [Key(_), Key(p), Index(_), ..] if p == "prop:elements" => return None,
+                [Key(_)] if empty => return None,
+                [Key(_), Key(p)] if p == "prop:elements" && empty => return None,
+                [Key(_), Key(p), Key(v)] if p == "prop:elements" && v == "value" && empty => {
+                    return None;
+                }
+                [Key(id)] if has("sys:flavour") || has("prop:elements") => {
+                    if is_known_surface(id) {
+                        candidates.insert(id.as_str());
+                    }
+                }
+                [Key(id), Key(p)] if p == "prop:elements" && has("value") => {
+                    if is_known_surface(id) {
+                        candidates.insert(id.as_str());
+                    }
+                }
+                [Key(id), Key(p), Key(v)] if p == "prop:elements" && v == "value" => {
+                    if is_known_surface(id) {
+                        candidates.insert(id.as_str());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(candidates)
 }
 
 #[cfg(test)]
@@ -953,6 +1047,87 @@ mod tests {
                 page.surface_element_order.borrow()[surface],
                 expected_map[surface],
                 "round {round}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cold_registration_and_materialized_tree_match_the_source() -> DocResult {
+        use crate::schema::ParagraphType;
+
+        let mut source = PageDocSession::new("cold", 1)?;
+        source.untracked_edit(|page| {
+            page.add_block(
+                "root",
+                BlockSpec::Page {
+                    title: "Page".into(),
+                },
+                None,
+                None,
+                0,
+            )?;
+            page.add_block(
+                "note",
+                BlockSpec::Note { xywh: None },
+                Some("root"),
+                None,
+                0,
+            )?;
+            page.add_block(
+                "p",
+                BlockSpec::Paragraph {
+                    paragraph_type: ParagraphType::Text,
+                    text: "Hi".into(),
+                },
+                Some("note"),
+                None,
+                0,
+            )?;
+            for (surface, frame, groups) in [
+                ("z-surface", "z-frame", ["z", "a"]),
+                ("a-surface", "a-frame", ["q", "b"]),
+            ] {
+                page.add_block(surface, BlockSpec::Surface, Some("root"), None, 0)?;
+                add_frame(page, frame, 0)?;
+                for group in groups {
+                    add_group(page, surface, group, "a0")?;
+                }
+            }
+            Ok(())
+        })?;
+        source.refresh_all_surface_orders();
+        let mut loaded = PageDocSession::new("cold", 2)?;
+        loaded.apply_remote_update_v1(&source.encode_update_v1()?)?;
+        let expected = source.export_doc_json()?;
+        assert_eq!(loaded.export_doc_json()?, expected);
+        assert_eq!(loaded.encode_update_v1()?, source.encode_update_v1()?);
+        assert_eq!(
+            *loaded.surface_element_order.borrow(),
+            *source.surface_element_order.borrow()
+        );
+        let snapshot = loaded.read_page_snapshot()?;
+        assert_eq!(snapshot, source.read_page_snapshot()?);
+        assert_eq!(
+            snapshot.surface_ref_registration.frame_ids.as_ref(),
+            ["z-frame", "a-frame"]
+        );
+        assert_eq!(
+            snapshot.surface_ref_registration.group_ids.as_ref(),
+            ["z", "a"]
+        );
+        for (id, obj) in expected["blocks"].as_object().unwrap() {
+            let props: BTreeMap<_, _> = obj
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(key, _)| key.starts_with("prop:"))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            assert_eq!(
+                snapshot.materialized_props(snapshot.block(id).unwrap()),
+                props,
+                "{id}"
             );
         }
         Ok(())
