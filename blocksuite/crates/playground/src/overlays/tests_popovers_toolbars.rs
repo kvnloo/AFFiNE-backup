@@ -2966,4 +2966,188 @@ mod tests {
             "Backspace after confirming eq-db must delete eq-db rather than editing database cell"
         );
     }
+
+    #[test]
+    fn turn_into_dropdown_stays_clear_of_toolbar_scrolls_to_callout_and_resets_scroll() {
+        for (width, height, theme, label) in [
+            (800, 600, PlaygroundTheme::Dark, "800x600-dark"),
+            (800, 600, PlaygroundTheme::Light, "800x600-light"),
+            (1280, 800, PlaygroundTheme::Dark, "1280x800-dark"),
+        ] {
+            let session = open(width, height, theme);
+            session.overlay(OverlayEvent::SetSelection(Some(ActiveSelection {
+                block_id: "showcase-intro".into(),
+                start_utf16: 0,
+                end_utf16: 16,
+            })));
+            let frame = session.settle();
+            session.click(&frame, "overlay.format_toolbar.turn_into");
+            let frame = session.settle();
+            maybe_save_evidence(&session, &format!("turn-into-{label}.png"));
+
+            let bar = element(&frame, "overlay.format_toolbar").bounds;
+            let menu = element(&frame, "overlay.format_toolbar.turn_into_menu").bounds;
+            assert!(
+                menu.y >= crate::TOPBAR_HEIGHT && menu.y + menu.height <= height as f32,
+                "{label}: menu {menu:?} leaves viewport {width}x{height}"
+            );
+            assert!(
+                menu.y >= bar.y + bar.height + 3.0 || menu.y + menu.height <= bar.y - 3.0,
+                "{label}: turn_into menu {menu:?} overlaps or hugs format toolbar {bar:?}"
+            );
+
+            let scroll_menu = |delta_y: f32| {
+                session
+                    .headless
+                    .dispatch_input(ui::PlatformInput::Scroll(ui::ScrollEvent {
+                        position: ui::point(
+                            ui::px(menu.x + menu.width * 0.5),
+                            ui::px(menu.y + menu.height * 0.5),
+                        ),
+                        delta: ui::ScrollDelta::Pixels(ui::point(ui::px(0.0), ui::px(delta_y))),
+                        modifiers: ui::Modifiers::default(),
+                        touch_phase: ui::TouchPhase::Moved,
+                        source: ui::ScrollSource::Pointer,
+                    }));
+            };
+            let page_scroll_before = session.view(|v, _| v.scroll_y);
+
+            if height == 600 {
+                // Before scrolling, the last item (`callout`) overflows below the menu box.
+                let callout_before =
+                    element(&frame, "overlay.format_toolbar.turn_into.callout").bounds;
+                assert!(
+                    callout_before.y + callout_before.height > menu.y + menu.height,
+                    "{label}: expected callout {callout_before:?} to overflow short menu {menu:?}"
+                );
+
+                // Real wheel input reveals `callout` inside the menu without scrolling the page.
+                scroll_menu(-400.0);
+                let scrolled = session.settle();
+                let callout_after =
+                    element(&scrolled, "overlay.format_toolbar.turn_into.callout").bounds;
+                assert!(
+                    callout_after.y >= menu.y
+                        && callout_after.y + callout_after.height <= menu.y + menu.height,
+                    "{label}: scrolled callout {callout_after:?} not inside menu {menu:?}"
+                );
+                assert_eq!(
+                    session.view(|v, _| v.scroll_y),
+                    page_scroll_before,
+                    "{label}: scrolling dropdown must not bleed through to page"
+                );
+
+                // Continuing to scroll at the bottom still must not bleed through to the page.
+                scroll_menu(-400.0);
+                let _ = session.settle();
+                assert_eq!(
+                    session.view(|v, _| v.scroll_y),
+                    page_scroll_before,
+                    "{label}: overscrolling at dropdown bottom must not scroll page"
+                );
+
+                // Switching submenu and reopening `Turn into` resets scroll offset to the top.
+                session.click(&scrolled, "overlay.format_toolbar.highlight");
+                let hl_frame = session.settle();
+                session.click(&hl_frame, "overlay.format_toolbar.turn_into");
+                let reopened = session.settle();
+                let text_top = element(&reopened, "overlay.format_toolbar.turn_into.text").bounds;
+                assert!(
+                    text_top.y >= menu.y && text_top.y + text_top.height <= menu.y + menu.height,
+                    "{label}: reopening turn_into did not reset scroll to top ({text_top:?} vs {menu:?})"
+                );
+
+                // Scroll to `callout` via real wheel input again and verify clicking it converts.
+                scroll_menu(-400.0);
+                let scrolled2 = session.settle();
+                session.click(&scrolled2, "overlay.format_toolbar.turn_into.callout");
+                let _ = session.settle();
+                let has_callout = session.view(|v, _| {
+                    v.page_snapshot()
+                        .unwrap()
+                        .block("showcase-note")
+                        .unwrap()
+                        .children
+                        .iter()
+                        .any(|b| matches!(b.content, BlockContent::Callout { .. }))
+                });
+                assert!(
+                    has_callout,
+                    "{label}: clicking scrolled Callout item must convert block"
+                );
+                assert_eq!(
+                    session.view(|v, _| v.scroll_y),
+                    page_scroll_before,
+                    "{label}: wheel scroll before clicking Callout must not scroll page"
+                );
+            } else {
+                // Non-overflowing submenu (1280x800) still stops wheel propagation to the page.
+                scroll_menu(-240.0);
+                let _ = session.settle();
+                assert_eq!(
+                    session.view(|v, _| v.scroll_y),
+                    page_scroll_before,
+                    "{label}: wheel scroll over non-overflowing dropdown must not scroll page"
+                );
+            }
+        }
+
+        // Bottom-of-viewport toolbar in 800x600: `Turn into` flips above the toolbar with 0 overlap.
+        let session = open(800, 600, PlaygroundTheme::Dark);
+        let block = "showcase-numbered-2";
+        session.view(|v, cx| {
+            let y = v.flow_layout().unwrap().block(block).unwrap().y;
+            let target = 600.0 * 0.84;
+            v.scroll_y = (y - (target - crate::TOPBAR_HEIGHT)).max(0.0);
+            cx.notify();
+        });
+        let _ = session.settle();
+        session.overlay(OverlayEvent::SetSelection(Some(ActiveSelection {
+            block_id: block.into(),
+            start_utf16: 0,
+            end_utf16: 6,
+        })));
+        let frame = session.settle();
+        session.click(&frame, "overlay.format_toolbar.turn_into");
+        let frame = session.settle();
+        let bar = element(&frame, "overlay.format_toolbar").bounds;
+        let menu = element(&frame, "overlay.format_toolbar.turn_into_menu").bounds;
+        assert!(
+            menu.y >= crate::TOPBAR_HEIGHT && menu.y + menu.height <= 600.0,
+            "bottom-toolbar 800x600: menu {menu:?} leaves viewport"
+        );
+        assert!(
+            menu.y + menu.height <= bar.y - 3.0,
+            "bottom-toolbar 800x600: menu {menu:?} must sit at least 3px above toolbar {bar:?}"
+        );
+
+        // Narrow embedded desktop viewport (420x600): `Turn into` clears outer format toolbar.
+        let session = open(420, 600, PlaygroundTheme::Dark);
+        session.view(|v, cx| {
+            v.hide_chrome = true;
+            cx.notify();
+        });
+        let _ = session.settle();
+        session.overlay(OverlayEvent::SetSelection(Some(ActiveSelection {
+            block_id: "showcase-intro".into(),
+            start_utf16: 0,
+            end_utf16: 16,
+        })));
+        let frame = session.settle();
+        session.click(&frame, "overlay.format_toolbar.turn_into");
+        let frame = session.settle();
+        let bar = element(&frame, "overlay.format_toolbar").bounds;
+        let menu = element(&frame, "overlay.format_toolbar.turn_into_menu").bounds;
+        assert!(
+            menu.x >= 0.0
+                && menu.x + menu.width <= 420.0
+                && menu.y >= 0.0
+                && menu.y + menu.height <= 600.0,
+            "420x600: menu {menu:?} leaves viewport"
+        );
+        assert!(
+            menu.y >= bar.y + bar.height + 3.0 || menu.y + menu.height <= bar.y - 3.0,
+            "420x600: turn_into menu {menu:?} overlaps or hugs toolbar {bar:?}"
+        );
+    }
 }

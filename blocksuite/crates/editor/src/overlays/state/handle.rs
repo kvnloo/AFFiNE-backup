@@ -180,6 +180,12 @@ impl Overlays {
                 self.format_more_menu_scroll = (self.format_more_menu_scroll - delta).max(0.0);
                 effects.redraw = true;
             }
+            OverlayEvent::FormatSubmenuScroll(delta) => {
+                if let Some(toolbar) = self.open_toolbar_mut() {
+                    toolbar.submenu_scroll = (toolbar.submenu_scroll - delta).max(0.0);
+                    effects.redraw = true;
+                }
+            }
             // The selection is the editor's; the view sets it there.
             OverlayEvent::SetSelection(_) => {}
             OverlayEvent::CreateComment => {}

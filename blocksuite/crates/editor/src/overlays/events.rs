@@ -171,6 +171,8 @@ pub enum OverlayEvent {
     HighlightMenuScroll(f32),
     /// Scroll the formatting toolbar More menu.
     FormatMoreMenuScroll(f32),
+    /// Scroll the active formatting toolbar submenu (`Turn into` / `Align`) by a wheel delta.
+    FormatSubmenuScroll(f32),
     /// Set or clear the editor's text selection.
     SetSelection(Option<ActiveSelection>),
     Format(FormatAction),

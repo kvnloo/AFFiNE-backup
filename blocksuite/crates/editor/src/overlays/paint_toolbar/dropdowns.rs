@@ -2,7 +2,7 @@
 //! built on the shared `ToolbarChrome` panel and row primitives.
 
 use blocksuite_playground_doc::read::TextAlign as BlockAlign;
-use ui::{AnyElement, Context, FontWeight, ScrollEvent, div, prelude::*, px};
+use ui::{AnyElement, Context, Div, FontWeight, ScrollEvent, div, prelude::*, px};
 
 use crate::{
     block_flow::FlowRect,
@@ -12,10 +12,110 @@ use crate::{
 
 use super::*;
 
+const DROPDOWN_GAP: f32 = 4.0;
+
+/// Place a dropdown on the taller side of `anchor` without vertically overlapping `anchor` when
+/// either side can hold at least one menu row, returning the placed popover and max scroll.
+fn place_dropdown(
+    anchor: FlowRect,
+    width: f32,
+    raw_height: f32,
+    viewport: FlowRect,
+) -> (PlacedPopover, f32) {
+    let edge = POPOVER_EDGE_MARGIN + DROPDOWN_GAP;
+    let room_below = viewport.bottom() - anchor.bottom() - edge;
+    let room_above = anchor.y - viewport.y - edge;
+    let viewport_height = (viewport.h - 2.0 * POPOVER_EDGE_MARGIN).max(1.0);
+    let min_row_height =
+        (2.0 * (MENU_PADDING + TOOLBAR_CHROME_BORDER) + MENU_ROW_HEIGHT).min(raw_height);
+    let max_side = room_below.max(room_above).max(min_row_height);
+    let height = raw_height.min(max_side).min(viewport_height).floor();
+    let preferred = if room_above >= room_below {
+        Placement::AboveStart
+    } else {
+        Placement::BelowStart
+    };
+    let placed = place_popover(
+        anchor,
+        (width, height),
+        viewport,
+        preferred,
+        DROPDOWN_GAP,
+        POPOVER_EDGE_MARGIN,
+    );
+    let max_scroll = (raw_height - placed.rect.h).max(0.0).ceil();
+    (placed, max_scroll)
+}
+
+struct ScrollableDropdownShell<'a> {
+    id: &'static str,
+    snap_id: ui::SnapshotId,
+    placed: PlacedPopover,
+    raw_height: f32,
+    max_scroll: f32,
+    progress: f32,
+    interactive: bool,
+    palette: &'a Palette,
+}
+
+fn finish_scrollable_dropdown<V: OverlayHost>(
+    shell: ScrollableDropdownShell<'_>,
+    scroll: &mut f32,
+    make_scroll_event: impl Fn(f32) -> OverlayEvent + 'static,
+    content: Div,
+    cx: &mut Context<V>,
+) -> (FlowRect, AnyElement) {
+    *scroll = scroll.clamp(0.0, shell.max_scroll);
+    let mut panel = toolbar_dropdown_panel(
+        shell.id,
+        shell.placed.rect,
+        shell.progress,
+        shell.interactive,
+        shell.snap_id,
+        ui::snap_id!("overlay.format_toolbar"),
+        shell.palette,
+    );
+    if shell.interactive {
+        if shell.max_scroll > 0.0 {
+            let visible_h = shell.placed.rect.h;
+            panel = panel.on_scroll(cx.listener(
+                move |view: &mut V, event: &ScrollEvent, window, cx| {
+                    cx.stop_propagation();
+                    view.dispatch_overlay(
+                        make_scroll_event(crate::scroll::wheel_delta(event, visible_h).1),
+                        window,
+                        cx,
+                    );
+                },
+            ));
+        } else {
+            panel = panel.on_scroll(|_, _, cx| cx.stop_propagation());
+        }
+    }
+    let mut panel = panel.child(content.mt(px(-*scroll)));
+    if let Some((thumb_top, thumb_h)) =
+        dropdown_scroll_thumb(shell.placed.rect, shell.raw_height, *scroll)
+    {
+        panel = panel.child(
+            div()
+                .absolute()
+                .right(px(3.0))
+                .top(px(thumb_top))
+                .w(px(3.0))
+                .h(px(thumb_h))
+                .rounded(px(1.5))
+                .bg(shell.palette.text_secondary.opacity(0.35)),
+        );
+    }
+    (shell.placed.rect, panel.into_any_element())
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_turn_into_dropdown<V: OverlayHost>(
     toolbar_rect: FlowRect,
     scene: &OverlayScene<'_>,
     current_id: Option<&'static str>,
+    scroll: &mut f32,
     progress: f32,
     interactive: bool,
     palette: &Palette,
@@ -28,27 +128,11 @@ pub(super) fn render_turn_into_dropdown<V: OverlayHost>(
         .map(slash_item_const)
         .collect();
     let width = TOOLBAR_MENU_MIN_W.min((viewport.w - 2.0 * POPOVER_EDGE_MARGIN).max(140.0));
-    let height = (2.0 * (MENU_PADDING + TOOLBAR_CHROME_BORDER)
+    let raw_height = (2.0 * (MENU_PADDING + TOOLBAR_CHROME_BORDER)
         + items.len() as f32 * MENU_ROW_HEIGHT)
-        .min((viewport.h - 2.0 * POPOVER_EDGE_MARGIN).max(MENU_ROW_HEIGHT + 16.0))
         .round();
-    let placed = place_popover(
-        toolbar_rect,
-        (width, height),
-        viewport,
-        Placement::BelowStart,
-        4.0,
-        POPOVER_EDGE_MARGIN,
-    );
-    let mut panel = toolbar_dropdown_panel(
-        "format-turn-into-menu",
-        placed.rect,
-        progress,
-        interactive,
-        ui::snap_id!("overlay.format_toolbar.turn_into_menu"),
-        ui::snap_id!("overlay.format_toolbar"),
-        palette,
-    );
+    let (placed, max_scroll) = place_dropdown(toolbar_rect, width, raw_height, viewport);
+    let mut content = div().flex_none().flex().flex_col();
     for item in items {
         let selected = current_id == Some(item.id);
         let row = toolbar_menu_row(
@@ -65,16 +149,33 @@ pub(super) fn render_turn_into_dropdown<V: OverlayHost>(
             palette,
             cx,
         );
-        panel = panel.child(row);
+        content = content.child(row);
     }
-    Some((placed.rect, panel.into_any_element()))
+    Some(finish_scrollable_dropdown(
+        ScrollableDropdownShell {
+            id: "format-turn-into-menu",
+            snap_id: ui::snap_id!("overlay.format_toolbar.turn_into_menu"),
+            placed,
+            raw_height,
+            max_scroll,
+            progress,
+            interactive,
+            palette,
+        },
+        scroll,
+        OverlayEvent::FormatSubmenuScroll,
+        content,
+        cx,
+    ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_align_dropdown<V: OverlayHost>(
     toolbar_rect: FlowRect,
     viewport: FlowRect,
     locale: Locale,
     current_align: Option<BlockAlign>,
+    scroll: &mut f32,
     progress: f32,
     interactive: bool,
     palette: &Palette,
@@ -90,26 +191,11 @@ pub(super) fn render_align_dropdown<V: OverlayHost>(
         ("align_right", BlockAlign::Right, FormatAction::AlignRight),
     ];
     let width = TOOLBAR_MENU_MIN_W.min((viewport.w - 2.0 * POPOVER_EDGE_MARGIN).max(140.0));
-    let height = (2.0 * (MENU_PADDING + TOOLBAR_CHROME_BORDER)
+    let raw_height = (2.0 * (MENU_PADDING + TOOLBAR_CHROME_BORDER)
         + items.len() as f32 * MENU_ROW_HEIGHT)
         .round();
-    let placed = place_popover(
-        toolbar_rect,
-        (width, height),
-        viewport,
-        Placement::BelowStart,
-        4.0,
-        POPOVER_EDGE_MARGIN,
-    );
-    let mut panel = toolbar_dropdown_panel(
-        "format-align-menu",
-        placed.rect,
-        progress,
-        interactive,
-        ui::snap_id!("overlay.format_toolbar.align_menu"),
-        ui::snap_id!("overlay.format_toolbar"),
-        palette,
-    );
+    let (placed, max_scroll) = place_dropdown(toolbar_rect, width, raw_height, viewport);
+    let mut content = div().flex_none().flex().flex_col();
     for (id, align, action) in items {
         let selected = current_align == Some(align);
         let row = toolbar_menu_row(
@@ -125,9 +211,24 @@ pub(super) fn render_align_dropdown<V: OverlayHost>(
             palette,
             cx,
         );
-        panel = panel.child(row);
+        content = content.child(row);
     }
-    Some((placed.rect, panel.into_any_element()))
+    Some(finish_scrollable_dropdown(
+        ScrollableDropdownShell {
+            id: "format-align-menu",
+            snap_id: ui::snap_id!("overlay.format_toolbar.align_menu"),
+            placed,
+            raw_height,
+            max_scroll,
+            progress,
+            interactive,
+            palette,
+        },
+        scroll,
+        OverlayEvent::FormatSubmenuScroll,
+        content,
+        cx,
+    ))
 }
 
 /// The `Highlight` dropdown below its `button`, scrolled by `scroll` when the viewport is too
@@ -151,38 +252,8 @@ pub(super) fn render_highlight_dropdown<V: OverlayHost>(
         + 2.0 * heading_h
         + total_rows as f32 * MENU_ROW_HEIGHT
         + 9.0;
-    // The taller side of the button bounds the menu, so it never covers the toolbar.
-    let room_below = viewport.bottom() - POPOVER_EDGE_MARGIN - button.bottom() - 4.0;
-    let room_above = button.y - 4.0 - viewport.y - POPOVER_EDGE_MARGIN;
-    let max_h = room_below.max(room_above).max(3.0 * MENU_ROW_HEIGHT);
-    let height = raw_h.min(max_h).floor();
-    let placed = place_popover(
-        button,
-        (width, height),
-        viewport,
-        Placement::BelowStart,
-        4.0,
-        POPOVER_EDGE_MARGIN,
-    );
-    let max_scroll = (raw_h - placed.rect.h).max(0.0).ceil();
-    *scroll = scroll.clamp(0.0, max_scroll);
-    let mut panel = toolbar_dropdown_panel(
-        "format-highlight-menu",
-        placed.rect,
-        progress,
-        interactive,
-        ui::snap_id!("overlay.format_toolbar.highlight_menu"),
-        ui::snap_id!("overlay.format_toolbar"),
-        palette,
-    );
-    if interactive && max_scroll > 0.0 {
-        let visible_h = placed.rect.h;
-        panel = panel.on_scroll(emit(cx, move |event: &ScrollEvent| {
-            OverlayEvent::HighlightMenuScroll(crate::scroll::wheel_delta(event, visible_h).1)
-        }));
-    }
-    let thumb = highlight_scroll_thumb(placed.rect, raw_h, *scroll);
-    let mut content = div().flex_none().flex().flex_col().mt(px(-*scroll));
+    let (placed, max_scroll) = place_dropdown(button, width, raw_h, viewport);
+    let mut content = div().flex_none().flex().flex_col();
     let border = chrome_border_color(palette);
     for (section_idx, (section_id, heading, is_bg)) in [
         ("color", Key::EditorCommonColor, false),
@@ -254,23 +325,25 @@ pub(super) fn render_highlight_dropdown<V: OverlayHost>(
             content = content.child(row);
         }
     }
-    let mut panel = panel.child(content);
-    if let Some((thumb_top, thumb_h)) = thumb {
-        panel = panel.child(
-            div()
-                .absolute()
-                .right(px(3.0))
-                .top(px(thumb_top))
-                .w(px(3.0))
-                .h(px(thumb_h))
-                .rounded(px(1.5))
-                .bg(palette.text_secondary.opacity(0.35)),
-        );
-    }
-    Some((placed.rect, panel.into_any_element()))
+    Some(finish_scrollable_dropdown(
+        ScrollableDropdownShell {
+            id: "format-highlight-menu",
+            snap_id: ui::snap_id!("overlay.format_toolbar.highlight_menu"),
+            placed,
+            raw_height: raw_h,
+            max_scroll,
+            progress,
+            interactive,
+            palette,
+        },
+        scroll,
+        OverlayEvent::HighlightMenuScroll,
+        content,
+        cx,
+    ))
 }
 
-fn highlight_scroll_thumb(rect: FlowRect, raw_h: f32, scroll: f32) -> Option<(f32, f32)> {
+fn dropdown_scroll_thumb(rect: FlowRect, raw_h: f32, scroll: f32) -> Option<(f32, f32)> {
     let max_scroll = (raw_h - rect.h).max(0.0).ceil();
     if max_scroll <= 0.0 {
         return None;
@@ -289,6 +362,7 @@ fn highlight_scroll_thumb(rect: FlowRect, raw_h: f32, scroll: f32) -> Option<(f3
 
 pub(super) const FORMAT_MORE_MENU_WIDTH: f32 = 192.0;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_more_dropdown<V: OverlayHost>(
     anchor: FlowRect,
     viewport: FlowRect,
@@ -313,44 +387,8 @@ pub(super) fn render_more_dropdown<V: OverlayHost>(
     let raw_height =
         (2.0 * (MENU_PADDING + TOOLBAR_CHROME_BORDER) + row_count as f32 * MENU_ROW_HEIGHT + 9.0)
             .round();
-    let height = if compact_selection.is_some() {
-        let edge = POPOVER_EDGE_MARGIN + 4.0;
-        let above = anchor.y - viewport.y - edge;
-        let below = viewport.bottom() - anchor.bottom() - edge;
-        let viewport_height = (viewport.h - 2.0 * POPOVER_EDGE_MARGIN).max(1.0);
-        raw_height
-            .min(above.max(below).max(2.0 * MENU_ROW_HEIGHT))
-            .min(viewport_height)
-            .floor()
-    } else {
-        raw_height
-    };
-    let placed = place_popover(
-        anchor,
-        (width, height),
-        viewport,
-        Placement::BelowStart,
-        4.0,
-        POPOVER_EDGE_MARGIN,
-    );
-    let mut panel = toolbar_dropdown_panel(
-        "format-more-menu",
-        placed.rect,
-        progress,
-        interactive,
-        ui::snap_id!("overlay.format_toolbar.more_menu"),
-        ui::snap_id!("overlay.format_toolbar"),
-        palette,
-    );
-    let max_scroll = (raw_height - placed.rect.h).max(0.0);
-    *scroll = scroll.clamp(0.0, max_scroll);
-    if interactive && max_scroll > 0.0 {
-        let visible_height = placed.rect.h;
-        panel = panel.on_scroll(emit(cx, move |event: &ScrollEvent| {
-            OverlayEvent::FormatMoreMenuScroll(crate::scroll::wheel_delta(event, visible_height).1)
-        }));
-    }
-    let mut content = div().flex_none().flex().flex_col().mt(px(-*scroll));
+    let (placed, max_scroll) = place_dropdown(anchor, width, raw_height, viewport);
+    let mut content = div().flex_none().flex().flex_col();
     for action in creation_actions.into_iter().flatten() {
         let glyph = if action == FormatAction::CreateTable {
             chrome_icon(ChromeIcon::DatabaseTable, MENU_ICON_SIZE, palette.icon)
@@ -432,7 +470,22 @@ pub(super) fn render_more_dropdown<V: OverlayHost>(
         palette,
         cx,
     ));
-    Some((placed.rect, panel.child(content).into_any_element()))
+    Some(finish_scrollable_dropdown(
+        ScrollableDropdownShell {
+            id: "format-more-menu",
+            snap_id: ui::snap_id!("overlay.format_toolbar.more_menu"),
+            placed,
+            raw_height,
+            max_scroll,
+            progress,
+            interactive,
+            palette,
+        },
+        scroll,
+        OverlayEvent::FormatMoreMenuScroll,
+        content,
+        cx,
+    ))
 }
 
 #[cfg(test)]
@@ -440,19 +493,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn highlight_scroll_thumb_renders_only_when_scrollable_and_stays_within_panel() {
+    fn dropdown_scroll_thumb_renders_only_when_scrollable_and_stays_within_panel() {
         let rect = FlowRect::new(100.0, 200.0, 200.0, 320.0);
-        assert_eq!(highlight_scroll_thumb(rect, 300.0, 0.0), None);
-        assert_eq!(highlight_scroll_thumb(rect, 320.0, 0.0), None);
+        assert_eq!(dropdown_scroll_thumb(rect, 300.0, 0.0), None);
+        assert_eq!(dropdown_scroll_thumb(rect, 320.0, 0.0), None);
 
         let raw_h = 600.0;
         let max_scroll = raw_h - rect.h;
         let inset = MENU_PADDING + TOOLBAR_CHROME_BORDER;
-        let (top_start, h_start) = highlight_scroll_thumb(rect, raw_h, 0.0).expect("thumb at top");
+        let (top_start, h_start) = dropdown_scroll_thumb(rect, raw_h, 0.0).expect("thumb at top");
         let (top_mid, h_mid) =
-            highlight_scroll_thumb(rect, raw_h, max_scroll * 0.5).expect("thumb at mid");
+            dropdown_scroll_thumb(rect, raw_h, max_scroll * 0.5).expect("thumb at mid");
         let (top_end, h_end) =
-            highlight_scroll_thumb(rect, raw_h, max_scroll).expect("thumb at bottom");
+            dropdown_scroll_thumb(rect, raw_h, max_scroll).expect("thumb at bottom");
 
         assert_eq!(h_start, h_mid);
         assert_eq!(h_mid, h_end);
@@ -465,5 +518,106 @@ mod tests {
             top_end + h_end,
             rect.h - inset
         );
+    }
+
+    #[test]
+    fn place_dropdown_keeps_turn_into_and_align_clear_of_toolbar_across_viewports() {
+        let turn_into_raw_h = (2.0 * (MENU_PADDING + TOOLBAR_CHROME_BORDER)
+            + FORMAT_TURN_INTO_IDS.len() as f32 * MENU_ROW_HEIGHT)
+            .round();
+        let align_raw_h =
+            (2.0 * (MENU_PADDING + TOOLBAR_CHROME_BORDER) + 3.0 * MENU_ROW_HEIGHT).round();
+
+        let cases = [
+            // (label, viewport, toolbar_rect, raw_h, expect_side, expect_scrollable)
+            (
+                "800x600 top toolbar turn_into",
+                FlowRect::new(0.0, 48.0, 800.0, 552.0),
+                FlowRect::new(80.0, 196.0, 44.0, 36.0),
+                turn_into_raw_h,
+                PopoverSide::Below,
+                true,
+            ),
+            (
+                "800x600 bottom toolbar turn_into",
+                FlowRect::new(0.0, 48.0, 800.0, 552.0),
+                FlowRect::new(80.0, 520.0, 44.0, 36.0),
+                turn_into_raw_h,
+                PopoverSide::Above,
+                false,
+            ),
+            (
+                "800x600 lower-mid toolbar turn_into flips above and scrolls",
+                FlowRect::new(0.0, 48.0, 800.0, 552.0),
+                FlowRect::new(80.0, 400.0, 44.0, 36.0),
+                turn_into_raw_h,
+                PopoverSide::Above,
+                true,
+            ),
+            (
+                "1280x800 regular viewport turn_into fits without scroll",
+                FlowRect::new(0.0, 48.0, 1280.0, 752.0),
+                FlowRect::new(120.0, 200.0, 44.0, 36.0),
+                turn_into_raw_h,
+                PopoverSide::Below,
+                false,
+            ),
+            (
+                "both sides fit, room_above > room_below picks above",
+                FlowRect::new(0.0, 53.0, 1280.0, 1027.0),
+                FlowRect::new(120.0, 560.0, 44.0, 24.0),
+                turn_into_raw_h,
+                PopoverSide::Above,
+                false,
+            ),
+            (
+                "both sides fit, room_below > room_above picks below",
+                FlowRect::new(0.0, 53.0, 1280.0, 1027.0),
+                FlowRect::new(120.0, 540.0, 44.0, 24.0),
+                turn_into_raw_h,
+                PopoverSide::Below,
+                false,
+            ),
+            (
+                "narrow 420x600 two-row toolbar clears entire bar with outer gap",
+                FlowRect::new(0.0, 48.0, 420.0, 552.0),
+                FlowRect::new(8.0, 180.0, 404.0, 72.0),
+                turn_into_raw_h,
+                PopoverSide::Below,
+                true,
+            ),
+            (
+                "ultra-short viewport align clears toolbar and scrolls (equal room prefers above)",
+                FlowRect::new(0.0, 48.0, 800.0, 160.0),
+                FlowRect::new(120.0, 110.0, 44.0, 36.0),
+                align_raw_h,
+                PopoverSide::Above,
+                true,
+            ),
+        ];
+
+        for (label, viewport, anchor, raw_h, expected_side, expect_scrollable) in cases {
+            let (placed, max_scroll) = place_dropdown(anchor, TOOLBAR_MENU_MIN_W, raw_h, viewport);
+            assert_eq!(placed.side, expected_side, "{label}: side");
+            assert_eq!(
+                max_scroll > 0.0,
+                expect_scrollable,
+                "{label}: scrollable={expect_scrollable} (max_scroll={max_scroll})"
+            );
+            let vertically_disjoint =
+                placed.rect.y >= anchor.bottom() || placed.rect.bottom() <= anchor.y;
+            assert!(
+                vertically_disjoint,
+                "{label}: dropdown {:?} overlaps toolbar anchor {:?}",
+                placed.rect, anchor
+            );
+            assert!(
+                placed.rect.y >= viewport.y + POPOVER_EDGE_MARGIN - 1.0
+                    && placed.rect.bottom() <= viewport.bottom() - POPOVER_EDGE_MARGIN + 1.0,
+                "{label}: dropdown {:?} outside viewport {:?}",
+                placed.rect,
+                viewport
+            );
+        }
     }
 }

@@ -42,6 +42,8 @@ pub(super) struct FormatToolbar {
     /// Fade-in of the new-link popover, set when `link` opens on text without a link.
     pub(super) link_create_fade: Option<Motion>,
     pub(super) submenu: Option<ToolbarSubmenu>,
+    /// Scroll offset of the active `Turn into` / `Align` submenu when taller than the available side.
+    pub(super) submenu_scroll: f32,
     pub(super) presence: Presence,
     /// Screen-space box of the toolbar as last laid out.
     pub(super) rect: Option<FlowRect>,
@@ -72,6 +74,7 @@ impl FormatToolbar {
             standalone_link_block_id: None,
             link_create_fade: None,
             submenu: None,
+            submenu_scroll: 0.0,
             presence: Presence::opening(now_ms),
             rect: None,
             submenu_rect: None,
@@ -114,12 +117,13 @@ impl Overlays {
             .filter(|toolbar| !toolbar.presence.closing)
     }
 
-    /// Close any open toolbar dropdown submenu (`Turn into` or `Highlight`).
+    /// Close any open toolbar dropdown submenu (`Turn into`, `Align`, `Highlight`, or `More`).
     pub fn close_toolbar_submenu(&mut self) -> bool {
         if let Some(toolbar) = self.toolbar.as_mut()
             && toolbar.submenu.take().is_some()
         {
             toolbar.submenu_rect = None;
+            toolbar.submenu_scroll = 0.0;
             return true;
         }
         false
@@ -146,6 +150,7 @@ impl Overlays {
         toolbar.standalone_link_block_id = None;
         toolbar.submenu = None;
         toolbar.submenu_rect = None;
+        toolbar.submenu_scroll = 0.0;
         was_open
     }
 
@@ -229,6 +234,7 @@ impl Overlays {
                 toolbar.presence = toolbar.presence.reopened(now_ms);
                 toolbar.submenu = None;
                 toolbar.submenu_rect = None;
+                toolbar.submenu_scroll = 0.0;
                 if toolbar.link.is_none() {
                     toolbar.open_link_fields(now_ms);
                     toolbar.standalone_link_block_id = None;
@@ -319,6 +325,7 @@ impl Overlays {
                 toolbar.standalone_link_block_id = None;
                 toolbar.submenu = None;
                 toolbar.submenu_rect = None;
+                toolbar.submenu_scroll = 0.0;
                 toolbar.presence.close(now_ms);
             }
             (None, None) => {}
@@ -357,27 +364,35 @@ impl Overlays {
                     FormatAction::Highlight => ToolbarSubmenu::Highlight,
                     _ => ToolbarSubmenu::More,
                 };
-                toolbar.submenu = (toolbar.submenu != Some(target)).then_some(target);
+                let next = (toolbar.submenu != Some(target)).then_some(target);
+                if toolbar.submenu != next {
+                    toolbar.submenu_scroll = 0.0;
+                }
+                toolbar.submenu = next;
             }
             FormatAction::CreateTable if toolbar.selection.can_create_table => {
                 toolbar.submenu = None;
                 toolbar.submenu_rect = None;
+                toolbar.submenu_scroll = 0.0;
                 effects.edits.push(DocEdit::CreateTableFromSelection);
             }
             FormatAction::CreateTable => {}
             FormatAction::InlineEquation => {
                 toolbar.submenu = None;
                 toolbar.submenu_rect = None;
+                toolbar.submenu_scroll = 0.0;
                 effects.edits.push(DocEdit::InlineEquationFromSelection);
             }
             FormatAction::CreateLinkedDoc => {
                 toolbar.submenu = None;
                 toolbar.submenu_rect = None;
+                toolbar.submenu_scroll = 0.0;
                 effects.edits.push(DocEdit::CreateLinkedDocFromSelection);
             }
             FormatAction::Link => {
                 toolbar.submenu = None;
                 toolbar.submenu_rect = None;
+                toolbar.submenu_scroll = 0.0;
                 toolbar.standalone_link_block_id = None;
                 match toolbar.link {
                     Some(_) => {
@@ -395,6 +410,7 @@ impl Overlays {
             _ => {
                 toolbar.submenu = None;
                 toolbar.submenu_rect = None;
+                toolbar.submenu_scroll = 0.0;
                 if let Some(align) = action.align() {
                     effects.edits.push(DocEdit::Align(align));
                 } else if let Some(key) = action.mark_key() {
