@@ -510,6 +510,7 @@
   "mobile.shell.settings_groups.appearance": "Apariencia",
   "mobile.shell.settings_groups.editor": "Editor",
   "mobile.shell.settings_groups.font_style": "Estilo de fuente",
+  "mobile.shell.settings_groups.language": "Idioma",
   "mobile.shell.settings_groups.storage": "Almacenamiento",
   "mobile.shell.settings_groups.workspace": "Espacio de trabajo",
   "mobile.shell.settings_title": "Configuración",

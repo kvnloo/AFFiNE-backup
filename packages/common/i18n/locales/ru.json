@@ -447,6 +447,7 @@
   "mobile.shell.settings_groups.appearance": "Внешний вид",
   "mobile.shell.settings_groups.editor": "Редактор",
   "mobile.shell.settings_groups.font_style": "Стиль шрифта",
+  "mobile.shell.settings_groups.language": "Язык интерфейса",
   "mobile.shell.settings_groups.storage": "Хранилище",
   "mobile.shell.settings_groups.workspace": "Рабочее пространство",
   "mobile.shell.settings_title": "Настройки",

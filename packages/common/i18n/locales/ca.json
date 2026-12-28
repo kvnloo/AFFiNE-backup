@@ -444,6 +444,7 @@
   "mobile.shell.settings_groups.appearance": "Aparença",
   "mobile.shell.settings_groups.editor": "Editor",
   "mobile.shell.settings_groups.font_style": "Estil de lletra",
+  "mobile.shell.settings_groups.language": "Idioma de visualització",
   "mobile.shell.settings_groups.storage": "Emmagatzematge",
   "mobile.shell.settings_groups.workspace": "Espai de treball",
   "mobile.shell.settings_title": "Configuració",

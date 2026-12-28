@@ -326,3 +326,54 @@ fn settings_publishes_only_painted_rows_and_preserves_actions_and_focus() {
         }
     }
 }
+
+#[test]
+fn settings_locale_labels_align_with_js_0275_official_translations() {
+    let language_cases = [
+        (Locale::Ca, "Idioma de visualització"),
+        (Locale::Es, "Idioma"),
+        (Locale::EsAr, "Idioma"),
+        (Locale::EsCl, "Idioma"),
+        (Locale::Fa, "زبان نمایش"),
+        (Locale::Hu, "Megjelenítési nyelv"),
+        (Locale::It, "Lingua di visualizzazione"),
+        (Locale::Kk, "Интерфейс тілі"),
+        (Locale::Ko, "표시 언어"),
+        (Locale::Pl, "Język wyświetlania"),
+        (Locale::PtBr, "Idioma de exibição"),
+        (Locale::Ru, "Язык интерфейса"),
+        (Locale::SvSe, "Visningsspråk"),
+        (Locale::Tr, "Ekran dili"),
+        (Locale::Uk, "Мова відображення"),
+        (Locale::Ur, "ڈسپلے کی زبان"),
+    ];
+    for (locale, expected) in language_cases {
+        let label = SettingsGroupId::Language.label(locale);
+        assert_eq!(label, expected, "{locale:?} Language label");
+        assert_ne!(
+            label, "Language",
+            "{locale:?} must not fall back to English"
+        );
+    }
+
+    let account_cases = [
+        (Locale::Hu, "Fiók és adatok"),
+        (Locale::PtBr, "Conta e Dados"),
+        (Locale::SvSe, "Konto och data"),
+        (Locale::Tr, "Hesap ve Veriler"),
+    ];
+    for (locale, expected) in account_cases {
+        let label = SettingsGroupId::Account.label(locale);
+        assert_eq!(label, expected, "{locale:?} Account label");
+        assert_ne!(label, "Account", "{locale:?} must not fall back to English");
+    }
+
+    assert_eq!(
+        SettingsGroupId::Experimental.label(Locale::PtBr),
+        "Experimental"
+    );
+    assert_eq!(
+        Key::MobileAuthAboutVersionTitle.t(Locale::SvSe),
+        "Appversion"
+    );
+}

@@ -508,6 +508,7 @@
   "mobile.shell.settings_groups.appearance": "외관",
   "mobile.shell.settings_groups.editor": "에디터",
   "mobile.shell.settings_groups.font_style": "글꼴 스타일",
+  "mobile.shell.settings_groups.language": "표시 언어",
   "mobile.shell.settings_groups.storage": "저장소",
   "mobile.shell.settings_groups.workspace": "워크스페이스",
   "mobile.shell.settings_title": "설정",
