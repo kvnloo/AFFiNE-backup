@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::ops::{Deref, Range};
 use std::sync::{Arc, OnceLock};
 
 use ui::{
@@ -16,8 +16,8 @@ mod wrap;
 use wrap::{LineFrags, LineSearch, MAX_PROBE_WINDOW, ParagraphLayout, ProbeResult, WrapState};
 
 use super::{
-    CaretPosition, InlineDecoration, ParagraphPaintStyle, PreparedRichParagraph, RichParagraph,
-    RichParagraphStyle, RichSpan, TextBiIndex, WrapAffinity,
+    CaretPosition, InlineDecoration, ParagraphPaintStyle, ParagraphView, PreparedRichParagraph,
+    PreparedSpans, RichParagraph, RichParagraphStyle, RichSpan, TextBiIndex, WrapAffinity,
 };
 
 #[derive(Debug)]
@@ -100,7 +100,7 @@ impl LaidOutRichLine {
 pub struct LaidOutRichParagraph {
     pub(super) lines: Box<[LaidOutRichLine]>,
     pub(super) decorations: Box<[InlineDecoration]>,
-    index: Arc<TextBiIndex>,
+    index: ParagraphIndex,
     pub(super) style: ParagraphPaintStyle,
     size: Size<Pixels>,
     line_height: Pixels,
@@ -110,30 +110,76 @@ pub struct LaidOutRichParagraph {
 type WrapEdit<'a> = (&'a LaidOutRichParagraph, Range<usize>);
 type WrapHistory<'a> = (u64, &'a str, Option<WrapEdit<'a>>);
 
-impl PreparedRichParagraph {
-    pub(crate) fn layout_after_edit(
-        &self,
+#[derive(Debug)]
+enum ParagraphIndex {
+    Owned(TextBiIndex),
+    Shared(Arc<TextBiIndex>),
+}
+
+impl Deref for ParagraphIndex {
+    type Target = TextBiIndex;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(index) => index,
+            Self::Shared(index) => index,
+        }
+    }
+}
+
+impl PreparedRichParagraph<'_> {
+    pub(crate) fn index(&self) -> &TextBiIndex {
+        &self.index
+    }
+
+    pub(super) fn view(&self) -> ParagraphView<'_> {
+        ParagraphView {
+            source: &self.source,
+            display: self.display.as_deref(),
+            spans: match &self.spans {
+                PreparedSpans::Empty => &[],
+                PreparedSpans::One(span) => std::slice::from_ref(span),
+                PreparedSpans::Many(spans) => spans,
+            },
+            index: &self.index,
+            locale: self.locale,
+        }
+    }
+
+    pub(crate) fn into_layout(
+        self,
+        ts: &WindowTextSystem,
+        style: &RichParagraphStyle,
+        width: f32,
+    ) -> LaidOutRichParagraph {
+        let (finish, _) = self.view().layout_counted(ts, style, width, None);
+        finish(ParagraphIndex::Owned(self.index))
+    }
+
+    pub(crate) fn into_layout_after_edit(
+        self,
         ts: &WindowTextSystem,
         style: &RichParagraphStyle,
         width: f32,
         history: WrapHistory<'_>,
     ) -> LaidOutRichParagraph {
-        self.0.layout_counted(ts, style, width, Some(history)).0
+        let (finish, _) = self.view().layout_counted(ts, style, width, Some(history));
+        finish(ParagraphIndex::Owned(self.index))
     }
 }
 
-impl RichParagraph {
+impl ParagraphView<'_> {
     /// Byte offsets into `source` where a line may end. A reference breaks like an inline
     /// object (UAX #14 class CB) rather than like the space that stands for it in the
     /// document, so the words before it stay on their line when only the reference wraps.
     fn break_opportunities(&self) -> Vec<usize> {
         if self.display.is_none() {
-            return linebreaks(&self.source).map(|(byte, _)| byte).collect();
+            return linebreaks(self.source).map(|(byte, _)| byte).collect();
         }
         const OBJECT: char = '\u{fffc}';
         let mut text = String::with_capacity(self.source.len());
         let mut references = Vec::new();
-        for span in &self.spans {
+        for span in self.spans {
             if span.chip {
                 references.push(text.len());
                 text.push(OBJECT);
@@ -148,29 +194,24 @@ impl RichParagraph {
             .collect()
     }
 
-    pub fn layout(
-        &self,
-        ts: &WindowTextSystem,
-        style: &RichParagraphStyle,
-        max_width: f32,
-    ) -> LaidOutRichParagraph {
-        self.layout_counted(ts, style, max_width, None).0
-    }
-
+    // Finish after the view releases its borrow of the index.
     fn layout_counted(
-        &self,
+        self,
         ts: &WindowTextSystem,
         style: &RichParagraphStyle,
         max_width: f32,
         history: Option<WrapHistory<'_>>,
-    ) -> (LaidOutRichParagraph, usize) {
+    ) -> (
+        impl FnOnce(ParagraphIndex) -> LaidOutRichParagraph + use<>,
+        usize,
+    ) {
         let eligible = |plain| {
             self.index.is_ascii()
                 && self.source == plain
                 && self.source.bytes().all(|b| (b' '..=b'~').contains(&b))
                 && style.letter_spacing == 0.0
                 && !style.gfx_per_delta_rtl
-                && matches!(self.spans.as_slice(), [span] if !span.chip && span.marks == Default::default())
+                && matches!(self.spans, [span] if !span.chip && span.marks == Default::default())
         };
         let key = |environment| (environment, max_width.to_bits(), style.align);
         let mut prior =
@@ -313,16 +354,55 @@ impl RichParagraph {
         let wrap_key = history
             .filter(|(_, plain, _)| lines.len() > 1 && (prior_valid || eligible(*plain)))
             .map(|(env, _, _)| key(env));
-        let laid = LaidOutRichParagraph {
-            lines: lines.into_boxed_slice(),
-            decorations: decorations.into_boxed_slice(),
-            index: Arc::clone(&self.index),
-            style: ParagraphPaintStyle::from_style(style),
+        let shape_calls = layout.shaper.shape_calls();
+        let lines = lines.into_boxed_slice();
+        let decorations = decorations.into_boxed_slice();
+        let paint_style = ParagraphPaintStyle::from_style(style);
+        let finish = move |index| LaidOutRichParagraph {
+            lines,
+            decorations,
+            index,
+            style: paint_style,
             size: size(width, top),
             line_height,
             wrap_key,
         };
-        (laid, layout.shaper.shape_calls())
+        (finish, shape_calls)
+    }
+}
+
+impl RichParagraph {
+    pub(super) fn view(&self) -> ParagraphView<'_> {
+        ParagraphView {
+            source: &self.source,
+            display: self.display.as_deref(),
+            spans: &self.spans,
+            index: &self.index,
+            locale: self.locale,
+        }
+    }
+
+    pub fn layout(
+        &self,
+        ts: &WindowTextSystem,
+        style: &RichParagraphStyle,
+        max_width: f32,
+    ) -> LaidOutRichParagraph {
+        self.layout_counted(ts, style, max_width, None).0
+    }
+
+    fn layout_counted(
+        &self,
+        ts: &WindowTextSystem,
+        style: &RichParagraphStyle,
+        max_width: f32,
+        history: Option<WrapHistory<'_>>,
+    ) -> (LaidOutRichParagraph, usize) {
+        let (finish, shapes) = self.view().layout_counted(ts, style, max_width, history);
+        (
+            finish(ParagraphIndex::Shared(Arc::clone(&self.index))),
+            shapes,
+        )
     }
 }
 
@@ -446,6 +526,99 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn paragraph_index_fits_in_the_size_of_a_text_index() {
+        assert_eq!(std::mem::size_of::<ParagraphIndex>(), 48);
+        assert_eq!(std::mem::size_of::<TextBiIndex>(), 48);
+        eprintln!(
+            "laid-out paragraph: {} bytes",
+            std::mem::size_of::<LaidOutRichParagraph>()
+        );
+    }
+
+    #[test]
+    fn prepared_layout_matches_owned_layout_geometry_and_accessibility() {
+        use super::super::ReferenceResolution;
+        use crate::{directory::MentionUserState, i18n::Locale};
+
+        let embed = TextDeltaOp::Insert {
+            insert: TextInsert::Embed(vec![Any::True]),
+            format: None,
+        };
+        let reference = Any::Object(Box::new(
+            [
+                ("type".into(), Any::String("LinkedPage".into())),
+                ("pageId".into(), Any::String("doc".into())),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+        let mention = Any::Object(Box::new(
+            [("member".into(), Any::String("member-1".into()))]
+                .into_iter()
+                .collect(),
+        ));
+        let platform = HeadlessPlatform::new(400, 120, 1.);
+        let app = Application::with_platform(platform)
+            .run_embedded(|cx| crate::register_bundled_fonts(cx).unwrap());
+        app.update(|cx| {
+            let ts = WindowTextSystem::new(cx.text_system().clone());
+            let style = RichParagraphStyle::default();
+            for (name, delta) in [
+                ("empty", vec![]),
+                (
+                    "plain",
+                    vec![insert("First line with words that wrap.", None)],
+                ),
+                ("Unicode", vec![insert("中文😀\r\nعربي hello", None)]),
+                ("embed", vec![embed.clone()]),
+                (
+                    "marks, chips and embeds",
+                    vec![
+                        insert(
+                            "bold and underlined ",
+                            Some(
+                                [("bold".into(), Any::True), ("underline".into(), Any::True)]
+                                    .into(),
+                            ),
+                        ),
+                        insert(" ", Some([("reference".into(), reference)].into())),
+                        insert(" ", Some([("mention".into(), mention)].into())),
+                        insert(
+                            " ",
+                            Some([("latex".into(), Any::String("x^2".into()))].into()),
+                        ),
+                        embed,
+                        insert(" a second line\nand a hard break", None),
+                    ],
+                ),
+            ] {
+                let owned = RichParagraph::from_delta(delta.clone()).unwrap();
+                for width in [50., 140., 500.] {
+                    let actual = RichParagraph::prepare_from_delta(
+                        &delta,
+                        Locale::En,
+                        |_| ReferenceResolution::Unknown,
+                        |_| MentionUserState::Unknown,
+                    )
+                    .unwrap()
+                    .into_layout(&ts, &style, width);
+                    let expected = owned.layout(&ts, &style, width);
+                    assert!(matches!(actual.index, ParagraphIndex::Owned(_)));
+                    assert!(matches!(expected.index, ParagraphIndex::Shared(_)));
+                    assert_layouts_bit_identical(name, &owned, &actual, &expected);
+                    let accessibility = |layout: &LaidOutRichParagraph| {
+                        let mut text = String::new();
+                        layout.append_accessibility_text(&mut text);
+                        text
+                    };
+                    assert_eq!(accessibility(&actual), accessibility(&expected), "{name}");
+                }
+            }
+        });
+    }
+
+    #[test]
     fn line_probe_keeps_empty_single_and_multiple_fragments_in_source_order() {
         let platform = HeadlessPlatform::new(400, 120, 1.);
         let app = Application::with_platform(platform)
@@ -480,7 +653,7 @@ mod tests {
                 let paragraph = RichParagraph::from_delta(delta).unwrap();
                 let end = paragraph.index.grapheme_count();
                 let layout = ParagraphLayout {
-                    shaper: ParagraphShaper::new(&paragraph, &style, &ts),
+                    shaper: ParagraphShaper::new(paragraph.view(), &style, &ts),
                     limit: px(1000.),
                     line_height: px(style.line_height),
                     baseline: px(style.font_size),
@@ -1225,7 +1398,7 @@ mod tests {
         let ascent = ts.ascent(id, px(style.font_size));
         let descent = ts.descent(id, px(style.font_size)).abs();
         let layout = ParagraphLayout {
-            shaper: ParagraphShaper::new(paragraph, style, ts),
+            shaper: ParagraphShaper::new(paragraph.view(), style, ts),
             limit: px(max_width.max(0.)),
             line_height,
             baseline: style
@@ -1267,7 +1440,7 @@ mod tests {
             lo
         };
         let breaks = reference_break_opportunities(paragraph);
-        assert_eq!(paragraph.break_opportunities(), breaks);
+        assert_eq!(paragraph.view().break_opportunities(), breaks);
         let mut lines = Vec::new();
         let mut decorations = Vec::new();
         let mut width = Pixels::ZERO;
@@ -1322,7 +1495,7 @@ mod tests {
             LaidOutRichParagraph {
                 lines: lines.into_boxed_slice(),
                 decorations: decorations.into_boxed_slice(),
-                index: Arc::clone(&paragraph.index),
+                index: ParagraphIndex::Shared(Arc::clone(&paragraph.index)),
                 style: ParagraphPaintStyle::from_style(style),
                 size: size(width, top),
                 line_height,
@@ -1786,7 +1959,7 @@ mod tests {
                 let ascent = ts.ascent(id, px(base_style.font_size));
                 let descent = ts.descent(id, px(base_style.font_size)).abs();
                 let layout = ParagraphLayout {
-                    shaper: ParagraphShaper::new(para, &base_style, &ts),
+                    shaper: ParagraphShaper::new(para.view(), &base_style, &ts),
                     limit: px(max_width.max(0.)),
                     line_height,
                     baseline: ((line_height + ascent - descent) / 2.).round(),
@@ -1839,7 +2012,7 @@ mod tests {
                 LaidOutRichParagraph {
                     lines: lines.into_boxed_slice(),
                     decorations: decorations.into_boxed_slice(),
-                    index: Arc::clone(&para.index),
+                    index: ParagraphIndex::Shared(Arc::clone(&para.index)),
                     style: ParagraphPaintStyle::from_style(&base_style),
                     size: size(width, top),
                     line_height,
@@ -2401,8 +2574,9 @@ mod tests {
             "LaidOutRichLine grew to {} B",
             std::mem::size_of::<LaidOutRichLine>()
         );
+        // The layout keeps the index in the same allocation.
         assert!(
-            std::mem::size_of::<LaidOutRichParagraph>() <= 120,
+            std::mem::size_of::<LaidOutRichParagraph>() <= 136,
             "LaidOutRichParagraph grew to {} B",
             std::mem::size_of::<LaidOutRichParagraph>()
         );

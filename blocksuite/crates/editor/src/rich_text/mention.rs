@@ -277,16 +277,16 @@ mod tests {
         .expect("prepare_from_delta");
 
         assert_eq!(
-            prepared.0.display_text(),
+            prepared.view().display_text(),
             "Hi @Lin Chen @Inactive Member @Unknown Member @loading..."
         );
-        for span in &prepared.0.spans {
+        for span in prepared.view().spans {
             if span.marks.mention.is_some() {
                 assert!(!span.marks.strike);
             }
         }
         let lin_span = prepared
-            .0
+            .view()
             .spans
             .iter()
             .find(|sp| {

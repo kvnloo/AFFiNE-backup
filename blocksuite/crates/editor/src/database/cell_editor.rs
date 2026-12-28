@@ -317,7 +317,7 @@ fn layout_rich_cell_styled(
             |_| crate::directory::MentionUserState::Unknown,
         )
         .ok()?;
-        Some(Arc::new(paragraph.layout(
+        Some(Arc::new(paragraph.into_layout(
             ctx.window.text_system(),
             style,
             max_width,

@@ -79,13 +79,13 @@ fn resolve_table_bg(raw: Option<&str>, theme: crate::theme::PlaygroundTheme) -> 
 }
 
 impl FlowPass<'_> {
-    pub(super) fn prepare_block_text(
+    pub(super) fn prepare_block_text<'a>(
         &self,
-        text: &RichText,
+        text: &'a RichText,
         spec: &TextSpec,
         ink: Hsla,
         align: BlockAlign,
-    ) -> Option<(PreparedRichParagraph, RichParagraphStyle)> {
+    ) -> Option<(PreparedRichParagraph<'a>, RichParagraphStyle)> {
         let family = self
             .container_text_style
             .font_family
@@ -150,7 +150,7 @@ impl FlowPass<'_> {
 
     pub(super) fn layout_block_text(
         &self,
-        prepared: Option<&(PreparedRichParagraph, RichParagraphStyle)>,
+        prepared: Option<(PreparedRichParagraph<'_>, RichParagraphStyle)>,
         plain: &str,
         spec: &TextSpec,
         ink: Hsla,
@@ -159,9 +159,9 @@ impl FlowPass<'_> {
     ) -> FlowTextLayout {
         let width = width.max(1.0);
         if let Some((paragraph, style)) = prepared {
-            return FlowTextLayout::Rich(Arc::new(paragraph.layout(
+            return FlowTextLayout::Rich(Arc::new(paragraph.into_layout(
                 self.window.text_system(),
-                style,
+                &style,
                 width,
             )));
         }
@@ -242,14 +242,13 @@ impl FlowPass<'_> {
                         .as_ref()
                         .is_some_and(|(paragraph, _)| paragraph.index().grapheme_count() <= 256);
                     let measured = self.layout_block_text(
-                        prepared.as_ref(),
+                        prepared,
                         &rich.plain,
                         &spec,
                         ink,
                         CELL_MEASURE_WIDTH,
                         block_align,
                     );
-                    drop(prepared);
                     let needed = measured.content_width().ceil() + 2.0 * CELL_PAD_X + 2.0;
                     widest = widest.max(needed);
                     plain_len += rich.plain.len();

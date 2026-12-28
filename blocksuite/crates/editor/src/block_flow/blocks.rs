@@ -57,52 +57,47 @@ impl FlowPass<'_> {
             };
             (layout.lines().len() >= 2).then_some((body.plain.as_str(), layout.as_ref()))
         });
-        let layout = if let (Some((environment, _)), Some((paragraph, style))) =
-            (history, prepared.as_ref())
-            && style.font_family.as_ref() == FONT_SANS
-            && !previous.is_some_and(|(old, _)| text.plain.starts_with(old))
-        {
-            let previous = previous
-                .filter(|(old, layout)| {
-                    layout.wrap_key.is_some()
-                        && layout.lines()[..layout.lines().len() - 1]
+        let layout = match (history, prepared) {
+            (Some((environment, _)), Some((paragraph, style)))
+                if style.font_family.as_ref() == FONT_SANS
+                    && !previous.is_some_and(|(old, _)| text.plain.starts_with(old)) =>
+            {
+                let previous = previous
+                    .filter(|(old, layout)| {
+                        layout.wrap_key.is_some()
+                            && layout.lines()[..layout.lines().len() - 1]
+                                .iter()
+                                .all(|line| {
+                                    old.as_bytes()
+                                        .get((line.source_utf16.end as usize).saturating_sub(1))
+                                        == Some(&b' ')
+                                })
+                    })
+                    .map(|(old, layout)| {
+                        let prefix = text
+                            .plain
+                            .bytes()
+                            .zip(old.bytes())
+                            .take_while(|(a, b)| a == b)
+                            .count();
+                        let suffix = text.plain.as_bytes()[prefix..]
                             .iter()
-                            .all(|line| {
-                                old.as_bytes()
-                                    .get((line.source_utf16.end as usize).saturating_sub(1))
-                                    == Some(&b' ')
-                            })
-                })
-                .map(|(old, layout)| {
-                    let prefix = text
-                        .plain
-                        .bytes()
-                        .zip(old.bytes())
-                        .take_while(|(a, b)| a == b)
-                        .count();
-                    let suffix = text.plain.as_bytes()[prefix..]
-                        .iter()
-                        .rev()
-                        .zip(old.as_bytes()[prefix..].iter().rev())
-                        .take_while(|(a, b)| a == b)
-                        .count();
-                    (layout, prefix..old.len() - suffix)
-                });
-            FlowTextLayout::Rich(std::sync::Arc::new(paragraph.layout_after_edit(
-                self.window.text_system(),
-                style,
-                width_for_text.max(1.0),
-                (environment, &text.plain, previous),
-            )))
-        } else {
-            self.layout_block_text(
-                prepared.as_ref(),
-                &text.plain,
-                &spec,
-                ink,
-                width_for_text,
-                align,
-            )
+                            .rev()
+                            .zip(old.as_bytes()[prefix..].iter().rev())
+                            .take_while(|(a, b)| a == b)
+                            .count();
+                        (layout, prefix..old.len() - suffix)
+                    });
+                FlowTextLayout::Rich(std::sync::Arc::new(paragraph.into_layout_after_edit(
+                    self.window.text_system(),
+                    &style,
+                    width_for_text.max(1.0),
+                    (environment, &text.plain, previous),
+                )))
+            }
+            (_, prepared) => {
+                self.layout_block_text(prepared, &text.plain, &spec, ink, width_for_text, align)
+            }
         };
         let height = pad_top + layout.height() + pad_bottom;
         let is_quote = kind == ParagraphType::Quote;

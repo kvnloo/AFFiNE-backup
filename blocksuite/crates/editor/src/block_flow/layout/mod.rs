@@ -723,7 +723,7 @@ impl<'a> FlowPass<'a> {
         align: BlockAlign,
     ) -> FlowTextLayout {
         let prepared = self.prepare_block_text(text, spec, ink, align);
-        self.layout_block_text(prepared.as_ref(), &text.plain, spec, ink, width, align)
+        self.layout_block_text(prepared, &text.plain, spec, ink, width, align)
     }
 }
 

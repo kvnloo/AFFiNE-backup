@@ -11,7 +11,7 @@ use unicode_bidi::BidiInfo;
 use crate::i18n::Key;
 
 use super::{
-    DecorationKind, InlineDecoration, PAGE_PREFIX, RichParagraph, RichParagraphStyle, RichSpan,
+    DecorationKind, InlineDecoration, PAGE_PREFIX, ParagraphView, RichParagraphStyle, RichSpan,
     TextBiIndex, reference_trailing_inset, span_color,
 };
 
@@ -449,7 +449,7 @@ impl StyledFragment<'_> {
 }
 
 pub(super) struct ParagraphShaper<'a> {
-    pub(super) paragraph: &'a RichParagraph,
+    pub(super) paragraph: ParagraphView<'a>,
     pub(super) style: &'a RichParagraphStyle,
     ts: &'a WindowTextSystem,
     fallbacks: FontFallbacks,
@@ -460,7 +460,7 @@ pub(super) struct ParagraphShaper<'a> {
 
 impl<'a> ParagraphShaper<'a> {
     pub(super) fn new(
-        paragraph: &'a RichParagraph,
+        paragraph: ParagraphView<'a>,
         style: &'a RichParagraphStyle,
         ts: &'a WindowTextSystem,
     ) -> Self {

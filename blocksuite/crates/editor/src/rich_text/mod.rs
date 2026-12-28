@@ -5,6 +5,7 @@ pub(crate) mod mention;
 mod paint;
 mod shaping;
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -257,10 +258,22 @@ impl RichParagraph {
         resolve_reference: impl Fn(&str) -> ReferenceResolution,
         resolve_mention: impl Fn(&str) -> MentionUserState,
     ) -> anyhow::Result<Self> {
-        let mut paragraph =
-            Self::prepare_from_delta(&delta, locale, resolve_reference, resolve_mention)?.0;
-        paragraph.delta = delta;
-        Ok(paragraph)
+        let prepared =
+            Self::prepare_from_delta(&delta, locale, resolve_reference, resolve_mention)?;
+        let source = prepared.source.into_owned();
+        let spans = match prepared.spans {
+            PreparedSpans::Empty => Vec::new(),
+            PreparedSpans::One(span) => vec![span],
+            PreparedSpans::Many(spans) => spans,
+        };
+        Ok(Self {
+            source,
+            display: prepared.display,
+            spans,
+            index: Arc::new(prepared.index),
+            locale,
+            delta,
+        })
     }
 
     /// Prepare a snapshot for layout without keeping a copy of its delta.
@@ -269,17 +282,67 @@ impl RichParagraph {
         locale: Locale,
         resolve_reference: impl Fn(&str) -> ReferenceResolution,
         resolve_mention: impl Fn(&str) -> MentionUserState,
-    ) -> anyhow::Result<PreparedRichParagraph> {
+    ) -> anyhow::Result<PreparedRichParagraph<'_>> {
         let (mut source_bytes, mut nonempty_ops) = (0, 0);
+        let mut last_insert = None;
         for op in delta {
-            if let TextDeltaOp::Insert { insert, .. } = op {
-                let bytes = match insert {
-                    TextInsert::Text(text) => text.len(),
-                    TextInsert::Embed(values) => '\u{fffc}'.len_utf8() * values.len(),
-                };
+            let TextDeltaOp::Insert { insert, format } = op else {
+                anyhow::bail!(
+                    "paragraph layout requires a document snapshot containing insert operations"
+                );
+            };
+            let bytes = match insert {
+                TextInsert::Text(text) => text.len(),
+                TextInsert::Embed(values) => '\u{fffc}'.len_utf8() * values.len(),
+            };
+            if bytes != 0 {
                 source_bytes += bytes;
-                nonempty_ops += usize::from(bytes != 0);
+                nonempty_ops += 1;
+                last_insert = Some((insert, format));
             }
+        }
+        let mut single_marks = None;
+        match (nonempty_ops, last_insert) {
+            (0, _) => {
+                return Ok(PreparedRichParagraph {
+                    source: Cow::Borrowed(""),
+                    display: None,
+                    spans: PreparedSpans::Empty,
+                    index: TextBiIndex::new(""),
+                    locale,
+                });
+            }
+            (1, Some((TextInsert::Text(s), format))) => {
+                let marks = format
+                    .as_ref()
+                    .map(InlineMarkSet::from_attrs)
+                    .unwrap_or_default();
+                if !((marks.reference.is_some()
+                    || marks.mention.is_some()
+                    || marks.latex.is_some())
+                    && s.bytes().all(|b| b == b' '))
+                {
+                    let index = TextBiIndex::new(s);
+                    return Ok(PreparedRichParagraph {
+                        source: Cow::Borrowed(s),
+                        display: None,
+                        spans: PreparedSpans::One(RichSpan {
+                            source_bytes: 0..s.len(),
+                            source_utf16: 0..index.utf16_len(),
+                            display_bytes: 0..s.len(),
+                            marks,
+                            chip: false,
+                            deleted_reference: false,
+                            link_icon: DocLinkIcon::default(),
+                            mention_state: None,
+                        }),
+                        index,
+                        locale,
+                    });
+                }
+                single_marks = Some(marks);
+            }
+            _ => {}
         }
         let mut source = String::with_capacity(source_bytes);
         let mut display: Option<String> = None;
@@ -287,14 +350,20 @@ impl RichParagraph {
         let mut utf16 = 0;
         for op in delta {
             let TextDeltaOp::Insert { insert, format } = op else {
-                anyhow::bail!(
-                    "paragraph layout requires a document snapshot containing insert operations"
-                );
+                continue;
             };
-            let marks = format
-                .as_ref()
-                .map(InlineMarkSet::from_attrs)
-                .unwrap_or_default();
+            if match insert {
+                TextInsert::Text(text) => text.is_empty(),
+                TextInsert::Embed(values) => values.is_empty(),
+            } {
+                continue;
+            }
+            let marks = single_marks.take().unwrap_or_else(|| {
+                format
+                    .as_ref()
+                    .map(InlineMarkSet::from_attrs)
+                    .unwrap_or_default()
+            });
             let mut append = |text: &str,
                               label: &str,
                               chip: bool,
@@ -410,15 +479,14 @@ impl RichParagraph {
                 }
             }
         }
-        let index = Arc::new(TextBiIndex::new(&source));
-        Ok(PreparedRichParagraph(Self {
-            delta: Vec::new(),
-            source,
+        let index = TextBiIndex::new(&source);
+        Ok(PreparedRichParagraph {
+            source: Cow::Owned(source),
             display,
-            spans,
+            spans: PreparedSpans::Many(spans),
             index,
             locale,
-        }))
+        })
     }
 
     pub fn delta(&self) -> &[TextDeltaOp] {
@@ -462,22 +530,35 @@ impl RichParagraph {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ParagraphView<'a> {
+    pub(super) source: &'a str,
+    pub(super) display: Option<&'a str>,
+    pub(super) spans: &'a [RichSpan],
+    pub(super) index: &'a TextBiIndex,
+    pub(super) locale: Locale,
+}
+
+impl<'a> ParagraphView<'a> {
+    fn display_text(self) -> &'a str {
+        self.display.unwrap_or(self.source)
+    }
+}
+
+#[allow(clippy::large_enum_variant, reason = "A single span stays inline.")]
+enum PreparedSpans {
+    Empty,
+    One(RichSpan),
+    Many(Vec<RichSpan>),
+}
+
 /// A paragraph that keeps only the data that layout needs.
-pub(crate) struct PreparedRichParagraph(RichParagraph);
-
-impl PreparedRichParagraph {
-    pub(crate) fn index(&self) -> &TextBiIndex {
-        self.0.index()
-    }
-
-    pub(crate) fn layout(
-        &self,
-        text_system: &ui::WindowTextSystem,
-        style: &RichParagraphStyle,
-        max_width: f32,
-    ) -> LaidOutRichParagraph {
-        self.0.layout(text_system, style, max_width)
-    }
+pub(crate) struct PreparedRichParagraph<'a> {
+    source: Cow<'a, str>,
+    display: Option<String>,
+    spans: PreparedSpans,
+    index: TextBiIndex,
+    locale: Locale,
 }
 
 // The display index includes the page symbol. Its outline is drawn with the
@@ -726,6 +807,109 @@ mod tests {
         TextDeltaOp::Insert {
             insert: TextInsert::Text(text.into()),
             format,
+        }
+    }
+
+    fn prepare(delta: &[TextDeltaOp]) -> anyhow::Result<PreparedRichParagraph<'_>> {
+        RichParagraph::prepare_from_delta(
+            delta,
+            Locale::En,
+            |_| ReferenceResolution::Unknown,
+            |_| MentionUserState::Unknown,
+        )
+    }
+
+    #[test]
+    fn prepared_empty_and_single_text_use_inline_storage() {
+        let empty_embed = TextDeltaOp::Insert {
+            insert: TextInsert::Embed(Vec::new()),
+            format: None,
+        };
+        for delta in [vec![], vec![insert("", None), empty_embed.clone()]] {
+            let prepared = prepare(&delta).unwrap();
+            assert!(matches!(prepared.source, Cow::Borrowed("")));
+            assert!(matches!(prepared.spans, PreparedSpans::Empty));
+            assert_eq!(prepared.index().utf16_len(), 0);
+        }
+        for (text, format) in [
+            ("plain text", None),
+            (
+                "中😀",
+                Some([("bold".into(), Any::True)].into_iter().collect()),
+            ),
+        ] {
+            let is_bold = format.is_some();
+            let delta = [insert("", None), insert(text, format), empty_embed.clone()];
+            let TextDeltaOp::Insert {
+                insert: TextInsert::Text(source),
+                ..
+            } = &delta[1]
+            else {
+                unreachable!()
+            };
+            let prepared = prepare(&delta).unwrap();
+            let Cow::Borrowed(borrowed) = prepared.source else {
+                panic!("single text should borrow the source")
+            };
+            assert_eq!(borrowed.as_ptr(), source.as_ptr());
+            let PreparedSpans::One(span) = prepared.spans else {
+                panic!("single text should have one inline span")
+            };
+            assert_eq!(span.source_utf16, 0..text.encode_utf16().count() as u64);
+            assert_eq!(span.source_bytes, 0..text.len());
+            assert_eq!(span.display_bytes, span.source_bytes);
+            assert_eq!(span.marks.bold, is_bold);
+            assert!(!span.chip);
+            assert!(prepared.display.is_none());
+        }
+    }
+
+    #[test]
+    fn prepared_single_marked_text_creates_chips_for_space_placeholders() {
+        let reference = Any::Object(Box::new(
+            [
+                ("type".into(), Any::String("LinkedPage".into())),
+                ("pageId".into(), Any::String("doc".into())),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+        let mention = Any::Object(Box::new(
+            [("member".into(), Any::String("member-1".into()))]
+                .into_iter()
+                .collect(),
+        ));
+        for (key, value) in [
+            ("reference", reference),
+            ("mention", mention),
+            ("latex", Any::String("x^2".into())),
+        ] {
+            for (text, chip) in [(" ", true), ("  ", true), (" x ", false), ("\t", false)] {
+                let delta = [insert(text, Some([(key.into(), value.clone())].into()))];
+                let prepared = prepare(&delta).unwrap();
+                let view = prepared.view();
+                assert_eq!(view.display.is_some(), chip, "{key} {text:?}");
+                assert_eq!(view.spans.len(), if chip { text.len() } else { 1 });
+                assert!(view.spans.iter().all(|span| span.chip == chip));
+                assert_eq!(matches!(prepared.source, Cow::Borrowed(_)), !chip);
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_rejects_edit_operations_throughout_delta() {
+        for edit in [
+            TextDeltaOp::Retain {
+                retain: 1,
+                format: None,
+            },
+            TextDeltaOp::Delete { delete: 1 },
+        ] {
+            for mut delta in [vec![], vec![insert("", None)], vec![insert("one", None)]] {
+                delta.push(edit.clone());
+                let error = prepare(&delta).err().expect("edit must be rejected");
+                assert!(error.to_string().contains("requires a document snapshot"));
+            }
         }
     }
 
