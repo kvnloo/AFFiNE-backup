@@ -137,7 +137,8 @@ impl PlaygroundView {
         ));
         let focus = self.editor_focus.clone();
         let entity = cx.entity();
-        let marks = layout.presence_marks(presences, palette, window);
+        let preedit_shift = self.preedit_presence_shift();
+        let marks = layout.presence_marks(presences, preedit_shift.as_ref(), palette, window);
         let (paint, controls) = self.overlay_page_layer(&layout, palette, window, cx);
         let table_toolbar =
             self.render_table_toolbar(&layout, viewport, viewport_width, palette, cx);

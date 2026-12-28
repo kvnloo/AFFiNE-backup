@@ -31,6 +31,7 @@ mod native_pdf_provider;
 mod native_providers;
 mod page_paint;
 mod pdf_preview;
+mod presence_shift;
 mod preview;
 mod rich_blocks;
 mod surface_ref;
@@ -153,6 +154,7 @@ pub use native_providers::{
     restore_native_pdf_page_provider,
 };
 pub use page_paint::{BlockPaint, CodeScroll, PagePaint, ScrolledCode};
+pub use presence_shift::{PreeditPresenceShift, PreeditRangeEdge};
 pub use preview::{
     EmbeddedPdfDocument, MAX_SINGLE_PDF_PAGE_RGBA_BYTES, MathPreviewProvider, MathRenderResult,
     MathRenderSlot, PdfAsyncPageResult, PdfPageCount, PdfPageProvider, PdfParseResult,

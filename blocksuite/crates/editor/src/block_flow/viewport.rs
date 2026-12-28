@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     rc::Rc,
 };
@@ -73,9 +74,12 @@ impl FlowLayout {
     }
 
     /// Resolve remote selections against this layout. Skip blocks outside the layout.
+    /// When `preedit` is active, remote document UTF-16 offsets are mapped onto the
+    /// layout's displayed text before querying spans and carets.
     pub fn presence_marks(
         &self,
         presences: &[RemotePresence],
+        preedit: Option<&PreeditPresenceShift<'_>>,
         palette: &Palette,
         window: &Window,
     ) -> Vec<PresenceMark> {
@@ -125,6 +129,10 @@ impl FlowLayout {
                     marks.push(self.presence_mark(presence, anchor, highlights, palette, window));
                 }
                 continue;
+            };
+            let selection: Cow<'_, RemoteSelection> = match preedit {
+                Some(shift) => shift.map_selection(selection),
+                None => Cow::Borrowed(selection),
             };
             // One pass finds the first text block of each end. The `to` end counts only
             // after the `from` end. Otherwise the selection stays in one block.
@@ -651,6 +659,7 @@ mod tests {
                         view.0 = Some(Box::new(move |window| {
                             let marks = layout.presence_marks(
                                 std::slice::from_ref(&presence),
+                                None,
                                 &palette,
                                 window,
                             );
@@ -794,6 +803,7 @@ mod tests {
                         reverse: false,
                     }),
                 }],
+                None,
                 &palette,
                 window,
             )
@@ -1144,7 +1154,7 @@ mod tests {
                     for presences in [vec![], vec![idle.clone(), idle]] {
                         assert!(
                             layout
-                                .presence_marks(&presences, &palette, window)
+                                .presence_marks(&presences, None, &palette, window)
                                 .is_empty()
                         );
                     }
@@ -1166,13 +1176,13 @@ mod tests {
                     for (index, (from, to)) in ends.into_iter().enumerate() {
                         for reverse in [false, true] {
                             let one = [presence(index as u64, from, to, reverse)];
-                            let marks = layout.presence_marks(&one, &palette, window);
+                            let marks = layout.presence_marks(&one, None, &palette, window);
                             let expected = text_block_scan(&layout, &one);
                             assert_eq!(geometry(&marks), expected, "{from} {to:?} {reverse}");
                             all.extend(one);
                         }
                     }
-                    let marks = layout.presence_marks(&all, &palette, window);
+                    let marks = layout.presence_marks(&all, None, &palette, window);
                     assert_eq!(geometry(&marks), text_block_scan(&layout, &all));
 
                     // The code blocks the marks touch, as a map of all code blocks has them.
@@ -1210,7 +1220,7 @@ mod tests {
                         ("across code", vec![presence(1, "p0", Some("code"), false)]),
                         ("all marks", all.clone()),
                     ] {
-                        let marks = layout.presence_marks(&presences, &palette, window);
+                        let marks = layout.presence_marks(&presences, None, &palette, window);
                         let touched: HashSet<&str> = marks
                             .iter()
                             .flat_map(|mark| {

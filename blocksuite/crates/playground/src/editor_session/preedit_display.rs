@@ -1,7 +1,7 @@
 //! What a Page composition shows: the preedit in one leaf block ([`TextPreedit`]) or a
 //! patched copy of the page, and which blocks a layout pass marks when that changes.
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use blocksuite_playground_doc::{
     read::{BlockContent, BlockNode, PageSnapshot, RichText},
@@ -12,7 +12,7 @@ use y_octo::{TextDeltaOp, TextInsert};
 use super::composition::clone_inline_preedit_snapshot;
 use super::*;
 use crate::PlaygroundMode;
-use crate::block_flow::TextPreedit;
+use crate::block_flow::{PreeditPresenceShift, TextPreedit};
 
 /// What the last Page layout pass showed of the composition.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -395,6 +395,46 @@ impl PlaygroundView {
         }
         Some(snapshot)
     }
+    /// Active Page-mode IME preedit shift for mapping remote collaborator selections onto
+    /// the displayed layout. Returns `None` with zero allocations when no preedit is shown.
+    pub(crate) fn preedit_presence_shift(&self) -> Option<PreeditPresenceShift<'_>> {
+        let pre = self.editor.preedit.as_ref()?;
+        if matches!(self.shown_preedit, ShownPreedit::None) || self.inline_preedit_needs_snapshot()
+        {
+            return None;
+        }
+        let (start, end) = self.composition_endpoints()?;
+        let preedit_utf16_len = pre.text.encode_utf16().count();
+        let start_offset = usize::try_from(start.offset()).unwrap_or(usize::MAX);
+        let end_offset = usize::try_from(end.offset()).unwrap_or(usize::MAX);
+        let hidden_blocks = if start.block_id == end.block_id {
+            Cow::Borrowed(&[][..])
+        } else if let ShownPreedit::Range { block_id, hidden } = &self.shown_preedit
+            && *block_id == start.block_id
+        {
+            Cow::Borrowed(hidden.as_slice())
+        } else {
+            let base = self.page_snapshot()?;
+            let blocks = RangeBlocks::between_in_scope(
+                base,
+                &self.active_content_scope(),
+                &start.block_id,
+                &end.block_id,
+            )?;
+            let mut hidden = blocks.intermediate;
+            hidden.push(end.block_id.clone());
+            Cow::Owned(hidden)
+        };
+        Some(PreeditPresenceShift {
+            start_block_id: Cow::Owned(start.block_id),
+            start_offset,
+            end_block_id: Cow::Owned(end.block_id),
+            end_offset,
+            preedit_utf16_len,
+            hidden_blocks,
+        })
+    }
+
     /// Cached body-preedit snapshot shared across frames while base snapshot, revisions,
     /// content scope, replacement endpoints, and preedit text remain identical.
     /// Inline table/database preedit and non-composing states clear the cache immediately.
@@ -526,5 +566,110 @@ mod tests {
             assert_eq!(ids, ["code", "p68", "p69"]);
         };
         app.update(|cx| window.update(cx, check).unwrap());
+    }
+
+    #[test]
+    fn showcase_ime_preedit_shifts_remote_presence_selection_and_caret() {
+        let platform = ui::HeadlessPlatform::new(800, 600, 1.0);
+        let app = ui::Application::with_platform(platform.clone()).run_embedded(|cx| {
+            crate::register_bundled_fonts(cx).unwrap();
+        });
+        let window = app
+            .update(|cx| {
+                cx.open_window(ui::WindowOptions::default(), |_, cx| {
+                    cx.new(PlaygroundView::new)
+                })
+            })
+            .unwrap();
+        let headless = platform.windows().pop().unwrap();
+        headless.request_frame();
+        platform.run_until_parked();
+
+        // Capture baseline Ada selection & caret bounds before IME preedit.
+        let (ada_id, base_sel, base_caret, intro_block_id, ada_start) = app.update(|cx| {
+            window
+                .update(cx, |view, window, _| {
+                    let palette = view.theme.palette();
+                    let presences = view.remote_presences(&palette);
+                    let ada = presences
+                        .iter()
+                        .find(|p| p.name == "Ada")
+                        .expect("showcase Ada presence");
+                    let sel = ada.selection.as_ref().expect("Ada text selection");
+                    let elements = &window.frame_snapshot().elements;
+                    let base_sel =
+                        elements[&format!("page.presence.{}.selection.0", ada.client_id)].bounds;
+                    let base_caret =
+                        elements[&format!("page.presence.{}.caret", ada.client_id)].bounds;
+                    (
+                        ada.client_id,
+                        base_sel,
+                        base_caret,
+                        sel.from.block_id.clone(),
+                        sel.from.index as u64,
+                    )
+                })
+                .unwrap()
+        });
+
+        // Insert IME preedit ("nihao", then CJK+emoji "你好😀") at Ada's selection start.
+        for preedit_text in ["nihao", "你好😀"] {
+            app.update(|cx| {
+                window
+                    .update(cx, |view, w, cx| {
+                        view.clear_composition(w, cx);
+                        view.select_document_range(
+                            DocumentSelection::caret(DocPoint::new(
+                                intro_block_id.clone(),
+                                ada_start,
+                            )),
+                            w,
+                            cx,
+                        );
+                        let utf16_len = preedit_text.encode_utf16().count();
+                        view.replace_and_mark_text_in_range(
+                            None,
+                            preedit_text,
+                            Some(utf16_len..utf16_len),
+                            w,
+                            cx,
+                        );
+                    })
+                    .unwrap();
+            });
+            headless.request_frame();
+            platform.run_until_parked();
+
+            app.update(|cx| {
+                window
+                    .update(cx, |_, window, _| {
+                        let elements = &window.frame_snapshot().elements;
+                        let local_caret = elements["page.local_caret"].bounds;
+                        let shifted_sel =
+                            elements[&format!("page.presence.{ada_id}.selection.0")].bounds;
+                        let shifted_caret =
+                            elements[&format!("page.presence.{ada_id}.caret")].bounds;
+                        assert!(
+                            shifted_sel.x > base_sel.x + 10.0,
+                            "{preedit_text}: Ada selection must shift right: base={base_sel:?}, shifted={shifted_sel:?}"
+                        );
+                        assert!(
+                            shifted_sel.x >= local_caret.x - 2.0,
+                            "{preedit_text}: Ada selection must start at/after local caret: local_caret={local_caret:?}, shifted_sel={shifted_sel:?}"
+                        );
+                        assert!(
+                            shifted_caret.x > base_caret.x + 10.0,
+                            "{preedit_text}: Ada caret must shift right: base={base_caret:?}, shifted={shifted_caret:?}"
+                        );
+                        assert!(
+                            (shifted_sel.width - base_sel.width).abs() <= 2.0,
+                            "{preedit_text}: Ada selection width must stay intact: base={}, shifted={}",
+                            base_sel.width,
+                            shifted_sel.width
+                        );
+                    })
+                    .unwrap();
+            });
+        }
     }
 }
