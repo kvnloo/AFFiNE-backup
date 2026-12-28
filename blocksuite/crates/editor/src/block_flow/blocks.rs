@@ -7,10 +7,41 @@ use blocksuite_playground_doc::{
 
 use crate::{
     i18n::Key,
+    rich_text::{PreparedRichParagraph, RichParagraphStyle},
     theme::{FONT_CODE, FONT_SANS, IconPaint, TYPOGRAPHY},
 };
 
 use super::*;
+
+fn delta_matches_plain(delta: &[y_octo::TextDeltaOp], plain: &str) -> bool {
+    let mut rest = plain;
+    for op in delta {
+        let y_octo::TextDeltaOp::Insert {
+            insert: y_octo::TextInsert::Text(chunk),
+            ..
+        } = op
+        else {
+            return false;
+        };
+        let Some(tail) = rest.strip_prefix(chunk.as_str()) else {
+            return false;
+        };
+        rest = tail;
+    }
+    rest.is_empty()
+}
+
+fn prepared_plain_utf16_len(
+    prepared: Option<&(PreparedRichParagraph<'_>, RichParagraphStyle)>,
+    text: &RichText,
+) -> usize {
+    if let Some((paragraph, _)) = prepared
+        && delta_matches_plain(&text.delta, &text.plain)
+    {
+        return paragraph.index().utf16_len() as usize;
+    }
+    crate::inline_input::utf16_len(&text.plain)
+}
 
 impl FlowPass<'_> {
     pub(super) fn paragraph_body(
@@ -50,6 +81,7 @@ impl FlowPass<'_> {
             .unwrap_or(self.palette.text_primary);
         let width_for_text = width - pad_start;
         let prepared = self.prepare_block_text(text, &spec, ink, align);
+        let plain_utf16_len = prepared_plain_utf16_len(prepared.as_ref(), text);
         let previous = history.and_then(|(_, body)| {
             let body = body?;
             let FlowTextLayout::Rich(layout) = &body.text.as_ref()?.layout else {
@@ -148,7 +180,7 @@ impl FlowPass<'_> {
                 x: text_x,
                 y: pad_top,
                 layout,
-                plain_utf16_len: crate::inline_input::utf16_len(&text.plain),
+                plain_utf16_len,
             }),
             prefix: None,
             code_scroll: None,
@@ -278,7 +310,16 @@ impl FlowPass<'_> {
             ui::Direction::Ltr => prefix_span,
             ui::Direction::Rtl => 0.0,
         };
-        let layout = self.block_text(text, &spec, ink, width - prefix_span, align);
+        let prepared = self.prepare_block_text(text, &spec, ink, align);
+        let plain_utf16_len = prepared_plain_utf16_len(prepared.as_ref(), text);
+        let layout = self.layout_block_text(
+            prepared,
+            &text.plain,
+            &spec,
+            ink,
+            width - prefix_span,
+            align,
+        );
         let height = layout.height().max(prefix_height);
         prims.push(layout.prim(text_x, 0.0));
         BlockBody {
@@ -293,7 +334,7 @@ impl FlowPass<'_> {
                 x: text_x,
                 y: 0.0,
                 layout,
-                plain_utf16_len: crate::inline_input::utf16_len(&text.plain),
+                plain_utf16_len,
             }),
             prefix: Some(prefix),
             code_scroll: None,
@@ -1240,6 +1281,261 @@ mod tests {
                     let folded = layout.block("folded").expect("folded block");
                     assert_eq!(folded.body.prims.len(), 2);
                     assert_eq!(folded.body.prims.capacity(), 2);
+                    cx.new(|_| ui::Empty)
+                },
+            );
+        });
+        drop(app);
+    }
+
+    #[test]
+    fn flow_text_plain_utf16_len_matches_inline_input_across_rich_and_unicode_cases() {
+        use blocksuite_playground_doc::schema::{ListType, ParagraphType};
+        use y_octo::{Any, TextDeltaOp, TextInsert};
+
+        let make_attr = |key: &str, val: Any| {
+            let mut map = BTreeMap::new();
+            map.insert(key.to_string(), val);
+            Some(map)
+        };
+        let plain_rich = |s: &str| RichText {
+            plain: s.into(),
+            delta: if s.is_empty() {
+                Vec::new()
+            } else {
+                vec![TextDeltaOp::Insert {
+                    insert: TextInsert::Text(s.into()),
+                    format: None,
+                }]
+            },
+        };
+        let cases: Vec<(&str, RichText)> = vec![
+            ("empty", plain_rich("")),
+            ("ascii", plain_rich("Hello world 123")),
+            ("cjk", plain_rich("中文段落测试数据")),
+            ("emoji_surrogate", plain_rich("🚀👨‍👩‍👧‍👦🎉")),
+            ("cr_crlf", plain_rich("line1\rline2\r\nline3")),
+            (
+                "mention",
+                RichText {
+                    plain: "Hi   there".into(),
+                    delta: vec![
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text("Hi ".into()),
+                            format: None,
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text(" ".into()),
+                            format: make_attr(
+                                "mention",
+                                Any::Object(Box::new(
+                                    [("member".into(), Any::String("user-1".into()))]
+                                        .into_iter()
+                                        .collect(),
+                                )),
+                            ),
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text(" there".into()),
+                            format: None,
+                        },
+                    ],
+                },
+            ),
+            (
+                "reference",
+                RichText {
+                    plain: "See   doc".into(),
+                    delta: vec![
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text("See ".into()),
+                            format: None,
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text(" ".into()),
+                            format: make_attr(
+                                "reference",
+                                Any::Object(Box::new(
+                                    [
+                                        ("type".into(), Any::String("LinkedPage".into())),
+                                        ("pageId".into(), Any::String("doc-1".into())),
+                                    ]
+                                    .into_iter()
+                                    .collect(),
+                                )),
+                            ),
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text(" doc".into()),
+                            format: None,
+                        },
+                    ],
+                },
+            ),
+            (
+                "inline_math",
+                RichText {
+                    plain: "Sum   end".into(),
+                    delta: vec![
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text("Sum ".into()),
+                            format: None,
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text(" ".into()),
+                            format: make_attr("latex", Any::String("x^2 + y^2".into())),
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text(" end".into()),
+                            format: None,
+                        },
+                    ],
+                },
+            ),
+            (
+                "embed_fallback",
+                RichText {
+                    plain: "ab".into(),
+                    delta: vec![
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text("a".into()),
+                            format: None,
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Embed(vec![Any::True]),
+                            format: None,
+                        },
+                        TextDeltaOp::Insert {
+                            insert: TextInsert::Text("b".into()),
+                            format: None,
+                        },
+                    ],
+                },
+            ),
+            (
+                "mismatched_plain_fallback",
+                RichText {
+                    plain: "fallback 🚀".into(),
+                    delta: Vec::new(),
+                },
+            ),
+        ];
+
+        let platform = HeadlessPlatform::new(800, 600, 1.0);
+        let app = Application::with_platform(platform).run_embedded(move |cx| {
+            register_bundled_fonts(cx).expect("fonts");
+            let _ = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.0), px(0.0)),
+                        size(px(800.0), px(600.0)),
+                    ))),
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    let mut children = Vec::with_capacity(cases.len() * 2);
+                    for (label, text) in &cases {
+                        children.push(BlockNode {
+                            id: format!("p-{label}"),
+                            flavour: "affine:paragraph".into(),
+                            version: None,
+                            content: BlockContent::Paragraph {
+                                kind: ParagraphType::Text,
+                                text: text.clone(),
+                                collapsed: false,
+                                text_align: None,
+                            },
+                            props: BTreeMap::new(),
+                            children: Vec::new(),
+                        });
+                        children.push(BlockNode {
+                            id: format!("l-{label}"),
+                            flavour: "affine:list".into(),
+                            version: None,
+                            content: BlockContent::List {
+                                kind: ListType::Bulleted,
+                                checked: false,
+                                collapsed: false,
+                                text: text.clone(),
+                                order: None,
+                                numbered_index: None,
+                                text_align: None,
+                            },
+                            props: BTreeMap::new(),
+                            children: Vec::new(),
+                        });
+                    }
+                    let note = BlockNode {
+                        id: "note".into(),
+                        flavour: "affine:note".into(),
+                        version: None,
+                        content: BlockContent::Note {
+                            display_mode: blocksuite_playground_doc::read::NoteDisplayMode::Both,
+                            xywh: String::new(),
+                            background: serde_json::Value::Null,
+                            hidden: false,
+                        },
+                        props: BTreeMap::new(),
+                        children,
+                    };
+                    let root = BlockNode {
+                        id: "root".into(),
+                        flavour: "affine:page".into(),
+                        version: None,
+                        content: BlockContent::Page {
+                            title: RichText::default(),
+                        },
+                        props: BTreeMap::new(),
+                        children: vec![note],
+                    };
+                    let snapshot = PageSnapshot {
+                        doc_id: "utf16-len-test".into(),
+                        surface_ref_registration: Default::default(),
+                        root: Some(root),
+                        detached: Vec::new(),
+                        lookup: Default::default(),
+                    };
+                    let titles = BTreeMap::from([("doc-1".to_string(), "Linked".to_string())]);
+                    let images = HashMap::new();
+                    let mut flow = BlockFlow::new();
+                    let layout = flow.layout(
+                        &FlowInput {
+                            typography: None,
+                            snapshot: &snapshot,
+                            width: 600.0,
+                            theme: PlaygroundTheme::Light,
+                            page_titles: &titles,
+                            images: &images,
+                            pdf_previews: None,
+                            doc_directory: None,
+                            equation_draft: None,
+                            env_rev: 0,
+                            direction: Direction::Ltr,
+                            locale: ui_i18n::Locale::En,
+                            form_factor: FormFactor::Desktop,
+                            default_code_line_numbers: None,
+                            utc_offset_minutes: 0,
+                            utc_offset_at: None,
+                        },
+                        window,
+                    );
+                    for (label, text) in &cases {
+                        let expected = crate::inline_input::utf16_len(&text.plain);
+                        for prefix in ["p", "l"] {
+                            let id = format!("{prefix}-{label}");
+                            let flow_text = layout
+                                .block(&id)
+                                .expect("block")
+                                .body
+                                .text
+                                .as_ref()
+                                .expect("flow text");
+                            assert_eq!(
+                                flow_text.plain_utf16_len, expected,
+                                "{id}: plain_utf16_len mismatch"
+                            );
+                        }
+                    }
                     cx.new(|_| ui::Empty)
                 },
             );

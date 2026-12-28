@@ -74,6 +74,10 @@ pub(super) struct SurfaceRefReverseIndex {
 }
 
 impl SurfaceRefReverseIndex {
+    pub(super) fn is_empty(&self) -> bool {
+        self.projected_notes.is_empty() && self.projected_blocks.is_empty()
+    }
+
     pub(super) fn rebuild(
         &mut self,
         bodies: &std::collections::HashMap<String, (u64, Rc<BlockBody>)>,
@@ -336,7 +340,7 @@ impl FlowPass<'_> {
             self.node_fingerprint_hash_with_env(node, width, list_depth, align, env_fp);
         if has_mentions {
             self.mention_blocks.insert(node.id.clone());
-        } else {
+        } else if !self.mention_blocks.is_empty() {
             self.mention_blocks.remove(&node.id);
         }
         self.body_with_previous(&node.id, fp, |pass, previous| {
@@ -376,9 +380,17 @@ impl FlowPass<'_> {
         build: impl FnOnce(&mut Self, Option<&BlockBody>) -> BlockBody,
     ) -> Rc<BlockBody> {
         let incremental = self.dirty.is_some();
-        let (owned_key, previous) = match self.previous.remove_entry(key) {
+        let prev_entry = if self.previous.is_empty() {
+            None
+        } else {
+            self.previous.remove_entry(key)
+        };
+        let (owned_key, previous) = match prev_entry {
             Some((owned_key, (prev_fp, body))) if prev_fp == fingerprint => {
                 self.stats.reused += 1;
+                if !incremental && body.kind == FlowKind::SurfaceRef {
+                    super::mark_pass_has_surface_ref();
+                }
                 let target = if incremental {
                     &mut self.previous
                 } else {
@@ -402,6 +414,9 @@ impl FlowPass<'_> {
         self.stats.laid_out += 1;
         let previous = incremental.then_some(previous.as_deref()).flatten();
         let body = Rc::new(build(self, previous));
+        if !incremental && body.kind == FlowKind::SurfaceRef {
+            super::mark_pass_has_surface_ref();
+        }
         let target = if incremental {
             &mut self.previous
         } else {

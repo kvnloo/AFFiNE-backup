@@ -260,13 +260,17 @@ impl BlockFlow {
             text_preedit,
         };
         let _surface_ref_scope = SurfaceRefPassScope::enter();
+        let surface_ref_tracker = SurfaceRefPassTracker::enter();
         let env_fp = pass.env_fingerprint_hash();
         let out = run(&mut pass, env_fp);
+        let has_surface_ref = surface_ref_tracker.finish();
         if dirty.is_some() {
             self.bodies = pass.previous;
         } else {
             self.bodies = pass.next;
-            self.surface_ref_index.rebuild(&self.bodies, input);
+            if has_surface_ref || !self.surface_ref_index.is_empty() {
+                self.surface_ref_index.rebuild(&self.bodies, input);
+            }
             self.has_embedded_doc = pass.has_embedded_doc;
             pass.previous.clear();
             self.bodies_scratch = pass.previous;
@@ -341,7 +345,8 @@ impl BlockFlow {
                 pass.next.reserve(count);
                 // Keep space for blocks that the user adds after the first layout.
                 if count != 0 {
-                    pass.blocks.reserve(count.next_power_of_two().max(4));
+                    pass.blocks
+                        .reserve_exact(count.saturating_add((count / 32).max(4)));
                 }
             } else {
                 pass.blocks.reserve(pass.previous.len());
@@ -450,6 +455,41 @@ impl BlockFlow {
             },
         )
     }
+}
+
+thread_local! {
+    static PASS_HAS_SURFACE_REF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct SurfaceRefPassTracker {
+    previous: bool,
+    finished: bool,
+}
+
+impl SurfaceRefPassTracker {
+    fn enter() -> Self {
+        Self {
+            previous: PASS_HAS_SURFACE_REF.replace(false),
+            finished: false,
+        }
+    }
+
+    fn finish(mut self) -> bool {
+        self.finished = true;
+        PASS_HAS_SURFACE_REF.replace(self.previous)
+    }
+}
+
+impl Drop for SurfaceRefPassTracker {
+    fn drop(&mut self) {
+        if !self.finished {
+            PASS_HAS_SURFACE_REF.set(self.previous);
+        }
+    }
+}
+
+pub(super) fn mark_pass_has_surface_ref() {
+    PASS_HAS_SURFACE_REF.set(true);
 }
 
 /// Whether `v` is a whole number that `f32` adds to another such number without rounding:
@@ -1614,6 +1654,193 @@ pub(super) mod tests {
         assert_eq!(page_narrow, 38.0);
         assert_eq!(page_wide, 50.0);
         assert_eq!(note_narrow_2, 50.0);
+    }
+
+    #[test]
+    fn cold_layout_reserves_exact_headroom_and_avoids_reallocation_on_append() {
+        with_page_facts_window(|window| {
+            let children: Vec<_> = (0..10_000)
+                .map(|i| node(format!("p{i}"), "affine:paragraph", paragraph("a"), vec![]))
+                .collect();
+            let snapshot = PageSnapshot {
+                doc_id: "page".into(),
+                root: Some(node(
+                    "page",
+                    "affine:page",
+                    BlockContent::Page {
+                        title: rich("Page"),
+                    },
+                    vec![node(
+                        "note",
+                        "affine:note",
+                        BlockContent::Note {
+                            display_mode: NoteDisplayMode::Both,
+                            xywh: String::new(),
+                            background: serde_json::Value::Null,
+                            hidden: false,
+                        },
+                        children,
+                    )],
+                )),
+                detached: vec![],
+                surface_ref_registration: Default::default(),
+                lookup: Default::default(),
+            };
+            let titles = BTreeMap::new();
+            let images = HashMap::new();
+            let input = FlowInput {
+                typography: None,
+                snapshot: &snapshot,
+                width: 450.0,
+                theme: PlaygroundTheme::Light,
+                page_titles: &titles,
+                images: &images,
+                pdf_previews: None,
+                doc_directory: None,
+                equation_draft: None,
+                env_rev: 0,
+                direction: ui::Direction::Ltr,
+                locale: ui_i18n::Locale::En,
+                form_factor: FormFactor::Desktop,
+                default_code_line_numbers: None,
+                utc_offset_minutes: 0,
+                utc_offset_at: None,
+            };
+            let mut flow = BlockFlow::new();
+            let mut layout =
+                flow.layout_with_title_slot(&input, window, None, Some(40.0), true, None);
+            assert_eq!(layout.blocks.len(), 10_000);
+            assert_eq!(layout.blocks.capacity(), 10_312);
+
+            let ptr_before = layout.blocks.as_ptr();
+            let extra = layout.blocks[0].clone();
+            layout.blocks.push(extra);
+            assert_eq!(layout.blocks.capacity(), 10_312);
+            assert_eq!(layout.blocks.as_ptr(), ptr_before);
+        });
+    }
+
+    #[test]
+    fn surface_ref_index_skips_empty_rebuild_and_clears_when_last_ref_is_removed() {
+        with_page_facts_window(|window| {
+            let titles = BTreeMap::new();
+            let images = HashMap::new();
+            fn make_input<'a>(
+                snapshot: &'a PageSnapshot,
+                titles: &'a BTreeMap<String, String>,
+                images: &'a HashMap<String, ImageSlot>,
+            ) -> FlowInput<'a> {
+                FlowInput {
+                    typography: None,
+                    snapshot,
+                    width: 450.0,
+                    theme: PlaygroundTheme::Light,
+                    page_titles: titles,
+                    images,
+                    pdf_previews: None,
+                    doc_directory: None,
+                    equation_draft: None,
+                    env_rev: 0,
+                    direction: ui::Direction::Ltr,
+                    locale: ui_i18n::Locale::En,
+                    form_factor: FormFactor::Desktop,
+                    default_code_line_numbers: None,
+                    utc_offset_minutes: 0,
+                    utc_offset_at: None,
+                }
+            }
+
+            let plain_page = PageSnapshot {
+                doc_id: "page".into(),
+                root: Some(node(
+                    "page",
+                    "affine:page",
+                    BlockContent::Page {
+                        title: rich("Page"),
+                    },
+                    vec![node(
+                        "note",
+                        "affine:note",
+                        BlockContent::Note {
+                            display_mode: NoteDisplayMode::Both,
+                            xywh: "[0,0,400,200]".into(),
+                            background: serde_json::Value::Null,
+                            hidden: false,
+                        },
+                        vec![node("p0", "affine:paragraph", paragraph("Hello"), vec![])],
+                    )],
+                )),
+                detached: vec![],
+                surface_ref_registration: Default::default(),
+                lookup: Default::default(),
+            };
+            let mut plain_flow = BlockFlow::new();
+            let plain_input = make_input(&plain_page, &titles, &images);
+            let _ = plain_flow.layout(&plain_input, window);
+            assert!(plain_flow.surface_ref_index.is_empty());
+            let mut reference_index = reuse::SurfaceRefReverseIndex::default();
+            reference_index.rebuild(&plain_flow.bodies, &plain_input);
+            assert!(reference_index.is_empty());
+
+            let mut ref_page = plain_page.clone();
+            ref_page.root.as_mut().unwrap().children.push(node(
+                "surface",
+                "affine:surface",
+                BlockContent::Surface {
+                    elements: Vec::new(),
+                    element_count: 0,
+                },
+                vec![node(
+                    "frame0",
+                    "affine:frame",
+                    BlockContent::Frame {
+                        title: rich("Frame"),
+                        xywh: "[0,0,600,600]".into(),
+                    },
+                    Vec::new(),
+                )],
+            ));
+            ref_page.root.as_mut().unwrap().children.push(node(
+                "note2",
+                "affine:note",
+                BlockContent::Note {
+                    display_mode: NoteDisplayMode::Both,
+                    xywh: String::new(),
+                    background: serde_json::Value::Null,
+                    hidden: false,
+                },
+                vec![node(
+                    "sr0",
+                    "affine:surface-ref",
+                    BlockContent::SurfaceRef {
+                        reference: "frame0".into(),
+                        ref_flavour: "affine:frame".into(),
+                        caption: String::new(),
+                    },
+                    Vec::new(),
+                )],
+            ));
+
+            let mut ref_flow = BlockFlow::new();
+            let _ = ref_flow.layout(&make_input(&ref_page, &titles, &images), window);
+            assert!(!ref_flow.surface_ref_index.is_empty());
+            assert!(ref_flow.has_surface_ref_affected_by_note("note"));
+            assert_eq!(
+                ref_flow.surface_refs_affected_by_blocks(&BTreeSet::from(["p0".into()])),
+                vec!["sr0".to_string()]
+            );
+
+            // Remove the last surface-ref block and verify that the full pass clears stale entries.
+            ref_page.root.as_mut().unwrap().children.pop();
+            let _ = ref_flow.layout(&make_input(&ref_page, &titles, &images), window);
+            assert!(ref_flow.surface_ref_index.is_empty());
+            assert!(!ref_flow.has_surface_ref_affected_by_note("note"));
+            assert!(
+                ref_flow
+                    .surface_refs_affected_by_blocks(&BTreeSet::from(["p0".into()]))
+                    .is_empty()
+            );
+        });
     }
 }
 
