@@ -53,7 +53,7 @@ use objc2_foundation::{
     NSSize, NSString, NSUInteger, NSURL,
 };
 use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use raw_window_handle as rwh;
 use smallvec::SmallVec;
 use std::{
@@ -3080,10 +3080,27 @@ pub(crate) extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_even
             _ => {}
         }
 
-        if let Some(mut callback) = lock.event_callback.take() {
-            drop(lock);
-            let result = callback(event);
-        }
+        dispatch_event_callback(
+            window_state.as_ref(),
+            lock,
+            |state| &mut state.event_callback,
+            event,
+        );
+    }
+}
+
+type EventCallback = Box<dyn FnMut(PlatformInput) -> crate::DispatchEventResult>;
+
+fn dispatch_event_callback<S>(
+    state: &Mutex<S>,
+    mut lock: MutexGuard<'_, S>,
+    slot: impl Fn(&mut S) -> &mut Option<EventCallback>,
+    event: PlatformInput,
+) {
+    if let Some(mut callback) = slot(&mut lock).take() {
+        drop(lock);
+        let _ = callback(event);
+        slot(&mut state.lock()).get_or_insert(callback);
     }
 }
 
@@ -4159,5 +4176,118 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
             callback();
             window_state.lock().toggle_tab_bar_callback = Some(callback);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DispatchEventResult;
+    use std::cell::RefCell;
+
+    struct CallbackState {
+        event_callback: Option<EventCallback>,
+    }
+
+    fn pointer_sequence() -> [PlatformInput; 4] {
+        [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(10.0), px(20.0)),
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(20.0), px(25.0)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }),
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(30.0), px(35.0)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: point(px(30.0), px(35.0)),
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+        ]
+    }
+
+    #[test]
+    fn dispatch_event_callback_delivers_full_pointer_sequence() {
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&received);
+        let state = Mutex::new(CallbackState {
+            event_callback: Some(Box::new(move |input| {
+                let kind = match input {
+                    PlatformInput::MouseDown(_) => "down",
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        pressed_button: Some(_),
+                        ..
+                    }) => "drag",
+                    PlatformInput::MouseUp(_) => "up",
+                    _ => "other",
+                };
+                recorded.borrow_mut().push(kind);
+                DispatchEventResult::default()
+            })),
+        });
+
+        for event in pointer_sequence() {
+            let lock = state.lock();
+            dispatch_event_callback(&state, lock, |s| &mut s.event_callback, event);
+        }
+
+        assert_eq!(*received.borrow(), vec!["down", "drag", "drag", "up"]);
+        assert!(state.lock().event_callback.is_some());
+    }
+
+    #[test]
+    fn dispatch_event_callback_releases_lock_and_keeps_reentrant_replacement() {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let state = Rc::new(Mutex::new(CallbackState {
+            event_callback: None,
+        }));
+
+        let state_for_cb = Rc::clone(&state);
+        let log_first = Rc::clone(&log);
+        let log_second = Rc::clone(&log);
+        state.lock().event_callback = Some(Box::new(move |_input| {
+            let mut guard = state_for_cb
+                .try_lock()
+                .expect("state lock must be released before invoking event_callback");
+            log_first.borrow_mut().push("first");
+            let log_inner = Rc::clone(&log_second);
+            guard.event_callback = Some(Box::new(move |_input| {
+                log_inner.borrow_mut().push("replacement");
+                DispatchEventResult::default()
+            }));
+            DispatchEventResult::default()
+        }));
+
+        let [down, drag, ..] = pointer_sequence();
+        let lock = state.lock();
+        dispatch_event_callback(state.as_ref(), lock, |s| &mut s.event_callback, down);
+
+        let lock = state.lock();
+        dispatch_event_callback(state.as_ref(), lock, |s| &mut s.event_callback, drag);
+
+        assert_eq!(*log.borrow(), vec!["first", "replacement"]);
+        assert!(state.lock().event_callback.is_some());
+    }
+
+    #[test]
+    fn dispatch_event_callback_noop_when_absent() {
+        let state = Mutex::new(CallbackState {
+            event_callback: None,
+        });
+        let [down, ..] = pointer_sequence();
+        let lock = state.lock();
+        dispatch_event_callback(&state, lock, |s| &mut s.event_callback, down);
+        assert!(state.lock().event_callback.is_none());
     }
 }
