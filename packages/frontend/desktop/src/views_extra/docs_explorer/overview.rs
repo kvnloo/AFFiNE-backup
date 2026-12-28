@@ -377,10 +377,11 @@ fn render_row(
     let id = row.id.clone();
     let selecting = state.selecting && writable;
     let collection = destination == Destination::Collections;
-    let lead = row.color.map_or_else(
-        || glyph(icons::VIEW_LAYERS, 24., palette.text_secondary).into_any_element(),
-        |color| dot(color, 8.).into_any_element(),
-    );
+    let editing_tag = state
+        .navigation_list
+        .editor
+        .as_ref()
+        .filter(|editor| !collection && editor.id.as_ref() == Some(&id));
     let row_id = ui::snap_id!("desktop.explorer.group.{index}");
     let mut item = div()
         .id(("explorer-group", index))
@@ -397,21 +398,22 @@ fn render_row(
         .when(selecting, |item| {
             item.child(selection_icon(row.selected, palette))
         })
-        .child(
-            div()
-                .size(px(24.))
-                .flex()
-                .flex_shrink(0.)
-                .items_center()
-                .justify_center()
-                .child(lead),
-        );
-    if let Some(editor) = state
-        .navigation_list
-        .editor
-        .as_ref()
-        .filter(|editor| !collection && editor.id.as_ref() == Some(&id))
-    {
+        .when(editing_tag.is_none(), |item| {
+            let lead = row.color.map_or_else(
+                || glyph(icons::VIEW_LAYERS, 24., palette.text_secondary).into_any_element(),
+                |color| dot(color, 8.).into_any_element(),
+            );
+            item.child(
+                div()
+                    .size(px(24.))
+                    .flex()
+                    .flex_shrink(0.)
+                    .items_center()
+                    .justify_center()
+                    .child(lead),
+            )
+        });
+    if let Some(editor) = editing_tag {
         let locale = controls.shell.read(app).state.locale();
         return item.child(name_fields(
             controls, editor, palette, theme, writable, locale, None, app,
@@ -1558,5 +1560,133 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn tag_inline_edit_omits_duplicate_lead_dot_and_palette_aligns_start() {
+        let first_swatch = format!("desktop.explorer.overview.color.{}", COLORS[0]);
+        let last_swatch = format!(
+            "desktop.explorer.overview.color.{}",
+            COLORS[COLORS.len() - 1]
+        );
+        let shell = showcase(ThemeMode::Light);
+        shell.click(TAGS);
+
+        // Inline tag edit omits the row's lead dot and aligns the palette to the trigger's start.
+        shell.click("desktop.explorer.overview.edit.architecture");
+        shell.click("desktop.explorer.overview.palette");
+        shell.update(|_, window, _| {
+            let frame = window.frame_snapshot();
+            let row = frame.elements["desktop.explorer.group.0"].bounds;
+            let trigger = frame.elements["desktop.explorer.overview.palette"].bounds;
+            let first = frame.elements[first_swatch.as_str()].bounds;
+            let last = frame.elements[last_swatch.as_str()].bounds;
+            assert!(
+                (trigger.width - 30.0).abs() <= 0.5 && (trigger.height - 28.0).abs() <= 0.5,
+                "inline color trigger should match 30x28 button, got {trigger:?}"
+            );
+            assert!(
+                trigger.x <= row.x + 10.0,
+                "inline edit must not render a duplicate lead dot before palette trigger: row={row:?}, trigger={trigger:?}"
+            );
+            assert!(
+                first.x >= trigger.x && first.x <= trigger.x + 16.0,
+                "inline tag palette must align to trigger start (not overflow left over sidebar): trigger={trigger:?}, first={first:?}"
+            );
+            assert!(
+                last.x + last.width <= 1280.0 && first.y >= trigger.y + trigger.height,
+                "inline tag palette out of bounds: trigger={trigger:?}, first={first:?}, last={last:?}"
+            );
+            let violations = ui::audit_frame_snapshot(frame);
+            assert!(violations.is_empty(), "{violations:?}");
+        });
+        shell.click(&format!("desktop.explorer.overview.color.{}", COLORS[4]));
+        shell.click(SAVE);
+        shell.update(|view, _, _| {
+            let views = view.state.store.views();
+            let tag = &views
+                .tag("architecture")
+                .expect("architecture tag")
+                .definition;
+            assert_eq!(tag.color, COLORS[4]);
+        });
+
+        // New tag palette also aligns to the trigger's start and stays right of the sidebar.
+        shell.click(CREATE);
+        shell.click("desktop.explorer.overview.palette");
+        shell.update(|_, window, _| {
+            let frame = window.frame_snapshot();
+            let trigger = frame.elements["desktop.explorer.overview.palette"].bounds;
+            let first = frame.elements[first_swatch.as_str()].bounds;
+            let last = frame.elements[last_swatch.as_str()].bounds;
+            assert!(
+                first.x >= trigger.x && first.x <= trigger.x + 16.0,
+                "new tag palette must align to trigger start: trigger={trigger:?}, first={first:?}"
+            );
+            assert!(
+                last.x + last.width <= 1280.0 && first.y >= trigger.y + trigger.height,
+                "new tag palette out of bounds: trigger={trigger:?}, first={first:?}, last={last:?}"
+            );
+            let violations = ui::audit_frame_snapshot(frame);
+            assert!(violations.is_empty(), "{violations:?}");
+        });
+        shell.key("escape");
+        shell.key("escape");
+
+        // Right-side row action menu keeps end alignment.
+        shell.click("desktop.explorer.overview.more.architecture");
+        shell.update(|_, window, _| {
+            let frame = window.frame_snapshot();
+            let more = frame.elements["desktop.explorer.overview.more.architecture"].bounds;
+            let delete = frame.elements["desktop.explorer.overview.menu.delete"].bounds;
+            assert!(
+                delete.x < more.x && delete.x + delete.width <= more.x + more.width + 1.0,
+                "row menu must stay end-aligned to more button: more={more:?}, delete={delete:?}"
+            );
+        });
+        shell.key("escape");
+
+        // Collections rename still uses modal prompt and keeps row lead icon intact.
+        shell.click(COLLECTIONS);
+        shell.click("desktop.explorer.overview.edit.col-rust-core");
+        assert!(shell.contains(PROMPT));
+        shell.key("escape");
+
+        // Narrow window clamps palette inside viewport for both create and inline edit.
+        let narrow = ExplorerShell::open(
+            420,
+            720,
+            DesktopAppState::seed_showcase(ThemeMode::Dark, "2026-12-05"),
+        );
+        narrow.click(TAGS);
+        narrow.click(CREATE);
+        narrow.click("desktop.explorer.overview.palette");
+        narrow.update(|_, window, _| {
+            let frame = window.frame_snapshot();
+            let first = frame.elements[first_swatch.as_str()].bounds;
+            let last = frame.elements[last_swatch.as_str()].bounds;
+            assert!(
+                first.x >= 0.0 && last.x + last.width <= 420.0,
+                "narrow create palette clipped: first={first:?}, last={last:?}"
+            );
+            let violations = ui::audit_frame_snapshot(frame);
+            assert!(violations.is_empty(), "{violations:?}");
+        });
+        narrow.key("escape");
+        narrow.key("escape");
+
+        narrow.click("desktop.explorer.overview.edit.architecture");
+        narrow.click("desktop.explorer.overview.palette");
+        narrow.update(|_, window, _| {
+            let frame = window.frame_snapshot();
+            let first = frame.elements[first_swatch.as_str()].bounds;
+            let last = frame.elements[last_swatch.as_str()].bounds;
+            assert!(
+                first.x >= 0.0 && last.x + last.width <= 420.0,
+                "narrow inline palette clipped: first={first:?}, last={last:?}"
+            );
+            let violations = ui::audit_frame_snapshot(frame);
+            assert!(violations.is_empty(), "{violations:?}");
+        });
     }
 }

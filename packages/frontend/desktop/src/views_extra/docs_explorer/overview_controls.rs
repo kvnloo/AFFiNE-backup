@@ -265,10 +265,14 @@ pub(super) fn render_popup(
         }
         _ => {}
     }
+    let placement = match &popup.menu {
+        Menu::Tag => MenuPlacement::Start,
+        _ => MenuPlacement::End,
+    };
     popup
         .anchor
         .clone()
-        .place(menu, MenuPlacement::End, &controls.state)
+        .place(menu, placement, &controls.state)
         .into_any_element()
 }
 
@@ -469,23 +473,20 @@ pub(super) fn name_fields(
             ui::snap_id!("desktop.explorer.overview.palette"),
             Some(ui::snap_id!("{ROOT}")),
         )
+        .w(px(30.))
         .h(px(28.))
-        .when(creating, |b| {
-            b.w(px(30.))
-                .mr(px(4.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(black_border)
-                .bg(secondary_bg)
-        })
-        .when(!creating, |b| b.w(px(28.)))
+        .when(creating, |b| b.mr(px(4.)))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(black_border)
+        .bg(secondary_bg)
         .flex()
         .flex_shrink(0.)
         .items_center()
         .justify_center()
         .child(dot(
             DesktopDocStore::resolve_tag_dot_color(&editor.color, theme),
-            if creating { 8. } else { 14. },
+            8.,
         ))
         .when(writable, |b| {
             controls
