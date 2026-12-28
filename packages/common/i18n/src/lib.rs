@@ -8,6 +8,11 @@
 
 mod catalog {
     include!("../catalog.rs");
+
+    #[cfg(test)]
+    pub(super) fn translates(locale: Locale, key: Key) -> bool {
+        CATALOG.translates(locale, key as usize)
+    }
 }
 
 pub use catalog::*;

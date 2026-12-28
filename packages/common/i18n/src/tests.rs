@@ -259,3 +259,122 @@ fn mobile_shell_synced_js_0275_texts_resolve_in_ar_fa_and_non_tier1_locales() {
         );
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn mobile_settings_synced_locales_translate_own_catalog_entries() {
+    for (key, locale, expected) in [
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Ca,
+            "Idioma de visualització",
+        ),
+        (Key::MobileShellSettingsGroupsLanguage, Locale::Es, "Idioma"),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Fa,
+            "زبان نمایش",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Hu,
+            "Megjelenítési nyelv",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::It,
+            "Lingua di visualizzazione",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Kk,
+            "Интерфейс тілі",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Ko,
+            "표시 언어",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Pl,
+            "Język wyświetlania",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::PtBr,
+            "Idioma de exibição",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Ru,
+            "Язык интерфейса",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::SvSe,
+            "Visningsspråk",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Tr,
+            "Ekran dili",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Uk,
+            "Мова відображення",
+        ),
+        (
+            Key::MobileShellSettingsGroupsLanguage,
+            Locale::Ur,
+            "ڈسپلے کی زبان",
+        ),
+        (
+            Key::MobileShellSettingsGroupsAccount,
+            Locale::Hu,
+            "Fiók és adatok",
+        ),
+        (
+            Key::MobileShellSettingsGroupsAccount,
+            Locale::PtBr,
+            "Conta e Dados",
+        ),
+        (
+            Key::MobileShellSettingsGroupsAccount,
+            Locale::SvSe,
+            "Konto och data",
+        ),
+        (
+            Key::MobileShellSettingsGroupsAccount,
+            Locale::Tr,
+            "Hesap ve Veriler",
+        ),
+        (
+            Key::MobileShellSettingsGroupsExperimental,
+            Locale::PtBr,
+            "Experimental",
+        ),
+        (Key::MobileAuthAboutVersionTitle, Locale::SvSe, "Appversion"),
+    ] {
+        assert!(
+            super::catalog::translates(locale, key),
+            "{locale:?} must own {key:?} in its own pool rather than falling back"
+        );
+        assert_eq!(key.t(locale), expected, "{key:?} {locale:?}");
+    }
+
+    // Fallback controls: regional variants and untranslated keys are not owned by the leaf pool.
+    assert!(!super::catalog::translates(
+        Locale::EsAr,
+        Key::MobileShellSettingsGroupsLanguage
+    ));
+    assert_eq!(
+        Key::MobileShellSettingsGroupsLanguage.t(Locale::EsAr),
+        "Idioma"
+    );
+    assert!(!super::catalog::translates(
+        Locale::Fa,
+        Key::MobileAuthSectionSupport
+    ));
+}
