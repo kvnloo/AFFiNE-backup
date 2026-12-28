@@ -289,7 +289,11 @@ impl SnapshotReadCache {
         let Some(slot) = self.assembled_paths.child_slot_of(anchor_id, parent_id) else {
             return Ok(None);
         };
-        let next = parent.children.get(slot + 1);
+        let Some(next_slot) = slot.checked_add(1) else {
+            return Ok(None);
+        };
+        let prev = slot.checked_sub(1).filter(|_| before);
+        let next = parent.children.get(next_slot);
         if steps.as_slice().len() != 1
             || !snap
                 .root
@@ -307,13 +311,11 @@ impl SnapshotReadCache {
             })
             || parent_leaf.children.get(slot).map(String::as_str) != Some(anchor_id)
             || !anchor_leaf.children.is_empty()
-            || parent_leaf.children.get(slot + 1) != next.map(|node| &node.id)
+            || parent_leaf.children.get(next_slot) != next.map(|node| &node.id)
             || next.is_some_and(|node| is_numbered_list(&node.content))
-            || (before
-                && slot
-                    .checked_sub(1)
-                    .and_then(|prev| parent.children.get(prev))
-                    .is_some_and(|node| is_numbered_list(&node.content)))
+            || prev
+                .and_then(|at| parent.children.get(at))
+                .is_some_and(|node| is_numbered_list(&node.content))
             || under_collapsed_heading(&parent.children[..slot])
         {
             return Ok(None);
@@ -329,10 +331,6 @@ impl SnapshotReadCache {
         }) {
             return Ok(None);
         }
-        // The edit wrote the new blocks in hint order at consecutive slots in this commit.
-        // Each read walks the array, so read only the seams: the anchor, the first and the last
-        // new block, the old next sibling, and the old last child at the new end. For an insert
-        // before the anchor, also read the old previous sibling and each new block.
         let target = TypeTarget::Path(TypePath::root("blocks").key(parent_id));
         let Some(SessionReadValue::Array(children)) =
             page.inner().get_map_value(&target, "sys:children")?
@@ -340,38 +338,57 @@ impl SnapshotReadCache {
             return Ok(None);
         };
         let children = TypeTarget::Identity(children);
-        let count = inserted_ids.len();
-        let Some(old_last) = parent.children.last() else {
+        let Some(new_len) = parent.children.len().checked_add(inserted_ids.len()) else {
             return Ok(None);
         };
-        let new_len = (parent.children.len() + count) as u64;
-        let (first, anchor_at) = if before {
-            (slot, slot + count)
+        let (Ok(new_len), Ok(start)) =
+            (u64::try_from(new_len), u64::try_from(prev.unwrap_or(slot)))
+        else {
+            return Ok(None);
+        };
+
+        // Check the entire insert and its adjacent children in one pass.
+        const INLINE_WINDOW: usize = 64;
+        let left = prev
+            .map(|at| parent.children[at].id.as_str())
+            .or_else(|| (!before).then_some(anchor_id));
+        let right = before.then_some(anchor_id);
+        let next_id = next.map(|node| node.id.as_str());
+        let neighbors = usize::from(left.is_some())
+            + usize::from(right.is_some())
+            + usize::from(next_id.is_some());
+        let Some(window_len) = inserted_ids.len().checked_add(neighbors) else {
+            return Ok(None);
+        };
+        let ids = left
+            .into_iter()
+            .chain(inserted_ids.iter().map(String::as_str))
+            .chain(right)
+            .chain(next_id);
+        let mut inline = [""; INLINE_WINDOW];
+        let heap;
+        let expected = if let Some(window) = inline.get_mut(..window_len) {
+            for (entry, id) in window.iter_mut().zip(ids) {
+                *entry = id;
+            }
+            &*window
         } else {
-            (slot + 1, slot)
+            let mut window = Vec::with_capacity(window_len);
+            window.extend(ids);
+            heap = window;
+            &heap[..]
         };
-        let mut seams = vec![(anchor_at as u64, anchor_id)];
-        for (n, id) in inserted_ids.iter().enumerate() {
-            if before || n == 0 || n + 1 == count {
-                seams.push(((first + n) as u64, id.as_str()));
-            }
-        }
-        if before && let Some(node) = parent.children[..slot].last() {
-            seams.push(((slot - 1) as u64, node.id.as_str()));
-        }
-        if let Some(node) = next {
-            seams.push(((slot + count + 1) as u64, node.id.as_str()));
-            seams.push((new_len - 1, old_last.id.as_str()));
-        }
-        seams.sort_unstable();
-        seams.dedup();
-        if page.inner().read_array_at(&children, new_len)?.is_some() {
+        if !page
+            .inner()
+            .verify_array_str_slice(&children, new_len, start, expected)?
+        {
             return Ok(None);
         }
-        for (at, id) in seams {
-            if !child_is(page, &children, at, id)? {
-                return Ok(None);
-            }
+        if next_slot < parent.children.len() - 1
+            && let Some(old_last) = parent.children.last()
+            && !child_is(page, &children, new_len - 1, old_last.id.as_str())?
+        {
+            return Ok(None);
         }
         Ok(Some(slot))
     }
@@ -885,6 +902,124 @@ mod tests {
         assert!(page.redo()?.is_some());
         let redone = cold_parity(&page, "redo")?;
         assert_eq!(*redone, before);
+        Ok(())
+    }
+
+    #[test]
+    fn insert_batch_checks_the_window_and_tail_before_reusing_the_tree() -> DocResult {
+        for before in [false, true] {
+            for (anchor, count, damage) in [
+                ("p0", 5, "none"),
+                ("p3", 5, "none"),
+                ("penultimate", 5, "none"),
+                ("p-last", 5, "none"),
+                ("p3", 5, "moved tail"),
+                ("p3", 5, "tail boolean"),
+                ("penultimate", 5, "tail boolean"),
+                ("p3", 5, "wrong middle ID"),
+                ("p3", 5, "middle boolean"),
+                ("p3", 5, "extra child"),
+                ("p3", 5, "missing child"),
+                ("p3", 65, "none"),
+                ("p3", 65, "wrong middle ID"),
+            ] {
+                let label = format!("{anchor} before={before} count={count} damage={damage}");
+                let mut page = load(20, |seed| {
+                    seed.add_block(
+                        "penultimate",
+                        para("next to last"),
+                        Some("note"),
+                        Some(21),
+                        2,
+                    )?;
+                    Ok(())
+                })?;
+                let slot = slot_of(&page, anchor)?;
+                let old_len = page
+                    .read_page_snapshot_arc()?
+                    .block("note")
+                    .unwrap()
+                    .children
+                    .len();
+                let batch = leaves("batch", count);
+                paste(&mut page, anchor, slot, 0, 0, "", &batch, 10)?;
+                assert!(pending_batch(&page), "{label}");
+
+                // Keep the queued hint and warm cache while changing only the live child list.
+                let mut cache = std::mem::take(&mut *page.snapshot_cache_mut());
+                let children =
+                    TypeTarget::Path(TypePath::root("blocks").key("note").key("sys:children"));
+                let id = |value: &str| SessionValue::Any(Any::String(value.into()));
+                let boolean = SessionValue::Any(Any::True);
+                if before {
+                    let Some(DirectTopologyHint::InsertBatch { before, .. }) =
+                        &mut cache.pending_topology_patch
+                    else {
+                        unreachable!();
+                    };
+                    *before = true;
+                    let inner = page.inner_mut();
+                    inner.array_remove(&children, slot, 1)?;
+                    inner.array_insert(&children, slot + batch.len() as u64, vec![id(anchor)])?;
+                }
+                let middle = slot + u64::from(!before) + (count / 2) as u64;
+                let last = (old_len + batch.len() - 1) as u64;
+                match damage {
+                    "none" => {}
+                    "moved tail" => {
+                        let inner = page.inner_mut();
+                        inner.array_remove(&children, last, 1)?;
+                        inner.array_insert(&children, last - 1, vec![id("p-last")])?;
+                    }
+                    "tail boolean" | "wrong middle ID" | "middle boolean" => {
+                        let (at, value) = match damage {
+                            "tail boolean" => (last, boolean),
+                            "wrong middle ID" => (middle, id("")),
+                            _ => (middle, boolean),
+                        };
+                        let inner = page.inner_mut();
+                        inner.array_remove(&children, at, 1)?;
+                        inner.array_insert(&children, at, vec![value])?;
+                    }
+                    "extra child" => {
+                        page.inner_mut().array_push(&children, vec![id("extra")])?;
+                    }
+                    "missing child" => {
+                        // Remove a child outside the window and keep the old last child.
+                        page.inner_mut().array_remove(&children, last - 1, 1)?;
+                    }
+                    _ => unreachable!(),
+                }
+                let accepted = damage == "none";
+                cache.finish_pending_insert_batch(&page)?;
+                assert_eq!(
+                    cache.insert_batch_splice_hits,
+                    usize::from(accepted),
+                    "{label}"
+                );
+                assert_eq!(cache.assembled_full_rebuild, !accepted, "{label}");
+                *page.snapshot_cache_mut() = cache;
+
+                let hot = cold_parity(&page, &label)?;
+                let exported = page.export_doc_json()?;
+                for node in hot
+                    .root
+                    .iter()
+                    .chain(&hot.detached)
+                    .flat_map(|root| root.walk())
+                {
+                    let fields = exported["blocks"][&node.id].as_object().unwrap();
+                    let expected: serde_json::Map<_, _> = fields
+                        .iter()
+                        .filter(|(key, _)| key.starts_with("prop:"))
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect();
+                    let materialized: serde_json::Map<_, _> =
+                        hot.materialized_props(node).into_iter().collect();
+                    assert_eq!(materialized, expected, "{label} {}", node.id);
+                }
+            }
+        }
         Ok(())
     }
 
