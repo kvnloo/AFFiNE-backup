@@ -458,7 +458,7 @@ impl DesktopDocStore {
         entry.meta.updated_date_ms = Some(now_ms);
         entry.meta.updated_at_ms = now_ms;
         let doc_id = row.doc_id.clone();
-        if self.directory.db().root().is_meta_initialized() {
+        if !self.saves_active_workspace() && self.directory.db().root().is_meta_initialized() {
             let _ = self
                 .directory
                 .db_mut()

@@ -9,7 +9,7 @@ mod links_outline;
 use affine_client::{ClientError, EditorDocMode};
 use affine_store::{
     directory::{CreateDocId, CreateDocRequest, DocId, DocMode},
-    workspace_db::derive_page_id_for_op,
+    workspace_db::{WorkspaceDb, WorkspaceDbTableName, derive_page_id_for_op},
 };
 use blocksuite_playground_doc::{
     read::BlockContent,
@@ -18,6 +18,7 @@ use blocksuite_playground_doc::{
     try_random_client_id,
 };
 
+use super::properties::encode_property_mirror_update;
 use super::template::clone_template_body;
 pub(super) use super::template::{read_root_workspace_name, write_root_workspace_name};
 use super::{
@@ -27,6 +28,39 @@ use super::{
 pub(super) use links_outline::sync_entry_links;
 
 const NEW_DOC_SUMMARY: &str = "New document ready for collaborative Page and Edgeless editing.";
+
+pub(super) struct DirectoryMirrors {
+    root: Option<Vec<u8>>,
+    doc_properties: Option<Vec<u8>>,
+}
+
+pub(super) fn local_directory_state_vectors(
+    db: &WorkspaceDb,
+) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let root_sv = db.root().encode_state_vector_v1().ok();
+    let props_sv = db
+        .db_table(WorkspaceDbTableName::DocProperties)
+        .and_then(|table| table.encode_state_vector_v1().ok());
+    (root_sv, props_sv)
+}
+
+pub(super) fn encode_directory_mirrors(
+    db: &WorkspaceDb,
+    root_sv: Option<&[u8]>,
+    props_sv: Option<&[u8]>,
+) -> DirectoryMirrors {
+    let root = root_sv
+        .and_then(|sv| db.root().encode_diff_v1(sv).ok())
+        .or_else(|| db.root().encode_update_v1().ok())
+        .filter(|bytes| !bytes.is_empty() && bytes != &[0, 0]);
+    let doc_properties = db
+        .db_table(WorkspaceDbTableName::DocProperties)
+        .and_then(|table| encode_property_mirror_update(table, props_sv));
+    DirectoryMirrors {
+        root,
+        doc_properties,
+    }
+}
 
 /// Give a store replica a fresh client ID when merged history reuses its current one.
 pub(crate) fn adopt_client_if_required(page: &mut PageDocSession) {
@@ -150,6 +184,7 @@ impl DesktopDocStore {
             DocMode::Page => EditorDocMode::Page,
             DocMode::Edgeless => EditorDocMode::Edgeless,
         };
+        let (local_root_sv, local_props_sv) = local_directory_state_vectors(self.directory.db());
         let created = self.with_session(now_ms, |session| {
             if let Some(id) = &intent_doc_id {
                 let doc_id =
@@ -175,11 +210,19 @@ impl DesktopDocStore {
             let bytes = session
                 .doc_update_v1(&id)
                 .ok_or_else(|| ClientError::DocNotFound(id.clone()))?;
-            Ok((id, Some(bytes)))
+            let mirrors = {
+                let dir = session.directory().lock_directory();
+                encode_directory_mirrors(
+                    dir.db(),
+                    local_root_sv.as_deref(),
+                    local_props_sv.as_deref(),
+                )
+            };
+            Ok((id, Some((bytes, mirrors))))
         });
-        let (id, mut session, note_id, surface_id) = match created {
+        let (id, mut session, note_id, surface_id, connected_mirrors) = match created {
             Some(Ok((id, None))) => return id,
-            Some(Ok((id, Some(bytes)))) => {
+            Some(Ok((id, Some((bytes, mirrors))))) => {
                 let Ok(mut session) = PageDocSession::new(&id, client_id) else {
                     return String::new();
                 };
@@ -187,7 +230,7 @@ impl DesktopDocStore {
                     return String::new();
                 }
                 self.mark_writer_started(&id);
-                (id, session, String::new(), String::new())
+                (id, session, String::new(), String::new(), Some(mirrors))
             }
             Some(Err(_)) => return String::new(),
             None => {
@@ -200,7 +243,7 @@ impl DesktopDocStore {
                 else {
                     return String::new();
                 };
-                (id, session, note_id, surface_id)
+                (id, session, note_id, surface_id, None)
             }
         };
         let (template_delta, cloned_summary) = if let Some(ref tpl_id) = template_id
@@ -217,15 +260,19 @@ impl DesktopDocStore {
         let Ok(snapshot) = session.read_page_snapshot_arc() else {
             return String::new();
         };
-        if self
-            .directory
-            .create_live_doc(CreateDocRequest {
-                id: CreateDocId::explicit(typed_id),
-                title: title.clone(),
-                mode,
-                now_ms,
-            })
-            .is_err()
+        let mirrored_page = connected_mirrors.is_some_and(|mirrors| {
+            self.apply_directory_mirrors_for_created_page(&id, mirrors, now_ms)
+        });
+        if !mirrored_page
+            && self
+                .directory
+                .create_live_doc(CreateDocRequest {
+                    id: CreateDocId::explicit(typed_id),
+                    title: title.clone(),
+                    mode,
+                    now_ms,
+                })
+                .is_err()
         {
             return String::new();
         }
@@ -281,6 +328,89 @@ impl DesktopDocStore {
         id
     }
 
+    pub(super) fn apply_directory_mirrors_for_created_page(
+        &mut self,
+        id: &str,
+        mirrors: DirectoryMirrors,
+        now_ms: i64,
+    ) -> bool {
+        if self.apply_directory_mirrors(mirrors)
+            && self
+                .directory
+                .db()
+                .root()
+                .get_page(id)
+                .ok()
+                .flatten()
+                .is_some()
+        {
+            return true;
+        }
+        if let Some(Ok(Some(bytes))) = self.with_session(now_ms, |session| {
+            Ok(session
+                .directory()
+                .lock_directory()
+                .db()
+                .root()
+                .encode_update_v1()
+                .ok())
+        }) && self
+            .directory
+            .db_mut()
+            .apply_remote_root_update(&bytes)
+            .is_ok()
+        {
+            return self
+                .directory
+                .db()
+                .root()
+                .get_page(id)
+                .ok()
+                .flatten()
+                .is_some();
+        }
+        false
+    }
+
+    pub(super) fn apply_directory_mirrors(&mut self, mirrors: DirectoryMirrors) -> bool {
+        let root_ok = match mirrors.root {
+            Some(bytes) => self
+                .directory
+                .db_mut()
+                .apply_remote_root_update(&bytes)
+                .is_ok(),
+            None => true,
+        };
+        if let Some(bytes) = mirrors.doc_properties {
+            let _ = self
+                .directory
+                .db_mut()
+                .load_db_table(WorkspaceDbTableName::DocProperties, &bytes);
+        }
+        root_ok
+    }
+
+    fn apply_directory_mirrors_with_full_fallback(
+        &mut self,
+        mirrors: DirectoryMirrors,
+        now_ms: i64,
+    ) {
+        if self.apply_directory_mirrors(mirrors) {
+            return;
+        }
+        if let Some(Ok(Some(bytes))) = self.with_session(now_ms, |session| {
+            Ok(session
+                .directory()
+                .lock_directory()
+                .db()
+                .root()
+                .encode_update_v1()
+                .ok())
+        }) {
+            let _ = self.directory.db_mut().apply_remote_root_update(&bytes);
+        }
+    }
+
     /// Open or create the daily journal document for `date` (`YYYY-MM-DD`).
     pub fn open_or_create_journal(&mut self, date: &str, now_ms: i64) -> String {
         if let Some(existing) = self
@@ -329,7 +459,7 @@ impl DesktopDocStore {
         entry.meta.updated_date_ms = Some(now_ms);
         entry.meta.updated_at_ms = now_ms;
         entry.meta.summary = text.to_string();
-        if self.directory.db().root().is_meta_initialized() {
+        if !self.saves_active_workspace() && self.directory.db().root().is_meta_initialized() {
             let _ = self
                 .directory
                 .db_mut()
@@ -354,16 +484,19 @@ impl DesktopDocStore {
             return false;
         }
         let now_ms = self.doc_time_ms(now_ms);
-        let (renamed_page, date) = match self.with_session(now_ms, |s| {
+        let (root_sv, props_sv) = local_directory_state_vectors(self.directory.db());
+        let (renamed_page, date, connected_mirrors) = match self.with_session(now_ms, |s| {
             s.rename_document(doc_id, new_title, now_ms)?;
-            let date = s
-                .directory()
-                .lock_directory()
+            let dir = s.directory().lock_directory();
+            let date = dir
                 .db()
                 .root()
                 .get_page(doc_id)?
                 .and_then(|meta| meta.updated_date_ms);
-            Ok((s.doc_update_v1(doc_id), date))
+            let mirrors =
+                encode_directory_mirrors(dir.db(), root_sv.as_deref(), props_sv.as_deref());
+            drop(dir);
+            Ok((s.doc_update_v1(doc_id), date, Some(mirrors)))
         }) {
             Some(Ok(result)) => result,
             Some(Err(_)) => return false,
@@ -372,10 +505,13 @@ impl DesktopDocStore {
                     .docs
                     .get(doc_id)
                     .is_some_and(|doc| doc.meta.title != new_title);
-                (None, changed.then_some(now_ms))
+                (None, changed.then_some(now_ms), None)
             }
         };
-        if self.directory.db().root().is_meta_initialized()
+        let connected = connected_mirrors.is_some();
+        if let Some(mirrors) = connected_mirrors {
+            self.apply_directory_mirrors_with_full_fallback(mirrors, now_ms);
+        } else if self.directory.db().root().is_meta_initialized()
             && self
                 .directory
                 .db_mut()
@@ -389,7 +525,9 @@ impl DesktopDocStore {
         };
         entry.meta.title = new_title.to_string();
         entry.meta.updated_at_ms = now_ms;
-        if let Ok(Some(page)) = self.directory.db().root().get_page(doc_id) {
+        if connected {
+            entry.meta.updated_date_ms = date;
+        } else if let Ok(Some(page)) = self.directory.db().root().get_page(doc_id) {
             entry.meta.updated_date_ms = page.updated_date_ms;
         } else if let Some(updated) = date {
             entry.meta.updated_date_ms = Some(updated);
@@ -435,25 +573,34 @@ impl DesktopDocStore {
         let Ok(id) = DocId::new(doc_id) else {
             return false;
         };
+        let (root_sv, props_sv) = local_directory_state_vectors(self.directory.db());
         let written = self.with_session(now_ms, |s| {
             if trashed {
-                s.trash_document(doc_id, now_ms)
+                s.trash_document(doc_id, now_ms)?;
             } else {
-                s.restore_document(doc_id, now_ms)
+                s.restore_document(doc_id, now_ms)?;
             }
+            let dir = s.directory().lock_directory();
+            Ok(encode_directory_mirrors(
+                dir.db(),
+                root_sv.as_deref(),
+                props_sv.as_deref(),
+            ))
         });
-        if let Some(Err(_)) = written {
-            return false;
-        }
-        if self.directory.db().root().is_meta_initialized() {
-            let local = if trashed {
-                self.directory.trash_doc(&id, now_ms)
-            } else {
-                self.directory.restore_doc(&id)
-            };
-            if local.is_err() {
-                return false;
+        match written {
+            Some(Ok(mirrors)) => self.apply_directory_mirrors_with_full_fallback(mirrors, now_ms),
+            Some(Err(_)) => return false,
+            None if self.directory.db().root().is_meta_initialized() => {
+                let local = if trashed {
+                    self.directory.trash_doc(&id, now_ms)
+                } else {
+                    self.directory.restore_doc(&id)
+                };
+                if local.is_err() {
+                    return false;
+                }
             }
+            None => {}
         }
         let Some(entry) = self.docs.get_mut(doc_id) else {
             return false;
@@ -487,14 +634,24 @@ impl DesktopDocStore {
             return false;
         };
         let now = self.writer_now();
-        if let Some(Err(_)) = self.with_session(now, |s| s.delete_document_permanently(doc_id, now))
-        {
-            return false;
-        }
-        if self.directory.db().root().is_meta_initialized()
-            && self.directory.delete_doc(&id).is_err()
-        {
-            return false;
+        let (root_sv, props_sv) = local_directory_state_vectors(self.directory.db());
+        match self.with_session(now, |s| {
+            s.delete_document_permanently(doc_id, now)?;
+            let dir = s.directory().lock_directory();
+            Ok(encode_directory_mirrors(
+                dir.db(),
+                root_sv.as_deref(),
+                props_sv.as_deref(),
+            ))
+        }) {
+            Some(Ok(mirrors)) => self.apply_directory_mirrors_with_full_fallback(mirrors, now),
+            Some(Err(_)) => return false,
+            None if self.directory.db().root().is_meta_initialized() => {
+                if self.directory.delete_doc(&id).is_err() {
+                    return false;
+                }
+            }
+            None => {}
         }
         self.forget_writer_started(doc_id);
         self.docs.remove(doc_id);
@@ -1022,6 +1179,263 @@ pub(crate) mod tests {
                 replay.encode_diff_v1(&state).unwrap(),
                 source.encode_diff_v1(&state).unwrap()
             );
+        }
+    }
+
+    fn count_root_page_rows(
+        root: &affine_store::workspace_db::WorkspaceRootDoc,
+        doc_id: &str,
+    ) -> usize {
+        use blocksuite_playground_doc::crdt_v1::new_doc_session;
+        use y_octo::{
+            Any, DocOptions, SessionConfig, SessionReadValue, SessionUndoConfig, TypePath,
+            TypeTarget,
+        };
+
+        let bytes = root.encode_update_v1().expect("encode root");
+        let mut doc: y_octo::DocSession<()> = new_doc_session(
+            DocOptions::from_identity(999, root.space_id().to_owned()),
+            SessionConfig {
+                undo: SessionUndoConfig::Disabled,
+            },
+        );
+        doc.apply_update_v1(&bytes).expect("apply root");
+        let pages_target = TypeTarget::Path(TypePath::root("meta").key("pages"));
+        doc.read_array(&pages_target)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|item| {
+                let SessionReadValue::Map(map_id) = item else {
+                    return false;
+                };
+                matches!(
+                    doc.get_map_value(&TypeTarget::Identity(map_id.clone()), "id"),
+                    Ok(Some(SessionReadValue::Any(Any::String(ref id)))) if id == doc_id
+                )
+            })
+            .count()
+    }
+
+    #[test]
+    fn connected_create_doc_and_template_apply_deduplicate_root_page_rows_for_both_client_id_orders()
+     {
+        use std::sync::{Arc, Mutex};
+
+        use affine_client::{HostKind, WorkspaceSession};
+        use affine_store::{directory::WorkspaceDirectory, workspace_db::WorkspaceDb};
+
+        use crate::doc_store::{PendingUpdates, SessionWriter};
+
+        const T_INIT: i64 = 1_796_212_800_000;
+        const T_CREATE: i64 = 1_796_472_000_000;
+        const T_RENAME: i64 = T_CREATE + 5_000;
+        const T_APPLY: i64 = T_RENAME + 5_000;
+        const T_TRASH: i64 = T_APPLY + 5_000;
+        const T_RESTORE: i64 = T_TRASH + 5_000;
+
+        for (local_client_id, auth_client_id) in [(10_u64, 20_u64), (20_u64, 10_u64)] {
+            let mut store = DesktopDocStore::seed_showcase("2026-12-09");
+            let space_id = store.active_workspace().id.clone();
+
+            let tpl = store.create_doc("Body Template", DocMode::Page, None, T_INIT);
+            store
+                .append_paragraph(&tpl, "Template body line", T_INIT)
+                .expect("tpl body");
+
+            let mut local_db = WorkspaceDb::new(&space_id, "local", local_client_id);
+            local_db.initialize_meta().expect("init local_db");
+            let init_root = local_db.root().encode_update_v1().expect("init root");
+            let mut ws_db = WorkspaceDb::new(&space_id, "local", auth_client_id);
+            ws_db
+                .apply_remote_root_update(&init_root)
+                .expect("seed ws_db root");
+            ws_db
+                .create_page(
+                    affine_store::workspace_db::PageIdSource::Explicit(&tpl),
+                    "Body Template",
+                    T_INIT,
+                )
+                .expect("ws_db tpl page");
+            let tpl_root = ws_db.root().encode_update_v1().expect("tpl root");
+            local_db
+                .apply_remote_root_update(&tpl_root)
+                .expect("mirror tpl root");
+            ws_db.drain_pending_updates();
+            local_db.drain_pending_updates();
+
+            store.directory = WorkspaceDirectory::new(local_db);
+            let ws_session = WorkspaceSession::from_local_workspace_db(
+                ws_db,
+                auth_client_id,
+                HostKind::Native,
+                T_INIT,
+            )
+            .expect("workspace session");
+            let shared = Arc::new(Mutex::new(ws_session));
+            let pending = PendingUpdates::default();
+            store.bind_writer(SessionWriter::new(
+                space_id.clone(),
+                Arc::clone(&shared),
+                Arc::clone(&pending),
+                T_INIT,
+            ));
+
+            // 1. Connected create_doc -> rename_doc -> apply_template_to_empty_doc (+5000ms each)
+            let target = store.create_doc("Original", DocMode::Page, None, T_CREATE);
+            assert_eq!(
+                count_root_page_rows(store.directory.db().root(), &target),
+                1,
+                "local mirror must have 1 Y.Map row after connected create_doc ({local_client_id} vs {auth_client_id})"
+            );
+            assert!(store.rename_doc(&target, "Kept", T_RENAME));
+            assert_eq!(
+                count_root_page_rows(store.directory.db().root(), &target),
+                1,
+                "local mirror must keep 1 Y.Map row after rename_doc ({local_client_id} vs {auth_client_id})"
+            );
+            assert!(store.apply_template_to_empty_doc(&tpl, &target, T_APPLY));
+            assert_eq!(
+                count_root_page_rows(store.directory.db().root(), &target),
+                1,
+                "local mirror must still have 1 Y.Map row after template apply ({local_client_id} vs {auth_client_id})"
+            );
+            let local_page = store
+                .directory
+                .db()
+                .root()
+                .get_page(&target)
+                .expect("local get_page")
+                .expect("local page");
+            assert_eq!(local_page.title, "Kept");
+            assert_eq!(
+                local_page.updated_date_ms,
+                Some(T_APPLY),
+                "local mirror must read updated T_APPLY without LWW clash ({local_client_id} vs {auth_client_id})"
+            );
+            assert_eq!(
+                store
+                    .get_doc(&target)
+                    .expect("target entry")
+                    .meta
+                    .updated_date_ms,
+                Some(T_APPLY)
+            );
+            {
+                let guard = shared.lock().unwrap();
+                let auth_root = guard.directory().lock_directory();
+                assert_eq!(
+                    count_root_page_rows(auth_root.db().root(), &target),
+                    1,
+                    "authoritative root must have 1 Y.Map row ({local_client_id} vs {auth_client_id})"
+                );
+                let auth_page = auth_root
+                    .db()
+                    .root()
+                    .get_page(&target)
+                    .expect("auth get_page")
+                    .expect("auth page");
+                assert_eq!(auth_page.title, "Kept");
+                assert_eq!(auth_page.updated_date_ms, Some(T_APPLY));
+            }
+
+            // 1b. Connected trash_doc -> restore_doc keeps single row without local LWW fork.
+            assert!(store.trash_doc(&target, T_TRASH));
+            assert!(
+                store
+                    .directory
+                    .db()
+                    .root()
+                    .get_page(&target)
+                    .expect("local trashed get_page")
+                    .expect("local trashed page")
+                    .trashed
+            );
+            assert!(store.restore_doc(&target, T_RESTORE));
+            let restored_local = store
+                .directory
+                .db()
+                .root()
+                .get_page(&target)
+                .expect("local restored get_page")
+                .expect("local restored page");
+            assert!(!restored_local.trashed);
+            assert_eq!(
+                count_root_page_rows(store.directory.db().root(), &target),
+                1,
+                "local mirror must keep 1 Y.Map row after trash/restore ({local_client_id} vs {auth_client_id})"
+            );
+
+            // 2. Connected create_doc_from_template -> rename (+5000ms)
+            let cloned = store
+                .create_doc_from_template(&tpl, T_CREATE)
+                .expect("create_doc_from_template");
+            assert_eq!(
+                count_root_page_rows(store.directory.db().root(), &cloned),
+                1,
+                "local mirror must have 1 Y.Map row after create_doc_from_template ({local_client_id} vs {auth_client_id})"
+            );
+            assert!(store.rename_doc(&cloned, "Cloned Renamed", T_APPLY));
+            assert_eq!(
+                count_root_page_rows(store.directory.db().root(), &cloned),
+                1,
+                "local mirror must keep 1 Y.Map row after rename ({local_client_id} vs {auth_client_id})"
+            );
+            assert_eq!(
+                store
+                    .directory
+                    .db()
+                    .root()
+                    .get_page(&cloned)
+                    .expect("local cloned get_page")
+                    .expect("local cloned page")
+                    .updated_date_ms,
+                Some(T_APPLY)
+            );
+
+            // 3. Connected create_doc -> append_paragraph (unflushed) -> rename_doc must not
+            //    introduce a local LWW clash on the shared root Y.Map row.
+            let body_doc = store.create_doc("Original", DocMode::Page, None, T_CREATE);
+            assert!(store.append_paragraph(&body_doc, "x", T_RENAME).is_some());
+            assert!(store.rename_doc(&body_doc, "Kept", T_APPLY));
+            assert_eq!(
+                count_root_page_rows(store.directory.db().root(), &body_doc),
+                1,
+                "local mirror must keep 1 Y.Map row after append_paragraph + rename ({local_client_id} vs {auth_client_id})"
+            );
+            let body_local = store
+                .directory
+                .db()
+                .root()
+                .get_page(&body_doc)
+                .expect("body local get_page")
+                .expect("body local page");
+            assert_eq!(body_local.title, "Kept");
+            assert_eq!(
+                body_local.updated_date_ms,
+                Some(T_APPLY),
+                "local root must agree with T_APPLY after unflushed append_paragraph + rename ({local_client_id} vs {auth_client_id})"
+            );
+            assert_eq!(
+                store
+                    .get_doc(&body_doc)
+                    .expect("body entry")
+                    .meta
+                    .updated_date_ms,
+                Some(T_APPLY)
+            );
+            {
+                let guard = shared.lock().unwrap();
+                let auth_root = guard.directory().lock_directory();
+                assert_eq!(count_root_page_rows(auth_root.db().root(), &body_doc), 1);
+                let body_auth = auth_root
+                    .db()
+                    .root()
+                    .get_page(&body_doc)
+                    .expect("body auth get_page")
+                    .expect("body auth page");
+                assert_eq!(body_auth.title, "Kept");
+                assert_eq!(body_auth.updated_date_ms, Some(T_APPLY));
+            }
         }
     }
 }
