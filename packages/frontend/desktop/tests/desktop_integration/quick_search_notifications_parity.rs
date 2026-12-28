@@ -227,7 +227,7 @@ fn quick_search_23_locale_creation_group_and_sidebar_toggle_copy() -> Result<()>
             "Ny",
             "Minimera vänster sidofält",
             "Expandera vänster sidofält",
-            "Ny \"quasar\" sida",
+            "Ny sida \"quasar\"",
             "Nytt \"quasar\" edgeless",
         ),
         (

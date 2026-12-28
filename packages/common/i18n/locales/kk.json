@@ -440,6 +440,7 @@
   "mobile.shell.readonly_toggle_read_only": "Тек оқу үшін",
   "mobile.shell.resend_code_action": "Кодты қайта жібер",
   "mobile.shell.restore_doc_label": "Қалпына келтір",
+  "mobile.shell.search_no_results": "Нәтиже табылмады",
   "mobile.shell.server_label": "Сервер",
   "mobile.shell.settings_groups.about": "Қосымша туралы",
   "mobile.shell.settings_groups.appearance": "Сыртқы түр",

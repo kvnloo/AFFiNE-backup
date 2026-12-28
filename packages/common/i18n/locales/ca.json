@@ -440,6 +440,7 @@
   "mobile.shell.readonly_toggle_read_only": "Només lectura",
   "mobile.shell.resend_code_action": "Reenvia el codi",
   "mobile.shell.restore_doc_label": "Restaura",
+  "mobile.shell.search_no_results": "No s'han trobat resultats",
   "mobile.shell.settings_groups.about": "Quant a",
   "mobile.shell.settings_groups.appearance": "Aparença",
   "mobile.shell.settings_groups.editor": "Editor",

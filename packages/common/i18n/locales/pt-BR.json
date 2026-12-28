@@ -529,6 +529,7 @@
   "mobile.shell.reauth_required_short": "Expirada",
   "mobile.shell.resend_code_action": "Reenviar código",
   "mobile.shell.restore_doc_label": "Restaurar",
+  "mobile.shell.search_no_results": "Nenhum resultado encontrado",
   "mobile.shell.server_label": "Servidor",
   "mobile.shell.settings_groups.about": "Sobre",
   "mobile.shell.settings_groups.account": "Conta e Dados",

@@ -112,12 +112,18 @@ pub fn sync_status_label(locale: Locale, status: WorkspaceSyncStatus) -> String 
     }
 }
 
-/// Label of the quick-create row of `Search` (`Create doc "<query>"`).
+/// Label of the quick-create row of `Search` (`New "<query>" page`,
+/// `com.affine.cmdk.affine.create-new-page-as`).
+///
+/// Wraps `query` in Unicode First-Strong Isolate (`\u{2068}...\u{2069}`) for RTL locales so
+/// Latin queries and trailing punctuation do not invert surrounding quotes under RTL shaping.
 pub fn create_doc_query_label(locale: Locale, query: &str) -> String {
-    format!(
-        "{} \"{query}\"",
-        Key::MobileAuthSearchCreateDocPrefix.t(locale)
-    )
+    if locale.is_rtl() {
+        let isolated = ui_kit::bidi_isolate(query);
+        affine_i18n::shell_workbench_create_new_page(locale, &isolated)
+    } else {
+        affine_i18n::shell_workbench_create_new_page(locale, &query)
+    }
 }
 
 /// Label of the backlinks pill: the count, or the count found so far while indexing.
@@ -211,9 +217,70 @@ fn eastern_arabic_digits(input: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use affine_i18n::Key;
     use ui_i18n::Locale;
 
-    use super::{journal_day_title, journal_month_title};
+    use super::{create_doc_query_label, journal_day_title, journal_month_title};
+
+    #[test]
+    fn create_doc_query_label_uses_official_translations_and_isolates_rtl_queries() {
+        for (locale, expected) in [
+            (Locale::En, "New \"Sync\" page"),
+            (Locale::Es, "Nueva página \"Sync\""),
+            (Locale::EsAr, "Nueva página \"Sync\""),
+            (Locale::EsCl, "Nueva página \"Sync\""),
+            (Locale::It, "Nuova pagina \"Sync\""),
+            (Locale::PtBr, "Nova página \"Sync\""),
+            (Locale::Ko, "새 \"Sync\" 페이지"),
+            (Locale::Ru, "Новый документ \"Sync\""),
+            (Locale::Pl, "Nowa strona \"Sync\""),
+            (Locale::Hu, "Új „Sync” oldal"),
+            (Locale::Tr, "Yeni \"Sync\" sayfası"),
+            (Locale::Ca, "Nova pàgina \"Sync\""),
+            (Locale::SvSe, "Ny sida \"Sync\""),
+            (Locale::Kk, "Жаңа «Sync» беті"),
+            (Locale::Uk, "Нова сторінка \"Sync\""),
+            (Locale::Da, "New \"Sync\" page"),
+            (Locale::Hi, "New \"Sync\" page"),
+            (Locale::NbNo, "New \"Sync\" page"),
+            (Locale::Fa, "صفحه جدید \"\u{2068}Sync\u{2069}\""),
+            (Locale::Ar, "جديد \"\u{2068}Sync\u{2069}\" صفحة"),
+            (Locale::Ur, "نیا \"\u{2068}Sync\u{2069}\" صفحہ"),
+        ] {
+            let label = create_doc_query_label(locale, "Sync");
+            assert_eq!(label, expected, "{locale:?}");
+            assert_eq!(
+                label.contains('\u{2068}') && label.contains('\u{2069}'),
+                locale.is_rtl(),
+                "bidi isolate markers for {locale:?}"
+            );
+        }
+
+        for (locale, expected) in [
+            (Locale::Es, "No se encontraron resultados"),
+            (Locale::EsAr, "No se encontraron resultados"),
+            (Locale::EsCl, "No se encontraron resultados"),
+            (Locale::It, "Nessun risultato trovato"),
+            (Locale::PtBr, "Nenhum resultado encontrado"),
+            (Locale::Ko, "결과를 찾을 수 없습니다"),
+            (Locale::Ru, "Не найдено результатов"),
+            (Locale::Fa, "نتیجه‌ای یافت نشد"),
+            (Locale::Pl, "Nie znaleziono wyników"),
+            (Locale::Hu, "Nincs találat"),
+            (Locale::Tr, "Sonuç bulunamadı"),
+            (Locale::Ca, "No s'han trobat resultats"),
+            (Locale::SvSe, "Inga resultat hittades"),
+            (Locale::Kk, "Нәтиже табылмады"),
+            (Locale::Uk, "Нічого не знайдено"),
+            (Locale::Ur, "کوئی نتیجہ نہیں ملا"),
+        ] {
+            assert_eq!(
+                Key::MobileShellSearchNoResults.t(locale),
+                expected,
+                "{locale:?}"
+            );
+        }
+    }
 
     #[test]
     fn journal_month_title_follows_the_locale_month_format() {

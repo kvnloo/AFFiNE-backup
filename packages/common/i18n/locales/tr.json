@@ -462,6 +462,7 @@
   "mobile.shell.reauth_required_short": "Süresi doldu",
   "mobile.shell.resend_code_action": "Kodu yeniden gönder",
   "mobile.shell.restore_doc_label": "Geri yükle",
+  "mobile.shell.search_no_results": "Sonuç bulunamadı",
   "mobile.shell.server_label": "Sunucu",
   "mobile.shell.settings_groups.about": "Hakkında",
   "mobile.shell.settings_groups.account": "Hesap ve Veriler",

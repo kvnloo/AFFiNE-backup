@@ -442,6 +442,7 @@
   "mobile.shell.readonly_toggle_read_only": "Тільки для читання",
   "mobile.shell.resend_code_action": "Переслати код",
   "mobile.shell.restore_doc_label": "Відновити",
+  "mobile.shell.search_no_results": "Нічого не знайдено",
   "mobile.shell.settings_groups.about": "Про програму",
   "mobile.shell.settings_groups.appearance": "Вигляд",
   "mobile.shell.settings_groups.editor": "Редактор",

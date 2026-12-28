@@ -506,6 +506,7 @@
   "mobile.shell.readonly_toggle_read_only": "Solo lectura",
   "mobile.shell.resend_code_action": "Reenviar código",
   "mobile.shell.restore_doc_label": "Restaurar",
+  "mobile.shell.search_no_results": "No se encontraron resultados",
   "mobile.shell.settings_groups.about": "Acerca de",
   "mobile.shell.settings_groups.appearance": "Apariencia",
   "mobile.shell.settings_groups.editor": "Editor",

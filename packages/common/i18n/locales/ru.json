@@ -443,6 +443,7 @@
   "mobile.shell.readonly_toggle_read_only": "Только для чтения",
   "mobile.shell.resend_code_action": "Отправить код повторно",
   "mobile.shell.restore_doc_label": "Восстановить",
+  "mobile.shell.search_no_results": "Не найдено результатов",
   "mobile.shell.settings_groups.about": "О программе",
   "mobile.shell.settings_groups.appearance": "Внешний вид",
   "mobile.shell.settings_groups.editor": "Редактор",

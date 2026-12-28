@@ -443,6 +443,7 @@
   "mobile.shell.readonly_toggle_read_only": "Tylko do odczytu",
   "mobile.shell.resend_code_action": "Wyślij kod ponownie",
   "mobile.shell.restore_doc_label": "Przywróć",
+  "mobile.shell.search_no_results": "Nie znaleziono wyników",
   "mobile.shell.settings_groups.about": "O programie",
   "mobile.shell.settings_groups.appearance": "Wygląd",
   "mobile.shell.settings_groups.editor": "Edytor",

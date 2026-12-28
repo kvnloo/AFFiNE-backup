@@ -438,6 +438,7 @@
   "mobile.shell.readonly_toggle_read_only": "فقط خواندنی",
   "mobile.shell.resend_code_action": "ارسال مجدد کد",
   "mobile.shell.restore_doc_label": "بازگردانی",
+  "mobile.shell.search_no_results": "نتیجه‌ای یافت نشد",
   "mobile.shell.settings_groups.about": "درباره",
   "mobile.shell.settings_groups.appearance": "ظاهر",
   "mobile.shell.settings_groups.editor": "ویرایشگر",

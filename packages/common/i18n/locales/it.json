@@ -440,6 +440,7 @@
   "mobile.shell.readonly_toggle_read_only": "Solo lettura",
   "mobile.shell.resend_code_action": "Reinvia codice",
   "mobile.shell.restore_doc_label": "Ripristina",
+  "mobile.shell.search_no_results": "Nessun risultato trovato",
   "mobile.shell.settings_groups.about": "Informazioni",
   "mobile.shell.settings_groups.appearance": "Aspetto",
   "mobile.shell.settings_groups.editor": "Editor",
