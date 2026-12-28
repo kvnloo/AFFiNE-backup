@@ -717,17 +717,7 @@ impl PlaygroundView {
 
     /// Enable or disable the Page-mode read-only gate.
     pub fn set_page_readonly(&mut self, readonly: bool, cx: &mut Context<Self>) {
-        if self.page_readonly != readonly {
-            self.page_readonly = readonly;
-            // Database blocks lay out their write controls again.
-            self.env_rev = self.env_rev.wrapping_add(1);
-            self.last_link_popup_caret = None;
-            if readonly {
-                self.pending_media_pick = None;
-                self.cancel_image_resize_drag();
-                self.close_page_readonly_overlays(cx);
-                self.dismiss_all_database_authoring(None, cx);
-            }
+        if self.apply_page_readonly(readonly, cx) {
             cx.notify();
         }
     }

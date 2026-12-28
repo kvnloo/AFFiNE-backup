@@ -488,6 +488,13 @@ impl Overlays {
             None => false,
         }
     }
+
+    /// Cancel any in-flight Page block drag, drop indicator motion, or margin marquee selection.
+    pub fn cancel_page_drag_and_marquee(&mut self) {
+        self.drag = None;
+        self.drop_indicator_motion = None;
+        self.marquee = None;
+    }
 }
 
 #[cfg(test)]

@@ -25,7 +25,16 @@ impl PlaygroundView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        self.finish_inline_targets(InlineTargetEnd::CommitPreedit, window, Some(cx));
+        self.clear_active_note_overlays_with_end(InlineTargetEnd::CommitPreedit, window, cx);
+    }
+
+    pub(super) fn clear_active_note_overlays_with_end(
+        &mut self,
+        end: InlineTargetEnd,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_inline_targets(end, window, Some(cx));
         self.clear_block_selection_fields();
         self.dismiss_all_database_authoring(None, cx);
         self.cancel_image_resize_drag();

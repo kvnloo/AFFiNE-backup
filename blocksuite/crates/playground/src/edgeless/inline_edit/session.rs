@@ -25,6 +25,47 @@ impl PlaygroundView {
         self.edgeless_commit_inline_edit_inner(Some(window), cx);
     }
 
+    /// Discard any active Edgeless inline edit (label or spatial block) when entering read-only
+    /// mode without committing uncommitted drafts, IME preedit, or empty-element deletions to CRDT.
+    pub(crate) fn edgeless_discard_inline_edit_for_readonly(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            self.edgeless.authoring.inline_edit,
+            Some(EdgelessInlineEdit::Label(_))
+        ) {
+            if let Some(w) = window.as_deref_mut()
+                && let Some(editor) = self.edgeless.authoring.label_editor_mut()
+            {
+                editor.close_link_field();
+                self.edgeless_restore_label_focus(None, w, cx);
+            }
+            self.edgeless.authoring.inline_edit = None;
+            if let Some(w) = window {
+                w.notify_text_input_changed(&self.editor_focus);
+            }
+            cx.notify();
+            return;
+        }
+        if self.edgeless.authoring.editing_spatial_block().is_none() {
+            return;
+        }
+        self.discard_page_composition_without_window(cx);
+        self.edgeless.authoring.inline_edit = None;
+        self.clear_active_note_overlays_with_end(
+            crate::overlays::InlineTargetEnd::DiscardPreedit,
+            window.as_deref_mut(),
+            cx,
+        );
+        self.announce_selection(cx);
+        if let Some(w) = window {
+            w.notify_text_input_changed(&self.editor_focus);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn edgeless_commit_inline_edit_inner(
         &mut self,
         mut window: Option<&mut Window>,
@@ -60,6 +101,7 @@ impl PlaygroundView {
             self.commit_active_preedit(w, cx);
         } else if discard_preedit {
             self.editor.preedit = None;
+            self.preedit_snapshot_cache.borrow_mut().take();
             self.dirty_text = None;
             self.doc_rev += 1;
         }

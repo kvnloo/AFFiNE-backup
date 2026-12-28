@@ -94,6 +94,28 @@ impl PlaygroundView {
             cx.notify();
         }
     }
+    /// Discard an active Page body/title IME preedit without requiring a `Window` (e.g. when
+    /// switching into read-only mode). Leaves `selection` and `slash_trigger` untouched when no
+    /// composition is active.
+    pub(crate) fn discard_page_composition_without_window(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.editor.preedit.is_none() {
+            return false;
+        }
+        if let Some(sel) = self.composition_selection() {
+            self.editor.selection = Some(sel);
+        }
+        self.editor.preedit.take();
+        self.preedit_snapshot_cache.borrow_mut().take();
+        let prev_rev = self.doc_rev;
+        self.doc_rev += 1;
+        self.advance_math_cache(prev_rev, false, false);
+        self.sync_typed_menus(cx);
+        self.announce_selection(cx);
+        true
+    }
     pub(crate) fn visual_focus(&self) -> Option<DocPoint> {
         if let Some((id, r)) = self.composed_range() {
             return Some(DocPoint::new(

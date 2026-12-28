@@ -85,32 +85,65 @@ impl PlaygroundView {
         self.overlays.close_link_field();
         self.overlays.dismiss_link_create();
         self.overlays.close_link_popup(now_ms);
+        self.overlays.close_context_menu(now_ms);
+        self.context_menu_target = None;
+        self.overlays.close_linked_doc(now_ms);
+        self.overlays.close_linked_doc_date_picker(now_ms);
+        self.editor.linked_doc_trigger = None;
+        self.overlays.close_code_lang_picker(now_ms);
+        self.overlays.table_hover = Default::default();
+        self.editor.dragging = false;
+        self.overlays.cancel_page_drag_and_marquee();
+    }
+
+    /// Apply the Page-mode read-only gate and symmetrically dismiss Page write overlays and
+    /// anchored inline targets without committing pending drafts or preedit.
+    pub(crate) fn apply_page_readonly(&mut self, readonly: bool, cx: &mut Context<Self>) -> bool {
+        if self.page_readonly == readonly {
+            return false;
+        }
+        self.page_readonly = readonly;
+        // Database blocks lay out their write controls again.
+        self.env_rev = self.env_rev.wrapping_add(1);
+        self.last_link_popup_caret = None;
+        if readonly {
+            self.cancel_media_pick();
+            self.cancel_image_resize_drag();
+            if self.mode == PlaygroundMode::Page {
+                self.finish_inline_targets(InlineTargetEnd::DiscardPreedit, None, Some(cx));
+                self.discard_page_composition_without_window(cx);
+                self.close_page_readonly_overlays(cx);
+            }
+            self.dismiss_all_database_authoring(None, cx);
+        }
+        true
     }
 
     /// Synchronize Page, Edgeless, and Database read-only gates without requiring a `Window`.
     pub fn set_readonly_immediate(&mut self, readonly: bool, cx: &mut Context<Self>) {
-        let database_changed = self.flow.database_state.mobile_readonly != readonly;
-        if database_changed || self.database_readonly != readonly {
-            self.set_database_mobile_readonly(readonly, cx);
-        }
         let mut changed = false;
+        let database_changed = self.flow.database_state.mobile_readonly != readonly;
+        let database_gate_changed = database_changed || self.database_readonly != readonly;
         if readonly {
+            // Set the database read-only gate and discard all active inline targets and IME
+            // preedit before either mode-specific read-only transition runs so no uncommitted
+            // draft or preedit can write back to CRDT even when `page_readonly` was already true.
+            self.database_readonly = true;
             self.cancel_media_pick();
             if self.finish_inline_targets(InlineTargetEnd::DiscardPreedit, None, Some(cx)) {
                 changed = true;
             }
-            if self.editor.selection.as_ref().is_some_and(|s| s.empty()) {
-                self.editor.selection = None;
-                self.announce_selection(cx);
+            if self.discard_page_composition_without_window(cx) {
                 changed = true;
             }
         }
-        if self.page_readonly != readonly {
-            self.page_readonly = readonly;
-            self.last_link_popup_caret = None;
-            if readonly {
-                self.close_page_readonly_overlays(cx);
-            }
+        changed |= self.apply_page_readonly(readonly, cx);
+        if database_gate_changed {
+            self.set_database_mobile_readonly(readonly, cx);
+        }
+        if readonly && self.editor.selection.as_ref().is_some_and(|s| s.empty()) {
+            self.editor.selection = None;
+            self.announce_selection(cx);
             changed = true;
         }
         changed |= self.apply_edgeless_readonly(readonly, None, cx);
@@ -131,6 +164,7 @@ impl PlaygroundView {
         // Database blocks in an edited Note lay out their write controls again.
         self.env_rev = self.env_rev.wrapping_add(1);
         if readonly {
+            self.edgeless_readonly = true;
             if self.mode == PlaygroundMode::Edgeless {
                 self.cancel_media_pick();
                 if self.overlays.card_alias_prompt().is_some()
@@ -148,10 +182,13 @@ impl PlaygroundView {
                     }
                 }
             }
-            self.edgeless_commit_inline_edit_inner(window, cx);
+            self.edgeless_discard_inline_edit_for_readonly(window.as_deref_mut(), cx);
+            if self.mode == PlaygroundMode::Edgeless {
+                self.finish_inline_targets(InlineTargetEnd::DiscardPreedit, window, Some(cx));
+                self.dismiss_all_database_authoring(None, cx);
+            }
             self.edgeless.authoring.selection.clear();
             self.edgeless.authoring.gesture = None;
-            self.edgeless_readonly = true;
             self.set_edgeless_authoring_tool(EdgelessTool::Hand);
         } else {
             self.edgeless_readonly = false;
@@ -3069,6 +3106,1033 @@ mod tests {
                     );
                 }
             });
+        });
+    }
+
+    #[test]
+    fn set_page_readonly_discards_page_inline_targets_without_writing_doc() {
+        use blocksuite_editor::overlays::block_caption_text;
+        use blocksuite_playground_doc::read::BlockContent;
+
+        let h = EmbeddedTestHarness::new(960, 800, 0.0, 0.0, 960.0, 800.0, PlaygroundMode::Page);
+        let update_view =
+            |f: &mut dyn FnMut(&mut PlaygroundView, &mut Window, &mut Context<PlaygroundView>)| {
+                h.app.update(|cx| {
+                    h.win
+                        .update(cx, |_, window, cx| {
+                            h.editor.update(cx, |v, cx| f(v, window, cx));
+                        })
+                        .unwrap();
+                });
+            };
+
+        // Seed a 2x2 table block for the table_cell inline target.
+        update_view(&mut |v, _, cx| {
+            v.edit_document(cx, |state| {
+                let rows = vec![vec!["a".to_owned(), "b".to_owned()]; 2];
+                let page = state.workspace.page_mut(crate::HOME_PAGE_ID).unwrap();
+                page.add_block(
+                    "ro-table",
+                    BlockSpec::Table { rows },
+                    Some("showcase-note"),
+                    None,
+                    1,
+                )
+                .unwrap();
+            });
+        });
+        h.hw.request_frame();
+
+        // 1. Table cell inline editor: uncommitted preedit must be discarded without mutating doc.
+        update_view(&mut |v, w, cx| {
+            v.dispatch_overlay(
+                crate::overlays::OverlayEvent::FocusTableCell {
+                    block_id: "ro-table".into(),
+                    row_id: "row-1".into(),
+                    column_id: "col-0".into(),
+                    screen_pos: None,
+                },
+                w,
+                cx,
+            );
+            assert!(v.table_cell.is_some());
+            v.replace_and_mark_text_in_range(None, "DRAFT", None, w, cx);
+            assert!(
+                v.table_cell
+                    .as_ref()
+                    .unwrap()
+                    .input
+                    .marked_range()
+                    .is_some()
+            );
+
+            v.set_page_readonly(true, cx);
+            assert!(v.table_cell.is_none());
+            let cell_text = match &v
+                .page_snapshot()
+                .unwrap()
+                .block("ro-table")
+                .unwrap()
+                .content
+            {
+                BlockContent::Table(t) => t
+                    .cells
+                    .get(&("row-1".to_string(), "col-0".to_string()))
+                    .map(|c| c.text.plain.clone()),
+                _ => None,
+            };
+            assert_eq!(cell_text.as_deref(), Some("a"));
+        });
+
+        // 2. Caption inline editor: uncommitted preedit & draft must be cleared without mutating doc.
+        update_view(&mut |v, w, cx| {
+            v.set_page_readonly(false, cx);
+            let before = block_caption_text(
+                &v.page_snapshot()
+                    .unwrap()
+                    .block("showcase-image")
+                    .unwrap()
+                    .content,
+            )
+            .map(str::to_string);
+            v.focus_caption("showcase-image".into(), None, 1, false, w, cx);
+            assert!(v.caption_editor.is_some());
+            v.replace_and_mark_text_in_range(None, "DRAFT", None, w, cx);
+            assert!(
+                v.caption_editor
+                    .as_ref()
+                    .unwrap()
+                    .input
+                    .marked_range()
+                    .is_some()
+            );
+
+            v.set_page_readonly(true, cx);
+            assert!(v.caption_editor.is_none());
+            assert!(v.flow.caption_draft.is_none());
+            let after = block_caption_text(
+                &v.page_snapshot()
+                    .unwrap()
+                    .block("showcase-image")
+                    .unwrap()
+                    .content,
+            )
+            .map(str::to_string);
+            assert_eq!(after, before);
+        });
+
+        // 3. Database inline editor: uncommitted preedit must be discarded without mutating doc.
+        update_view(&mut |v, w, cx| {
+            v.set_page_readonly(false, cx);
+            v.set_database_mobile_readonly(false, cx);
+            let before = v
+                .page_snapshot()
+                .unwrap()
+                .block("showcase-db-row-1")
+                .map(|b| b.content.clone());
+            v.focus_database_first_editable_cell(
+                "showcase-database",
+                "showcase-db-row-1",
+                Some(w),
+                cx,
+            );
+            assert!(v.database_input.is_some());
+            v.replace_and_mark_text_in_range(None, "DRAFT", None, w, cx);
+            assert!(
+                v.database_input
+                    .as_ref()
+                    .unwrap()
+                    .anchored
+                    .input
+                    .marked_range()
+                    .is_some()
+            );
+
+            v.set_page_readonly(true, cx);
+            assert!(v.database_input.is_none());
+            let after = v
+                .page_snapshot()
+                .unwrap()
+                .block("showcase-db-row-1")
+                .map(|b| b.content.clone());
+            assert_eq!(after, before);
+        });
+
+        // 4. Edgeless mode isolation: Page-only read-only gate must not clobber active Edgeless label edit.
+        update_view(&mut |v, w, cx| {
+            v.set_page_readonly(false, cx);
+            v.set_edgeless_readonly(false, w, cx);
+            v.set_mode(PlaygroundMode::Edgeless, w, cx);
+        });
+        h.hw.request_frame();
+        update_view(&mut |v, w, cx| {
+            assert!(v.edgeless_begin_inline_edit("collect", w, cx));
+            assert!(v.edgeless.authoring.label_editor().is_some());
+            v.set_page_readonly(true, cx);
+            assert!(
+                v.edgeless.authoring.label_editor().is_some(),
+                "set_page_readonly(true) must not discard an active Edgeless label editor"
+            );
+        });
+    }
+
+    #[test]
+    fn readonly_switch_clears_record_title_editing_and_discards_dirty_scalar_draft() {
+        use std::collections::BTreeMap;
+
+        use blocksuite_playground_doc::{
+            read::BlockContent,
+            schema::{DatabaseCellSpec, DatabaseColumnSpec, DatabaseSpec, DatabaseViewSpec},
+        };
+        use serde_json::json;
+
+        use crate::database_authoring::DatabaseInlineTarget;
+
+        let h = EmbeddedTestHarness::new(1024, 820, 0.0, 0.0, 1024.0, 820.0, PlaygroundMode::Page);
+        let update_view =
+            |f: &mut dyn FnMut(&mut PlaygroundView, &mut Window, &mut Context<PlaygroundView>)| {
+                h.app.update(|cx| {
+                    h.win
+                        .update(cx, |_, window, cx| {
+                            h.editor.update(cx, |v, cx| f(v, window, cx));
+                        })
+                        .unwrap();
+                });
+            };
+        let click_snap = |snap_id: &str| {
+            h.hw.request_frame();
+            let center = h.app.update(|cx| {
+                h.win
+                    .update(cx, |_, window, _| {
+                        let b = window
+                            .frame_snapshot()
+                            .elements
+                            .get(snap_id)
+                            .unwrap_or_else(|| panic!("missing snapshot element {snap_id}"))
+                            .bounds;
+                        point(px(b.x + b.width * 0.5), px(b.y + b.height * 0.5))
+                    })
+                    .unwrap()
+            });
+            h.hw.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+            h.hw.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }));
+            h.hw.request_frame();
+            h.platform.run_until_parked();
+        };
+
+        let click_field = |col_id: &str| {
+            h.hw.request_frame();
+            let center = h.app.update(|cx| {
+                h.win
+                    .update(cx, |_, window, cx| {
+                        let rect = h
+                            .editor
+                            .read(cx)
+                            .record_value_rect(
+                                crate::database_authoring::RecordSlot::Field(col_id),
+                                window,
+                            )
+                            .unwrap_or_else(|| panic!("missing record field rect {col_id}"));
+                        point(px(rect.x + rect.w * 0.5), px(rect.y + rect.h * 0.5))
+                    })
+                    .unwrap()
+            });
+            h.hw.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+            h.hw.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }));
+            h.hw.request_frame();
+            h.platform.run_until_parked();
+        };
+
+        // Seed a database with a number column `col-budget` and one row `"ro-row-1"`.
+        update_view(&mut |v, _, cx| {
+            v.set_database_mobile_readonly(false, cx);
+            v.edit_document(cx, |state| {
+                let page = state.workspace.page_mut(crate::HOME_PAGE_ID).unwrap();
+                let mut cells = BTreeMap::new();
+                cells.insert(
+                    "ro-row-1".to_string(),
+                    BTreeMap::from([("col-budget".to_string(), DatabaseCellSpec::Number(1200.0))]),
+                );
+                page.add_block(
+                    "ro-db",
+                    BlockSpec::Database(DatabaseSpec {
+                        title: "Budget DB".into(),
+                        columns: vec![
+                            DatabaseColumnSpec {
+                                id: "col-title".into(),
+                                column_type: "title".into(),
+                                name: "Title".into(),
+                                data: json!({}),
+                            },
+                            DatabaseColumnSpec {
+                                id: "col-budget".into(),
+                                column_type: "number".into(),
+                                name: "Budget".into(),
+                                data: json!({}),
+                            },
+                        ],
+                        views: vec![DatabaseViewSpec {
+                            id: "v-table".into(),
+                            name: "Table".into(),
+                            mode: "table".into(),
+                            raw: json!({
+                                "columns": [
+                                    { "id": "col-title", "width": 200 },
+                                    { "id": "col-budget", "width": 120 }
+                                ]
+                            }),
+                        }],
+                        cells,
+                    }),
+                    Some("showcase-note"),
+                    None,
+                    1,
+                )
+                .unwrap();
+                page.add_block(
+                    "ro-row-1",
+                    BlockSpec::Paragraph {
+                        paragraph_type: ParagraphType::Text,
+                        text: "Budget Row".into(),
+                    },
+                    Some("ro-db"),
+                    None,
+                    2,
+                )
+                .unwrap();
+            });
+            v.open_database_record_sheet("ro-db", "ro-row-1", cx);
+        });
+        h.hw.request_frame();
+
+        // 1. Dirty ScalarCell draft (`col-budget`) + uncommitted IME preedit must leave the
+        //    CRDT state vector and full update bytes unchanged on both read-only entries.
+        for use_immediate in [false, true] {
+            let label = if use_immediate {
+                "set_readonly_immediate"
+            } else {
+                "set_page_readonly"
+            };
+            click_field("col-budget");
+            update_view(&mut |v, w, cx| {
+                assert!(
+                    matches!(
+                        v.database_input.as_ref().map(|s| &s.target),
+                        Some(DatabaseInlineTarget::ScalarCell { column_id, .. })
+                            if column_id == "col-budget"
+                    ),
+                    "{label}: clicking col-budget must open ScalarCell"
+                );
+                let len = v
+                    .database_input
+                    .as_ref()
+                    .unwrap()
+                    .anchored
+                    .input
+                    .text()
+                    .encode_utf16()
+                    .count();
+                v.replace_text_in_range(Some(0..len), "999", w, cx);
+                v.replace_and_mark_text_in_range(None, "5", None, w, cx);
+                assert!(
+                    v.database_input
+                        .as_ref()
+                        .unwrap()
+                        .anchored
+                        .input
+                        .marked_range()
+                        .is_some(),
+                    "{label}: preedit active on dirty scalar draft"
+                );
+                let before_sv = v.page().unwrap().encode_state_vector_v1().unwrap();
+                let before_update = v.page().unwrap().encode_update_v1().unwrap();
+                if use_immediate {
+                    v.set_readonly_immediate(true, cx);
+                } else {
+                    v.set_page_readonly(true, cx);
+                }
+                assert!(v.database_input.is_none(), "{label}: database_input closed");
+                assert_eq!(
+                    v.page().unwrap().encode_state_vector_v1().unwrap(),
+                    before_sv,
+                    "{label}: dirty scalar draft + preedit must not advance state vector"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_update_v1().unwrap(),
+                    before_update,
+                    "{label}: dirty scalar draft + preedit must not mutate CRDT bytes"
+                );
+                if use_immediate {
+                    v.set_readonly_immediate(false, cx);
+                } else {
+                    v.set_page_readonly(false, cx);
+                }
+            });
+            h.hw.request_frame();
+        }
+
+        // 2. Record title editing -> lock -> unlock -> click `col-budget` -> type digit must
+        //    target `ScalarCell` and write `col-budget`, never mutating the row title.
+        for (use_immediate, digit, expected_num) in [(false, "9", 9.0), (true, "7", 7.0)] {
+            let label = if use_immediate {
+                "set_readonly_immediate"
+            } else {
+                "set_page_readonly"
+            };
+            click_snap("overlay.database_record_sheet.title");
+            update_view(&mut |v, _, cx| {
+                assert!(v.record_title_editing(), "{label}: title_editing active");
+                assert!(matches!(
+                    v.database_input.as_ref().map(|s| &s.target),
+                    Some(DatabaseInlineTarget::RecordTitle { .. })
+                ));
+                if use_immediate {
+                    v.set_readonly_immediate(true, cx);
+                } else {
+                    v.set_page_readonly(true, cx);
+                }
+                assert!(
+                    v.database_input.is_none(),
+                    "{label}: database_input cleared"
+                );
+                assert!(
+                    !v.record_title_editing(),
+                    "{label}: sheet.title_editing must be cleared on read-only lock"
+                );
+                if use_immediate {
+                    v.set_readonly_immediate(false, cx);
+                } else {
+                    v.set_page_readonly(false, cx);
+                }
+            });
+            h.hw.request_frame();
+
+            click_field("col-budget");
+            update_view(&mut |v, w, cx| {
+                assert!(
+                    matches!(
+                        v.database_input.as_ref().map(|s| &s.target),
+                        Some(DatabaseInlineTarget::ScalarCell { column_id, .. })
+                            if column_id == "col-budget"
+                    ),
+                    "{label}: unlocked click on col-budget must target ScalarCell, not RecordTitle"
+                );
+                let len = v
+                    .database_input
+                    .as_ref()
+                    .unwrap()
+                    .anchored
+                    .input
+                    .text()
+                    .encode_utf16()
+                    .count();
+                v.replace_text_in_range(Some(0..len), digit, w, cx);
+                v.finish_inline_targets(
+                    crate::overlays::InlineTargetEnd::CommitPreedit,
+                    Some(w),
+                    Some(cx),
+                );
+                let snap = v.page_snapshot().unwrap();
+                let title = match &snap.block("ro-row-1").unwrap().content {
+                    BlockContent::Paragraph { text, .. } => text.plain.as_str(),
+                    other => panic!("{label}: unexpected row block {other:?}"),
+                };
+                assert_eq!(
+                    title, "Budget Row",
+                    "{label}: row title must stay unchanged"
+                );
+                let budget = match &snap.block("ro-db").unwrap().content {
+                    BlockContent::Database(db) => db
+                        .cells
+                        .get(&("ro-row-1".to_string(), "col-budget".to_string()))
+                        .and_then(|c| c.as_f64()),
+                    other => panic!("{label}: unexpected db block {other:?}"),
+                };
+                assert_eq!(
+                    budget,
+                    Some(expected_num),
+                    "{label}: col-budget must commit the typed number"
+                );
+            });
+            h.hw.request_frame();
+        }
+    }
+
+    #[test]
+    fn set_page_readonly_discards_body_preedit_and_keeps_selection_when_idle() {
+        use ui::EntityInputHandler;
+
+        let h = EmbeddedTestHarness::new(1024, 820, 0.0, 0.0, 1024.0, 820.0, PlaygroundMode::Page);
+        let update_view =
+            |f: &mut dyn FnMut(&mut PlaygroundView, &mut Window, &mut Context<PlaygroundView>)| {
+                h.app.update(|cx| {
+                    h.win
+                        .update(cx, |_, window, cx| {
+                            h.editor.update(cx, |v, cx| f(v, window, cx));
+                        })
+                        .unwrap();
+                });
+            };
+        let para_id = "showcase-intro";
+
+        // 1. Active body IME composition: entering read-only via `set_page_readonly(true)` or
+        //    `set_readonly_immediate(true)` discards `editor.preedit` with 0 CRDT writes, and a
+        //    late `unmark_text` after unlocking must not write the discarded preedit back.
+        for use_immediate in [false, true] {
+            let label = if use_immediate {
+                "set_readonly_immediate"
+            } else {
+                "set_page_readonly"
+            };
+            update_view(&mut |v, w, cx| {
+                v.editor.selection = Some(DocumentSelection::caret(DocPoint::new(para_id, 0)));
+                v.replace_and_mark_text_in_range(None, "nihao", None, w, cx);
+                assert!(v.editor.preedit.is_some(), "{label}: preedit active");
+                assert!(
+                    v.marked_text_range(w, cx).is_some(),
+                    "{label}: marked_text_range active"
+                );
+                let before_sv = v.page().unwrap().encode_state_vector_v1().unwrap();
+                let before_update = v.page().unwrap().encode_update_v1().unwrap();
+                if use_immediate {
+                    v.set_readonly_immediate(true, cx);
+                } else {
+                    v.set_page_readonly(true, cx);
+                }
+                assert!(
+                    v.editor.preedit.is_none(),
+                    "{label}: editor.preedit must be discarded"
+                );
+                assert!(
+                    v.preedit_snapshot_rc().is_none(),
+                    "{label}: preedit_snapshot_rc must be None"
+                );
+                assert!(
+                    v.marked_text_range(w, cx).is_none(),
+                    "{label}: marked_text_range must be None"
+                );
+                if use_immediate {
+                    assert!(
+                        v.editor.selection.is_none(),
+                        "set_readonly_immediate(true) must clear restored collapsed caret"
+                    );
+                }
+                assert_eq!(
+                    v.page().unwrap().encode_state_vector_v1().unwrap(),
+                    before_sv,
+                    "{label}: discarding body preedit must not advance state vector"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_update_v1().unwrap(),
+                    before_update,
+                    "{label}: discarding body preedit must not mutate CRDT bytes"
+                );
+                if use_immediate {
+                    v.set_readonly_immediate(false, cx);
+                } else {
+                    v.set_page_readonly(false, cx);
+                }
+                // Late `unmark_text` after unlocking must be a no-op with 0 CRDT writes.
+                v.unmark_text(w, cx);
+                assert_eq!(
+                    v.page().unwrap().encode_state_vector_v1().unwrap(),
+                    before_sv,
+                    "{label}: late unmark_text after unlock must not advance state vector"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_update_v1().unwrap(),
+                    before_update,
+                    "{label}: late unmark_text after unlock must not mutate CRDT bytes"
+                );
+            });
+        }
+
+        // 2. Non-composing state: `set_page_readonly(true -> false)` preserves selection.
+        update_view(&mut |v, _w, cx| {
+            let saved = Some(DocumentSelection::caret(DocPoint::new(para_id, 0)));
+            v.editor.selection = saved.clone();
+            assert!(v.editor.preedit.is_none());
+            v.set_page_readonly(true, cx);
+            v.set_page_readonly(false, cx);
+            assert_eq!(
+                v.editor.selection, saved,
+                "idle set_page_readonly(true -> false) must preserve selection"
+            );
+        });
+    }
+
+    #[test]
+    fn set_readonly_immediate_discards_edgeless_label_active_note_table_and_body_preedit() {
+        use ui::EntityInputHandler;
+
+        let h =
+            EmbeddedTestHarness::new(1024, 820, 0.0, 0.0, 1024.0, 820.0, PlaygroundMode::Edgeless);
+        let update_view =
+            |f: &mut dyn FnMut(&mut PlaygroundView, &mut Window, &mut Context<PlaygroundView>)| {
+                h.app.update(|cx| {
+                    h.win
+                        .update(cx, |_, window, cx| {
+                            h.editor.update(cx, |v, cx| f(v, window, cx));
+                        })
+                        .unwrap();
+                });
+            };
+
+        // Seed a 2x2 table block inside `showcase-note` for the Active Note `table_cell` case.
+        update_view(&mut |v, _w, cx| {
+            v.edit_document(cx, |state| {
+                let rows = vec![vec!["a".to_owned(), "b".to_owned()]; 2];
+                let page = state.workspace.page_mut(crate::HOME_PAGE_ID).unwrap();
+                page.add_block(
+                    "ro-table",
+                    BlockSpec::Table { rows },
+                    Some("showcase-note"),
+                    None,
+                    1,
+                )
+                .unwrap();
+            });
+        });
+        h.hw.request_frame();
+        let (table_id, row_id, col_id) = (
+            "ro-table".to_owned(),
+            "row-1".to_owned(),
+            "col-0".to_owned(),
+        );
+
+        for preset_page_readonly in [false, true] {
+            let tag = format!("preset_page_ro={preset_page_readonly}");
+
+            // A. Edgeless Shape label (`collect`) IME preedit must be discarded with 0 CRDT writes.
+            update_view(&mut |v, w, cx| {
+                v.set_readonly_immediate(false, cx);
+                if preset_page_readonly {
+                    v.set_page_readonly(true, cx);
+                }
+                assert!(v.edgeless_begin_inline_edit("collect", w, cx));
+                v.replace_and_mark_text_in_range(None, "label-ime", None, w, cx);
+                assert!(
+                    v.edgeless
+                        .authoring
+                        .label_editor()
+                        .and_then(|e| e.input.marked_range())
+                        .is_some(),
+                    "{tag}: label preedit active"
+                );
+                let before_sv = v.page().unwrap().encode_state_vector_v1().unwrap();
+                let before_update = v.page().unwrap().encode_update_v1().unwrap();
+                v.set_readonly_immediate(true, cx);
+                assert!(
+                    v.edgeless.authoring.inline_edit.is_none(),
+                    "{tag}: label inline_edit must be cleared"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_state_vector_v1().unwrap(),
+                    before_sv,
+                    "{tag}: label preedit must not advance state vector"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_update_v1().unwrap(),
+                    before_update,
+                    "{tag}: label preedit must not mutate CRDT bytes"
+                );
+                v.set_readonly_immediate(false, cx);
+                v.unmark_text(w, cx);
+                assert_eq!(
+                    v.page().unwrap().encode_state_vector_v1().unwrap(),
+                    before_sv,
+                    "{tag}: late unmark_text after label discard must not advance state vector"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_update_v1().unwrap(),
+                    before_update,
+                    "{tag}: late unmark_text after label discard must not mutate CRDT bytes"
+                );
+            });
+
+            // B. Edgeless Active Note `table_cell` IME preedit must be discarded with 0 CRDT writes.
+            update_view(&mut |v, w, cx| {
+                v.set_readonly_immediate(false, cx);
+                if preset_page_readonly {
+                    v.set_page_readonly(true, cx);
+                }
+                assert!(v.edgeless_begin_inline_edit("showcase-note", w, cx));
+                v.focus_table_cell(
+                    table_id.clone(),
+                    row_id.clone(),
+                    col_id.clone(),
+                    None,
+                    w,
+                    cx,
+                );
+                assert!(v.table_cell.is_some(), "{tag}: table_cell focused");
+                v.replace_and_mark_text_in_range(None, "cell-ime", None, w, cx);
+                assert!(
+                    v.table_cell
+                        .as_ref()
+                        .and_then(|c| c.input.marked_range())
+                        .is_some(),
+                    "{tag}: Active Note table_cell preedit active"
+                );
+                let before_sv = v.page().unwrap().encode_state_vector_v1().unwrap();
+                let before_update = v.page().unwrap().encode_update_v1().unwrap();
+                v.set_readonly_immediate(true, cx);
+                assert!(v.table_cell.is_none(), "{tag}: table_cell cleared");
+                assert!(
+                    v.edgeless.authoring.inline_edit.is_none(),
+                    "{tag}: Active Note inline_edit cleared"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_state_vector_v1().unwrap(),
+                    before_sv,
+                    "{tag}: Active Note table_cell preedit must not advance state vector"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_update_v1().unwrap(),
+                    before_update,
+                    "{tag}: Active Note table_cell preedit must not mutate CRDT bytes"
+                );
+                v.set_readonly_immediate(false, cx);
+                v.unmark_text(w, cx);
+                assert_eq!(
+                    v.page().unwrap().encode_state_vector_v1().unwrap(),
+                    before_sv,
+                    "{tag}: late unmark_text after table_cell discard must not advance state vector"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_update_v1().unwrap(),
+                    before_update,
+                    "{tag}: late unmark_text after table_cell discard must not mutate CRDT bytes"
+                );
+            });
+
+            // C. Edgeless Active Note body `editor.preedit` must be discarded with 0 CRDT writes.
+            update_view(&mut |v, w, cx| {
+                v.set_readonly_immediate(false, cx);
+                if preset_page_readonly {
+                    v.set_page_readonly(true, cx);
+                }
+                assert!(v.edgeless_begin_inline_edit("showcase-note", w, cx));
+                v.editor.selection =
+                    Some(DocumentSelection::caret(DocPoint::new("showcase-intro", 0)));
+                v.replace_and_mark_text_in_range(None, "note-ime", None, w, cx);
+                assert!(
+                    v.editor.preedit.is_some(),
+                    "{tag}: Active Note preedit active"
+                );
+                let before_sv = v.page().unwrap().encode_state_vector_v1().unwrap();
+                let before_update = v.page().unwrap().encode_update_v1().unwrap();
+                v.set_readonly_immediate(true, cx);
+                assert!(
+                    v.editor.preedit.is_none(),
+                    "{tag}: Active Note preedit cleared"
+                );
+                assert!(
+                    v.preedit_snapshot_rc().is_none(),
+                    "{tag}: Active Note preedit_snapshot_rc cleared"
+                );
+                assert!(
+                    v.edgeless.authoring.inline_edit.is_none(),
+                    "{tag}: Active Note inline_edit cleared"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_state_vector_v1().unwrap(),
+                    before_sv,
+                    "{tag}: Active Note body preedit must not advance state vector"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_update_v1().unwrap(),
+                    before_update,
+                    "{tag}: Active Note body preedit must not mutate CRDT bytes"
+                );
+                v.set_readonly_immediate(false, cx);
+                v.unmark_text(w, cx);
+                assert_eq!(
+                    v.page().unwrap().encode_state_vector_v1().unwrap(),
+                    before_sv,
+                    "{tag}: late unmark_text after body discard must not advance state vector"
+                );
+                assert_eq!(
+                    v.page().unwrap().encode_update_v1().unwrap(),
+                    before_update,
+                    "{tag}: late unmark_text after body discard must not mutate CRDT bytes"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn page_readonly_table_context_menu_does_not_focus_cell_or_enable_write_actions() {
+        let h = EmbeddedTestHarness::new(1024, 820, 0.0, 0.0, 1024.0, 820.0, PlaygroundMode::Page);
+        let update_view =
+            |f: &mut dyn FnMut(&mut PlaygroundView, &mut Window, &mut Context<PlaygroundView>)| {
+                h.app.update(|cx| {
+                    h.win
+                        .update(cx, |_, window, cx| {
+                            h.editor.update(cx, |v, cx| f(v, window, cx));
+                        })
+                        .unwrap();
+                });
+            };
+
+        // Seed a 2x2 table block for the read-only Page table context-menu test.
+        update_view(&mut |v, _w, cx| {
+            v.edit_document(cx, |state| {
+                let rows = vec![vec!["a".to_owned(), "b".to_owned()]; 2];
+                let page = state.workspace.page_mut(crate::HOME_PAGE_ID).unwrap();
+                page.add_block(
+                    "ro-table",
+                    BlockSpec::Table { rows },
+                    Some("showcase-note"),
+                    None,
+                    1,
+                )
+                .unwrap();
+            });
+        });
+        h.hw.request_frame();
+
+        update_view(&mut |v, w, cx| {
+            let layout = v.flow_layout().expect("page layout");
+            let table_block = layout
+                .blocks
+                .iter()
+                .find(|b| b.block_id == "ro-table")
+                .expect("ro-table layout");
+            let cell = table_block
+                .body
+                .table_cells
+                .iter()
+                .find(|c| c.row_id == "row-1" && c.column_id == "col-0")
+                .expect("ro-table cell (row-1, col-0)");
+            let wx = table_block.x + cell.rect.x + cell.rect.w * 0.5;
+            let wy = table_block.y + cell.rect.y + cell.rect.h * 0.5;
+            v.scroll_y = (wy - 160.0).max(0.0);
+            let (origin, canvas_size) = v.canvas_rect(w);
+            let geom = v.current_page_geometry(f32::from(canvas_size.width));
+            let sx = f32::from(origin.x) + geom.column_x + wx;
+            let sy = f32::from(origin.y) + wy - v.scroll_y;
+
+            // 1. Positive control (writable): right-clicking the exact `ro-table` cell focuses
+            //    `table_cell` on that cell and enables write actions (`Paste`), and switching to
+            //    read-only closes the context menu and clears `table_cell`.
+            v.set_page_readonly(false, cx);
+            assert!(v.open_context_menu_at(sx, sy, w, cx));
+            let focused = v
+                .table_cell
+                .as_ref()
+                .expect("writable right-click must focus ro-table cell");
+            assert_eq!(focused.block_id, "ro-table");
+            assert_eq!(focused.row_id, "row-1");
+            assert_eq!(focused.column_id, "col-0");
+            let writable_menu = v
+                .overlays
+                .context_menu()
+                .expect("context menu open in writable mode");
+            assert!(
+                writable_menu.can_paste,
+                "writable table cell context menu must enable Paste"
+            );
+
+            v.set_page_readonly(true, cx);
+            assert!(
+                v.overlays.context_menu().is_none(),
+                "entering page_readonly must close open context_menu"
+            );
+            assert!(
+                v.context_menu_target.is_none(),
+                "entering page_readonly must clear context_menu_target"
+            );
+            assert!(
+                v.table_cell.is_none(),
+                "entering page_readonly must clear focused table_cell"
+            );
+
+            // 2. Read-only mode at the exact same cell coordinates must NOT focus `table_cell`,
+            //    must disable `Cut` and `Paste`, and must write zero CRDT updates.
+            let before_sv = v.page().unwrap().encode_state_vector_v1().unwrap();
+            let before_update = v.page().unwrap().encode_update_v1().unwrap();
+            assert!(v.open_context_menu_at(sx, sy, w, cx));
+            assert!(
+                v.table_cell.is_none(),
+                "right-clicking a table cell in page_readonly must not activate inline editing"
+            );
+            let menu = v
+                .overlays
+                .context_menu()
+                .expect("context menu open in page_readonly");
+            assert!(!menu.can_cut, "page_readonly context menu must disable Cut");
+            assert!(
+                !menu.can_paste,
+                "page_readonly context menu must disable Paste"
+            );
+            assert_eq!(
+                v.page().unwrap().encode_state_vector_v1().unwrap(),
+                before_sv,
+                "page_readonly right-click on ro-table cell must not advance state vector"
+            );
+            assert_eq!(
+                v.page().unwrap().encode_update_v1().unwrap(),
+                before_update,
+                "page_readonly right-click on ro-table cell must not mutate CRDT bytes"
+            );
+        });
+    }
+
+    #[test]
+    fn set_edgeless_readonly_discards_standalone_canvas_media_caption_without_writing_doc() {
+        use ui::EntityInputHandler;
+
+        let h =
+            EmbeddedTestHarness::new(1024, 820, 0.0, 0.0, 1024.0, 820.0, PlaygroundMode::Edgeless);
+        let update_view =
+            |f: &mut dyn FnMut(&mut PlaygroundView, &mut Window, &mut Context<PlaygroundView>)| {
+                h.app.update(|cx| {
+                    h.win
+                        .update(cx, |_, window, cx| {
+                            h.editor.update(cx, |v, cx| f(v, window, cx));
+                        })
+                        .unwrap();
+                });
+            };
+
+        // Seed a standalone canvas image block directly under `showcase-surface` (not in a Note).
+        update_view(&mut |v, _w, cx| {
+            v.edit_document(cx, |state| {
+                let page = state.workspace.page_mut(crate::HOME_PAGE_ID).unwrap();
+                page.add_block(
+                    "ro-canvas-img",
+                    BlockSpec::Image {
+                        source_id: crate::SHOWCASE_IMAGE_ID.to_string(),
+                        caption: String::new(),
+                        width: 320.0,
+                        height: 200.0,
+                        xywh: Some("[120,120,320,200]".to_string()),
+                    },
+                    Some("showcase-surface"),
+                    None,
+                    1,
+                )
+                .unwrap();
+            });
+        });
+        h.hw.request_frame();
+
+        // 1. Standalone canvas image `MediaCaption` with uncommitted preedit/draft must be
+        //    discarded by `set_edgeless_readonly(true)` with 0 CRDT writes, and late `unmark_text`
+        //    both while locked and after unlocking must write nothing.
+        update_view(&mut |v, w, cx| {
+            v.set_edgeless_readonly(false, w, cx);
+            assert!(
+                v.edgeless.authoring.editing_spatial_block().is_none(),
+                "standalone canvas image must not require Active Note spatial edit"
+            );
+            v.focus_caption("ro-canvas-img".into(), None, 1, false, w, cx);
+            assert!(
+                v.caption_editor.is_some(),
+                "standalone canvas caption editor must open"
+            );
+            v.replace_and_mark_text_in_range(None, "canvas-caption-ime", None, w, cx);
+            assert!(
+                v.caption_editor
+                    .as_ref()
+                    .and_then(|ed| ed.input.marked_range())
+                    .is_some(),
+                "caption preedit must be active"
+            );
+            assert!(
+                v.flow.caption_draft.is_some(),
+                "caption draft must be populated during composition"
+            );
+            let before_sv = v.page().unwrap().encode_state_vector_v1().unwrap();
+            let before_update = v.page().unwrap().encode_update_v1().unwrap();
+
+            v.set_edgeless_readonly(true, w, cx);
+            assert!(
+                v.caption_editor.is_none(),
+                "set_edgeless_readonly(true) must discard standalone canvas caption_editor"
+            );
+            assert!(
+                v.flow.caption_draft.is_none(),
+                "set_edgeless_readonly(true) must clear flow.caption_draft"
+            );
+            assert_eq!(
+                v.page().unwrap().encode_state_vector_v1().unwrap(),
+                before_sv,
+                "discarding standalone canvas caption must not advance state vector"
+            );
+            assert_eq!(
+                v.page().unwrap().encode_update_v1().unwrap(),
+                before_update,
+                "discarding standalone canvas caption must not mutate CRDT bytes"
+            );
+
+            // Late `unmark_text` while locked must write nothing.
+            v.unmark_text(w, cx);
+            assert_eq!(
+                v.page().unwrap().encode_state_vector_v1().unwrap(),
+                before_sv,
+                "late unmark_text while locked must not advance state vector"
+            );
+            assert_eq!(
+                v.page().unwrap().encode_update_v1().unwrap(),
+                before_update,
+                "late unmark_text while locked must not mutate CRDT bytes"
+            );
+
+            // Late `unmark_text` after unlocking must also write nothing.
+            v.set_edgeless_readonly(false, w, cx);
+            v.unmark_text(w, cx);
+            assert_eq!(
+                v.page().unwrap().encode_state_vector_v1().unwrap(),
+                before_sv,
+                "late unmark_text after unlock must not advance state vector"
+            );
+            assert_eq!(
+                v.page().unwrap().encode_update_v1().unwrap(),
+                before_update,
+                "late unmark_text after unlock must not mutate CRDT bytes"
+            );
+        });
+
+        // 2. Page-mode isolation: `set_edgeless_readonly(true)` in Page mode must not clobber an
+        //    active Page caption editor.
+        update_view(&mut |v, w, cx| {
+            v.set_mode(PlaygroundMode::Page, w, cx);
+            v.set_page_readonly(false, cx);
+            v.set_edgeless_readonly(false, w, cx);
+        });
+        h.hw.request_frame();
+        update_view(&mut |v, w, cx| {
+            v.focus_caption("showcase-image".into(), None, 1, false, w, cx);
+            assert!(v.caption_editor.is_some());
+            v.set_edgeless_readonly(true, w, cx);
+            assert!(
+                v.caption_editor.is_some(),
+                "set_edgeless_readonly(true) in Page mode must not discard a Page caption editor"
+            );
         });
     }
 }

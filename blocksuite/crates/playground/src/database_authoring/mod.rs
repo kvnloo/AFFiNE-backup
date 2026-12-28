@@ -101,7 +101,7 @@ mod tests_view_state_layout_reuse;
 pub(crate) use dnd::DatabaseDropSettle;
 pub(crate) use dnd_grouped::DatabaseDragState;
 pub(crate) use hover::DatabaseHoverState;
-pub(crate) use inline::DatabaseInlineSession;
+pub(crate) use inline::{DatabaseInlineSession, DatabaseInlineTarget};
 pub(crate) use paint_hover_controls::paint_calc_footer_hover_label;
 
 use blocksuite_editor::{
@@ -196,6 +196,11 @@ impl PlaygroundView {
             .database_input
             .take_if(|d| keep_block != Some(d.target.block_id()))
         {
+            if matches!(session.target, DatabaseInlineTarget::RecordTitle { .. })
+                && let Some(sheet) = self.database_record_sheet.as_mut()
+            {
+                sheet.title_editing = false;
+            }
             // The layout of the session's block can show the preedit of the session.
             self.flow
                 .database_state

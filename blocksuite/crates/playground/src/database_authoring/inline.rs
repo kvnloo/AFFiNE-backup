@@ -782,6 +782,7 @@ impl PlaygroundView {
             .database_state
             .authoring_mut(&block_id)
             .dismiss_popovers();
+        self.flow.database_state.mark_dirty(&block_id);
         true
     }
 }

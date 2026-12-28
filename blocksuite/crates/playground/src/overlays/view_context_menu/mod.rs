@@ -172,6 +172,7 @@ impl PlaygroundView {
 
         Some(match self.mode {
             PlaygroundMode::Page => {
+                let readonly = self.page_readonly;
                 let (_, canvas_size) = self.canvas_rect(window);
                 let geom = self.current_page_geometry(f32::from(canvas_size.width));
                 let (wx, wy) = self.window_to_page_world(point(px(x), px(y)), geom.column_x);
@@ -182,7 +183,7 @@ impl PlaygroundView {
                 {
                     self.dismiss_overlay_text_fields(window, cx);
                     self.clear_body_selection(window, cx);
-                    if !keep_cell_sel {
+                    if !readonly && !keep_cell_sel {
                         self.focus_table_cell(block_id, row_id, col_id, Some((x, y)), window, cx);
                     }
                     let has_sel = self
@@ -192,14 +193,22 @@ impl PlaygroundView {
                     return Some(ResolvedContextMenu {
                         target: self.capture_context_target(),
                         can_copy: has_sel,
-                        can_cut: has_sel,
-                        can_paste: true,
+                        can_cut: !readonly && has_sel,
+                        can_paste: !readonly,
                         link_url,
                     });
                 }
 
                 self.dismiss_overlay_text_fields(window, cx);
-                self.finish_inline_targets(InlineTargetEnd::CommitPreedit, Some(window), Some(cx));
+                self.finish_inline_targets(
+                    if readonly {
+                        InlineTargetEnd::DiscardPreedit
+                    } else {
+                        InlineTargetEnd::CommitPreedit
+                    },
+                    Some(window),
+                    Some(cx),
+                );
                 let Some(layout) = self.flow_layout() else {
                     self.clear_body_selection(window, cx);
                     return Some(non_editable(self, link_url));
@@ -225,7 +234,7 @@ impl PlaygroundView {
                         target: self.capture_context_target(),
                         can_copy: false,
                         can_cut: false,
-                        can_paste: true,
+                        can_paste: !readonly,
                         link_url,
                     });
                 };
@@ -241,14 +250,15 @@ impl PlaygroundView {
                         self.announce_selection(cx);
                         window.notify_text_input_changed(&self.editor_focus);
                     }
-                    let can_paste = layout.blocks.iter().any(|b| {
-                        self.editor.block_selection.contains(&b.block_id)
-                            && !matches!(b.body.kind, FlowKind::Title)
-                    });
+                    let can_paste = !readonly
+                        && layout.blocks.iter().any(|b| {
+                            self.editor.block_selection.contains(&b.block_id)
+                                && !matches!(b.body.kind, FlowKind::Title)
+                        });
                     return Some(ResolvedContextMenu {
                         target: self.capture_context_target(),
                         can_copy: true,
-                        can_cut: true,
+                        can_cut: !readonly,
                         can_paste,
                         link_url,
                     });
@@ -274,8 +284,8 @@ impl PlaygroundView {
                 ResolvedContextMenu {
                     target: self.capture_context_target(),
                     can_copy: has_sel,
-                    can_cut: has_sel,
-                    can_paste: true,
+                    can_cut: !readonly && has_sel,
+                    can_paste: !readonly,
                     link_url,
                 }
             }
