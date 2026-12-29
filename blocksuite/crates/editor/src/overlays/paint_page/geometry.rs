@@ -1,6 +1,8 @@
 //! Pure geometry, hit-testing, and block-tree helpers for Page-layer overlays.
 
-use blocksuite_playground_doc::read::{BlockContent, BlockNode, RichText};
+use blocksuite_playground_doc::read::{
+    BlockContent, BlockNode, MAX_BLOCK_DEPTH, PageSnapshot, RichText,
+};
 use ui::{App, Context, Div, Hsla, Window, canvas, div, prelude::*, px};
 
 use crate::{
@@ -434,7 +436,7 @@ pub struct BlockSelectionVisualItem {
 /// `<affine-block-selection>`. Selected descendants already covered by a selected ancestor
 /// are skipped so nested highlights do not double-blend.
 pub fn block_selection_visual_rects(
-    snapshot: Option<&blocksuite_playground_doc::read::PageSnapshot>,
+    snapshot: Option<&PageSnapshot>,
     layout: &FlowLayout,
     selected_ids: &[String],
 ) -> Vec<FlowRect> {
@@ -444,12 +446,186 @@ pub fn block_selection_visual_rects(
         .collect()
 }
 
+fn visual_item_for_block(
+    block: &FlowBlock,
+    own: (f32, f32, f32, f32),
+    merged: (f32, f32, f32, f32),
+) -> BlockSelectionVisualItem {
+    if block.body.kind == FlowKind::SurfaceRef && own == merged {
+        let r = block.rect();
+        let card_h = block.body.content_height();
+        let (cl, ct, cr, cb) = (r.x, r.y, r.right(), r.y + card_h);
+        BlockSelectionVisualItem {
+            rect: FlowRect::new(cl, ct, cr - cl, cb - ct),
+            is_surface_ref: true,
+        }
+    } else {
+        let (left, top, right, bottom) = merged;
+        BlockSelectionVisualItem {
+            rect: FlowRect::new(left, top, right - left, bottom - top),
+            is_surface_ref: false,
+        }
+    }
+}
+
+fn has_selected_root_ancestor(
+    snapshot: &PageSnapshot,
+    id: &str,
+    selected: &std::collections::HashSet<&str>,
+    visited_nodes: &mut usize,
+    walk_budget: usize,
+) -> Option<bool> {
+    let mut cur = id;
+    for step in 0..MAX_BLOCK_DEPTH {
+        if snapshot.root.as_ref().is_some_and(|r| r.id == cur) {
+            return Some(false);
+        }
+        *visited_nodes = visited_nodes.saturating_add(step + 1);
+        if *visited_nodes > walk_budget {
+            return None;
+        }
+        let (parent, _) = snapshot.parent_of(cur)?;
+        let parent_id = parent.id.as_str();
+        if selected.contains(parent_id) {
+            return Some(true);
+        }
+        cur = parent_id;
+    }
+    None
+}
+
+/// Indexed fast path for small block selections on an indexed snapshot (which guarantees
+/// unique block IDs across `root` and `detached`). Returns `None` if a selected block sits
+/// outside the `root` tree or walking exceeds half the layout size so the caller falls back
+/// to the full scan.
+#[inline(never)]
+fn try_block_selection_visual_items_indexed(
+    snapshot: &PageSnapshot,
+    layout: &FlowLayout,
+    selected_ids: &[String],
+) -> Option<Vec<BlockSelectionVisualItem>> {
+    use std::collections::{HashMap, HashSet};
+
+    let selected_set: Option<HashSet<&str>> =
+        (selected_ids.len() > 1).then(|| selected_ids.iter().map(String::as_str).collect());
+    let has_duplicates = selected_set
+        .as_ref()
+        .is_some_and(|set| set.len() < selected_ids.len());
+    let mut cached_items: HashMap<&str, Option<BlockSelectionVisualItem>> = if has_duplicates {
+        HashMap::with_capacity(selected_set.as_ref().map_or(0, HashSet::len))
+    } else {
+        HashMap::new()
+    };
+
+    let walk_budget = layout.blocks.len() / 2;
+    let mut visited_nodes = 0usize;
+    let mut lookups = 0u64;
+    let mut walk_stack: Vec<&BlockNode> = Vec::new();
+    let mut out = Vec::with_capacity(selected_ids.len());
+
+    for block_id in selected_ids {
+        let id = block_id.as_str();
+        if has_duplicates && let Some(cached) = cached_items.get(id) {
+            if let Some(item) = *cached {
+                out.push(item);
+            }
+            continue;
+        }
+
+        lookups += 1;
+        let Some(own_block) = layout.block(id) else {
+            if has_duplicates {
+                cached_items.insert(id, None);
+            }
+            continue;
+        };
+
+        if let Some(selected) = selected_set.as_ref() {
+            match has_selected_root_ancestor(
+                snapshot,
+                id,
+                selected,
+                &mut visited_nodes,
+                walk_budget,
+            ) {
+                Some(true) => {
+                    if has_duplicates {
+                        cached_items.insert(id, None);
+                    }
+                    continue;
+                }
+                Some(false) => {}
+                None => {
+                    record_selection_geometry_work(|work| work.block_lookups += lookups);
+                    return None;
+                }
+            }
+        }
+
+        let r = own_block.rect();
+        let own = (r.x, r.y, r.right(), r.bottom());
+        let mut merged = own;
+
+        if let Some(node) = snapshot.block(id)
+            && !node.children.is_empty()
+        {
+            walk_stack.clear();
+            if visited_nodes
+                .saturating_add(walk_stack.len())
+                .saturating_add(node.children.len())
+                > walk_budget
+            {
+                record_selection_geometry_work(|work| work.block_lookups += lookups);
+                return None;
+            }
+            walk_stack.extend(node.children.iter().rev());
+            while let Some(desc) = walk_stack.pop() {
+                visited_nodes += 1;
+                if visited_nodes > walk_budget {
+                    record_selection_geometry_work(|work| work.block_lookups += lookups);
+                    return None;
+                }
+                lookups += 1;
+                if let Some(desc_block) = layout.block(&desc.id) {
+                    let dr = desc_block.rect();
+                    merged = (
+                        merged.0.min(dr.x),
+                        merged.1.min(dr.y),
+                        merged.2.max(dr.right()),
+                        merged.3.max(dr.bottom()),
+                    );
+                }
+                if !desc.children.is_empty() {
+                    if visited_nodes
+                        .saturating_add(walk_stack.len())
+                        .saturating_add(desc.children.len())
+                        > walk_budget
+                    {
+                        record_selection_geometry_work(|work| work.block_lookups += lookups);
+                        return None;
+                    }
+                    walk_stack.extend(desc.children.iter().rev());
+                }
+            }
+        }
+
+        let item = visual_item_for_block(own_block, own, merged);
+        if has_duplicates {
+            cached_items.insert(id, Some(item));
+        }
+        out.push(item);
+    }
+
+    record_selection_geometry_work(|work| work.block_lookups += lookups);
+    Some(out)
+}
+
 /// World-space selection highlight items for `block_selection`.
 ///
 /// `FlowKind::SurfaceRef` uses `BlockBody::content_height()` so its focused border wraps
 /// only the card body and excludes any sibling caption below it.
 pub fn block_selection_visual_items(
-    snapshot: Option<&blocksuite_playground_doc::read::PageSnapshot>,
+    snapshot: Option<&PageSnapshot>,
     layout: &FlowLayout,
     selected_ids: &[String],
 ) -> Vec<BlockSelectionVisualItem> {
@@ -457,6 +633,26 @@ pub fn block_selection_visual_items(
 
     if selected_ids.is_empty() {
         return Vec::new();
+    }
+
+    let Some(snap) = snapshot else {
+        record_selection_geometry_work(|work| work.block_lookups += selected_ids.len() as u64);
+        let mut out = Vec::with_capacity(selected_ids.len());
+        for block_id in selected_ids {
+            if let Some(block) = layout.block(block_id) {
+                let r = block.rect();
+                let own = (r.x, r.y, r.right(), r.bottom());
+                out.push(visual_item_for_block(block, own, own));
+            }
+        }
+        return out;
+    };
+
+    if selected_ids.len().saturating_mul(8) < layout.blocks.len()
+        && snap.ensure_indexed()
+        && let Some(items) = try_block_selection_visual_items_indexed(snap, layout, selected_ids)
+    {
+        return items;
     }
 
     record_selection_geometry_work(|work| work.block_lookups += layout.blocks.len() as u64);
@@ -469,7 +665,7 @@ pub fn block_selection_visual_items(
             layout_bounds.entry(block.block_id.as_str())
         {
             entry.insert((r.x, r.y, r.right(), r.bottom()));
-            if block.body.kind == crate::block_flow::FlowKind::SurfaceRef {
+            if block.body.kind == FlowKind::SurfaceRef {
                 let card_h = block.body.content_height();
                 surface_ref_card_bounds
                     .insert(block.block_id.as_str(), (r.x, r.y, r.right(), r.y + card_h));
@@ -553,20 +749,18 @@ pub fn block_selection_visual_items(
         subtree
     }
 
-    if let Some(snap) = snapshot {
-        if let Some(root) = snap.root.as_ref() {
-            walk_root(
-                root,
-                false,
-                &selected_set,
-                &layout_bounds,
-                &mut covered_descendants,
-                &mut merged_bounds,
-            );
-        }
-        for detached in &snap.detached {
-            walk_detached(detached, &selected_set, &layout_bounds, &mut merged_bounds);
-        }
+    if let Some(root) = snap.root.as_ref() {
+        walk_root(
+            root,
+            false,
+            &selected_set,
+            &layout_bounds,
+            &mut covered_descendants,
+            &mut merged_bounds,
+        );
+    }
+    for detached in &snap.detached {
+        walk_detached(detached, &selected_set, &layout_bounds, &mut merged_bounds);
     }
 
     let mut out = Vec::with_capacity(selected_ids.len());
@@ -1088,6 +1282,432 @@ mod tests {
                 block_selection_visual_items(Some(&snap), &layout, &selected),
                 expected,
                 "case `{label}` mismatch"
+            );
+        }
+    }
+
+    #[test]
+    fn block_selection_visual_items_indexed_fast_path_matches_reference_and_bounds_lookups() {
+        const TOTAL: usize = 10_000;
+        let mut note_children = Vec::with_capacity(TOTAL);
+        let mut blocks = Vec::with_capacity(TOTAL);
+
+        // Container with 200 visible descendants.
+        let sub_children: Vec<BlockNode> = (0..200)
+            .map(|i| {
+                let id = format!("sub-{i}");
+                blocks.push(make_block(&id, 34.0, (i + 1) as f32 * 24.0, 360.0, 20.0));
+                make_node(&id, vec![])
+            })
+            .collect();
+        blocks.insert(0, make_block("sub-root", 10.0, 0.0, 400.0, 22.0));
+        note_children.push(make_node("sub-root", sub_children));
+
+        // Flat leaves filling out 10,000 total blocks.
+        for i in 0..(TOTAL - 201) {
+            let id = format!("p-{i}");
+            blocks.push(make_block(&id, 10.0, (i + 205) as f32 * 24.0, 400.0, 20.0));
+            note_children.push(make_node(&id, vec![]));
+        }
+
+        let snap = PageSnapshot {
+            doc_id: "large-doc".into(),
+            surface_ref_registration: Default::default(),
+            root: Some(make_node("root", vec![make_node("note", note_children)])),
+            detached: vec![],
+            lookup: Default::default(),
+        };
+        let layout = make_layout(blocks);
+        assert!(snap.ensure_indexed());
+
+        let fifty_leaves: Vec<String> = (1000..1050).map(|i| format!("p-{i}")).collect();
+        let fifty_with_dups: Vec<String> = (1000..1025)
+            .flat_map(|i| [format!("p-{i}"), format!("p-{i}")])
+            .collect();
+        let cases: Vec<(&str, Option<&PageSnapshot>, Vec<String>, u64)> = vec![
+            ("fifty_leaves", Some(&snap), fifty_leaves.clone(), 50),
+            ("single_leaf", Some(&snap), vec!["p-5000".into()], 1),
+            ("subtree_200", Some(&snap), vec!["sub-root".into()], 201),
+            ("duplicate_ids", Some(&snap), fifty_with_dups, 25),
+            ("no_snapshot", None, fifty_leaves, 50),
+        ];
+
+        for (label, maybe_snap, selected, expected_lookups) in cases {
+            let before = super::selection_geometry_work().block_lookups;
+            let actual = block_selection_visual_rects(maybe_snap, &layout, &selected);
+            let lookups = super::selection_geometry_work().block_lookups - before;
+            let expected = ref_block_selection_visual_rects(maybe_snap, &layout, &selected);
+            assert_eq!(actual, expected, "case `{label}` rect mismatch");
+            assert_eq!(lookups, expected_lookups, "case `{label}` lookup count");
+        }
+    }
+
+    #[test]
+    fn block_selection_visual_items_guards_hidden_ancestor_detached_duplicates_and_budget() {
+        // Guard 1 & 2: indexed snapshot with hidden selected ancestor covering visible descendants,
+        // and nested detached blocks that must not cover each other.
+        let mut children = Vec::with_capacity(260);
+        let mut blocks = Vec::with_capacity(260);
+        children.push(make_node(
+            "hidden-parent",
+            vec![make_node(
+                "vis-child",
+                vec![make_node("vis-grandchild", vec![])],
+            )],
+        ));
+        blocks.push(make_block("vis-child", 34.0, 20.0, 300.0, 20.0));
+        blocks.push(make_block("vis-grandchild", 58.0, 44.0, 280.0, 20.0));
+
+        // Container with 220 visible descendants (> layout.blocks.len() / 2) to test budget fallback.
+        let big_children: Vec<BlockNode> = (0..220)
+            .map(|i| {
+                let id = format!("big-{i}");
+                blocks.push(make_block(&id, 34.0, (i + 5) as f32 * 24.0, 300.0, 20.0));
+                make_node(&id, vec![])
+            })
+            .collect();
+        blocks.push(make_block("big-root", 10.0, 100.0, 340.0, 20.0));
+        children.push(make_node("big-root", big_children));
+
+        for i in 0..80 {
+            let id = format!("pad-{i}");
+            blocks.push(make_block(&id, 10.0, (i + 240) as f32 * 24.0, 300.0, 20.0));
+            children.push(make_node(&id, vec![]));
+        }
+        blocks.push(make_block("det-parent", 10.0, 8000.0, 200.0, 24.0));
+        blocks.push(make_block("det-child", 34.0, 8030.0, 180.0, 24.0));
+
+        let snap = PageSnapshot {
+            doc_id: "guards-doc".into(),
+            surface_ref_registration: Default::default(),
+            root: Some(make_node("root", children)),
+            detached: vec![make_node(
+                "det-parent",
+                vec![make_node("det-child", vec![])],
+            )],
+            lookup: Default::default(),
+        };
+        let layout = make_layout(blocks);
+        assert!(snap.ensure_indexed());
+
+        // Hidden ancestor not in layout still suppresses its visible descendants.
+        let hidden_sel = vec![
+            "hidden-parent".to_string(),
+            "vis-child".to_string(),
+            "vis-grandchild".to_string(),
+        ];
+        assert_eq!(
+            block_selection_visual_rects(Some(&snap), &layout, &hidden_sel),
+            ref_block_selection_visual_rects(Some(&snap), &layout, &hidden_sel)
+        );
+        assert!(block_selection_visual_rects(Some(&snap), &layout, &hidden_sel).is_empty());
+
+        // Detached nested selection does not suppress the detached child.
+        let det_sel = vec!["det-parent".to_string(), "det-child".to_string()];
+        let det_actual = block_selection_visual_rects(Some(&snap), &layout, &det_sel);
+        assert_eq!(
+            det_actual,
+            ref_block_selection_visual_rects(Some(&snap), &layout, &det_sel)
+        );
+        assert_eq!(det_actual.len(), 2);
+
+        // Work budget exceeded on large container falls back to full scan and matches reference.
+        let big_sel = vec!["big-root".to_string()];
+        let before = super::selection_geometry_work().block_lookups;
+        let big_actual = block_selection_visual_rects(Some(&snap), &layout, &big_sel);
+        let big_lookups = super::selection_geometry_work().block_lookups - before;
+        assert_eq!(
+            big_actual,
+            ref_block_selection_visual_rects(Some(&snap), &layout, &big_sel)
+        );
+        assert!(
+            big_lookups > layout.blocks.len() as u64,
+            "expected budget fallback to run full scan, got {big_lookups} lookups for {} blocks",
+            layout.blocks.len()
+        );
+
+        // Guard 3: duplicate IDs in snapshot disable index and force full-scan fallback.
+        let mut dup_children: Vec<BlockNode> = (0..220)
+            .map(|i| make_node(&format!("u-{i}"), vec![]))
+            .collect();
+        dup_children.push(make_node("dup-id", vec![make_node("dup-child", vec![])]));
+        dup_children.push(make_node("dup-id", vec![]));
+        let mut dup_blocks: Vec<FlowBlock> = (0..220)
+            .map(|i| make_block(&format!("u-{i}"), 10.0, i as f32 * 24.0, 300.0, 20.0))
+            .collect();
+        dup_blocks.push(make_block("dup-id", 10.0, 6000.0, 300.0, 20.0));
+        dup_blocks.push(make_block("dup-child", 34.0, 6030.0, 280.0, 20.0));
+        let dup_snap = PageSnapshot {
+            doc_id: "dup-doc".into(),
+            surface_ref_registration: Default::default(),
+            root: Some(make_node("root", dup_children)),
+            detached: vec![],
+            lookup: Default::default(),
+        };
+        let dup_layout = make_layout(dup_blocks);
+        assert!(!dup_snap.ensure_indexed());
+        let dup_sel = vec!["dup-id".to_string(), "dup-child".to_string()];
+        let before = super::selection_geometry_work().block_lookups;
+        let dup_actual = block_selection_visual_rects(Some(&dup_snap), &dup_layout, &dup_sel);
+        let dup_lookups = super::selection_geometry_work().block_lookups - before;
+        assert_eq!(
+            dup_actual,
+            ref_block_selection_visual_rects(Some(&dup_snap), &dup_layout, &dup_sel)
+        );
+        assert_eq!(dup_lookups, dup_layout.blocks.len() as u64);
+    }
+
+    #[test]
+    fn block_selection_visual_items_fallback_guards_and_surface_ref_edge_cases() {
+        let make_surface_ref_block = |id: &str, x: f32, y: f32, card_h: f32, with_caption: bool| {
+            let mut body = BlockBody::test_paragraph(
+                400.0,
+                if with_caption {
+                    card_h + CAPTION_GAP + 20.0
+                } else {
+                    card_h
+                },
+            );
+            body.kind = FlowKind::SurfaceRef;
+            if with_caption {
+                body.caption_slot = Some(Box::new(CaptionSlot {
+                    rect: FlowRect::new(0.0, card_h + CAPTION_GAP, 400.0, 20.0),
+                    text_origin: (0.0, card_h + CAPTION_GAP),
+                    layout: Rc::new(crate::block_flow::InlineLayout::test_empty(400.0, 20.0)),
+                    is_placeholder: false,
+                }));
+            }
+            FlowBlock {
+                block_id: id.to_string(),
+                is_title_block: false,
+                x,
+                y,
+                has_gutter_chevron: false,
+                args: Default::default(),
+                body: Rc::new(body),
+            }
+        };
+
+        let mut children = Vec::with_capacity(260);
+        let mut blocks = Vec::with_capacity(320);
+
+        // Deep chain of depth 100 with two sibling leaves to exercise upward ancestor walk budget.
+        blocks.push(make_block("deep-leaf-a", 10.0, 0.0, 200.0, 20.0));
+        blocks.push(make_block("deep-leaf-b", 10.0, 20.0, 200.0, 20.0));
+        let mut deep_node = make_node(
+            "deep-99",
+            vec![
+                make_node("deep-leaf-a", vec![]),
+                make_node("deep-leaf-b", vec![]),
+            ],
+        );
+        blocks.push(make_block("deep-99", 10.0, 40.0, 200.0, 20.0));
+        for d in (1..99).rev() {
+            let id = format!("deep-{d}");
+            blocks.push(make_block(&id, 10.0, (d + 2) as f32 * 20.0, 200.0, 20.0));
+            deep_node = make_node(&id, vec![deep_node]);
+        }
+        children.push(deep_node);
+
+        // Ultra-wide container (> layout.blocks.len() / 2 direct children) for site-1 extend guard.
+        let wide_children: Vec<BlockNode> = (0..220)
+            .map(|i| {
+                let id = format!("wide-{i}");
+                blocks.push(make_block(&id, 34.0, (i + 105) as f32 * 20.0, 200.0, 18.0));
+                make_node(&id, vec![])
+            })
+            .collect();
+        blocks.push(make_block("wide-root", 10.0, 2050.0, 240.0, 20.0));
+        children.push(make_node("wide-root", wide_children));
+
+        // 2-level container whose second branch pushes the stack past budget (site-2 extend guard).
+        let mid_branch = |prefix: &str, base_y: f32, blocks: &mut Vec<FlowBlock>| {
+            let leaves: Vec<BlockNode> = (0..200)
+                .map(|i| {
+                    let id = format!("{prefix}-{i}");
+                    blocks.push(make_block(&id, 58.0, base_y + i as f32 * 18.0, 200.0, 16.0));
+                    make_node(&id, vec![])
+                })
+                .collect();
+            let branch_id = format!("{prefix}-branch");
+            blocks.push(make_block(&branch_id, 34.0, base_y - 20.0, 220.0, 18.0));
+            make_node(&branch_id, leaves)
+        };
+        let b1 = mid_branch("m1", 7000.0, &mut blocks);
+        let b2 = mid_branch("m2", 10000.0, &mut blocks);
+        blocks.push(make_block("mid-root", 10.0, 6960.0, 240.0, 20.0));
+        children.push(make_node("mid-root", vec![b1, b2]));
+
+        // SurfaceRef with caption, duplicate layout ID (SurfaceRef first, Paragraph second), and NaN.
+        children.push(make_node("sr-cap", vec![]));
+        children.push(make_node("sr-dup", vec![]));
+        children.push(make_node("sr-nan", vec![]));
+        blocks.push(make_surface_ref_block("sr-cap", 10.0, 14000.0, 180.0, true));
+        blocks.push(make_surface_ref_block("sr-dup", 10.0, 14300.0, 160.0, true));
+        blocks.push(make_block("sr-dup", 999.0, 999.0, 50.0, 50.0));
+        blocks.push(make_surface_ref_block(
+            "sr-nan",
+            f32::NAN,
+            14600.0,
+            140.0,
+            true,
+        ));
+
+        // Layout-only orphan (not in snapshot) and nested detached blocks.
+        blocks.push(make_block("orphan-layout-1", 10.0, 15000.0, 150.0, 20.0));
+        blocks.push(make_block("orphan-layout-2", 10.0, 15030.0, 150.0, 20.0));
+        blocks.push(make_block("det-a", 10.0, 15100.0, 160.0, 20.0));
+        blocks.push(make_block("det-b", 34.0, 15130.0, 160.0, 20.0));
+        blocks.push(make_block("det-c", 58.0, 15160.0, 160.0, 20.0));
+
+        let snap = PageSnapshot {
+            doc_id: "fallback-guards-doc".into(),
+            surface_ref_registration: Default::default(),
+            root: Some(make_node("root", children)),
+            detached: vec![make_node(
+                "det-a",
+                vec![make_node("det-b", vec![make_node("det-c", vec![])])],
+            )],
+            lookup: Default::default(),
+        };
+        let layout = make_layout(blocks);
+        assert!(snap.ensure_indexed());
+        // layout has ~590 blocks, so walk_budget ~295.
+
+        // 1. Missing-from-layout IDs skip with 0 parent_of calls (fast path succeeds).
+        let missing_layout_sel = vec![
+            "absent-1".to_string(),
+            "absent-2".to_string(),
+            "deep-1".to_string(),
+        ];
+        assert!(
+            super::try_block_selection_visual_items_indexed(&snap, &layout, &missing_layout_sel)
+                .is_some()
+        );
+        assert_eq!(
+            block_selection_visual_rects(Some(&snap), &layout, &missing_layout_sel),
+            ref_block_selection_visual_rects(Some(&snap), &layout, &missing_layout_sel)
+        );
+
+        // 2. Layout-only orphans & nested detached blocks return None from fast path immediately,
+        // and full block_selection_visual_items matches reference.
+        for (label, sel) in [
+            (
+                "layout_only_orphans",
+                vec!["orphan-layout-1".to_string(), "orphan-layout-2".to_string()],
+            ),
+            (
+                "nested_detached",
+                vec![
+                    "det-a".to_string(),
+                    "det-b".to_string(),
+                    "det-c".to_string(),
+                ],
+            ),
+            (
+                "deep_chain_upward_budget",
+                vec!["deep-leaf-a".to_string(), "deep-leaf-b".to_string()],
+            ),
+        ] {
+            assert!(
+                super::try_block_selection_visual_items_indexed(&snap, &layout, &sel).is_none(),
+                "expected fast path fallback for `{label}`"
+            );
+            assert_eq!(
+                block_selection_visual_rects(Some(&snap), &layout, &sel),
+                ref_block_selection_visual_rects(Some(&snap), &layout, &sel),
+                "rect mismatch for `{label}`"
+            );
+        }
+
+        // 3. Pre-extend budget guards: site-1 (wide-root, > walk_budget children) bails at 1 lookup,
+        // site-2 (mid-root, 2 branches of 130 leaves) bails before extending past budget.
+        let wide_sel = vec!["wide-root".to_string()];
+        let wide_budget_exceeded = {
+            let mut small_blocks = Vec::with_capacity(240);
+            let mut small_children = Vec::with_capacity(240);
+            let w_kids: Vec<BlockNode> = (0..220)
+                .map(|i| {
+                    let id = format!("w-{i}");
+                    small_blocks.push(make_block(&id, 34.0, i as f32 * 20.0, 200.0, 18.0));
+                    make_node(&id, vec![])
+                })
+                .collect();
+            small_blocks.push(make_block("wide-root", 10.0, 0.0, 240.0, 20.0));
+            small_children.push(make_node("wide-root", w_kids));
+            for i in 0..30 {
+                let id = format!("s-{i}");
+                small_blocks.push(make_block(&id, 10.0, 5000.0 + i as f32 * 20.0, 200.0, 18.0));
+                small_children.push(make_node(&id, vec![]));
+            }
+            let s_snap = PageSnapshot {
+                doc_id: "wide-doc".into(),
+                surface_ref_registration: Default::default(),
+                root: Some(make_node("root", small_children)),
+                detached: vec![],
+                lookup: Default::default(),
+            };
+            let s_layout = make_layout(small_blocks);
+            assert!(s_snap.ensure_indexed());
+            let before = super::selection_geometry_work().block_lookups;
+            let fast =
+                super::try_block_selection_visual_items_indexed(&s_snap, &s_layout, &wide_sel);
+            let lookups = super::selection_geometry_work().block_lookups - before;
+            assert!(fast.is_none());
+            assert_eq!(
+                lookups, 1,
+                "site-1 pre-extend must bail before scanning children"
+            );
+            assert_eq!(
+                block_selection_visual_rects(Some(&s_snap), &s_layout, &wide_sel),
+                ref_block_selection_visual_rects(Some(&s_snap), &s_layout, &wide_sel)
+            );
+            true
+        };
+        assert!(wide_budget_exceeded);
+
+        let mid_sel = vec!["mid-root".to_string()];
+        let before = super::selection_geometry_work().block_lookups;
+        assert!(
+            super::try_block_selection_visual_items_indexed(&snap, &layout, &mid_sel).is_none()
+        );
+        let mid_lookups = super::selection_geometry_work().block_lookups - before;
+        assert!(
+            mid_lookups < 260,
+            "site-2 pre-extend must bail before walking all 262 descendants, got {mid_lookups}"
+        );
+        assert_eq!(
+            block_selection_visual_rects(Some(&snap), &layout, &mid_sel),
+            ref_block_selection_visual_rects(Some(&snap), &layout, &mid_sel)
+        );
+
+        // 4. Full BlockSelectionVisualItem parity (is_surface_ref + caption + duplicate layout ID + NaN)
+        // across both Some(&snap) fast path and None snapshot.
+        let sr_sel = vec![
+            "sr-cap".to_string(),
+            "sr-dup".to_string(),
+            "sr-nan".to_string(),
+        ];
+        let expected_sr = vec![
+            BlockSelectionVisualItem {
+                rect: FlowRect::new(10.0, 14000.0, 400.0, 180.0),
+                is_surface_ref: true,
+            },
+            BlockSelectionVisualItem {
+                rect: FlowRect::new(10.0, 14300.0, 400.0, 160.0),
+                is_surface_ref: true,
+            },
+            BlockSelectionVisualItem {
+                rect: FlowRect::new(f32::NAN, 14600.0, f32::NAN, 140.0 + CAPTION_GAP + 20.0),
+                is_surface_ref: false,
+            },
+        ];
+        for (label, maybe_snap) in [("indexed_snap", Some(&snap)), ("no_snap", None)] {
+            let actual = block_selection_visual_items(maybe_snap, &layout, &sr_sel);
+            assert_eq!(
+                format!("{actual:?}"),
+                format!("{expected_sr:?}"),
+                "full item mismatch for `{label}`"
             );
         }
     }
