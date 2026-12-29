@@ -171,6 +171,7 @@ impl SettingsModal {
     pub(super) fn render_page(
         &self,
         page: Page,
+        selection: &Entity<Page>,
         stacked: bool,
         min_height: f32,
         stops: &mut FocusStops,
@@ -199,7 +200,7 @@ impl SettingsModal {
                 Key::SettingsGeneralAccountTitle.t(locale).into(),
                 Key::SettingsGeneralAccountDescription.t(locale).into(),
                 None,
-                self.account_sections(locale, stops, window, app),
+                self.account_sections(selection, locale, stops, window, app),
             ),
             Page::Appearance => (
                 Key::SettingsGeneralAppearanceTitle.t(locale).into(),
@@ -284,7 +285,7 @@ impl SettingsModal {
                     title.into(),
                     description.into(),
                     None,
-                    self.billing_sections(page, locale, stops, window, app),
+                    self.billing_sections(page, selection, locale, stops, window, app),
                 )
             }
             Page::About => (

@@ -6,7 +6,7 @@ use affine_client::{
 };
 use affine_i18n::Key;
 use ui::{
-    App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    App, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 use ui_i18n::Locale;
@@ -24,6 +24,7 @@ use crate::{
 impl SettingsModal {
     pub(super) fn account_sections(
         &self,
+        selection: &Entity<super::Page>,
         locale: Locale,
         stops: &mut FocusStops,
         window: &mut Window,
@@ -140,6 +141,12 @@ impl SettingsModal {
             sections
                 .push(self.account_sign_in_section(locale, scope, &settings, stops, window, app));
             sections.push(self.account_storage_section(scope, sec.as_ref(), stops, window, app));
+            sections.extend(self.contributed_settings_sections(
+                crate::SettingsSectionAnchor::AccountAfterStorage,
+                selection,
+                window,
+                app,
+            ));
             sections.push(self.account_devices_section(
                 scope,
                 current_sid.as_deref(),

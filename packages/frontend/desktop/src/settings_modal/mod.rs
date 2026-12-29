@@ -35,6 +35,7 @@ mod properties;
 mod properties_page;
 mod property_row;
 mod scroll;
+mod section_slots;
 mod shortcuts_page;
 mod storage_page;
 mod template_picker;
@@ -49,6 +50,8 @@ mod workspace_sharing;
 mod billing_ui_tests;
 #[cfg(test)]
 mod properties_tests;
+#[cfg(test)]
+mod section_slot_tests;
 #[cfg(test)]
 mod settings_cloud_ui_tests;
 #[cfg(test)]
@@ -247,6 +250,7 @@ impl RenderOnce for SettingsModal {
             .child(
                 self.render_page(
                     page,
+                    &selection,
                     width < 800.0,
                     content_min_h,
                     &mut stops,

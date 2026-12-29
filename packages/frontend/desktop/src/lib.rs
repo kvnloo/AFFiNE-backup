@@ -54,11 +54,12 @@ pub use contributions::{
     BeforeDismissCallback, CONTRIBUTED_ID_PREFIX, CollectionDirectoryEntry, ConfirmDialogSpec,
     CornerState, CornerWidget, DocDirectoryEntry, DocScope, DocSyncStatus, EditRejected,
     EditorAction, EditorActionEvent, EditorError, EditorHandle, EditorSelection, HostAction,
-    HostActionSurface, PageEdit, PanelHandle, SettingsScope, SettingsToggle, SettingsToggleConfirm,
-    ShellConfigure, ShellConfirmModal, ShellDocDirectory, ShellEditors, ShellLocale,
-    ShellNavigation, ShellOpenMode, ShellPreferencesStore, ShellTheme, SidebarNavItem, SidebarTab,
-    SidebarTabPlacement, StarterBarAction, TAB_VIEWS_PER_TAB, TagDirectoryEntry, TextCatalog,
-    ToggleState, WindowContributions, register_text_catalog,
+    HostActionSurface, PageEdit, PanelHandle, SettingsNavigationTarget, SettingsScope,
+    SettingsSection, SettingsSectionAnchor, SettingsSectionContext, SettingsToggle,
+    SettingsToggleConfirm, ShellConfigure, ShellConfirmModal, ShellDocDirectory, ShellEditors,
+    ShellLocale, ShellNavigation, ShellOpenMode, ShellPreferencesStore, ShellTheme, SidebarNavItem,
+    SidebarTab, SidebarTabPlacement, StarterBarAction, TAB_VIEWS_PER_TAB, TagDirectoryEntry,
+    TextCatalog, ToggleState, WindowContributions, register_text_catalog,
 };
 pub use doc_store::{
     DerivedWork, DesktopCollection, DesktopDocMeta, DesktopDocStore, DesktopWorkspace,

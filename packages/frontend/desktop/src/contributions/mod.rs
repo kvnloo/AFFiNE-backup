@@ -18,7 +18,11 @@ mod registry;
 mod server_features;
 mod settings_slots;
 pub use server_features::ShellServerFeatures;
-pub use settings_slots::{SettingsScope, SettingsToggle, SettingsToggleConfirm, ToggleState};
+pub(crate) use settings_slots::CachedSettingsSection;
+pub use settings_slots::{
+    SettingsNavigationTarget, SettingsScope, SettingsSection, SettingsSectionAnchor,
+    SettingsSectionContext, SettingsToggle, SettingsToggleConfirm, ToggleState,
+};
 #[cfg(test)]
 mod tab_cache_tests;
 mod text_catalogs;

@@ -317,6 +317,7 @@ impl SettingsModal {
     pub(super) fn billing_sections(
         &self,
         page: Page,
+        selection: &Entity<Page>,
         locale: Locale,
         stops: &mut FocusStops,
         window: &mut Window,
@@ -335,7 +336,14 @@ impl SettingsModal {
                 let view = BillingView::of(BillingEntry::of(entry, &key))
                     .map(|view| view.map(|data| (data.subscriptions, data.invoices)));
                 let target = (BillingTarget::Account, view_token, stale);
-                self.plan_and_history(target, view, locale, stops, window, app)
+                let mut sections = self.contributed_settings_sections(
+                    crate::SettingsSectionAnchor::BillingBeforePlans,
+                    selection,
+                    window,
+                    app,
+                );
+                sections.extend(self.plan_and_history(target, view, locale, stops, window, app));
+                sections
             }
             Page::WorkspaceBilling => {
                 let Some(key) = shell.workspace_billing_key() else {

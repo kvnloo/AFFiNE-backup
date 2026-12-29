@@ -61,7 +61,9 @@ impl DesktopShellView {
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.open_settings();
-        if !self.contributions.editor_general_toggles.is_empty() {
+        if !self.contributions.editor_general_toggles.is_empty()
+            || !self.contributions.settings_sections.is_empty()
+        {
             self.server_features_used().set(true);
             self.request_server_features(cx);
         }
@@ -74,6 +76,7 @@ impl DesktopShellView {
         self.collection_prompt = None;
         self.state.sidebar.dismiss_link_picker();
         self.state.close_modal();
+        self.contributions.clear_settings_section_views();
         self.settings_tab_inputs = None;
         self.admin.close();
         self.update_shell_focus(None, window, cx);
