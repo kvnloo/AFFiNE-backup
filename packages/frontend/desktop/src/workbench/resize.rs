@@ -192,8 +192,8 @@ impl DesktopShellView {
             ResizeTarget::Sidebar { .. } | ResizeTarget::FloatingSidebar => (
                 0x5349_4445_4241_5201u64,
                 ui::snap_id!("desktop.sidebar.resize"),
-                ui_kit::ResizeEdge::InlineEnd,
-                ui_kit::HitDock::Centered,
+                ui_kit::ResizeEdge::InlineStart,
+                ui_kit::HitDock::Inside { outside_bleed: 0.0 },
             ),
             ResizeTarget::RightSidebar { .. } => (
                 0x5249_4748_5453_4201u64,
@@ -303,6 +303,77 @@ pub(super) fn pointer_capture(
         )
 }
 
+/// Paints a floating resize handle in its own layer spanning the viewport so its accent line
+/// renders strictly above the adjacent floating card's drop shadow without stealing pointer
+/// hitboxes or deferring above later modal layers.
+pub(super) struct FloatingHandleLayer {
+    child: ui::AnyElement,
+}
+
+impl FloatingHandleLayer {
+    pub(super) fn new(child: impl IntoElement) -> Self {
+        Self {
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl ui::Element for FloatingHandleLayer {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&ui::GlobalElementId>,
+        _inspector_id: Option<&ui::InspectorElementId>,
+        window: &mut ui::Window,
+        cx: &mut ui::App,
+    ) -> (ui::LayoutId, Self::RequestLayoutState) {
+        let child_id = self.child.request_layout(window, cx);
+        let style = ui::Style {
+            position: ui::Position::Absolute,
+            inset: ui::Edges::all(px(0.0).into()),
+            ..Default::default()
+        };
+        (window.request_layout(style, [child_id], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&ui::GlobalElementId>,
+        _inspector_id: Option<&ui::InspectorElementId>,
+        _bounds: ui::Bounds<ui::Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut ui::Window,
+        cx: &mut ui::App,
+    ) -> Self::PrepaintState {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&ui::GlobalElementId>,
+        _inspector_id: Option<&ui::InspectorElementId>,
+        bounds: ui::Bounds<ui::Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut ui::Window,
+        cx: &mut ui::App,
+    ) {
+        window.paint_layer(bounds, |window| {
+            self.child.paint(window, cx);
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use anyhow::{Context as _, Result};
@@ -355,9 +426,9 @@ mod tests {
                         max_width: SidebarState::MAX_WIDTH,
                     },
                     "fixed",
-                    38..42,
+                    40..44,
                 ),
-                (ResizeTarget::FloatingSidebar, "floating", 38..42),
+                (ResizeTarget::FloatingSidebar, "floating", 40..44),
                 (
                     ResizeTarget::RightSidebar { max_width: 640.0 },
                     "right",

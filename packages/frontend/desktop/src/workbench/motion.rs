@@ -370,7 +370,9 @@ impl DesktopShellView {
             if settled(progress) && self.state.sidebar.hover_floating {
                 let edge = FLOATING_INSET + self.state.sidebar.width;
                 let target = ResizeTarget::FloatingSidebar;
-                root = root.child(self.resize_handle(target, edge, top, 8.0, palette, window, cx));
+                root = root.child(super::resize::FloatingHandleLayer::new(
+                    self.resize_handle(target, edge, top, 8.0, palette, window, cx),
+                ));
             }
         }
 
@@ -414,8 +416,9 @@ impl DesktopShellView {
         let width = self.state.sidebar.width;
         let height = (viewport_height - top - 8.0).max(120.0);
         // A closing floating sidebar keeps the floating chrome of its panel.
+        // Subtract the 0.5 px border on each side so the inner panel never bleeds past the seam.
         let floating = std::mem::replace(&mut self.state.sidebar.hover_floating, true);
-        let panel = self.render_sidebar_panel(route, width, height, palette, cx);
+        let panel = self.render_sidebar_panel(route, (width - 1.0).max(0.0), height, palette, cx);
         self.state.sidebar.hover_floating = floating;
         let hidden = (width + 2.0 * FLOATING_INSET) * (1.0 - progress);
         div()

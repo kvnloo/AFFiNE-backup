@@ -567,9 +567,10 @@ fn render_sidebar_div(
             cx,
         ))
         .child(nav_items);
+    let tokens = crate::theme_tokens_for(theme);
     let max_scroll = rows.max_scroll();
     let scroll = sidebar.scroll_y.clamp(0.0, max_scroll);
-    let thumb_height = (tree_height * tree_height / (tree_height + max_scroll)).max(16.0);
+    let scrollbar_shell = cx.weak_entity();
     let body = div()
         .id("desktop.sidebar.scroll")
         .snapshot(
@@ -598,17 +599,33 @@ fn render_sidebar_div(
             cx.notify();
         }))
         .child(div().w_full().mt(px(-scroll)).child(tree))
-        .when(max_scroll > 0.0 && tree_height > 16.0, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .right(px(2.0))
-                    .top(px(scroll / max_scroll * (tree_height - thumb_height)))
-                    .w(px(4.0))
-                    .h(px(thumb_height))
-                    .rounded(px(2.0))
-                    .bg(palette.border_strong),
-            )
+        .when(max_scroll > 0.0, |el| {
+            el.child(ViewElement::new(
+                ui_kit::vertical_scrollbar::VerticalScrollbar {
+                    id: "desktop.sidebar.scrollbar",
+                    thumb_id: ui::snap_id!("desktop.sidebar.scrollbar.thumb"),
+                    range: move || (scroll, max_scroll),
+                    thumb: crate::theme_color(tokens, "--affine-black-30", tokens.border),
+                    hover_thumb: crate::theme_color(
+                        tokens,
+                        "--affine-icon-color",
+                        tokens.text_secondary,
+                    ),
+                    track: ui::transparent_black(),
+                    border: ui::transparent_black(),
+                    now_ms: crate::motion::now_ms(cx),
+                    policy: crate::motion::policy(cx),
+                    on_scroll: move |offset: f32, _window: &mut Window, app: &mut App| {
+                        let _ = scrollbar_shell.update(app, |this, cx| {
+                            let next = offset.clamp(0.0, this.sidebar_rows.max_scroll());
+                            if (this.state.sidebar.scroll_y - next).abs() > f32::EPSILON {
+                                this.state.sidebar.scroll_y = next;
+                                cx.notify();
+                            }
+                        });
+                    },
+                },
+            ))
         });
     div()
         .id("desktop.sidebar")

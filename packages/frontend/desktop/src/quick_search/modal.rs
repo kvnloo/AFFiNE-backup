@@ -25,7 +25,7 @@ use super::{
     modal_top,
 };
 use crate::motion::{OverlayPresenceStyle, OverlayTransform, overlay_presence_slot, policy};
-use ui_kit::motion::QUICK_PANEL_FADE_SCALE;
+use ui_kit::{LogicalStyled as _, motion::QUICK_PANEL_FADE_SCALE};
 
 #[derive(Clone)]
 struct QuickSearchSnapshot {
@@ -570,8 +570,13 @@ impl RenderOnce for QuickSearchModal {
             });
         }
         let mask = mask.into_any_element();
+        let direction = window.layout_direction();
         let mut results = div()
             .id("desktop.qs.results")
+            .snapshot(
+                ui::snap_id!("desktop.qs.results"),
+                Some(ui::snap_id!("desktop.qs.modal")),
+            )
             .relative()
             .mx(px(5.0))
             .mb(px(LIST_PAD))
@@ -581,20 +586,27 @@ impl RenderOnce for QuickSearchModal {
                 ui::point(px(0.0), px(scroll_y)),
                 ui::point(px(0.0), px(max_scroll)),
             );
+        let generation = self.snap.generation;
         if self.presence.accepts_input {
             let scroll_shell = self.shell.clone();
             results = results.on_scroll(move |event: &ui::ScrollEvent, _, app| {
                 let delta = f32::from(event.delta.pixel_delta(px(20.0)).y);
-                let next = (scroll_y - delta).clamp(0.0, max_scroll);
-                if next != scroll_y {
-                    scroll_shell.update(app, |shell, cx| {
-                        shell.state.quick_search.scroll_y = next;
+                scroll_shell.update(app, |shell, cx| {
+                    let qs = &mut shell.state.quick_search;
+                    if !qs.open || qs.block_query.generation != generation {
+                        return;
+                    }
+                    let next = (qs.scroll_y - delta).clamp(0.0, max_scroll);
+                    if (qs.scroll_y - next).abs() > f32::EPSILON {
+                        qs.scroll_y = next;
                         cx.notify();
-                    });
-                }
+                    }
+                });
                 app.stop_propagation();
             });
         }
+        let scrollbar_shell = self.shell.clone();
+        let accepts_input = self.presence.accepts_input;
         let modal = div()
             .id("desktop.qs.modal")
             .snapshot(
@@ -619,7 +631,7 @@ impl RenderOnce for QuickSearchModal {
                             .absolute()
                             .top(px(-scroll_y))
                             .w_full()
-                            .pr(px(8.0))
+                            .pe(px(8.0), direction)
                             .flex()
                             .flex_col()
                             .child(div().h(px(before)).flex_shrink(0.0))
@@ -627,16 +639,41 @@ impl RenderOnce for QuickSearchModal {
                             .child(div().h(px(after)).flex_shrink(0.0)),
                     )
                     .children((max_scroll > 0.0 && height > 0.0).then(|| {
-                        let thumb =
-                            (height * height / content_height).clamp(16.0_f32.min(height), height);
-                        div()
-                            .absolute()
-                            .right(px(0.0))
-                            .top(px((height - thumb) * scroll_y / max_scroll))
-                            .w(px(4.0))
-                            .h(px(thumb))
-                            .rounded(px(2.0))
-                            .bg(palette.border_strong)
+                        ui::ViewElement::new(ui_kit::vertical_scrollbar::VerticalScrollbar {
+                            id: "desktop.qs.scrollbar",
+                            thumb_id: ui::snap_id!("desktop.qs.scrollbar.thumb"),
+                            range: move || (scroll_y, max_scroll),
+                            thumb: crate::theme_color(
+                                tokens,
+                                "--affine-divider-color",
+                                tokens.border,
+                            ),
+                            hover_thumb: crate::theme_color(
+                                tokens,
+                                "--affine-icon-color",
+                                tokens.text_primary,
+                            ),
+                            track: ui::transparent_black(),
+                            border: ui::transparent_black(),
+                            now_ms: crate::motion::now_ms(app),
+                            policy: crate::motion::policy(app),
+                            on_scroll: move |offset: f32, _window: &mut Window, app: &mut App| {
+                                if !accepts_input {
+                                    return;
+                                }
+                                let next = offset.clamp(0.0, max_scroll);
+                                scrollbar_shell.update(app, |shell, cx| {
+                                    let qs = &mut shell.state.quick_search;
+                                    if !qs.open || qs.block_query.generation != generation {
+                                        return;
+                                    }
+                                    if (qs.scroll_y - next).abs() > f32::EPSILON {
+                                        qs.scroll_y = next;
+                                        cx.notify();
+                                    }
+                                });
+                            },
+                        })
                     })),
             )
             .into_any_element();
@@ -1612,7 +1649,7 @@ mod tests {
                     .expect("desktop view");
             });
             window.request_frame();
-            app.update(|cx| {
+            let (hover_x, hover_y, modal) = app.update(|cx| {
                 handle
                     .update(cx, |shell, window, _| {
                         let state = shell.state();
@@ -1620,7 +1657,8 @@ mod tests {
                         let items = qs.items_with_split(&state.store, &state.split);
                         let ends = items.row_ends();
                         let content_height = ends.last().copied().unwrap_or(0.0);
-                        let visible_height = list_height(ends, content_height, 1280.0, 800.0, 422.0);
+                        let visible_height =
+                            list_height(ends, content_height, 1280.0, 800.0, 422.0);
                         assert!(content_height > visible_height);
 
                         let palette = crate::palette_for(theme);
@@ -1658,15 +1696,49 @@ mod tests {
                             "{theme:?}: modal must not use 80px --affine-cmd-shadow halo"
                         );
 
-                        let scrollbar_color = Background::from(palette.border_strong);
-                        let scrollbar_x = modal.x + modal.width - 10.0;
+                        assert!(
+                            !snapshot.elements.contains_key("desktop.qs.scrollbar.thumb"),
+                            "{theme:?}: QuickSearch scrollbar must stay hidden until hovered"
+                        );
+
+                        let results_bounds = snapshot.elements["desktop.qs.results"].bounds;
+                        (results_bounds.x + 24.0, results_bounds.y + 24.0, modal)
+                    })
+                    .expect("desktop view")
+            });
+
+            // Hover the results viewport to reveal the VerticalScrollbar thumb.
+            window.dispatch_input(PlatformInput::MouseMove(ui::MouseMoveEvent {
+                position: point(px(hover_x), px(hover_y)),
+                pressed_button: None,
+                modifiers: ui::Modifiers::none(),
+            }));
+            window.request_frame();
+            app.update(|cx| {
+                handle
+                    .update(cx, |_, window, _| {
+                        let tokens = crate::theme_tokens_for(theme);
+                        let snapshot = window.frame_snapshot();
+                        let scene = window.rendered_scene();
+                        let thumb = snapshot.elements["desktop.qs.scrollbar.thumb"].bounds;
+                        let scrollbar_color = Background::from(crate::theme_color(
+                            tokens,
+                            "--affine-divider-color",
+                            tokens.border,
+                        ));
+                        let expected_x = modal.x + modal.width - 14.0;
+                        assert!(
+                            (thumb.width - 8.0).abs() < 0.01 && (thumb.x - expected_x).abs() < 0.5,
+                            "{theme:?}: expected 8px VerticalScrollbar thumb at x={expected_x}, got {thumb:?}"
+                        );
                         assert!(
                             scene.quads.iter().any(|q| {
                                 q.background == scrollbar_color
-                                    && (q.bounds.size.width.as_f32() - 4.0).abs() < 0.01
-                                    && (q.bounds.origin.x.as_f32() - scrollbar_x).abs() < 0.5
+                                    && (q.bounds.size.width.as_f32() - 8.0).abs() < 0.01
+                                    && (q.bounds.origin.x.as_f32() - thumb.x).abs() < 0.5
                             }),
-                            "{theme:?}: expected 4px scrollbar at x={scrollbar_x}"
+                            "{theme:?}: expected --affine-divider-color thumb quad at x={}",
+                            thumb.x
                         );
 
                         let doc_rows: Vec<_> = snapshot
@@ -1678,15 +1750,294 @@ mod tests {
                         for (id, el) in doc_rows {
                             let row_right = el.bounds.x + el.bounds.width;
                             assert!(
-                                row_right <= scrollbar_x - 4.0,
-                                "{theme:?}: row {id} right={row_right} must clear scrollbar_x={scrollbar_x}"
+                                row_right <= thumb.x + 0.5,
+                                "{theme:?}: row {id} right={row_right} must clear thumb.x={}",
+                                thumb.x
                             );
                             // Timestamp sits inside the row's 12px right padding.
                             assert!(
-                                scrollbar_x - (row_right - 12.0) >= 8.0,
+                                thumb.x - (row_right - 12.0) >= 8.0,
                                 "{theme:?}: timestamp in {id} must keep >= 8px clearance from scrollbar"
                             );
                         }
+                    })
+                    .expect("desktop view");
+            });
+        }
+    }
+
+    #[test]
+    fn quick_search_vertical_scrollbar_hover_drag_track_click_wheel_and_rtl() {
+        for direction in [ui::Direction::Ltr, ui::Direction::Rtl] {
+            let platform = HeadlessPlatform::new(1280, 800, 1.0);
+            let app = Application::with_platform(platform.clone()).run_embedded(|_| {});
+            let handle = app.update(|cx| {
+                register_desktop_fonts(cx).expect("desktop fonts");
+                let state = DesktopAppState::seed_showcase(ThemeMode::Light, "2026-12-02");
+                cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            point(px(0.0), px(0.0)),
+                            size(px(1280.0), px(800.0)),
+                        ))),
+                        ..WindowOptions::default()
+                    },
+                    |window, cx| {
+                        window.set_root_layout_direction(direction);
+                        cx.new(|cx| DesktopShellView::new(state, cx))
+                    },
+                )
+                .expect("desktop window")
+            });
+            let window = platform.windows().remove(0);
+            window.request_frame();
+            app.update(|cx| {
+                handle
+                    .update(cx, |shell, window, cx| shell.open_search(window, cx))
+                    .expect("open search");
+            });
+            window.request_frame();
+
+            // 1. Hidden before hover; appears on hover over desktop.qs.results at inline end.
+            let (results_bounds, hover_pt) = app.update(|cx| {
+                handle
+                    .update(cx, |_, window, _| {
+                        let snap = window.frame_snapshot();
+                        assert!(!snap.elements.contains_key("desktop.qs.scrollbar.thumb"));
+                        let r = snap.elements["desktop.qs.results"].bounds;
+                        (r, point(px(r.x + r.width * 0.5), px(r.y + 24.0)))
+                    })
+                    .expect("desktop view")
+            });
+            window.dispatch_input(PlatformInput::MouseMove(ui::MouseMoveEvent {
+                position: hover_pt,
+                pressed_button: None,
+                modifiers: ui::Modifiers::none(),
+            }));
+            window.request_frame();
+
+            let thumb = app.update(|cx| {
+                handle
+                    .update(cx, |_, window, _| {
+                        let snap = window.frame_snapshot();
+                        let thumb = snap.elements["desktop.qs.scrollbar.thumb"].bounds;
+                        match direction {
+                            ui::Direction::Ltr => assert!(
+                                (thumb.x + thumb.width - (results_bounds.x + results_bounds.width))
+                                    .abs()
+                                    < 0.5,
+                                "LTR thumb {thumb:?} must sit at right edge of {results_bounds:?}"
+                            ),
+                            ui::Direction::Rtl => assert!(
+                                (thumb.x - results_bounds.x).abs() < 0.5,
+                                "RTL thumb {thumb:?} must sit at left edge of {results_bounds:?}"
+                            ),
+                        }
+                        thumb
+                    })
+                    .expect("desktop view")
+            });
+
+            // 2. Track click jumps scroll_y without dismissing QuickSearch or opening a row.
+            let track_x = thumb.x + thumb.width * 0.5;
+            let track_click_y = results_bounds.y + results_bounds.height - 20.0;
+            window.dispatch_input(PlatformInput::MouseDown(ui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(track_x), px(track_click_y)),
+                modifiers: ui::Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+            window.dispatch_input(PlatformInput::MouseUp(ui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: point(px(track_x), px(track_click_y)),
+                modifiers: ui::Modifiers::none(),
+                click_count: 1,
+            }));
+            window.request_frame();
+            let after_track_click = app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| {
+                        assert!(
+                            shell.state().quick_search.open,
+                            "{direction:?}: track click must not dismiss QuickSearch"
+                        );
+                        shell.state().quick_search.scroll_y
+                    })
+                    .expect("desktop view")
+            });
+            assert!(
+                after_track_click > 0.0,
+                "{direction:?}: track click must advance quick_search.scroll_y"
+            );
+
+            // 3. Drag thumb back to top and verify clamp to 0.0 without dismissing QuickSearch.
+            let moved_thumb = app.update(|cx| {
+                handle
+                    .update(cx, |_, window, _| {
+                        window.frame_snapshot().elements["desktop.qs.scrollbar.thumb"].bounds
+                    })
+                    .expect("desktop view")
+            });
+            let grab_pt = point(
+                px(moved_thumb.x + moved_thumb.width * 0.5),
+                px(moved_thumb.y + moved_thumb.height * 0.5),
+            );
+            window.dispatch_input(PlatformInput::MouseDown(ui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: grab_pt,
+                modifiers: ui::Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+            window.dispatch_input(PlatformInput::MouseMove(ui::MouseMoveEvent {
+                position: point(grab_pt.x, px(results_bounds.y - 40.0)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: ui::Modifiers::none(),
+            }));
+            window.dispatch_input(PlatformInput::MouseUp(ui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: point(grab_pt.x, px(results_bounds.y - 40.0)),
+                modifiers: ui::Modifiers::none(),
+                click_count: 1,
+            }));
+            window.request_frame();
+            app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| {
+                        assert!(shell.state().quick_search.open);
+                        assert_eq!(shell.state().quick_search.scroll_y, 0.0);
+                    })
+                    .expect("desktop view");
+            });
+
+            // 4. Wheel over the track passes through (.block_mouse_except_scroll).
+            window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                position: point(px(track_x), px(results_bounds.y + 30.0)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
+                modifiers: ui::Modifiers::none(),
+                touch_phase: ui::TouchPhase::Moved,
+                source: ui::ScrollSource::Pointer,
+            }));
+            window.request_frame();
+            let after_wheel = app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| shell.state().quick_search.scroll_y)
+                    .expect("desktop view")
+            });
+            assert!(
+                after_wheel > 0.0,
+                "{direction:?}: wheel over track must scroll QuickSearch results"
+            );
+
+            // 5. Same-frame mixed scrolling (without intermediate request_frame) accumulates
+            //    deltas cleanly: track click + immediate wheel, and consecutive wheel events.
+            window.dispatch_input(PlatformInput::MouseDown(ui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(track_x), px(track_click_y)),
+                modifiers: ui::Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+            window.dispatch_input(PlatformInput::MouseUp(ui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: point(px(track_x), px(track_click_y)),
+                modifiers: ui::Modifiers::none(),
+                click_count: 1,
+            }));
+            let after_same_frame_click = app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| shell.state().quick_search.scroll_y)
+                    .expect("desktop view")
+            });
+            window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                position: point(px(track_x), px(results_bounds.y + 30.0)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(40.0))),
+                modifiers: ui::Modifiers::none(),
+                touch_phase: ui::TouchPhase::Moved,
+                source: ui::ScrollSource::Pointer,
+            }));
+            let after_mixed = app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| shell.state().quick_search.scroll_y)
+                    .expect("desktop view")
+            });
+            assert!(
+                (after_mixed - (after_same_frame_click - 40.0).max(0.0)).abs() < 0.01,
+                "{direction:?}: same-frame track click + wheel must accumulate (click={after_same_frame_click}, mixed={after_mixed})"
+            );
+            // Two consecutive wheel events without a frame in between accumulate both deltas.
+            window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                position: point(px(track_x), px(results_bounds.y + 30.0)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(20.0))),
+                modifiers: ui::Modifiers::none(),
+                touch_phase: ui::TouchPhase::Moved,
+                source: ui::ScrollSource::Pointer,
+            }));
+            window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                position: point(px(track_x), px(results_bounds.y + 30.0)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(20.0))),
+                modifiers: ui::Modifiers::none(),
+                touch_phase: ui::TouchPhase::Moved,
+                source: ui::ScrollSource::Pointer,
+            }));
+            let after_two_wheels = app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| shell.state().quick_search.scroll_y)
+                    .expect("desktop view")
+            });
+            assert!(
+                (after_two_wheels - (after_mixed - 40.0).max(0.0)).abs() < 0.01,
+                "{direction:?}: consecutive same-frame wheels must accumulate (before={after_mixed}, after={after_two_wheels})"
+            );
+
+            // 6. Stale generation or closed QuickSearch ignores scroll/track callbacks.
+            app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| {
+                        shell.state.quick_search.block_query.generation += 1;
+                        shell.state.quick_search.scroll_y = 0.0;
+                    })
+                    .expect("bump generation");
+            });
+            window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                position: point(px(track_x), px(results_bounds.y + 30.0)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-80.0))),
+                modifiers: ui::Modifiers::none(),
+                touch_phase: ui::TouchPhase::Moved,
+                source: ui::ScrollSource::Pointer,
+            }));
+            let stale_gen_scroll = app.update(|cx| {
+                handle
+                    .update(cx, |shell, _, _| shell.state().quick_search.scroll_y)
+                    .expect("desktop view")
+            });
+            assert_eq!(
+                stale_gen_scroll, 0.0,
+                "{direction:?}: stale generation must not write back scroll_y"
+            );
+            window.request_frame();
+
+            // 7. Leaving results hides the thumb after 600 ms.
+            window.dispatch_input(PlatformInput::MouseMove(ui::MouseMoveEvent {
+                position: point(px(4.0), px(4.0)),
+                pressed_button: None,
+                modifiers: ui::Modifiers::none(),
+            }));
+            window.request_frame();
+            platform.advance_clock(std::time::Duration::from_millis(650));
+            platform.run_until_parked();
+            window.request_frame();
+            app.update(|cx| {
+                handle
+                    .update(cx, |_, window, _| {
+                        assert!(
+                            !window
+                                .frame_snapshot()
+                                .elements
+                                .contains_key("desktop.qs.scrollbar.thumb"),
+                            "{direction:?}: thumb must hide 600 ms after pointer leaves results"
+                        );
                     })
                     .expect("desktop view");
             });

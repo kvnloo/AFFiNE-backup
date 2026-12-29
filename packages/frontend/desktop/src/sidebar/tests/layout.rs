@@ -357,3 +357,426 @@ fn sidebar_top_order_and_user_info_match_v027_layout() {
         );
     });
 }
+
+#[test]
+fn sidebar_vertical_scrollbar_hover_drag_track_click_wheel_and_rtl() {
+    for direction in [ui::Direction::Ltr, ui::Direction::Rtl] {
+        let app = TestShell::at_size(1280, 360, false);
+        app.shell(|view, window, cx| {
+            window.set_root_layout_direction(direction);
+            view.state.sidebar.expanded_sections = [
+                SidebarSection::Favorites,
+                SidebarSection::Folders,
+                SidebarSection::Collections,
+                SidebarSection::Tags,
+                SidebarSection::Others,
+            ]
+            .into();
+            cx.notify();
+        });
+        app.frame();
+
+        let (scroll_bounds, initial_route) = app.shell(|view, window, _| {
+            let snap = window.frame_snapshot();
+            assert!(
+                view.sidebar_rows().max_scroll() > 0.0,
+                "{direction:?}: sidebar must overflow at 360px height"
+            );
+            assert!(
+                !snap
+                    .elements
+                    .contains_key("desktop.sidebar.scrollbar.thumb"),
+                "{direction:?}: sidebar scrollbar must stay hidden before hover"
+            );
+            (
+                snap.elements["desktop.sidebar.scroll"].bounds,
+                view.state.split.active().active_route().clone(),
+            )
+        });
+
+        // 1. Hovering desktop.sidebar.scroll reveals the thumb at the inline end.
+        app.window
+            .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(
+                    px(scroll_bounds.x + scroll_bounds.width * 0.5),
+                    px(scroll_bounds.y + 20.0),
+                ),
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            }));
+        app.frame();
+        let thumb = app.shell(|_, window, _| {
+            let snap = window.frame_snapshot();
+            let thumb = snap.elements["desktop.sidebar.scrollbar.thumb"].bounds;
+            let resize = snap.elements["desktop.sidebar.resize"].bounds;
+            match direction {
+                ui::Direction::Ltr => {
+                    assert!(
+                        (thumb.x + thumb.width - (scroll_bounds.x + scroll_bounds.width)).abs()
+                            < 0.5,
+                        "LTR thumb {thumb:?} must sit flush at right edge of {scroll_bounds:?}"
+                    );
+                    assert!(
+                        thumb.right() <= resize.x + 0.01,
+                        "LTR thumb {thumb:?} must have zero overlap with resize handle {resize:?}"
+                    );
+                }
+                ui::Direction::Rtl => {
+                    assert!(
+                        (thumb.x - scroll_bounds.x).abs() < 0.5,
+                        "RTL thumb {thumb:?} must sit flush at left edge of {scroll_bounds:?}"
+                    );
+                    assert!(
+                        thumb.x >= resize.right() - 0.01,
+                        "RTL thumb {thumb:?} must have zero overlap with resize handle {resize:?}"
+                    );
+                }
+            }
+            thumb
+        });
+
+        // 2. Track click jumps scroll_y without activating any sidebar row behind it.
+        let track_x = thumb.x + thumb.width * 0.5;
+        let track_click_y = scroll_bounds.y + scroll_bounds.height - 16.0;
+        app.window
+            .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(track_x), px(track_click_y)),
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+        app.window
+            .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: point(px(track_x), px(track_click_y)),
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }));
+        app.frame();
+        let after_track = app.shell(|view, _, _| {
+            assert_eq!(
+                view.state.split.active().active_route(),
+                &initial_route,
+                "{direction:?}: track click must not activate sidebar rows behind scrollbar"
+            );
+            view.state.sidebar.scroll_y
+        });
+        assert!(
+            after_track > 0.0,
+            "{direction:?}: track click must advance sidebar.scroll_y"
+        );
+
+        // 3. Thumb drag back above top clamps scroll_y to 0.0 without activating rows.
+        let moved_thumb = app.shell(|_, window, _| {
+            window.frame_snapshot().elements["desktop.sidebar.scrollbar.thumb"].bounds
+        });
+        let grab_pt = point(
+            px(moved_thumb.x + moved_thumb.width * 0.5),
+            px(moved_thumb.y + moved_thumb.height * 0.5),
+        );
+        app.window
+            .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: grab_pt,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+        app.window
+            .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(grab_pt.x, px(scroll_bounds.y - 40.0)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::none(),
+            }));
+        app.window
+            .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: point(grab_pt.x, px(scroll_bounds.y - 40.0)),
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }));
+        app.frame();
+        app.shell(|view, _, _| {
+            assert_eq!(view.state.split.active().active_route(), &initial_route);
+            assert_eq!(view.state.sidebar.scroll_y, 0.0);
+        });
+
+        // 4. Wheel over the track passes through (.block_mouse_except_scroll).
+        app.window
+            .dispatch_input(PlatformInput::Scroll(ui::ScrollEvent {
+                position: point(px(track_x), px(scroll_bounds.y + 24.0)),
+                delta: ui::ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
+                modifiers: Modifiers::none(),
+                touch_phase: ui::TouchPhase::Moved,
+                source: ui::ScrollSource::Pointer,
+            }));
+        app.frame();
+        let after_wheel = app.shell(|view, _, _| view.state.sidebar.scroll_y);
+        assert!(
+            after_wheel > 0.0,
+            "{direction:?}: wheel over track must scroll sidebar"
+        );
+
+        // 5. Leaving the scroll area hides the thumb after 600 ms.
+        app.window
+            .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(900.0), px(200.0)),
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            }));
+        app.frame();
+        app.platform
+            .advance_clock(std::time::Duration::from_millis(650));
+        app.platform.run_until_parked();
+        app.frame();
+        app.shell(|_, window, _| {
+            assert!(
+                !window
+                    .frame_snapshot()
+                    .elements
+                    .contains_key("desktop.sidebar.scrollbar.thumb"),
+                "{direction:?}: thumb must hide 600 ms after pointer leaves sidebar"
+            );
+        });
+    }
+}
+
+#[test]
+fn sidebar_scrollbar_outer_edge_clears_resize_handle_in_docked_and_floating_modes() {
+    for floating in [false, true] {
+        for direction in [ui::Direction::Ltr, ui::Direction::Rtl] {
+            let app = TestShell::at_size(1280, 360, false);
+            app.shell(|view, window, cx| {
+                window.set_root_layout_direction(direction);
+                view.state.sidebar.expanded_sections = [
+                    SidebarSection::Favorites,
+                    SidebarSection::Folders,
+                    SidebarSection::Collections,
+                    SidebarSection::Tags,
+                    SidebarSection::Others,
+                ]
+                .into();
+                if floating {
+                    view.state.sidebar.open = false;
+                    view.state.sidebar.hover_floating = true;
+                }
+                cx.notify();
+            });
+            app.frame();
+
+            let (scroll_bounds, initial_width) = app.shell(|view, window, _| {
+                let snap = window.frame_snapshot();
+                (
+                    snap.elements["desktop.sidebar.scroll"].bounds,
+                    view.state.sidebar.width,
+                )
+            });
+
+            // Hover scroll area to reveal thumb and inspect zero overlap with desktop.sidebar.resize.
+            app.window
+                .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(
+                        px(scroll_bounds.x + scroll_bounds.width * 0.5),
+                        px(scroll_bounds.y + 20.0),
+                    ),
+                    pressed_button: None,
+                    modifiers: Modifiers::none(),
+                }));
+            app.frame();
+            let (thumb, resize, row_bounds) = app.shell(|_, window, _| {
+                let snap = window.frame_snapshot();
+                let row_bounds = snap
+                    .elements
+                    .iter()
+                    .find(|(id, _)| {
+                        id.starts_with("desktop.sidebar.fav.")
+                            || id.starts_with("desktop.sidebar.folder.")
+                            || id.as_str() == "desktop.sidebar.node.more"
+                    })
+                    .map(|(_, el)| el.bounds)
+                    .expect("sidebar tree row must be present");
+                (
+                    snap.elements["desktop.sidebar.scrollbar.thumb"].bounds,
+                    snap.elements["desktop.sidebar.resize"].bounds,
+                    row_bounds,
+                )
+            });
+            match direction {
+                ui::Direction::Ltr => {
+                    assert!(
+                        thumb.right() <= resize.x + 0.01,
+                        "floating={floating} LTR: thumb {thumb:?} overlaps resize {resize:?}"
+                    );
+                    assert!(
+                        row_bounds.right() <= thumb.x + 0.01,
+                        "floating={floating} LTR: row {row_bounds:?} overlaps thumb {thumb:?}"
+                    );
+                }
+                ui::Direction::Rtl => {
+                    assert!(
+                        thumb.x >= resize.right() - 0.01,
+                        "floating={floating} RTL: thumb {thumb:?} overlaps resize {resize:?}"
+                    );
+                    assert!(
+                        row_bounds.x >= thumb.right() - 0.01,
+                        "floating={floating} RTL: row {row_bounds:?} overlaps thumb {thumb:?}"
+                    );
+                }
+            }
+
+            // Click, drag, and wheel 1 px inside the thumb's outer edge: must scroll sidebar,
+            // never collapse or resize it.
+            let outer_x = match direction {
+                ui::Direction::Ltr => thumb.right() - 1.0,
+                ui::Direction::Rtl => thumb.x + 1.0,
+            };
+            let track_click_y = scroll_bounds.y + scroll_bounds.height - 16.0;
+            app.window
+                .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: point(px(outer_x), px(track_click_y)),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                }));
+            app.window
+                .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: point(px(outer_x), px(track_click_y)),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                }));
+            app.frame();
+            app.shell(|view, _, _| {
+                assert_eq!(
+                    view.state.sidebar.open, !floating,
+                    "floating={floating} {direction:?}: outer-edge track click must not collapse"
+                );
+                assert_eq!(view.state.sidebar.hover_floating, floating);
+                assert_eq!(view.state.sidebar.width, initial_width);
+                assert!(view.state.sidebar.scroll_y > 0.0);
+            });
+
+            // Drag horizontally from 1 px inside the thumb's outer edge: must keep width intact.
+            let moved_thumb = app.shell(|_, window, _| {
+                window.frame_snapshot().elements["desktop.sidebar.scrollbar.thumb"].bounds
+            });
+            let grab_x = match direction {
+                ui::Direction::Ltr => moved_thumb.right() - 1.0,
+                ui::Direction::Rtl => moved_thumb.x + 1.0,
+            };
+            let grab_y = moved_thumb.y + moved_thumb.height * 0.5;
+            app.window
+                .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: point(px(grab_x), px(grab_y)),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                }));
+            app.window
+                .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(grab_x + 40.0), px(scroll_bounds.y + 8.0)),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::none(),
+                }));
+            app.window
+                .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: point(px(grab_x + 40.0), px(scroll_bounds.y + 8.0)),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                }));
+            app.frame();
+            app.shell(|view, _, _| {
+                assert_eq!(view.state.sidebar.width, initial_width);
+                assert_eq!(view.state.sidebar.open, !floating);
+                assert_eq!(view.state.sidebar.scroll_y, 0.0);
+            });
+
+            // Wheel 1 px inside the thumb's outer edge scrolls the sidebar.
+            app.window
+                .dispatch_input(PlatformInput::Scroll(ui::ScrollEvent {
+                    position: point(px(outer_x), px(scroll_bounds.y + 24.0)),
+                    delta: ui::ScrollDelta::Pixels(point(px(0.0), px(-48.0))),
+                    modifiers: Modifiers::none(),
+                    touch_phase: ui::TouchPhase::Moved,
+                    source: ui::ScrollSource::Pointer,
+                }));
+            app.frame();
+            app.shell(|view, _, _| {
+                assert!(view.state.sidebar.scroll_y > 0.0);
+                assert_eq!(view.state.sidebar.width, initial_width);
+            });
+
+            // Clicking and dragging desktop.sidebar.resize itself still resizes and collapses.
+            let rx = resize.x + resize.width * 0.5;
+            let ry = resize.y + resize.height * 0.5;
+            let drag_dx = match direction {
+                ui::Direction::Ltr => 36.0,
+                ui::Direction::Rtl => -36.0,
+            };
+            app.window
+                .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: point(px(rx), px(ry)),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                }));
+            app.window
+                .dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(rx + drag_dx), px(ry)),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::none(),
+                }));
+            app.window
+                .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: point(px(rx + drag_dx), px(ry)),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                }));
+            app.frame();
+            app.shell(|view, _, _| {
+                assert!(
+                    view.state.sidebar.width > initial_width + 20.0,
+                    "floating={floating} {direction:?}: dragging resize handle must still widen sidebar"
+                );
+            });
+
+            if !floating {
+                let resize_after = app.shell(|_, window, _| {
+                    window.frame_snapshot().elements["desktop.sidebar.resize"].bounds
+                });
+                let cx_pt = point(
+                    px(resize_after.x + resize_after.width * 0.5),
+                    px(resize_after.y + resize_after.height * 0.5),
+                );
+                app.window
+                    .dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: cx_pt,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }));
+                app.window
+                    .dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: cx_pt,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }));
+                app.frame();
+                app.shell(|view, _, _| {
+                    assert!(
+                        !view.state.sidebar.open,
+                        "{direction:?}: clicking resize handle must still collapse docked sidebar"
+                    );
+                });
+            }
+        }
+    }
+}

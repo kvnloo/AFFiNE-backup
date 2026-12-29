@@ -300,7 +300,9 @@ fn resizing_clamps_at_limits_and_pointer_down_activates_either_split_pane() {
     let app = Workbench::new(1440, 900);
     let original = app.doc_update("doc-arch");
     for (target, expected) in [(350.0, 350.0), (800.0, SidebarState::MAX_WIDTH)] {
-        app.drag("desktop.sidebar.resize", target);
+        let handle_offset = f32::from(app.bounds("desktop.sidebar.resize").center().x)
+            - f32::from(app.bounds("desktop.sidebar").right());
+        app.drag("desktop.sidebar.resize", target + handle_offset);
         assert_eq!(app.bounds("desktop.sidebar").size.width, px(expected));
     }
     app.shell(|view, _, cx| {

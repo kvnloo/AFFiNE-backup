@@ -72,14 +72,15 @@ fn fixed_and_floating_sidebars_show_a_centered_accent_line_on_hover_and_drag() -
                 handle.y + handle.height,
                 if floating { 792.0 } else { 800.0 }
             );
+            let seam = handle.x as u32;
             let (x, y) = ((handle.x + 4.0) as u32, (handle.y + 200.0) as u32);
             let idle = desktop.image()?;
             desktop.move_to(point(px(x as f32), px(y as f32)), None);
             let hover = desktop.image()?;
             assert_eq!(line_width(&idle, handle, y, color), 0);
             assert_eq!(line_width(&hover, handle, y, color), 2);
-            for sample_x in x - 16..x + 16 {
-                if (x - 1..x + 1).contains(&sample_x) {
+            for sample_x in seam - 16..seam + 16 {
+                if (seam..seam + 2).contains(&sample_x) {
                     assert!(is_color(hover.get_pixel(sample_x, y).0, color));
                 } else {
                     assert_eq!(idle.get_pixel(sample_x, y), hover.get_pixel(sample_x, y));
@@ -101,9 +102,9 @@ fn fixed_and_floating_sidebars_show_a_centered_accent_line_on_hover_and_drag() -
             let released = desktop.image()?;
             assert_eq!(line_width(&released, moved, y, color), 0);
 
-            let center = x + 36;
-            for sample_x in center - 16..center + 16 {
-                if (center - 2..center + 2).contains(&sample_x) {
+            let moved_seam = moved.x as u32;
+            for sample_x in moved_seam - 16..moved_seam + 16 {
+                if (moved_seam..moved_seam + 4).contains(&sample_x) {
                     assert!(is_color(dragging.get_pixel(sample_x, y).0, color));
                 } else {
                     assert_eq!(

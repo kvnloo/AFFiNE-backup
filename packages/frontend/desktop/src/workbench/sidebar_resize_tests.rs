@@ -41,7 +41,9 @@ fn left_and_right_sidebar_resize_clamp_and_release_stops_tracking() {
         (40.0, SidebarState::MIN_WIDTH),
         (312.0, 312.0),
     ] {
-        app.drag("desktop.sidebar.resize", target_x);
+        let handle_offset = f32::from(app.bounds("desktop.sidebar.resize").center().x)
+            - f32::from(app.bounds("desktop.sidebar").right());
+        app.drag("desktop.sidebar.resize", target_x + handle_offset);
         app.shell(|view, _, _| {
             assert_eq!(view.state.sidebar.width, expected_w);
         });
@@ -191,7 +193,7 @@ fn sidebar_and_inspector_resize_follow_rtl_direction() {
     // In RTL, left (inline-start) sidebar sits on the right. Dragging left (-x) widens it.
     let left_sidebar = app.bounds("desktop.sidebar");
     let left_handle_box = app.bounds("desktop.sidebar.resize");
-    assert!((f32::from(left_handle_box.center().x) - f32::from(left_sidebar.left())).abs() < 0.5);
+    assert!((f32::from(left_handle_box.right()) - f32::from(left_sidebar.left())).abs() < 0.5);
     let left_handle = left_handle_box.center();
     app.drag("desktop.sidebar.resize", f32::from(left_handle.x) - 100.0);
     app.shell(|view, _, _| {
@@ -199,7 +201,7 @@ fn sidebar_and_inspector_resize_follow_rtl_direction() {
     });
     let left_after = app.bounds("desktop.sidebar");
     let left_handle_after = app.bounds("desktop.sidebar.resize");
-    assert!((f32::from(left_handle_after.center().x) - f32::from(left_after.left())).abs() < 0.5);
+    assert!((f32::from(left_handle_after.right()) - f32::from(left_after.left())).abs() < 0.5);
 
     // In RTL, right (inline-end) sidebar sits on the left. Dragging right (+x) widens it.
     let right_sidebar = app.bounds("desktop.inspector");
@@ -385,21 +387,25 @@ fn narrow_floating_inspector_keeps_slide_animation_under_live_motion() {
 #[test]
 fn live_cross_640_mouseup_handoff_never_mounts_two_inspectors() {
     for (move_x, up_x, expect_floating) in [(259.0, 262.0, true), (261.0, 259.0, false)] {
+        let start_w = if move_x < 260.0 { 248.0 } else { 258.0 };
         let app = LiveWorkbench::new(900, 800);
         app.shell(|view, _, cx| {
             set_desktop_motion_policy(cx, MotionPolicy::LIVE);
-            view.state
-                .sidebar
-                .set_width(if move_x < 260.0 { 248.0 } else { 258.0 });
+            view.state.sidebar.set_width(start_w);
             view.state.inspector_tab = Some(DocInspectorTab::Info);
             cx.notify();
         });
         app.window.request_frame();
 
         let left_handle = app.bounds("desktop.sidebar.resize").center();
+        let handle_offset = f32::from(left_handle.x) - start_w;
         app.down(left_handle);
-        app.move_pointer(move_x, f32::from(left_handle.y), Some(MouseButton::Left));
-        app.up(point(px(up_x), left_handle.y));
+        app.move_pointer(
+            move_x + handle_offset,
+            f32::from(left_handle.y),
+            Some(MouseButton::Left),
+        );
+        app.up(point(px(up_x + handle_offset), left_handle.y));
         app.platform.advance_clock(Duration::from_millis(100));
         app.window.request_frame();
         app.shell(|view, window, cx| {
@@ -482,7 +488,8 @@ fn sidebar_and_inspector_widths_persist_across_restart() {
     state.inspector_tab = Some(DocInspectorTab::Info);
     let app = Workbench::with_state(state, 1280, 900);
 
-    app.drag("desktop.sidebar.resize", 360.0);
+    let left_start_x: f32 = app.bounds("desktop.sidebar.resize").center().x.into();
+    app.drag("desktop.sidebar.resize", left_start_x + (360.0 - 248.0));
     let right_start_x: f32 = app.bounds("desktop.inspector.resize").center().x.into();
     app.drag("desktop.inspector.resize", right_start_x - 140.0);
     app.shell(|view, _, _| {
