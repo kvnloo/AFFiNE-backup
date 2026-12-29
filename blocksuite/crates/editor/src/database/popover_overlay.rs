@@ -44,6 +44,8 @@ pub struct DatabasePopoverOverlay {
     /// Optional floating submenu bounds in screen space (e.g. column type submenu).
     pub submenu_bounds: Option<FlowRect>,
     submenu_hit_start: usize,
+    /// Maximum vertical scroll offset of an open column submenu (`Number Format >` / `Type >`).
+    pub submenu_scroll_limit: f32,
     pub move_to_scroll_limit: f32,
     pub row_move_to_inline: bool,
     /// Maximum vertical scroll offset of an open `Select` / `Multi-select` picker.
@@ -228,6 +230,7 @@ pub fn layout_database_popover_overlay(
         .rect
     };
 
+    let mut submenu_scroll_limit = 0.0;
     let mut move_to_scroll_limit = 0.0;
     let mut row_move_to_inline = false;
     let mut select_scroll_limit = 0.0;
@@ -272,12 +275,11 @@ pub fn layout_database_popover_overlay(
             &mut prims,
             &mut hits,
         );
-        (
-            placed.rect,
-            submenu_rect,
-            Some(input_rect),
-            Some("column_menu"),
-        )
+        let submenu = submenu_rect.map(|(rect, start, limit)| {
+            submenu_scroll_limit = limit;
+            (rect, start)
+        });
+        (placed.rect, submenu, Some(input_rect), Some("column_menu"))
     } else if !mobile_readonly && let Some(menu) = &auth.row_menu {
         let bounds = place(super::row_ops::measure_row_menu_size(menu, touch));
         let submenu_x = move_to_submenu_x(bounds, viewport, direction);
@@ -477,6 +479,7 @@ pub fn layout_database_popover_overlay(
         bounds,
         submenu_bounds: submenu_bounds.map(|(rect, _)| rect),
         submenu_hit_start: submenu_bounds.map_or(hits.len(), |(_, start)| start),
+        submenu_scroll_limit,
         move_to_scroll_limit,
         row_move_to_inline,
         select_scroll_limit,

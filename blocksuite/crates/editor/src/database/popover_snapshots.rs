@@ -87,6 +87,12 @@ fn hit_item(kind: &DatabaseAuthoringHitKind) -> Cow<'static, str> {
         K::ColumnAction(action) => match action {
             ColumnAction::ToggleNumberFormat => "number_format".into(),
             ColumnAction::SetNumberFormat(format) => format.wire().into(),
+            ColumnAction::AdjustNumberDecimals { delta } => if *delta < 0 {
+                "decrease_decimals"
+            } else {
+                "increase_decimals"
+            }
+            .into(),
             ColumnAction::Duplicate => "duplicate".into(),
             ColumnAction::Filter => "filter".into(),
             ColumnAction::Sort { descending } => {
@@ -405,6 +411,15 @@ pub(super) fn push_popover_snapshots(
     snapshots.push(node(scope.to_owned(), popover.bounds));
     if let Some((segment, rect, _)) = &submenu {
         snapshots.push(node(format!("{scope}.{segment}"), *rect));
+        if scope == "column_menu" && popover.number_format_open {
+            let own_prims = prim_start.map_or(prims, |start| &prims[start..]);
+            let bar_rect =
+                FlowRect::new(rect.x + 6.0, rect.y + 6.0, (rect.w - 12.0).max(1.0), 24.0);
+            snapshots.push(DatabasePopoverSnapshotNode {
+                text: text_inside(bar_rect, own_prims),
+                ..node(format!("{scope}.{segment}.sample"), bar_rect)
+            });
+        }
     }
     if let Some(rect) = popover.input {
         snapshots.push(DatabasePopoverSnapshotNode {
@@ -435,6 +450,7 @@ pub(super) fn push_popover_snapshots(
         let non_menu_item = matches!(
             hit.kind,
             DatabaseAuthoringHitKind::ColumnMenuRenameInput
+                | DatabaseAuthoringHitKind::ColumnAction(ColumnAction::AdjustNumberDecimals { .. })
                 | DatabaseAuthoringHitKind::OpenViewMenu { .. }
                 | DatabaseAuthoringHitKind::ToolbarClosePanel
                 | DatabaseAuthoringHitKind::FilterPanelBack
@@ -443,7 +459,21 @@ pub(super) fn push_popover_snapshots(
                 | DatabaseAuthoringHitKind::FilterGroupRemoveChild { .. }
         );
         let mut states = Vec::new();
-        if non_menu_item {
+        if let DatabaseAuthoringHitKind::ColumnAction(ColumnAction::AdjustNumberDecimals {
+            delta,
+        }) = hit.kind
+        {
+            let decimals = popover
+                .menu_column
+                .and_then(|id| popover.data.columns.iter().find(|col| col.id == id))
+                .map_or(0, |col| {
+                    super::format::effective_number_column_decimals(&col.data)
+                });
+            let is_disabled = (delta < 0 && decimals == 0)
+                || (delta > 0 && decimals >= super::format::MAX_NUMBER_DECIMALS);
+            states.push(("menu_item", SnapshotState::Flag(false)));
+            states.push(("disabled", SnapshotState::Flag(is_disabled)));
+        } else if non_menu_item {
             states.push(("menu_item", SnapshotState::Flag(false)));
         } else {
             let target = opens(&hit.kind);

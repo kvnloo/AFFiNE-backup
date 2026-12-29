@@ -10,6 +10,34 @@ use super::{DatabaseDragState, snapshot_database};
 use crate::PlaygroundView;
 
 impl PlaygroundView {
+    /// Scroll an open column submenu (`Number Format >` or `Type >`) independently of its parent
+    /// column menu without dismissing either card.
+    pub(crate) fn scroll_database_submenu(
+        &mut self,
+        dy: f32,
+        max_scroll: f32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if dy == 0.0 || max_scroll <= 0.0 {
+            return false;
+        }
+        let Some(block_id) = self.active_database_authoring_block() else {
+            return false;
+        };
+        let auth = self.flow.database_state.authoring_mut(&block_id);
+        if auth.column_menu.is_none() {
+            return false;
+        }
+        let mut axis =
+            blocksuite_editor::scroll::ScrollAxis::new(auth.column_submenu_scroll_y, max_scroll);
+        if axis.apply(dy) {
+            auth.column_submenu_scroll_y = axis.offset;
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn scroll_database_panel(
         &mut self,
         dy: f32,
@@ -71,6 +99,7 @@ impl PlaygroundView {
             if let Some(menu) = &mut auth.column_menu {
                 menu.type_submenu_open = false;
                 auth.number_format_open = false;
+                auth.column_submenu_scroll_y = 0.0;
             }
             cx.notify();
             return true;

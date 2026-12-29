@@ -947,8 +947,8 @@ fn number_menu_preserves_cell_values_and_applies_column_actions() {
     let table = Table::new();
     for (format, wire) in [
         (NumberFormat::Percent, "percent"),
-        (NumberFormat::WithCommas, "numberWithCommas"),
-        (NumberFormat::Currency, "currencyUSD"),
+        (NumberFormat::NumberWithCommas, "numberWithCommas"),
+        (NumberFormat::UsDollar, "currencyUSD"),
         (NumberFormat::Number, "number"),
     ] {
         table.open_number_menu();

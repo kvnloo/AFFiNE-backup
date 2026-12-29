@@ -18,35 +18,67 @@ use super::{
         next_column_name, resolve_visible_columns,
     },
     filter_sort_bar::default_operator_for_column_type,
+    format::{MAX_NUMBER_DECIMALS, effective_number_column_decimals},
     wire_entries::{copy_value, database_field, field, find_entry, set_entry_field},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NumberFormat {
     Number,
-    WithCommas,
+    NumberWithCommas,
     Percent,
-    Currency,
+    JapaneseYen,
+    ChineseYuan,
+    IndianRupee,
+    UsDollar,
+    Euro,
+    BritishPound,
 }
 
 impl NumberFormat {
-    pub(super) const ALL: [(Self, Key, &str); 4] = [
+    pub const ALL: [(Self, Key, &str); 9] = [
         (Self::Number, Key::EditorDatabaseNumberFormatNumber, "#"),
         (
-            Self::WithCommas,
-            Key::EditorDatabaseNumberFormatWithCommas,
+            Self::NumberWithCommas,
+            Key::EditorDatabaseNumberFormatNumberWithCommas,
             "#",
         ),
         (Self::Percent, Key::EditorDatabaseNumberFormatPercent, "%"),
-        (Self::Currency, Key::EditorDatabaseNumberFormatCurrency, "$"),
+        (
+            Self::JapaneseYen,
+            Key::EditorDatabaseNumberFormatJapaneseYen,
+            "\u{00A5}",
+        ),
+        (
+            Self::ChineseYuan,
+            Key::EditorDatabaseNumberFormatChineseYuan,
+            "\u{00A5}",
+        ),
+        (
+            Self::IndianRupee,
+            Key::EditorDatabaseNumberFormatIndianRupee,
+            "\u{20B9}",
+        ),
+        (Self::UsDollar, Key::EditorDatabaseNumberFormatUsDollar, "$"),
+        (Self::Euro, Key::EditorDatabaseNumberFormatEuro, "\u{20AC}"),
+        (
+            Self::BritishPound,
+            Key::EditorDatabaseNumberFormatBritishPound,
+            "\u{00A3}",
+        ),
     ];
 
-    pub(super) fn wire(self) -> &'static str {
+    pub fn wire(self) -> &'static str {
         match self {
             Self::Number => "number",
-            Self::WithCommas => "numberWithCommas",
+            Self::NumberWithCommas => "numberWithCommas",
             Self::Percent => "percent",
-            Self::Currency => "currencyUSD",
+            Self::JapaneseYen => "currencyYen",
+            Self::ChineseYuan => "currencyCNY",
+            Self::IndianRupee => "currencyINR",
+            Self::UsDollar => "currencyUSD",
+            Self::Euro => "currencyEUR",
+            Self::BritishPound => "currencyGBP",
         }
     }
 }
@@ -55,9 +87,60 @@ impl NumberFormat {
 pub enum ColumnAction {
     ToggleNumberFormat,
     SetNumberFormat(NumberFormat),
+    AdjustNumberDecimals { delta: i8 },
     Duplicate,
     Filter,
     Sort { descending: bool },
+}
+
+fn set_column_data_field(
+    page: &mut PageDocSession,
+    block_id: &str,
+    column: &DatabaseColumn,
+    key: &str,
+    wire: Any,
+    fallback_json: Value,
+    now_ms: u64,
+) -> DocResult<bool> {
+    page.structural_edit(now_ms, |page| {
+        let array = database_field(block_id, "prop:columns");
+        let entries = page.inner().read_array(&array)?;
+        let Some(i) = find_entry(page, &entries, &column.id)? else {
+            return Ok(());
+        };
+        match field(page, &entries[i], "data")? {
+            Some(SessionReadValue::Map(id)) => {
+                page.inner_mut().map_set(
+                    &TypeTarget::Identity(id),
+                    key.to_string(),
+                    SessionValue::Any(wire),
+                )?;
+            }
+            Some(SessionReadValue::Any(Any::Object(mut props))) => {
+                props.insert(key.to_string(), wire);
+                set_entry_field(
+                    page,
+                    &array,
+                    i,
+                    &entries[i],
+                    "data",
+                    SessionValue::Any(Any::Object(props)),
+                )?;
+            }
+            _ => {
+                set_entry_field(
+                    page,
+                    &array,
+                    i,
+                    &entries[i],
+                    "data",
+                    json_to_session_value(&fallback_json),
+                )?;
+            }
+        }
+        Ok(())
+    })
+    .map(|commit| commit.is_some())
 }
 
 fn set_number_format(
@@ -77,47 +160,44 @@ fn set_number_format(
     {
         return Ok(false);
     }
-    page.structural_edit(now_ms, |page| {
-        let array = database_field(block_id, "prop:columns");
-        let entries = page.inner().read_array(&array)?;
-        let Some(i) = find_entry(page, &entries, &column.id)? else {
-            return Ok(());
-        };
-        let wire = Any::String(format.to_string());
-        match field(page, &entries[i], "data")? {
-            Some(SessionReadValue::Map(id)) => {
-                page.inner_mut().map_set(
-                    &TypeTarget::Identity(id),
-                    "format".to_string(),
-                    SessionValue::Any(wire),
-                )?;
-            }
-            Some(SessionReadValue::Any(Any::Object(mut props))) => {
-                props.insert("format".to_string(), wire);
-                set_entry_field(
-                    page,
-                    &array,
-                    i,
-                    &entries[i],
-                    "data",
-                    SessionValue::Any(Any::Object(props)),
-                )?;
-            }
-            _ => {
-                let props = json!({ "format": format });
-                set_entry_field(
-                    page,
-                    &array,
-                    i,
-                    &entries[i],
-                    "data",
-                    json_to_session_value(&props),
-                )?;
-            }
-        }
-        Ok(())
-    })
-    .map(|commit| commit.is_some())
+    set_column_data_field(
+        page,
+        block_id,
+        column,
+        "format",
+        Any::String(format.to_string()),
+        json!({ "format": format }),
+        now_ms,
+    )
+}
+
+fn adjust_number_decimals(
+    page: &mut PageDocSession,
+    block_id: &str,
+    column: &DatabaseColumn,
+    delta: i8,
+    now_ms: u64,
+) -> DocResult<bool> {
+    let current = effective_number_column_decimals(&column.data);
+    let next = if delta < 0 {
+        current.saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        current
+            .saturating_add(delta as usize)
+            .min(MAX_NUMBER_DECIMALS)
+    };
+    if next == current {
+        return Ok(false);
+    }
+    set_column_data_field(
+        page,
+        block_id,
+        column,
+        "decimal",
+        Any::Integer(next as i32),
+        json!({ "decimal": next }),
+        now_ms,
+    )
 }
 
 fn duplicate_column(
@@ -257,6 +337,7 @@ pub(super) fn handle_column_action(
     let changed = match *action {
         ColumnAction::ToggleNumberFormat if col_type == "number" => {
             auth.number_format_open = !auth.number_format_open;
+            auth.column_submenu_scroll_y = 0.0;
             menu.type_submenu_open = false;
             false
         }
@@ -264,6 +345,13 @@ pub(super) fn handle_column_action(
             auth.dismiss_popovers();
             if let Some(column) = column {
                 set_number_format(page, block_id, column, format, now_ms)?
+            } else {
+                false
+            }
+        }
+        ColumnAction::AdjustNumberDecimals { delta } if col_type == "number" => {
+            if let Some(column) = column {
+                adjust_number_decimals(page, block_id, column, delta, now_ms)?
             } else {
                 false
             }

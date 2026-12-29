@@ -14,7 +14,7 @@ use crate::{
 use super::{
     DatabaseAuthoringHit, DatabaseAuthoringHitKind, DatabasePopoverAnchor, DatabaseViewAction,
     column_ops::ResolvedTableCol,
-    format_number_cell,
+    format::{format_database_number, number_column_decimals},
     render::{DatabasePrim, DbRenderCtx},
 };
 
@@ -195,6 +195,14 @@ impl DistinctValue<'_> {
     }
 }
 
+fn format_stat_number(value: f64, data: &serde_json::Value) -> String {
+    let format = data
+        .get("format")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("number");
+    format_database_number(value, format, number_column_decimals(data))
+}
+
 fn trim_decimals(value: f64) -> String {
     let raw = format!("{value:.2}");
     raw.trim_end_matches('0').trim_end_matches('.').to_string()
@@ -327,7 +335,7 @@ pub fn compute_stat(
     };
     let numeric = |value: f64| match col_type {
         "progress" => format!("{}%", trim_decimals(value)),
-        _ => format_number_cell(value, column.map_or(&serde_json::Value::Null, |c| &c.data)),
+        _ => format_stat_number(value, column.map_or(&serde_json::Value::Null, |c| &c.data)),
     };
     let numeric_stat = matches!(calc, "sum" | "average" | "median" | "min" | "max" | "range");
     if numeric_stat && is_numeric_type(col_type) && number_count == 0 {
@@ -907,7 +915,7 @@ mod tests {
             let numbers: Vec<f64> = values.iter().flatten().copied().collect();
             let format = |value: f64| match col_type {
                 "progress" => format!("{}%", trim_decimals(value)),
-                _ => format_number_cell(value, &data.columns[0].data),
+                _ => format_stat_number(value, &data.columns[0].data),
             };
             let min = numbers.iter().copied().fold(f64::INFINITY, f64::min);
             let max = numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max);

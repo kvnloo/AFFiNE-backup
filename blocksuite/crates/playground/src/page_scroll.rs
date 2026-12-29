@@ -66,6 +66,13 @@ impl PlaygroundView {
             return false;
         };
         let (sx, sy) = (f32::from(event.position.x), f32::from(event.position.y));
+        if let Some(sub_rect) = overlay.submenu_bounds
+            && sub_rect.contains(sx, sy)
+        {
+            let (_, dy) = blocksuite_editor::scroll::wheel_delta(event, sub_rect.h);
+            let _ = self.scroll_database_submenu(dy, overlay.submenu_scroll_limit, cx);
+            return true;
+        }
         if !overlay.bounds.contains(sx, sy) {
             return false;
         }

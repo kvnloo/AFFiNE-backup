@@ -88,6 +88,7 @@ pub fn handle_authoring_hit(
         DatabaseAuthoringHitKind::ColumnMenuToggleTypeSubmenu => {
             let auth = flow_state.authoring_mut(block_id);
             auth.number_format_open = false;
+            auth.column_submenu_scroll_y = 0.0;
             if let Some(menu) = auth.column_menu.as_mut() {
                 menu.type_submenu_open = !menu.type_submenu_open;
             }

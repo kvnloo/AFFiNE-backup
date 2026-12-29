@@ -12,8 +12,14 @@ use crate::{
 
 use super::{
     COLUMN_TYPES, ColumnAction, ColumnMenuState, DatabaseAuthoringHit, DatabaseAuthoringHitKind,
-    DatabasePrim, DbRenderCtx, NumberFormat, SelectColumnStyleCache, column_icon_name,
-    column_type_label, for_each_select_cell_id, resolve_visible_columns,
+    DatabasePrim, DbRenderCtx, SelectColumnStyleCache, column_icon_name, column_type_label,
+    for_each_select_cell_id,
+    number_format_menu::{
+        NUMBER_FORMAT_BAR_HEIGHT, NUMBER_FORMAT_SUBMENU_WIDTH, measure_column_submenu_vertical,
+        number_format_items, place_column_submenu_rect, render_column_submenu_rows,
+        render_number_format_bar,
+    },
+    resolve_visible_columns,
 };
 
 struct ColumnMenuRow {
@@ -282,7 +288,7 @@ pub(in crate::database) fn render_column_menu_at(
     viewport: FlowRect,
     prims: &mut Vec<DatabasePrim>,
     hits: &mut Vec<DatabaseAuthoringHit>,
-) -> (FlowRect, Option<(FlowRect, usize)>) {
+) -> (FlowRect, Option<(FlowRect, usize, f32)>) {
     let col = ctx.data.columns.iter().find(|c| c.id == menu.column_id);
     let touch = ctx.form_factor.is_touch_form_factor();
     let (is_title, rows) = column_menu_rows(Some(ctx.view), ctx.data, menu);
@@ -514,29 +520,13 @@ pub(in crate::database) fn render_column_menu_at(
     if let Some(submenu_y) = submenu_y
         && (format_open || (menu.type_submenu_open && !is_title))
     {
-        let sub_w = 172.0_f32;
+        let sub_w = if format_open {
+            NUMBER_FORMAT_SUBMENU_WIDTH
+        } else {
+            172.0_f32
+        };
         let items: Vec<_> = if format_open {
-            let selected = ctx
-                .data
-                .columns
-                .iter()
-                .find(|col| col.id == menu.column_id)
-                .and_then(|col| col.data.get("format"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("number");
-            NumberFormat::ALL
-                .into_iter()
-                .map(|(format, label, symbol)| {
-                    (
-                        label,
-                        symbol,
-                        format.wire() == selected,
-                        DatabaseAuthoringHitKind::ColumnAction(ColumnAction::SetNumberFormat(
-                            format,
-                        )),
-                    )
-                })
-                .collect()
+            number_format_items(ctx, &menu.column_id)
         } else {
             COLUMN_TYPES
                 .iter()
@@ -555,22 +545,22 @@ pub(in crate::database) fn render_column_menu_at(
                 })
                 .collect()
         };
-        let title_h = if format_open { 0.0 } else { 24.0 };
-        let sub_h = pad * 2.0 + title_h + items.len() as f32 * 26.0;
-        let right_x = menu_rect.right() + 4.0;
-        let left_x = menu_rect.x - sub_w - 4.0;
-        let (sub_x, sub_top) = if right_x + sub_w <= viewport.right() - 8.0 {
-            (right_x, submenu_y - 2.0)
-        } else if left_x >= viewport.x + 8.0 {
-            (left_x, submenu_y - 2.0)
+        let header_h = if format_open {
+            NUMBER_FORMAT_BAR_HEIGHT
         } else {
-            (viewport.x + 8.0, menu_rect.bottom() - sub_h)
+            24.0
         };
-        let sub_y = sub_top
-            .min((viewport.bottom() - 8.0 - sub_h).max(viewport.y + 8.0))
-            .max(viewport.y + 8.0);
-        let sub_rect = FlowRect::new(sub_x, sub_y, sub_w, sub_h);
-        submenu_rect = Some((sub_rect, hits.len()));
+        let (sub_h, visible_count, scroll_limit) =
+            measure_column_submenu_vertical(items.len(), pad, header_h, viewport.h);
+        let sub_rect = place_column_submenu_rect(
+            menu_rect,
+            submenu_y,
+            sub_w,
+            sub_h,
+            viewport,
+            ctx.direction.is_rtl(),
+        );
+        submenu_rect = Some((sub_rect, hits.len(), scroll_limit));
         prims.push(DatabasePrim::Quad {
             rect: sub_rect,
             fill: Some(ctx.palette.panel),
@@ -579,7 +569,10 @@ pub(in crate::database) fn render_column_menu_at(
             dashed: false,
         });
         let mut sy = sub_rect.y + pad;
-        if !format_open {
+        if format_open {
+            render_number_format_bar(ctx, menu, sub_rect, pad, sy, prims, hits);
+            sy += NUMBER_FORMAT_BAR_HEIGHT;
+        } else {
             prims.push(ctx.single_line_clipped(
                 Key::EditorDatabaseColumnMenuPropertyType.t(ctx.locale),
                 InlineStyle::new(
@@ -591,76 +584,22 @@ pub(in crate::database) fn render_column_menu_at(
                 sub_rect.x + pad + 6.0,
                 sy,
                 (sub_w - 2.0 * pad - 12.0).max(1.0),
-                title_h,
+                header_h,
                 InlineAlign::Left,
             ));
-            sy += title_h;
+            sy += header_h;
         }
-        for (label, icon, active, kind) in items {
-            let item_rect = FlowRect::new(sub_rect.x + pad, sy, (sub_w - 2.0 * pad).max(1.0), 26.0);
-            if active {
-                prims.push(DatabasePrim::Quad {
-                    rect: item_rect,
-                    fill: Some(ctx.palette.hover),
-                    border: None,
-                    radius: 4.0,
-                    dashed: false,
-                });
-            }
-            let ink = if active {
-                ctx.palette.brand
-            } else {
-                ctx.palette.icon
-            };
-            if format_open {
-                prims.push(ctx.single_line_clipped(
-                    icon,
-                    InlineStyle::new(FONT_SANS, 14.0, 500.0, ink),
-                    item_rect.x + 6.0,
-                    item_rect.y,
-                    16.0,
-                    26.0,
-                    InlineAlign::Left,
-                ));
-            } else {
-                prims.push(DatabasePrim::Icon {
-                    rect: FlowRect::new(item_rect.x + 6.0, item_rect.y + 6.0, 14.0, 14.0),
-                    icon: IconPaint::named(icon),
-                    color: ink,
-                });
-            }
-            prims.push(ctx.single_line_clipped(
-                label.t(ctx.locale),
-                InlineStyle::new(
-                    FONT_SANS,
-                    TYPOGRAPHY.font_xs_px + 1.0,
-                    if active { 500.0 } else { 400.0 },
-                    if active {
-                        ctx.palette.brand
-                    } else {
-                        ctx.palette.text_primary
-                    },
-                ),
-                item_rect.x + 26.0,
-                item_rect.y,
-                (item_rect.w - 48.0).max(1.0),
-                26.0,
-                InlineAlign::Left,
-            ));
-            if active {
-                prims.push(DatabasePrim::Icon {
-                    rect: FlowRect::new(item_rect.right() - 20.0, item_rect.y + 6.0, 14.0, 14.0),
-                    icon: IconPaint::from_def(&ui_tokens::icons::DONE),
-                    color: ink,
-                });
-            }
-            hits.push(DatabaseAuthoringHit {
-                rect: item_rect,
-                kind,
-                scrolls_x: false,
-            });
-            sy += 26.0;
-        }
+        render_column_submenu_rows(
+            ctx,
+            items,
+            format_open,
+            sub_rect,
+            pad,
+            sy,
+            visible_count,
+            prims,
+            hits,
+        );
     }
 
     (input_rect, submenu_rect)

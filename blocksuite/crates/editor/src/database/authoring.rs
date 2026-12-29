@@ -111,6 +111,7 @@ pub enum DatePickerMode {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DatabaseAuthoringState {
     pub number_format_open: bool,
+    pub column_submenu_scroll_y: f32,
     pub title_editing: bool,
     /// Active database block title `⋯` menu popover state.
     pub database_menu: Option<super::DatabaseMenuState>,
@@ -163,6 +164,7 @@ impl DatabaseAuthoringState {
 
     pub fn dismiss_popovers(&mut self) {
         self.number_format_open = false;
+        self.column_submenu_scroll_y = 0.0;
         self.title_editing = false;
         self.database_menu = None;
         self.view_menu = None;

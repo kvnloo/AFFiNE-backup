@@ -34,6 +34,30 @@ pub fn isolate_ltr(text: &str) -> String {
     format!("\u{2066}{text}\u{2069}")
 }
 
+/// Maximum decimal places allowed by BlockSuite `0.27.5` `number-format-bar.ts`.
+pub const MAX_NUMBER_DECIMALS: usize = 8;
+
+/// Read and clamp the `decimal` count from a `number` column's `data` object.
+pub fn number_column_decimals(data: &serde_json::Value) -> Option<usize> {
+    let val = data.get("decimal")?;
+    let raw = val
+        .as_u64()
+        .map(|d| d as usize)
+        .or_else(|| val.as_i64().filter(|&d| d >= 0).map(|d| d as usize))
+        .or_else(|| {
+            val.as_f64()
+                .filter(|d| d.is_finite() && *d >= 0.0)
+                .map(|d| d.trunc() as usize)
+        })?;
+    Some(raw.min(MAX_NUMBER_DECIMALS))
+}
+
+/// Effective decimal places for a `number` column, matching BlockSuite `0.27.5`
+/// `cell-renderer.ts:27` and `number-format-bar.ts:125` (`(data.decimal as number) ?? 0`).
+pub fn effective_number_column_decimals(data: &serde_json::Value) -> usize {
+    number_column_decimals(data).unwrap_or(0)
+}
+
 /// Format the `number` cell `value` with the `format` and `decimal` settings of its column
 /// `data`, as every view shows it.
 pub fn format_number_cell(value: f64, data: &serde_json::Value) -> String {
@@ -41,10 +65,7 @@ pub fn format_number_cell(value: f64, data: &serde_json::Value) -> String {
         .get("format")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("number");
-    let decimals = data
-        .get("decimal")
-        .and_then(serde_json::Value::as_u64)
-        .map(|d| d as usize);
+    let decimals = Some(effective_number_column_decimals(data));
     format_database_number(value, format, decimals)
 }
 

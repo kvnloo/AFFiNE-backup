@@ -3,6 +3,7 @@
 //! move left/right, hide, insert left/right, delete), and column resize/reorder helpers.
 
 mod menu;
+mod number_format_menu;
 
 pub(super) use super::view_tabs::active_render_view;
 pub use menu::column_menu_scroll_limit;
@@ -27,6 +28,9 @@ use super::{
     ColumnAction, NumberFormat,
     authoring::{ColumnMenuState, DatabaseAuthoringHit, DatabaseAuthoringHitKind},
     authoring_id, column_icon_name,
+    format::{
+        MAX_NUMBER_DECIMALS, effective_number_column_decimals, format_database_number, isolate_ltr,
+    },
     render::{DatabasePrim, DbRenderCtx},
     resolve_tag_color,
 };
